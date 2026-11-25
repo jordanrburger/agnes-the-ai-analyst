@@ -5,6 +5,7 @@ import { LongList, Note, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } fr
 import { toast } from '../../patterns/toast'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import { AccessEndNote } from './AccessEndField'
 import { AccessExtras } from './AccessExtras'
 import { CommentRules } from './CommentRules'
 import {
@@ -33,6 +34,7 @@ export interface AccessSectionProps {
   canEditRules: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  onShare?: () => void
 }
 
 const membersText = (members: number | null | undefined) =>
@@ -52,6 +54,7 @@ export function AccessSection({
   canEditRules,
   open: controlledOpen,
   onOpenChange,
+  onShare,
 }: AccessSectionProps) {
   const queryClient = useQueryClient()
   const [localOpen, setLocalOpen] = useState(false)
@@ -61,7 +64,8 @@ export function AccessSection({
     onOpenChange?.(next)
   }
   const [extraDirty, setExtraDirty] = useState(false)
-  const reach = reachChoices(brand, true).find((c) => c.value === reachOf(artifact, publicLinks))
+  const current = reachOf(artifact, publicLinks)
+  const reach = reachChoices(brand, true).find((c) => c.value === current)
   const shareable = useQuery({
     queryKey: KEYS.shareGroups,
     queryFn: () => client.shareGroups(),
@@ -175,13 +179,22 @@ export function AccessSection({
         <p className="tw:m-0">
           {reach?.title} — <span className="tw:text-muted-foreground">{reach?.description}</span>
         </p>
+        <AccessEndNote
+          endsAt={
+            current === 'public'
+              ? artifact.public_link_ends_at
+              : current === 'everyone'
+                ? artifact.everyone_ends_at
+                : null
+          }
+        />
       </div>
-      {canEditRules && !canShare ? (
+      {canEditRules ? (
         <CommentRules client={client} artifact={artifact} />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
-          <p className="tw:m-0 tw:font-semibold">How others can contribute</p>
-          {RULES.map((rule) => (
+          <p className="tw:m-0 tw:font-semibold">Collaboration settings</p>
+          {RULES.filter((rule) => rule.key in rules).map((rule) => (
             <p key={rule.key} className="tw:m-0">
               {rules[rule.key] ? rule.on : rule.off}
             </p>
@@ -190,7 +203,11 @@ export function AccessSection({
       )}
       {canShare && (
         <div>
-          <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() => (onShare ? onShare() : setOpen(true))}
+          >
             Share
           </Button>
         </div>
@@ -203,8 +220,12 @@ export function AccessSection({
             resourceId: artifact.id,
             title: artifact.title ?? '',
             editPeople: true,
+            linkUrl: artifact.share_url ?? artifact.url ?? null,
+            linkTitle: artifact.title || 'Untitled artifact',
           }}
           extraDirty={extraDirty}
+          findPeople={client.searchPeople}
+          owner={ownerLabel ? { name: ownerLabel, you: false } : undefined}
           onClose={() => {
             setExtraDirty(false)
             setOpen(false)

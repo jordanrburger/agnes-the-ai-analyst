@@ -17,10 +17,9 @@ import {
   issueDetailSubtitle,
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
-import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
+import { useIssueResponderPanel } from '../../features/issues/useIssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
-import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 
 declare global {
@@ -101,7 +100,6 @@ function MyIssuesRoute() {
     refetchInterval: LIST_REFRESH_MS,
   })
   const responderQueue = mine.data?.responderQueue === true
-  const sharedWithMe = mine.data?.sharedWithMe === true
   const current: Scope = scope ?? 'mine'
   const onAssigned = current === 'assigned'
   const onShared = current === 'shared'
@@ -130,65 +128,10 @@ function MyIssuesRoute() {
     refetchInterval: DETAIL_REFRESH_MS,
   })
 
-  const resolve = useMutation({
-    mutationFn: ({ note, version }: { note: string; version: number }) =>
-      client.resolveAssigned(openId!, note, version),
+  const escalate = useMutation({
+    mutationFn: () => client.escalate(openId!),
     onSuccess: (done) => {
-      toast('Resolved #' + (done.number ?? '') + '.', 'success')
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
-  const awaiting = useMutation({
-    mutationFn: ({ waiting, version }: { waiting: boolean; version: number }) =>
-      client.awaitingReporterAssigned(openId!, waiting, version),
-    onSuccess: (done, { waiting }) => {
-      toast(
-        waiting
-          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
-          : '#' + (done.number ?? '') + ' is back to open.',
-        'success',
-      )
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
-  const reassign = useMutation({
-    mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
-      client.reassign(openId!, to, reason, version),
-    onSuccess: (done) => {
-      toast(
-        done.relinked_key
-          ? 'Sent #' + done.number + ' to support again.'
-          : 'Moved #' + done.number + ' to ' + done.responder.name + '.',
-        'success',
-      )
-      openReport(null)
-      return refresh()
-    },
-    onError: (e: Error) => {
-      toast(humanError(e), 'error')
-      return refresh()
-    },
-  })
-
-  const markDuplicate = useMutation({
-    mutationFn: ({ of, reason, version }: { of: string; reason: string; version: number }) =>
-      client.markDuplicate(openId!, of, reason, version),
-    onSuccess: (done) => {
-      const left = done.left_out.length
-      const original = done.duplicate_of.number
-      const tail =
-        left > 0 ? ` ${pluralize(left, 'person', 'people')} could not join #${original}.` : ''
-      toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
+      toast('Sent #' + done.report.number + ' to the team.', 'success')
       return refresh()
     },
     onError: (e: Error) => {
@@ -200,6 +143,9 @@ function MyIssuesRoute() {
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
+  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, {
+    onReassigned: () => openReport(null),
+  })
 
   const composer = useCommentComposer({
     issueId: openId,
@@ -226,27 +172,23 @@ function MyIssuesRoute() {
         subtitle: SUBJECTS[current],
       }}
       views={
-        responderQueue || sharedWithMe || current !== 'mine' ? (
-          <ViewTabs
-            views={[
-              { id: 'mine', label: 'My reports', href: scopeHref('mine') },
-              ...(responderQueue || onAssigned
-                ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
-                : []),
-              ...(sharedWithMe || onShared
-                ? [{ id: 'shared', label: 'Shared with me', href: scopeHref('shared') }]
-                : []),
-            ]}
-            activeId={current}
-            onSelect={(id) =>
-              void navigate({
-                search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
-                replace: true,
-                resetScroll: false,
-              })
-            }
-          />
-        ) : undefined
+        <ViewTabs
+          views={[
+            { id: 'mine', label: 'My reports', href: scopeHref('mine') },
+            ...(responderQueue || onAssigned
+              ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
+              : []),
+            { id: 'shared', label: 'Shared with me', href: scopeHref('shared') },
+          ]}
+          activeId={current}
+          onSelect={(id) =>
+            void navigate({
+              search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
+              replace: true,
+              resetScroll: false,
+            })
+          }
+        />
       }
       filter={
         <ExclusiveFacetFilter
@@ -266,6 +208,7 @@ function MyIssuesRoute() {
         columns: issueColumns(showCategory, {
           basePath: scopeHref(current),
           viewer: onAssigned ? 'admin' : 'reporter',
+          showTeam: onAssigned,
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -310,24 +253,9 @@ function MyIssuesRoute() {
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}
           onOpenReport={openReport}
-          adminPanel={
-            detail.data?.triage ? (
-              <IssueResponderPanel
-                detail={detail.data}
-                triage={detail.data.triage}
-                onReassign={(to, reason, version) => reassign.mutate({ to, reason, version })}
-                reassigning={reassign.isPending}
-                onResolve={(note, version) => resolve.mutate({ note, version })}
-                resolving={resolve.isPending}
-                onMarkDuplicate={(of, reason, version) =>
-                  markDuplicate.mutate({ of, reason, version })
-                }
-                markingDuplicate={markDuplicate.isPending}
-                onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
-                awaitingReporterPending={awaiting.isPending}
-              />
-            ) : null
-          }
+          onEscalate={() => escalate.mutate()}
+          escalating={escalate.isPending}
+          adminPanel={responderPanel}
           onReportNew={
             window.AgnesIssueReport
               ? () => {

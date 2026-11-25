@@ -308,7 +308,10 @@ export interface PackagesOutcomeProps {
 }
 
 export function PackagesOutcome({ bundled, shares, groups, shareErrors }: PackagesOutcomeProps) {
-  const groupName = (id: string) => groups.find((g) => g.id === id)?.name ?? id
+  const groupName = (id: string) => {
+    const group = groups.find((g) => g.id === id)
+    return group ? group.display_name || group.name : id
+  }
   const sharing = (pkg: BundledPackage) => {
     const names = Object.keys(shares[pkg.id] ?? {})
       .filter((id) => !shareErrors.some((f) => f.pkg === pkg.id && f.group === id))

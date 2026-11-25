@@ -9,6 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import embedding_dimension
 from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
@@ -49,6 +50,41 @@ _CHANGES_RECENT = (
 )
 
 _CHANGE_SQL = {"change_events_daily": _CHANGES_DAILY, "change_events_recent": _CHANGES_RECENT}
+
+_GRAPH_SEARCH_DAILY = (
+    "SELECT CAST((a.timestamp AT TIME ZONE 'UTC') AS date) AS day, a.action AS action, count(*) AS calls, "
+    "count(*) FILTER (WHERE (a.params->>'result_count')::int = 0) AS empty_calls, "
+    "percentile_disc(0.5) WITHIN GROUP (ORDER BY (a.params->>'result_count')::int) AS results_p50, "
+    "percentile_disc(0.95) WITHIN GROUP (ORDER BY (a.params->>'result_count')::int) AS results_p95, "
+    f"count(DISTINCT a.user_id) FILTER (WHERE u.kind = '{HUMAN_KIND}') AS distinct_users "
+    "FROM audit_log a LEFT JOIN users u ON u.id = a.user_id "
+    "WHERE a.timestamp >= :since AND a.action = 'graph.search' AND (a.result IS NULL OR a.result = 'success') "
+    "AND a.params->>'result_count' ~ '^[0-9]{1,9}$' GROUP BY 1, 2 ORDER BY 1, 2"
+)
+
+_GRAPH_SIZE_TOTALS = (
+    "WITH stats AS (SELECT nodes_count, edges_count, claims_count, documents_with_claims FROM graph_collection_stats), "
+    "live AS (SELECT count(DISTINCT fact_id) AS nodes_count, count(DISTINCT edge_id) AS edges_count, "
+    "count(*) AS claims_count, count(DISTINCT corpus_file_id) AS documents_with_claims "
+    "FROM claims WHERE NOT EXISTS (SELECT 1 FROM stats) GROUP BY corpus_id), "
+    "per_collection AS (SELECT * FROM stats UNION ALL SELECT * FROM live) "
+    "SELECT COALESCE(SUM(nodes_count), 0) AS nodes, COALESCE(SUM(edges_count), 0) AS edges, "
+    "COALESCE(SUM(claims_count), 0) AS claims, COALESCE(SUM(documents_with_claims), 0) AS documents_with_claims "
+    "FROM per_collection"
+)
+
+_GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
+
+_SEARCH_INDEX_STATEMENT_TIMEOUT_MS = 15_000
+_SEARCH_INDEX_SAMPLE_ROWS = 50_000
+_SEARCH_INDEX_MIN_SAMPLE_PERCENT = 0.01
+_PGVECTOR_INSTALLED = "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')"
+_POSTGRES_MAJOR = "SELECT current_setting('server_version_num')::int / 10000"
+_CHUNKS_TOTAL_ESTIMATE = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = 'corpus_chunks'::regclass"
+_CHUNKS_EMBEDDED_SAMPLE = (
+    "SELECT count(*) AS seen, count(*) FILTER (WHERE cardinality(embedding) = :dim) AS embedded FROM corpus_chunks"
+)
+_ARTIFACT_SECTIONS_EMBEDDED = "SELECT count(*) AS seen, count(embedding) AS embedded FROM artifact_search_sections"
 
 _STATE_COLUMNS = (
     "provisioned_at",
@@ -219,3 +255,38 @@ class OpsExportPgRepository:
         params = {"actions": list(kinds), "kinds": list(kinds.values()), "domains": list(own_domains), "since": since}
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(query, params).mappings().all()]
+
+    def graph_size_totals(self) -> dict[str, int]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
+            row = conn.execute(sa.text(_GRAPH_SIZE_TOTALS)).mappings().one()
+        return {name: int(value) for name, value in row.items()}
+
+    def search_index_stats(self) -> dict[str, int | bool]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_SEARCH_INDEX_STATEMENT_TIMEOUT_MS}"))
+            installed = bool(conn.execute(sa.text(_PGVECTOR_INSTALLED)).scalar())
+            major = int(conn.execute(sa.text(_POSTGRES_MAJOR)).scalar())
+            total = int(conn.execute(sa.text(_CHUNKS_TOTAL_ESTIMATE)).scalar() or 0)
+            if total > _SEARCH_INDEX_SAMPLE_ROWS:
+                percent = max(_SEARCH_INDEX_MIN_SAMPLE_PERCENT, 100 * _SEARCH_INDEX_SAMPLE_ROWS / total)
+                sample = f"{_CHUNKS_EMBEDDED_SAMPLE} TABLESAMPLE SYSTEM ({percent:.6f})"
+            else:
+                sample = _CHUNKS_EMBEDDED_SAMPLE
+            chunks = conn.execute(sa.text(sample), {"dim": embedding_dimension()}).mappings().one()
+            sections = conn.execute(sa.text(_ARTIFACT_SECTIONS_EMBEDDED)).mappings().one()
+        if total <= _SEARCH_INDEX_SAMPLE_ROWS:
+            total = int(chunks["seen"])
+        chunks_share = chunks["embedded"] / chunks["seen"] if chunks["seen"] else 0
+        sections_share = sections["embedded"] / sections["seen"] if sections["seen"] else 0
+        return {
+            "pgvector_installed": installed,
+            "postgres_major": major,
+            "chunks_total_estimate": total,
+            "chunks_embedded_estimate": round(total * chunks_share),
+            "artifact_sections_embedded_percent": round(100 * sections_share),
+        }
+
+    def graph_search_daily(self, *, since: datetime) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(sa.text(_GRAPH_SEARCH_DAILY), {"since": since}).mappings().all()]

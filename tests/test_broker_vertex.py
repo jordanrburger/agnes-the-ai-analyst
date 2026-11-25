@@ -98,7 +98,7 @@ def test_create_vertex_client_pins_the_multi_region_host():
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    fake_anthropic = types.SimpleNamespace(AnthropicVertex=_FakeVertex)
+    fake_anthropic = types.SimpleNamespace(AnthropicVertex=_FakeVertex, DefaultHttpxClient=dict)
     with mock.patch.dict(sys.modules, {"anthropic": fake_anthropic}):
         vp.create_vertex_client(project_id="proj-1", region="eu")
         assert captured["base_url"] == "https://aiplatform.eu.rep.googleapis.com/v1"

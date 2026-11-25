@@ -156,6 +156,7 @@ def test_invalid_assertions_are_401(seeded_app_fresh, edge_on, signing_key):
     refusals = _refusal_rows()
     assert sorted(result for result, _ in refusals) == ["invalid_assertion", "issuer_mismatch", "missing_email"]
     assert all("edge_subject" not in params and params["provider"] == "mcp_edge_identity" for _, params in refusals)
+    assert all("edge_email" not in params for _, params in refusals)
 
 
 def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, signing_key):
@@ -175,6 +176,11 @@ def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, 
     refusals = _refusal_rows()
     assert sorted(result for result, _ in refusals) == ["account_inactive", "email_domain_not_allowed", "no_account"]
     assert {params["edge_subject"] for _, params in refusals} == {"edge-subject-1"}
+    assert {result: params["edge_email"] for result, params in refusals} == {
+        "no_account": "nobody@test.com",
+        "account_inactive": "gone@test.com",
+        "email_domain_not_allowed": "analyst@other.example",
+    }
     client_ips = {result: params.get("edge_client_ip") for result, params in refusals}
     assert client_ips == {"no_account": "203.0.113.9", "account_inactive": None, "email_domain_not_allowed": None}
 
@@ -234,6 +240,13 @@ def test_minted_token_is_reused_until_near_expiry(seeded_app_fresh, edge_on):
     assert edge.mint_edge_token(user) != first
 
 
+def test_minted_token_leaves_admin_tools_to_the_role(seeded_app_fresh, edge_on):
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+
+    token = edge.mint_edge_token({"id": "analyst1", "email": "analyst@test.com"})
+    assert ADMIN_GATE_CLOSED_CLAIM not in pyjwt.decode(token, options={"verify_signature": False})
+
+
 def _rpc(client, token, payload, request_id):
     headers = {
         "Accept": "application/json, text/event-stream",
@@ -251,13 +264,11 @@ def _rpc(client, token, payload, request_id):
     return r.json()
 
 
-def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
-    seeded_app_fresh, edge_on, signing_key, monkeypatch
-):
+def test_edge_caller_sees_and_calls_only_allowlisted_tools(seeded_app_fresh, edge_on, signing_key, monkeypatch):
     import dataclasses
     import json
 
-    cfg = dataclasses.replace(edge_on, tool_allowlist=("catalog", "whoami", "artifact_share"))
+    cfg = dataclasses.replace(edge_on, tool_allowlist=("catalog", "whoami"))
     monkeypatch.setattr(edge, "load", lambda: cfg)
     token = _sign(signing_key)
     with seeded_app_fresh["client"] as client:
@@ -290,6 +301,17 @@ def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
     assert params["edge_subject"] == "edge-subject-1"
     assert params["edge_request_id"] == "ray-refused"
     assert params["edge_client_ip"] == "2001:db8::7"
+
+
+def test_empty_allowlist_serves_the_accounts_own_tools(seeded_app_fresh, edge_on, signing_key):
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+    token = _sign(signing_key)
+    with seeded_app_fresh["client"] as client:
+        listed = _rpc(client, token, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, "ray-list")
+    tools = listed["result"]["tools"]
+    assert any(not (tool.get("annotations") or {}).get("readOnlyHint") for tool in tools)
+    assert not {tool["name"] for tool in tools} & ADMIN_TOOL_NAMES
 
 
 def test_duplicate_assertion_header_is_401(seeded_app_fresh, edge_on, signing_key):

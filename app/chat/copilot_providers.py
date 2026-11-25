@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
-from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, purpose_for
+from app.chat.copilot_policy import (
+    ANTHROPIC_WIRE,
+    OPENAI_COMPLETIONS_WIRE,
+    OPENAI_RESPONSES_WIRE,
+    SUPPORTED_MODELS,
+    purpose_for,
+)
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "copilot_model_providers"
 PROVIDER_EFFORTS = frozenset({"low", "medium", "high"})
 EFFORT_FIELD = "reasoning_effort"
 WIRE_BY_KIND = {
@@ -19,6 +25,7 @@ WIRE_BY_KIND = {
     "vertex": OPENAI_COMPLETIONS_WIRE,
 }
 VERTEX_PUBLISHER = "google"
+ChatModelBlock = Literal["providers_off", "runtime_off"]
 
 
 class ChatProviderUnavailable(Exception):
@@ -46,12 +53,11 @@ class ChatProviderTarget:
 
 def enabled() -> bool:
     try:
-        from app.switches import switch_value
         from connectors.llm.routing import routing_enabled
 
-        return bool(switch_value(SWITCH)) and routing_enabled()
+        return bool(routing_enabled())
     except Exception:
-        logger.warning("could not read the %s switch, treating it as off", SWITCH, exc_info=True)
+        logger.warning("could not read model routing, treating it as off", exc_info=True)
         return False
 
 
@@ -83,6 +89,148 @@ def provider_models(ai_config: dict | None) -> dict[str, ChatProviderModel]:
             if listed[model] == 1 and model not in SUPPORTED_MODELS and not claude_on_vertex:
                 models[model] = ChatProviderModel(provider.name, wire, effort)
     return models
+
+
+def chat_model_block(wire: str, *, providers_on: bool, runtime_on: bool) -> ChatModelBlock | None:
+    if wire == ANTHROPIC_WIRE:
+        return None
+    if not providers_on:
+        return "providers_off"
+    if wire == OPENAI_RESPONSES_WIRE and not runtime_on:
+        return "runtime_off"
+    return None
+
+
+@dataclass(frozen=True)
+class ClaudeNeed:
+    field: str
+    code: str
+
+
+NEEDS_CLAUDE_ENGINE = "engine"
+NEEDS_CLAUDE_SWITCH = "switch_off"
+NEEDS_CLAUDE_MODEL = "claude_model"
+CLAUDE_FREE_SWITCHES = ("ai_settings_redesign", "llm_model_routing")
+
+
+def _model_of(node: object, default: str) -> str:
+    model = node.get("model") if isinstance(node, Mapping) else None
+    return model.strip() if isinstance(model, str) and model.strip() else default
+
+
+def claude_needs(
+    provider: str, harness: str, copilot: object, ai: object, switch: Callable[[str], bool]
+) -> list[ClaudeNeed]:
+    from app.chat.copilot_policy import DEFAULT_POLICIES, ROUTING_DEFAULTS
+    from app.switches import get_switch
+    from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
+
+    if provider != "docker":
+        return [ClaudeNeed("chat.provider", NEEDS_CLAUDE_ENGINE)]
+    if harness != "copilot":
+        return [ClaudeNeed("chat.harness", NEEDS_CLAUDE_ENGINE)]
+    off = [name for name in CLAUDE_FREE_SWITCHES if not switch(name)]
+    if off:
+        return [ClaudeNeed(".".join(get_switch(name).config_keys), NEEDS_CLAUDE_SWITCH) for name in off]
+    settings = copilot if isinstance(copilot, Mapping) else {}
+    routing = settings.get("routing")
+    routing = routing if isinstance(routing, Mapping) else {}
+    served = provider_models(dict(ai) if isinstance(ai, Mapping) else {})
+    runtime_on = switch(RUNTIME_SWITCH)
+    needs: list[ClaudeNeed] = []
+
+    def check(field: str, model: str) -> None:
+        if model not in served:
+            needs.append(ClaudeNeed(field, NEEDS_CLAUDE_MODEL))
+            return
+        block = chat_model_block(served[model].wire, providers_on=True, runtime_on=runtime_on)
+        if block is not None:
+            needs.append(ClaudeNeed(field, block))
+
+    for tier, default in ROUTING_DEFAULTS.items():
+        check(f"chat.copilot.routing.{tier}.model", _model_of(routing.get(tier), default.model))
+    tier_needs, needs[:] = list(needs), []
+    automatic = False
+    for purpose in ("conversation", "work"):
+        model = _model_of(settings.get(purpose), DEFAULT_POLICIES[purpose].model)
+        if model in served:
+            check(f"chat.copilot.{purpose}.model", model)
+        elif tier_needs:
+            automatic = True
+            needs.append(ClaudeNeed(f"chat.copilot.{purpose}.model", NEEDS_CLAUDE_MODEL))
+    return needs + (tier_needs if automatic else [])
+
+
+def claude_need_message(need: ClaudeNeed) -> str:
+    from app.api.server_config_layout import FIELDS
+    from app.chat.llm_main import NO_CLAUDE_FIX
+    from app.switches import get_switch
+    from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
+
+    def label(field: str) -> str:
+        return "“" + str(FIELDS.get(field, {}).get("label") or field) + "”"
+
+    if need.code == NEEDS_CLAUDE_ENGINE:
+        return (
+            "Chat has no Claude provider, and only the Copilot chat engine can run without one. "
+            "Keep the Copilot engine, or give chat a Claude provider first."
+        )
+    if need.code == NEEDS_CLAUDE_SWITCH:
+        return (
+            f"Chat has no Claude provider, so it runs only on models from named providers, which needs "
+            f"{label(need.field)} on. Keep it on, or give chat a Claude provider first."
+        )
+    if need.code == "runtime_off":
+        runtime = ".".join(get_switch(RUNTIME_SWITCH).config_keys)
+        return (
+            f"Chat has no Claude provider, and this model's provider works only while {label(runtime)} is on. "
+            "Turn it on, or pick a model from another named provider."
+        )
+    return (
+        f"Chat has no Claude provider, so this setting needs a model a named provider serves to chat. {NO_CLAUDE_FIX}"
+    )
+
+
+def live_claude_needs(chat_config: object) -> list[ClaudeNeed]:
+    from app.instance_config import get_value
+    from app.switches import switch_value
+
+    return claude_needs(
+        str(getattr(chat_config, "provider", "") or ""),
+        str(getattr(chat_config, "harness", "") or ""),
+        get_value("chat", "copilot", default={}),
+        get_value("ai", default={}),
+        lambda name: bool(switch_value(name)),
+    )
+
+
+def chat_needs_claude(chat_config: object) -> bool:
+    try:
+        return bool(live_claude_needs(chat_config))
+    except Exception:
+        logger.warning("could not decide whether chat needs Claude, treating it as needed", exc_info=True)
+        return True
+
+
+def unkeyed_default_providers() -> list[str]:
+    from app.chat.copilot_policy import DEFAULT_POLICIES, ROUTING_DEFAULTS
+    from app.instance_config import get_value
+    from connectors.llm.providers import named_providers, provider_status
+
+    copilot = get_value("chat", "copilot", default={})
+    settings = copilot if isinstance(copilot, Mapping) else {}
+    routing = settings.get("routing")
+    routing = routing if isinstance(routing, Mapping) else {}
+    ai = _ai_config()
+    served = provider_models(ai)
+    tiers = [_model_of(routing.get(tier), default.model) for tier, default in ROUTING_DEFAULTS.items()]
+    models: list[str] = []
+    for purpose in ("conversation", "work"):
+        model = _model_of(settings.get(purpose), DEFAULT_POLICIES[purpose].model)
+        models += [model] if model in served else tiers
+    providers = named_providers(ai)
+    names = sorted({served[model].provider for model in models if model in served})
+    return [name for name in names if name in providers and provider_status(providers[name])["key_set"] is False]
 
 
 def configured_models() -> dict[str, ChatProviderModel]:
@@ -187,7 +335,7 @@ def resolve(model: str) -> ChatProviderTarget:
     if not enabled():
         raise ChatProviderUnavailable(
             "copilot_model_providers_disabled",
-            f"the {SWITCH} switch or model routing is off",
+            "model routing is off",
         )
     ai_config = _ai_config()
     served = provider_models(ai_config).get(model)

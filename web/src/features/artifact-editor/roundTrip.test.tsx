@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   composeMarkdown,
   contentKey,
+  contentWritesBack,
   prepare,
   serializeBody,
+  serializeContent,
   verifyRoundTrip,
   writesBackSame,
 } from './document'
@@ -73,6 +75,85 @@ describe('what the editor writes back', () => {
       expect(found.display).toEqual(display)
     },
   )
+
+  it('reads the embed suffix into the link it follows and shows one chip per embed link', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: editorExtensions(),
+      content:
+        '[**Demo** clip](https://youtu.be/dQw4w9WgXcQ "Watch"){embed}[Site](https://example.com) and [a][1]{embed}\n\n[1]: https://vimeo.com/76979871\n',
+      contentType: 'markdown',
+    })
+    const links: { text: string; href: unknown; embed: unknown }[] = []
+    editor.state.doc.descendants((node) => {
+      const mark = node.marks.find((m) => m.type.name === 'link')
+      if (node.isText && mark)
+        links.push({ text: node.text ?? '', href: mark.attrs.href, embed: mark.attrs.embed })
+      return true
+    })
+    expect(links).toEqual([
+      { text: 'Demo', href: 'https://youtu.be/dQw4w9WgXcQ', embed: true },
+      { text: ' clip', href: 'https://youtu.be/dQw4w9WgXcQ', embed: true },
+      { text: 'Site', href: 'https://example.com', embed: false },
+      { text: 'a', href: 'https://vimeo.com/76979871', embed: true },
+    ])
+    expect(editor.view.dom.querySelectorAll('[title="Shown as an embed"]')).toHaveLength(2)
+    editor.destroy()
+  })
+
+  it.each([
+    ['a label holding ){embed}', '[a ){embed} b](https://youtu.be/dQw4w9WgXcQ){embed}\n'],
+    ['a title holding ){embed}', '[t](https://youtu.be/dQw4w9WgXcQ "x ){embed} y"){embed}\n'],
+    ['a code span holding ]{embed}', '[`x]{embed}` y](https://youtu.be/dQw4w9WgXcQ){embed}\n'],
+    [
+      'link text longer than 8192 characters',
+      `[${'word '.repeat(2000)}end](https://youtu.be/dQw4w9WgXcQ){embed}\n`,
+    ],
+  ])('reads the embed suffix after %s and writes it back unescaped', (_name, source) => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: source,
+      contentType: 'markdown',
+    })
+    const embeds: unknown[] = []
+    editor.state.doc.descendants((node) => {
+      const mark = node.marks.find((m) => m.type.name === 'link')
+      if (node.isText && mark) embeds.push(mark.attrs.embed)
+      return true
+    })
+    editor.destroy()
+    expect(embeds.length).toBeGreaterThan(0)
+    expect(embeds.every((embed) => embed === true)).toBe(true)
+    expect(save(source)).toBe(source)
+  })
+
+  it.each([
+    ['text in brackets', '[a](https://youtu.be/dQw4w9WgXcQ){embed}(text)\n'],
+    ['another link', '[a](https://youtu.be/dQw4w9WgXcQ){embed}[b](https://example.com)\n'],
+  ])('reads the embed suffix when %s follows it straight away', (_name, source) => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: source,
+      contentType: 'markdown',
+    })
+    const links: Array<{ href: string; embed: boolean }> = []
+    editor.state.doc.descendants((node) => {
+      const mark = node.marks.find((m) => m.type.name === 'link')
+      if (node.isText && mark) links.push({ href: mark.attrs.href, embed: mark.attrs.embed })
+      return true
+    })
+    editor.destroy()
+    expect(links[0]).toEqual({ href: 'https://youtu.be/dQw4w9WgXcQ', embed: true })
+    expect(links.slice(1).every((link) => link.embed === false)).toBe(true)
+    expect(save(source)).toBe(source)
+  })
+
+  it('escapes a typed {embed} right after an ordinary link so it stays text', () => {
+    const written = save('[Site](https://example.com) x\n', (editor) => {
+      editor.commands.insertContentAt(5, '{embed}')
+    })
+    expect(written).toBe('[Site](https://example.com)\\{embed} x\n')
+  })
 
   it('keeps an unchanged formula byte for byte when a neighbouring paragraph is edited', () => {
     const written = save('Intro\n\nUse $a\\_b$ and \\(x\\_1\\) here\n', (editor) => {
@@ -321,6 +402,21 @@ describe('what the editor writes back', () => {
     const written = serializeBody(opened.editor)
     expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
     opened.editor.destroy()
+  })
+
+  it('refuses bold punctuation right after a word but can still save the text before it', () => {
+    const opened = open('Ship by December\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const { editor } = opened
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+    editor.commands.insertContent(' soon')
+    const before = editor.getJSON()
+    editor.chain().setMark('bold').insertContent('!').run()
+    expect(writesBackSame(editor, serializeBody(editor), () => editorExtensions())).toBe(false)
+    const kept = serializeContent(editor, before)
+    expect(kept).toBe('Ship by December soon\n')
+    expect(contentWritesBack(before, kept, () => editorExtensions())).toBe(true)
+    editor.destroy()
   })
 
   const PNG =

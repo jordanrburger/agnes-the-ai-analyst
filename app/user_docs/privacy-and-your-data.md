@@ -42,8 +42,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
-| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, email addresses or message text | Only when maintainer access is turned on for this instance; see [What the people who run the instance can see](#what-the-people-who-run-the-instance-can-see) | Not shown to people; admins see the setting in [Instance settings](/admin/server-config) |
-| The same operating numbers, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
+| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, written once a day to a Storage bucket the operator chose, an account id only beside a person's spend and daily spend cap refusals, never email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -110,6 +109,48 @@ a session you mark private (below), the server keeps no messages between you
 and the agent, nothing the tools were given or returned, and no folder
 fingerprint; which tools it used, and its usage, stay. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
+
+#### When your administrator turns on sensitivity checks
+
+If your administrator turns on sensitivity checks, {{ brand }} rates each of
+your Claude Code and Codex sessions, and each of your conversations in {{ brand }}
+(web chat, Slack or Teams messages, API conversations and agent runs), for
+confidential company information, for content unrelated to work, and for
+high-risk personal data. The rating is done either by the instance's own AI model
+or by a rating service your organization runs; your administrator chooses which.
+
+What changes for you:
+
+- **You keep reading your own conversations.** You read your own sessions and
+  every chat you took part in, in your own chat window and your activity page,
+  unless your administrator chooses otherwise: they can choose that a
+  conversation rated as sensitive is hidden from the people in it too wherever
+  administrators read conversations. A super admin, an administrator with the
+  highest level of access, can still read it.
+- **Other people read less.** Until a conversation is rated, nobody else reads
+  it, administrators included. Once it is rated as fine, people who could read
+  it before read the part that was rated; newer messages appear after the next
+  rating. A conversation rated as sensitive is readable only by a super admin.
+  A conversation rated as unrelated to work or as holding high-risk personal
+  data is also erased from the server after it ends and a hold period that your
+  administrator sets, 7 days by default; how much you used {{ brand }} stays.
+- **Your earlier sessions stay closed.** Sessions you ran before the checks were
+  turned on are not shown to other people unless an administrator has them
+  rated. Your earlier chats are rated, with their history, when you write in
+  them again.
+- **Rating failures never open anything.** If rating fails, the conversation
+  stays as closed as it was until a rating succeeds.
+- **Secrets are masked first.** Known kinds of keys and tokens are replaced
+  before a conversation is sent for rating.
+
+Collaborative channel threads are not rated and are shared as before. You can
+always mark a session private yourself, and it is never rated afterwards.
+
+You can see how each of your sessions was rated: the Sessions table of
+[your activity](/me/activity?view=sessions) shows the scores and when the session
+was rated, and `agnes sessions ratings` lists the same for all your rated sessions
+and chats. Other administrators see only whether a conversation is restricted, to
+be erased or not checked yet, never its scores.
 
 #### When your workspace's export policy is off
 
@@ -210,14 +251,33 @@ the same for the session id you give it. As in Claude Code, a copy that was
 already uploaded is removed, and its content is erased from the live session
 telemetry of it.
 
+### Keep a session or a chat stored but readable only by the people in it
+
+When your administrator has turned on session sensitivity, Agnes scores each
+analysed session and restricts the ones that look confidential or personal.
+To restrict one of your own sessions yourself, use Restrict in the Sessions
+table of [your activity](/me/activity?view=sessions) (Remove restriction undoes it), or run:
+
+```
+agnes restrict-session --session <id>
+```
+
+Without `--session` it restricts the session it runs in. The session stays stored,
+but only you and a super admin can read it, and it is left out of shared
+statistics and organization memory. `agnes restrict-session --release` removes
+your restriction; it never lowers a restriction the model or a super admin made. To erase a
+session instead, use `agnes mark-private`.
+
+To restrict a chat you take part in, run `agnes restrict-session --chat <id>`
+(the id is in the chat's address). Everyone in the chat keeps reading it, but
+other people do not. A chat's restriction cannot be removed afterwards; only a
+super admin can change its decision.
+
 ## Who can see your conversations
 
 - **You.** Your chats are listed in [Chats](/chats), and your uploaded
   sessions are in the [Activity center](/me/activity).
-- **People in a shared conversation.** A shared (co-drive) conversation is
-  a separate conversation that everyone in it can see; it starts from only
-  the original conversation's title, not its messages. Anyone you send a
-  copied transcript to can read what you copied. See
+- **People you send a copied transcript to.** They can read what you copied. See
   [Chats, files and sharing](/documentation/chats).
 - **Admins, or the people your organization gave Transcript access.** By
   default every admin can read web chat and uploaded Claude Code transcripts
@@ -373,47 +433,37 @@ you. That operator can reach the server and what is stored on it. The audit
 log records what happens inside {{ brand }}; what an operator does directly on
 the server is generally not part of it.
 
-**Maintainer access** is an optional way for the operator to see how the
-instance is doing without reading your conversations or files. It is off unless it is
-turned on for this instance, and an admin should turn it on only if your
-organization has agreed to it. When it is on:
+**The ops export** is an optional feature that lets the operator see how the
+instance is doing without reading your conversations or files: once a day the
+instance sends a set of operating numbers to one Keboola Storage bucket the
+operator chose, tagged with the instance's name. It is off unless the
+operator's provisioning or an administrator turns it on, and an administrator
+should turn it on only if your organization has agreed to it. When it is on:
 
-- The operator reads a set of tables of operating numbers about the instance
-  as a whole: LLM spend and errors, sessions, tool and action counts,
-  extraction runs, issue counts, counts of people, the outcomes of analysed
-  conversations and the health of the company-memory loop. Most are totals per
-  day. A few list the most recent calls, failures and sessions, one row each,
-  with opaque ids only (trace, session, correlation and job ids). No table has
-  an account id, an email address or a column holding a prompt, answer,
-  message, file, query or title, and the memory tables cover company-wide
-  memory only, never a person's own.
+- The numbers describe the instance as a whole: LLM spend and errors,
+  sessions, tool and action counts, extraction runs, issue counts, counts of
+  people, the outcomes of analysed conversations and the health of the
+  company-memory loop. Most are totals per day. A few list the most recent
+  calls, failures and sessions, one row each, with opaque ids only (trace,
+  session, correlation and job ids). Only the spend per person and the
+  daily spend cap refusals carry an account id (the instance's internal id, never an email
+  address); no table has an email address or a column holding a prompt, answer, message, file, query or title,
+  and the memory tables cover company-wide memory only, never a person's own.
 - Opaque ids can be matched against logs the operator holds, so you should not
-  read "no account id" as "cannot be linked". Short labels in the tables, such
-  as a tool, origin or model name, pass through a filter that accepts any short
+  read "no email address" as "cannot be linked". Short labels, such as a tool,
+  origin or model name, pass through a filter that accepts any short
   identifier-like text, and some are reported by clients. On an instance with
   one active person, a day's totals are that person's numbers, so a small team
   should weigh that before agreeing.
-- The reading is done by a person an admin has added to the seeded
-  **Maintainer** group, through the same query API as any other table.
-  Membership grants no admin authority, and your chats and agents cannot
-  read these tables. Maintainer access itself sends nothing out; the
-  separate ops export controls sending these numbers to Storage.
-- Turning it off applies at once: nothing can query the tables then, admins
-  included. Turning it on applies after a restart. Admins can also revoke the
-  account's tokens or its grant at any time.
-- Turning it on or off is a settings change, so it is recorded in the audit
-  log like any other.
+- An administrator can switch it off, or clear its token, at any time, and
+  neither is ever undone by the operator's provisioning. Each run and each
+  change is recorded in the audit log.
 
-Ask your admin whether it is on for your instance.
+What it sends and how to stop it: [Ops export](/documentation/ops-export).
+When usage reporting is on and no receiver address is set, the export also
+carries the usage events, with a person only as a one-way hash of their e-mail
+address and the e-mail domain, unless an administrator turned that off.
 
-**The ops export** is a separate, optional feature that writes the same
-operating numbers out instead of waiting for the operator to read them: once a
-day the instance sends them to one Keboola Storage bucket the operator chose,
-tagged with the instance's name. It is off unless the operator's provisioning
-or an administrator turns it on; an administrator can switch it off, or clear its
-token, at any time, and neither is ever undone by the operator's provisioning.
-It is independent of maintainer access: turning maintainer access off does not
-stop it. What it sends and how to stop it: [Ops export](/documentation/ops-export).
 Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DeckRef } from '../../islands/deck-preview/events'
+import type { DeckRef } from '../../deck-preview/events'
 import type { ChatApi, SessionFile, SessionFiles } from './api'
 import { decksFrom, deliveryOf, knownFrom, newestDeck, type Known } from './sessionFiles'
 

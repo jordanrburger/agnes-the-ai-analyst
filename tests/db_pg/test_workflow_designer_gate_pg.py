@@ -63,6 +63,7 @@ def test_only_an_editor_of_a_live_workflow_gets_a_designer_while_the_switch_is_o
     state_backend, seeded_app_both, switch
 ):
     from app.chat.workflow_designer import require_designer_access
+
     c, owner, wf = _world(seeded_app_both)
     me = _user("analyst@test.com")
     assert require_designer_access(wf, me)["id"] == wf
@@ -153,6 +154,53 @@ def test_each_editor_resumes_only_their_own_session_for_this_workflow(state_back
     assert repo.find_profile_session("analyst@test.com", "workflow-designer", "nope") is None
 
 
+def _started(repo, session_id: str, *, minutes: int) -> None:
+    import sqlalchemy as sa
+
+    with repo._sessions_pg._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET started_at = :at WHERE id = :id"),
+            {"at": datetime.now(UTC) + timedelta(minutes=minutes), "id": session_id},
+        )
+
+
+@pytest.mark.pg_only
+def test_the_newest_designer_session_is_current_and_the_last_one_with_messages_is_earlier(
+    state_backend, seeded_app_both, switch
+):
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    c, owner, wf = _world(seeded_app_both)
+    repo = ChatRepository(None)
+
+    def designer(email: str, minutes: int, said: bool = False):
+        made = repo.create_session(
+            user_email=email, surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
+        )
+        if said:
+            repo.append_message(session_id=made.id, role="user", content="Add a step")
+        _started(repo, made.id, minutes=minutes)
+        return made
+
+    talked = designer("analyst@test.com", -30, said=True)
+    empty = designer("analyst@test.com", -20)
+    fresh = designer("analyst@test.com", -10)
+    theirs = designer("other@test.com", 0, said=True)
+
+    def ids(email: str, subject: str = wf) -> list[str]:
+        return [s.id for s in repo.find_profile_sessions(email, "workflow-designer", subject)]
+
+    assert ids("analyst@test.com") == [fresh.id, talked.id]
+    assert empty.id not in ids("analyst@test.com")
+    assert ids("other@test.com") == [theirs.id]
+    assert ids("analyst@test.com", "wf-other") == []
+    assert repo.find_profile_session("analyst@test.com", "workflow-designer", wf).id == talked.id
+
+    repo.append_message(session_id=fresh.id, role="user", content="What does it do?")
+    assert ids("analyst@test.com") == [fresh.id, talked.id]
+
+
 @pytest.mark.pg_only
 def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backend, seeded_app_both, switch):
     from unittest.mock import AsyncMock, MagicMock
@@ -198,9 +246,13 @@ def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backen
         assert [row["id"] for row in found] == [made.json()["id"]]
         assert theirs.id not in {row["id"] for row in found}
 
-        switch["on"] = False
-        invite = c.post(f"/api/chat/{made.json()['id']}/invite", json={"invitee_email": "other@test.com"})
-        assert (invite.status_code, invite.json()["detail"]["error"]) == (409, "companion_session")
+        repo.append_message(session_id=made.json()["id"], role="user", content="Add a step")
+        _started(repo, made.json()["id"], minutes=-5)
+        again = c.post("/api/chat/sessions", json=body)
+        assert again.status_code == 201, again.text
+        found = c.get(f"/api/chat/sessions?profile=workflow-designer&subject={wf}").json()
+        assert [row["id"] for row in found] == [again.json()["id"], made.json()["id"]]
+        assert repo.get_session(made.json()["id"]).archived is False
     finally:
         app_obj.dependency_overrides.pop(require_chat_access, None)
 
@@ -280,3 +332,81 @@ def test_a_crash_respawn_is_refused_once_the_editor_lost_access(state_backend, s
         asyncio.run(manager._prepare_companion_respawn(session, live, stage="respawn"))
     assert refused.value.reason == "workflow_trashed"
     manager._workdir_mgr.prepare_session_dir.assert_not_called()
+
+
+@pytest.mark.pg_only
+def test_only_a_service_workflows_own_designer_session_gets_its_proposal_handed_to_the_page(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import time
+
+    import jwt
+
+    from app import switches
+    from app.auth.jwt import ALGORITHM, get_signing_secret
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    real = switches.switch_value
+    on = {"agent_workflows", "agent_workflows_engine"}
+    monkeypatch.setattr(switches, "switch_value", lambda name, *a, **k: True if name in on else real(name, *a, **k))
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    empty = "workflow: s\ngoal: g\ntrigger: manual\ndo: []\n"
+    made = c.post("/api/workflows", json={"yaml": empty, "instance": True}, headers=admin)
+    assert made.status_code == 201, made.text
+    service = made.json()["artifact_id"]
+    personal = c.post("/api/workflows", json={"yaml": empty}, headers=admin).json()["artifact_id"]
+    repo = ChatRepository(None)
+
+    def chat_token(subject: str | None, profile: str | None = "workflow-designer") -> dict:
+        session = repo.create_session(
+            user_email="admin@test.com", surface=Surface.WEB, profile=profile, profile_subject_id=subject
+        )
+        now = int(time.time())
+        claims = {
+            "sub": "admin1",
+            "email": "admin@test.com",
+            "iat": now,
+            "exp": now + 600,
+            "scope": "chat",
+            "chat_session_id": session.id,
+            "admin_gate_closed": True,
+        }
+        return _auth(jwt.encode(claims, get_signing_secret(), algorithm=ALGORITHM))
+
+    from app.chat.workflow_designer import check_session
+
+    own = repo.create_session(
+        user_email="admin@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=service
+    )
+    assert check_session(own)["id"] == service
+    ops = {"ops": [{"op": "set", "step": None, "field": "goal", "value": "Sync nightly"}]}
+    designer = chat_token(service)
+    assert c.post(f"/api/workflows/{service}/edits/preview", json=ops, headers=designer).status_code == 404
+    handed = c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer)
+    assert handed.status_code == 200, handed.text
+    assert handed.json()["handed_to_page"] is True and handed.json()["checked"] is False
+    for path, headers in (
+        (service, admin),
+        (service, chat_token(personal)),
+        (service, chat_token(None, None)),
+        (personal, chat_token(personal)),
+    ):
+        refused = c.post(f"/api/workflows/{path}/edits/propose", json=ops, headers=headers)
+        assert refused.status_code == 404, (path, refused.text)
+
+    on.discard("agent_workflows_engine")
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
+    on.add("agent_workflows_engine")
+    from app.auth import super_admin
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    monkeypatch.setattr(super_admin, "_switch_on", lambda: True)
+    monkeypatch.setattr(super_admin, "listed_super_admin_emails", lambda: frozenset({"admin@test.com"}))
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 200
+    monkeypatch.setattr(super_admin, "listed_super_admin_emails", lambda: frozenset({"other@test.com"}))
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
+    monkeypatch.setattr(super_admin, "_switch_on", lambda: False)
+    admin_group = user_groups_repo().get_by_name("Admin")["id"]
+    assert user_group_members_repo().remove_member("admin1", admin_group)
+    assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404

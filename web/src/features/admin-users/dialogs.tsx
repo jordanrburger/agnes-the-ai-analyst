@@ -1,9 +1,8 @@
 import { FormGroup, Checkbox, Label, PasswordInput } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
+import { MIN_PASSWORD_LENGTH, passwordTooShort } from '../password/policy'
 import type { AdminGroup, AdminUser, LinkResult, ServiceAccount } from './types'
-
-export const MIN_PASSWORD_LENGTH = 8
 
 interface FormDialogProps {
   open: boolean
@@ -62,8 +61,10 @@ export function SetPasswordDialog({
   }, [user])
   const submit = () => {
     if (!user) return
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      onInvalid(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
+    if (passwordTooShort(password)) {
+      onInvalid(
+        `Password must be at least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end`,
+      )
       return
     }
     onSubmit(user, password)
@@ -82,13 +83,15 @@ export function SetPasswordDialog({
       onSubmit={submit}
     >
       <FormGroup>
-        <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
+        <Label htmlFor="set-password-input">New password</Label>
         <PasswordInput
           id="set-password-input"
           value={password}
           onValueChange={setPassword}
           autoComplete="new-password"
+          aria-describedby="set-password-help"
         />
+        <FormGroup.Help id="set-password-help">{`At least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end.`}</FormGroup.Help>
       </FormGroup>
     </FormDialog>
   )
@@ -184,7 +187,7 @@ export function AudienceDialog({
                 checked={checked.includes(group.id)}
                 onCheckedChange={(on) => toggle(group.id, on === true)}
               >
-                {group.name}
+                {group.display_name || group.name}
               </Checkbox>
             </li>
           ))}

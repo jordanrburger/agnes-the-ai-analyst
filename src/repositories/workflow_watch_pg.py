@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -21,7 +23,7 @@ class WorkflowWatchPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def streak_candidates(self, limit: int, default_max: int) -> list[str]:
+    def streak_candidates(self, limit: int, default_max: int, skip_owner: str | None = None) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -40,12 +42,14 @@ class WorkflowWatchPgRepository:
                     "JOIN workflow_activations a ON a.id = latest.activation_id "
                     "LEFT JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
                     "AND v.version_number = a.version_number "
-                    "WHERE s.streak > 0 AND s.streak >= LEAST(GREATEST(CASE "
+                    "JOIN workflows sw ON sw.artifact_id = s.artifact_id "
+                    "WHERE sw.owner_user_id IS DISTINCT FROM CAST(:skip_owner AS VARCHAR) "
+                    "AND s.streak > 0 AND s.streak >= LEAST(GREATEST(CASE "
                     "WHEN v.definition -> 'watch' ->> 'max_failures' ~ '^-?[0-9]{1,6}$' "
                     "THEN (v.definition -> 'watch' ->> 'max_failures')::int ELSE CAST(:default_max AS INTEGER) END, 1), :limit_max) "
                     "ORDER BY s.artifact_id LIMIT :limit"
                 ),
-                {"limit": limit, "default_max": default_max, "limit_max": MAX_FAILURES_LIMIT},
+                {"limit": limit, "default_max": default_max, "limit_max": MAX_FAILURES_LIMIT, "skip_owner": skip_owner},
             )
             return [str(r[0]) for r in rows]
 
@@ -114,6 +118,114 @@ class WorkflowWatchPgRepository:
         except ValueError:
             value = default_max
         return max(1, min(value, MAX_FAILURES_LIMIT))
+
+    def instance_candidates(self, owner_user_id: str, sources: tuple[str, ...], limit: int) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT w.artifact_id FROM workflows w WHERE w.owner_user_id = :owner AND (("
+                    "w.paused_at IS NOT NULL AND w.paused_reason = 'failure_threshold') OR EXISTS ("
+                    "SELECT 1 FROM workflow_runs r WHERE r.artifact_id = w.artifact_id AND r.parent_run_id IS NULL "
+                    "AND r.mode = 'live' AND r.state IN ('failed', 'blocked', 'outcome_unknown') "
+                    "AND r.error_at > COALESCE(w.failure_streak_reset_at, '-infinity'::timestamptz) "
+                    "AND r.error_at > COALESCE((SELECT MAX(s.finished_at) FROM workflow_runs s "
+                    "WHERE s.artifact_id = w.artifact_id AND s.parent_run_id IS NULL AND s.mode = 'live' "
+                    "AND s.state = 'succeeded'), '-infinity'::timestamptz))) "
+                    "UNION SELECT split_part(n.target_id, ':', 2) FROM notifications n "
+                    "WHERE n.kind = 'service_problem' AND n.resolved_at IS NULL "
+                    "AND split_part(n.target_id, ':', 1) = ANY(CAST(:sources AS VARCHAR[])) "
+                    "ORDER BY 1 LIMIT :limit"
+                ),
+                {"owner": owner_user_id, "sources": list(sources), "limit": limit},
+            )
+            return [str(r[0]) for r in rows]
+
+    @contextmanager
+    def evaluation_lock(self, artifact_id: str) -> Iterator[None]:
+        with self._engine.connect() as conn:
+            key = f"workflow-instance-watch:{artifact_id}"
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), {"k": key})
+            try:
+                yield
+            finally:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), {"k": key})
+
+    def instance_state(
+        self, artifact_id: str, owner_user_id: str, pauses: Callable[[str | None], bool]
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
+            workflow = (
+                conn.execute(
+                    sa.text(
+                        "SELECT w.owner_user_id, w.paused_at, w.paused_reason, w.failure_streak_reset_at, "
+                        "a.title, a.status, x.id AS activation_id, x.activated_at FROM workflows w "
+                        "JOIN artifacts a ON a.id = w.artifact_id LEFT JOIN LATERAL (SELECT y.id, y.activated_at "
+                        "FROM workflow_activations y WHERE y.artifact_id = w.artifact_id AND y.state = 'active' "
+                        "ORDER BY y.activated_at DESC LIMIT 1) x ON TRUE WHERE w.artifact_id = :id"
+                    ),
+                    {"id": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+            if (
+                workflow is None
+                or workflow["owner_user_id"] != owner_user_id
+                or workflow["status"] == "trashed"
+                or workflow["activated_at"] is None
+            ):
+                return {"event": "retired", "paused_now": False, "title": workflow["title"] if workflow else None}
+            latest = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, state, error, error_code, error_at, activation_id FROM workflow_runs "
+                        "WHERE artifact_id = :id "
+                        "AND parent_run_id IS NULL AND mode = 'live' AND error_at IS NOT NULL "
+                        "AND state IN ('failed', 'blocked', 'outcome_unknown') ORDER BY error_at DESC LIMIT 1"
+                    ),
+                    {"id": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+            succeeded_at = conn.execute(
+                sa.text(
+                    "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :id AND parent_run_id IS NULL "
+                    "AND mode = 'live' AND state = 'succeeded'"
+                ),
+                {"id": artifact_id},
+            ).scalar()
+            state = {
+                "title": workflow["title"],
+                "paused_reason": workflow["paused_reason"] if workflow["paused_at"] is not None else None,
+                "fresh_since": max(t for t in (succeeded_at, workflow["activated_at"]) if t is not None),
+                "event": "none",
+                "paused_now": False,
+            }
+            reset = workflow["failure_streak_reset_at"]
+            if succeeded_at is not None and (latest is None or succeeded_at > latest["error_at"]):
+                return {**state, "event": "success"}
+            if (
+                latest is None
+                or (reset is not None and latest["error_at"] <= reset)
+                or (latest["state"] != "outcome_unknown" and latest["activation_id"] != workflow["activation_id"])
+            ):
+                return state
+            state.update(event=latest["state"], code=latest["error_code"], error=latest["error"], run_id=latest["id"])
+            if latest["state"] != "outcome_unknown" and workflow["paused_at"] is None and pauses(latest["error_code"]):
+                from src.repositories import workflow_authority_repo
+
+                paused = workflow_authority_repo().pause_workflow_in(
+                    conn,
+                    artifact_id,
+                    "failure_threshold",
+                    actor_user_id=owner_user_id,
+                    reset_failure_streak=True,
+                )
+                state["paused_now"] = bool(paused["changed"])
+                state["paused_reason"] = "failure_threshold"
+            return state
 
     def due_owners(self, cutoff: datetime, limit: int) -> list[str]:
         with self._engine.connect() as conn:

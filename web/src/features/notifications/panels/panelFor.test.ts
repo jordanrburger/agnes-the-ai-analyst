@@ -26,6 +26,17 @@ describe('replyIdFromUrl', () => {
 })
 
 describe('panelFor kinds', () => {
+  it('gives an ownership offer its panel by transfer id, with or without a url', () => {
+    expect(
+      panelFor({
+        kind: 'artifact_ownership_offer',
+        url: null,
+        target_type: 'artifact_ownership_transfer',
+        target_id: 'tr_1',
+      }),
+    ).toEqual({ name: 'ownership_offer', transferId: 'tr_1' })
+  })
+
   it('opens the review for an agent share request in the admin queue only', () => {
     const base = { kind: 'admin_queue', url: '/x', target_id: 'r1' }
     expect(panelFor({ ...base, target_type: 'agent_share_requests' })).toEqual({
@@ -33,6 +44,17 @@ describe('panelFor kinds', () => {
       requestId: 'r1',
     })
     expect(panelFor({ ...base, target_type: 'store_submissions' })).toBeNull()
+  })
+
+  it('gives a question ask its panel by ask id', () => {
+    expect(
+      panelFor({
+        kind: 'memory_question_ask',
+        url: '/inbox',
+        target_type: 'memory_question_ask',
+        target_id: 'ask_1',
+      }),
+    ).toEqual({ name: 'question_ask', askId: 'ask_1' })
   })
 
   it('gives an agent sharing change its panel', () => {
@@ -138,4 +160,15 @@ describe('summaryFor', () => {
       action: null,
     })
   })
+
+  it.each(['chat_approval', 'chat_question'])(
+    '%s keeps its title as the headline and its body as the detail',
+    (kind) => {
+      const item = { kind, title: 'T', body: 'B', url: '/chat?session=s1' }
+      const view = summaryFor(item)
+      expect(view.headline).toBe(item.title)
+      expect(view.detail).toBe(item.body)
+      expect(view.action?.href).toBe(item.url)
+    },
+  )
 })

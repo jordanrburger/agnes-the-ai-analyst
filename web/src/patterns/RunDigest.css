@@ -16,6 +16,7 @@
 
 .run-digest[data-variant='line'] .run-digest__title {
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12, 1.4);
   font-weight: var(--fw-500, 500);
   color: var(--ds-text-secondary);
 }
@@ -32,7 +33,7 @@
   margin: 0;
   font-size: var(--fs-13, 13px);
   font-weight: var(--fw-600, 600);
-  line-height: 1.4;
+  line-height: var(--lhr-13, 1.4);
   color: var(--ds-text-primary);
 }
 
@@ -42,7 +43,7 @@
   gap: 2px 10px;
   margin: 0;
   font-size: var(--fs-12, 12px);
-  line-height: 1.4;
+  line-height: var(--lhr-12, 1.4);
   color: var(--ds-text-muted);
 }
 
@@ -137,6 +138,7 @@
 .run-digest__name {
   overflow: hidden;
   font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13);
   font-weight: var(--fw-500, 500);
   color: var(--ds-text-primary);
   text-overflow: ellipsis;
@@ -146,6 +148,7 @@
 .run-digest__detail {
   overflow: hidden;
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   color: var(--ds-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -158,5 +161,6 @@
 
 .run-digest__more {
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   color: var(--ds-text-muted);
 }

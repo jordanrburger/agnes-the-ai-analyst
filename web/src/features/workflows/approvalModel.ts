@@ -1,4 +1,4 @@
-import { humanize, isObj } from './present'
+import { humanize, isObj, type StepTitles } from './present'
 
 const ACTION_LABELS: Record<string, string> = {
   'artifact.update': 'Update an artifact',
@@ -8,6 +8,8 @@ const ACTION_LABELS: Record<string, string> = {
   'linear.create_comment': 'Comment in Linear',
   'phone.call': 'Phone call',
   'agent.start': 'Start an agent',
+  'tool.write': 'Use a connected tool',
+  'agnes.recipients': 'Approve the people to contact',
 }
 
 export const LONG_TEXT = 80
@@ -21,9 +23,10 @@ export function actionLabel(contract: string | null | undefined): string {
 export function approvalTitle(
   step: string | null | undefined,
   contract: string | null | undefined,
+  titles?: StepTitles,
 ): string {
   const action = actionLabel(contract)
-  return step ? `${humanize(step)} · ${action}` : action
+  return step ? `${titles?.get(step) ?? humanize(step)} · ${action}` : action
 }
 
 const HIDDEN =

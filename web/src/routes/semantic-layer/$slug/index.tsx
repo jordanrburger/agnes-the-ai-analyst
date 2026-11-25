@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { ConfirmAction, IndexPage, SectionTabs } from '../../../patterns'
+import { ConfirmAction, IndexPage, Note, SectionTabs } from '../../../patterns'
 import { semanticOverviewApi } from '../../../features/semantic-model-overview/api'
 import {
   modelActions,
@@ -10,7 +10,12 @@ import {
   modelNotice,
 } from '../../../features/semantic-model-overview/header'
 import { chatSessionId, tabHref } from '../../../features/semantic-model-overview/links'
-import { TAB_COLUMNS, overviewRows } from '../../../features/semantic-model-overview/rows'
+import {
+  DATASET_COLUMNS_WITH_TABLE,
+  TAB_COLUMNS,
+  overviewRows,
+} from '../../../features/semantic-model-overview/rows'
+import { DatasetTablePicker } from '../../../features/semantic-model-overview/DatasetTablePicker'
 import {
   OVERVIEW_TABS,
   TAB_LABELS,
@@ -50,6 +55,8 @@ function SemanticModelOverviewRoute() {
   const client = useMemo(() => semanticOverviewApi(api), [api])
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<PendingAction>(null)
+  const [linking, setLinking] = useState<string | null>(null)
+  const [unlinking, setUnlinking] = useState<string | null>(null)
 
   const tab: OverviewTab = search.tab ?? 'datasets'
   const q = search.q ?? ''
@@ -89,10 +96,32 @@ function SemanticModelOverviewRoute() {
     onError: (e: Error) => toast(humanError(e), 'error'),
   })
 
+  const unlink = useMutation({
+    mutationFn: (dataset: string) => client.unlinkDataset(modelRef, dataset),
+    onSuccess: () => {
+      setUnlinking(null)
+      toast('Link removed', 'success')
+      return refresh()
+    },
+    onError: (e: Error) => toast(humanError(e), 'error'),
+  })
+  const registry = useQuery({
+    queryKey: ['semantic-registry-tables'],
+    queryFn: () => client.registryTables(),
+    enabled: linking !== null,
+  })
+
   const isAdmin = bootstrap.user.is_admin
+  const linkActions = useMemo(
+    () =>
+      isAdmin && data?.dataset_links_enabled
+        ? { link: setLinking, unlink: setUnlinking }
+        : undefined,
+    [isAdmin, data?.dataset_links_enabled],
+  )
   const rows = useMemo(
-    () => (data ? overviewRows(data, search.model_id) : undefined),
-    [data, search.model_id],
+    () => (data ? overviewRows(data, search.model_id, linkActions) : undefined),
+    [data, search.model_id, linkActions],
   )
   const shown: OverviewTab = OVERVIEW_TABS.find((t) => t === data?.active_tab) ?? tab
   const noun = TAB_NOUNS[shown]
@@ -160,7 +189,10 @@ function SemanticModelOverviewRoute() {
         server: true,
       }}
       body={{
-        columns: TAB_COLUMNS[shown],
+        columns:
+          shown === 'datasets' && data?.dataset_links_enabled
+            ? DATASET_COLUMNS_WITH_TABLE
+            : TAB_COLUMNS[shown],
         rowKey: (row) => row.key,
         messages: {
           loading: 'Loading…',
@@ -168,14 +200,28 @@ function SemanticModelOverviewRoute() {
           nothingFound: emptyMessage,
           failed: overview.error ? `Failed to load: ${overview.error.message}` : undefined,
         },
-        footer:
-          shown === 'constraints' && rows && rows.length > 0 ? (
-            <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
-              Only <code>required_filter</code> constraints are statically checkable today — an
-              error-severity constraint of any other type is advisory only, exactly like a warning,
-              until <code>validate-query</code> gains a checker for it.
-            </p>
-          ) : undefined,
+        footer: (
+          <>
+            {shown === 'constraints' && rows && rows.length > 0 && (
+              <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
+                Only <code>required_filter</code> constraints are statically checkable today — an
+                error-severity constraint of any other type is advisory only, exactly like a
+                warning, until <code>validate-query</code> gains a checker for it.
+              </p>
+            )}
+            {shown === 'relationships' && (data?.import_notes?.length ?? 0) > 0 && (
+              <div className="tw:mt-3">
+                <Note tone="neutral">
+                  <ul>
+                    {data?.import_notes.map((note, i) => (
+                      <li key={i}>{note}</li>
+                    ))}
+                  </ul>
+                </Note>
+              </div>
+            )}
+          </>
+        ),
       }}
     >
       <ConfirmAction
@@ -187,6 +233,29 @@ function SemanticModelOverviewRoute() {
         busy={detach.isPending}
         onCancel={() => setPending(null)}
         onConfirm={() => detach.mutate()}
+      />
+      <ConfirmAction
+        open={unlinking !== null}
+        title="Remove this link?"
+        body={`“${unlinking ?? ''}” goes back to the automatic match. If none matches, it is shown as unmapped and the agent will not know where its data lives.`}
+        confirmLabel="Remove link"
+        tone="danger"
+        busy={unlink.isPending}
+        onCancel={() => setUnlinking(null)}
+        onConfirm={() => unlinking && unlink.mutate(unlinking)}
+      />
+      <DatasetTablePicker
+        dataset={linking}
+        tables={registry.data ?? []}
+        loadFailed={registry.isError}
+        onLink={async (tableId) => {
+          if (!linking) return
+          await client.linkDataset(modelRef, linking, tableId)
+          setLinking(null)
+          toast('Dataset linked to the table', 'success')
+          await refresh()
+        }}
+        onDismiss={() => setLinking(null)}
       />
       <ConfirmAction
         open={pending === 'reattach'}

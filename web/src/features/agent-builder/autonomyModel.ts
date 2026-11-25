@@ -621,10 +621,10 @@ export interface AgentFacts {
 export function parseAgentFacts(raw: unknown): AgentFacts {
   const row = isRecord(raw) ? raw : {}
   const list = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
-  const budget = Number(row.token_budget_monthly)
+  const budget = row.token_budget_monthly == null ? null : Number(row.token_budget_monthly)
   return {
     model: text(row.model),
-    tokenBudgetMonthly: budget > 0 ? budget : null,
+    tokenBudgetMonthly: budget != null && Number.isFinite(budget) && budget >= 0 ? budget : null,
     runtime: row.runtime === 'tools' ? 'tools' : 'sandbox',
     runReview: runReviewOf(row.run_review),
     ownerUserId: text(row.owner_user_id),
@@ -682,6 +682,7 @@ export function boundariesSummary(
   limits: DailyLimit | null | undefined,
   now: number,
 ): string {
+  if (facts.tokenBudgetMonthly === 0) return '0 tokens a month — runs are blocked'
   const cap = dailyCap(limits)
   if (cap) {
     const today = todaySpend(limits, now)
@@ -689,7 +690,7 @@ export function boundariesSummary(
     if (today.spent == null) return `${usd(cap)} a day`
     return `${usd(today.spent)} of ${usd(cap)} today`
   }
-  if (facts.tokenBudgetMonthly) return `${tokens(facts.tokenBudgetMonthly)} tokens a month`
+  if (facts.tokenBudgetMonthly != null) return `${tokens(facts.tokenBudgetMonthly)} tokens a month`
   return limits ? 'No daily or monthly cap' : 'No monthly cap'
 }
 
@@ -703,7 +704,12 @@ export function boundaryRows(
     { label: 'Model', value: facts.model || 'Workspace default' },
     {
       label: 'Monthly tokens',
-      value: facts.tokenBudgetMonthly ? tokens(facts.tokenBudgetMonthly) : 'No cap',
+      value:
+        facts.tokenBudgetMonthly == null
+          ? 'No cap'
+          : facts.tokenBudgetMonthly === 0
+            ? '0 (runs are blocked)'
+            : tokens(facts.tokenBudgetMonthly),
     },
     ...(daily == null ? [] : [{ label: 'Your daily AI spend', value: daily }]),
     { label: 'Data access', value: 'Your access, narrowed to what you attach above' },

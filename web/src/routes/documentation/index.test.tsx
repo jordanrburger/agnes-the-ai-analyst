@@ -58,7 +58,7 @@ const SYNCING = {
 const PAGES = [QUICKSTART, SYNCING]
 
 function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
-  handlers.set('GET /api/documentation?limit=100', () =>
+  handlers.set('GET /api/documentation?limit=200', () =>
     json({ query: null, pages: PAGES, count: 2 }),
   )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)

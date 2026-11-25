@@ -5,7 +5,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import type { CollectionPage } from './types'
 
 export interface EditDetailsDialogProps {
-  page: CollectionPage
+  page: Pick<CollectionPage, 'name' | 'description' | 'slug'>
   onClose: () => void
   onSave: (body: { name?: string; description?: string }) => Promise<void>
 }

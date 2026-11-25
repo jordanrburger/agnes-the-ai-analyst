@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Agnes computer helper",
+  "version": "1.0.0",
+  "description": "Types the logins a computer's owner saved in Agnes into the computer's browser, when Agnes asks, and records and replays a taught task.",
+  "minimum_chrome_version": "120",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "alarms",
+    "cookies",
+    "storage",
+    "tabs",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "store.js"
+      ],
+      "all_frames": false,
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "content.js",
+        "recorder.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

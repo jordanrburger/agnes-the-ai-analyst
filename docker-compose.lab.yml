@@ -1,0 +1,9 @@
+services:
+  app:
+    environment:
+      - AGNES_INTERNAL_URL=http://app:8000
+      - APPS_RUNNER_TOKEN=${APPS_RUNNER_TOKEN:-}
+      - CHAT_SANDBOX_IMAGE_PREFIX=${CHAT_SANDBOX_IMAGE_PREFIX:-agnes-chat-sandbox}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-agnes-lab-local-only-jwt-secret-0123456789abcdef}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-lab-placeholder-no-model-credential}
+      - SERVER_URL=http://10.77.0.1:8000

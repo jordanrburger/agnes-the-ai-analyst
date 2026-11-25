@@ -37,10 +37,35 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
+When owned groups are enabled, groups owned by service accounts appear under
+**Service-managed** in the [Access](/admin/access) group list. Open a group
+there to review its members and grants.
+
 ### Where members come from
 
 Membership can come from more than one place, and [Access](/admin/access)
 labels each member with its source:
+
+- **Followed from the directory**: a unit group is made from a unit of the
+  directory, and its members are the people whose directory record gives the
+  full path of that unit or, by default, of a unit below it. They join and
+  leave as the directory changes and cannot be added or removed by hand. On
+  [Access](/admin/access), **New group** offers **Ordinary group** or **From a
+  unit** while the unit groups switch is on: pick the unit, choose **This unit
+  and everything below it** or **This unit only**, and the dialog shows who
+  would join now, a few names, how many people there have no account yet (they
+  join when it pairs) and how many name only the unit without its path (they
+  don't join until the directory gives it). Access then shows the group as
+  *Directory*, says which unit it follows ("Members follow the directory: Sales
+  and everything below it") and has no add or remove for members. **Change
+  unit** points the group at another unit, for example after the directory
+  renamed it, shows the effect first and reports who joined and left. A unit
+  group can't be granted transcript access, audit log access or memory domain
+  curation, because its members follow the directory rather than a super
+  admin's choice; grant those to a group whose members you choose. Rename and
+  delete work as for any group. You can also use
+  `agnes admin group create <name> --from-unit "Company/Sales"`; see
+  [the directory guide](/documentation/admin-directory#unit-groups).
 
 - **Added by an admin**: on Access, on a person's own page reached from
   [People](/admin/users), or with the CLI. Only these memberships can be
@@ -51,11 +76,14 @@ labels each member with its source:
   about every 15 minutes while the person is active, either per person or,
   when Okta only allows reading groups, per group whose name starts with a
   chosen prefix (new matching groups appear on their own); an admin connects
-  Okta on [Instance settings](/admin/server-config). Synced groups are
+  Okta on [Instance settings](/admin/server-config). With the
+  `okta_groups_upfront` setting on, those prefix groups appear before any of
+  their members signs in, so you can give them access ahead. Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
-  group that comes from Okta is shown by its key with the Okta name as its
-  description, and search finds it by either. Microsoft group sync is off
+  group that comes from Okta is shown by its Okta name without the group
+  prefix, the full Okta name is its description, and search finds it by
+  either name or by its key `okta:<group id>`. Microsoft group sync is off
   unless your instance turns it on. It has two separate switches on
   [Instance settings](/admin/server-config): one for Microsoft sign-in,
   one for external SSO sign-in with Microsoft Entra ID. Both put a person
@@ -63,7 +91,13 @@ labels each member with its source:
   background, with an app registration an admin connects on
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
-  signs in.
+  signs in. A Microsoft group is shown by its name in Entra, like an
+  Okta group, and search also finds it by its key `entra:<object id>`.
+  A synced group whose name would read as one of the built-in groups is
+  shown with its source, for example "Everyone (Okta)". Where two groups
+  are shown by the same name, pickers add the directory name or the key
+  under each, and a command or agent that names a group by a shared name is
+  refused and told the keys and IDs to use instead.
 - **Google groups managed by an admin**: when your instance has this turned
   on, an admin sets up Google Workspace group sync on
   [Instance settings](/admin/server-config), with a service-account key
@@ -97,8 +131,10 @@ Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
 open group: pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
-use **Grant access** to give the group more. To start from
-the resource instead, open [Access by resource](/admin/access/resources): it
+use **Grant access** to give the group more. When available, the owner's email
+appears under an agent's name so you can tell it apart from other agents with
+the same name. You can also search by the owner's email. To start from the
+resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
@@ -138,6 +174,25 @@ granted package that carries the table and the command that adds it.
 
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
+
+### What a package's readers see
+
+Sharing a package gives each member of the group every table in it, but not
+always every row. A package's page in Admin marks the tables that limit what
+a reader sees:
+
+- **Access policy**: rows are filtered or columns hidden per reader. The
+  link opens the policy; the info icon beside it shows the policy's note.
+- **Passthrough**: reads run as each person, with their own permissions in
+  the source. The source decides what they see; an access policy can only
+  narrow it. The info icon beside it says the same.
+
+Under **Sharing**, **Check what each group sees** previews every table with
+an access policy once per shared group and shows how many rows a member of
+only that group sees. Columns a policy hides, and rules that depend on who
+the person is, show in the table's own policy preview. For passthrough tables it says the source decides, because the answer
+differs per person. When a person's preview is missing a table, the note
+naming the fix also says what sharing the whole package would expose.
 
 ## Check before you tell someone: Access by person
 
@@ -180,26 +235,33 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
-- **Power BI sync groups.** With `synced_row_rules` on, a Power BI sync job
-  keeps groups named `pbi:<model ID>` (everyone in any role of the model),
-  `pbi:<model ID>::all` (people who see all rows) and `pbi:<model ID>:<role>`
-  (one per role), labelled **Synced from Power BI**. Grant a model's tables
-  to its `pbi:<model ID>` group once, and new people get them after the next
-  run. These groups are read-only here: change the role in Power BI. Nobody
-  can create a group whose name starts with `pbi:`. Deleting the service
-  account the job runs as deletes its groups too, with their members and the
-  table grants on them, after you confirm it.
-- **Require a linked identity.** A policy can also refuse everyone whose
-  {{ brand }} account was never signed in with SSO for your Entra tenant:
-  `agnes admin update-table <table> --require-identity entra_oidc:<tenant
-  ID>`. Such a person gets an error telling them to sign in with SSO once,
-  instead of rows. Admins are not affected. Needs the `synced_row_rules`
-  switch to set; one already set stays in force when the switch is off.
+- **Name groups by their key.** A policy matches the group's key, not the
+  display name [Access](/admin/access) shows. A group you created keeps its
+  name as its key; a group from Okta is keyed `okta:` plus its Okta group ID,
+  for example `okta:00g1abc`. A group name the instance does not have gives that
+  audience no rows. Saving still works, and Tables warns you which tables
+  name a group that does not exist.
+- **Owned groups.** With `owned_groups` on, a group can have an owner, set
+  when it is created: you (tick **Owned** when you create it, or
+  `agnes admin group create --owned`) or a service account whose app job has
+  the right to manage its own groups. It is labelled **Owned by <owner>**.
+  Only the owner changes its members or name or deletes it; anyone else is
+  asked to confirm first (`--force` in the CLI), because the owner's next run
+  may undo the change. Directory syncs never take over an owned group, even
+  one with the same name. An account with the right can take any free name.
+  Grant an owned group tables as usual. Row rules name groups by name, so
+  when an integration deletes its groups it must remove its rules. Deleting
+  an account that owns groups deletes them too, with their members and the
+  table grants on them, after you confirm it. A person who has never signed
+  in cannot be added by an integration yet; they join at its first run after
+  their first SSO sign-in.
 - **Rules with a time limit.** With `synced_row_rules` on in [Instance
   settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
   with a fixed instant that has a zone offset, for example
   `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
   instant the condition is false, so the rule grants nothing through it.
+  An instant without a zone offset is rejected; the editor explains the
+  required timestamp type and offset instead of showing a generic error.
   Cached previews, data-app answers and artifact results computed before the
   instant are not served after it. Copies people already downloaded with
   `agnes pull` keep their rows until they expire or are refreshed.
@@ -245,6 +307,51 @@ ID or an email), attach an access policy to the table.
   With it off, those two surfaces refuse a policied live table for everyone
   except admins; `agnes query` applies the policy either way.
 
+- **Readers see the restriction.** With `features.package_access_requests` on in
+  [Instance settings](/admin/server-config), a data package page marks a table the
+  policy gives the reader no rows of as locked (**No access**), names the columns
+  a mask hides from that reader, and counts the restricted tables. The reason never
+  names the policy's groups. Set `access_requests.decided_by_text` (one plain-text
+  sentence, up to 200 characters) to tell readers who decides access, for
+  example the team or process to ask; empty shows "Access is decided by the people
+  who manage this package." A query that touches such a table tells the agent to
+  say it is restricted, not that there is no data.
+
+- **Request access.** Set `access_requests.destination` in [Instance
+  settings](/admin/server-config) (it needs the `package_access_requests` switch
+  too; Postgres app-state only):
+  - `off` (default): no **Request access** button; the Not shared with you yet
+    page keeps Copy request for your admin.
+  - `url`: the button opens `access_requests.url_template` in a new tab. It must
+    be an https address; `{package}`, `{package_id}`, `{table}`, `{user_email}`
+    and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
+    The reader's table shows **Request opened**.
+  - `webhook`: {{ brand }} POSTs JSON `{package_id, tables, user, reason,
+    requested_at}` to `access_requests.webhook_url` (https only, under the same
+    egress rules as agent webhooks, up to three attempts, every attempt audited
+    as `package_access_request.deliver`). The body is signed: the
+    `x-agnes-signature` header is `sha256=` and the hex HMAC-SHA256 of the raw
+    body with the secret you store with `agnes admin access-requests
+    webhook-secret-set` (or `PUT /api/admin/access-requests/webhook-secret`; it
+    is never shown again). Answer 2xx with `{"request_id": "...", "status_url":
+    "https://..."}`; the reader sees the id and, if it is https, the link. Any
+    other answer, a refused address or a timeout shows the reader an error and
+    lets them try again.
+  - One open request per reader, package and table; a declined request does not
+    block a new one. The reason is plain text of at most 500 characters. A reader
+    files a request from a signed-in browser session; a CLI login token or personal
+    token works only while the `agent_surface_parity` switch is on (off by default).
+- **Reporting a decision.** `POST /api/admin/data-packages/access-requests/decision`
+  with `{"request_id": "<the id you answered>", "decision": "approved" |
+  "declined", "note": "..."}` closes the request. A declined request shows to the
+  reader as **Declined** with the note (plain text, up to 500 characters). It
+  never grants access: add the person to a group yourself, and the request
+  clears on their next visit. Call it with an admin token, or give a service
+  account only this: put it in a group and grant that group **Data package
+  access decisions** on Access (`agnes admin grant create <group>
+  data_package_access_decision data_package_access_decision`). The right cannot
+  be given to Everyone, and the token needs the default scope.
+
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
 each person's next `agnes pull`. Snapshots and exports already taken stay
@@ -256,7 +363,9 @@ A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
-access tokens across the whole instance, open [Tokens](/admin/tokens).
+access tokens across the whole instance, open [Tokens](/admin/tokens): its
+counts cover every token, the list shows the newest first and loads older
+ones as you scroll, and searching by owner email finds any of them.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or
@@ -290,8 +399,10 @@ With it on:
   skill or template, or agent (its instructions, notes and runs) only the way
   anyone else does: as its owner, through a share, or as a collaborator. They
   cannot share or grant such a thing to a group, add a table made from it to a
-  data package, transfer it, or grant the curation of a memory domain; a super
-  admin can. Things owned by a service account or the platform stay manageable
+  data package, or grant the curation of a memory domain; a super admin can. A
+  Content admin can hand over the artifacts of a deactivated person, to anyone
+  including themselves, but not those of a person who is still active or of a
+  protected account. Things owned by a service account or the platform stay manageable
   by every admin.
 - **Transcript access** lets someone read other people's conversations and
   what is derived from them: [Analyst sessions](/admin/sessions), session

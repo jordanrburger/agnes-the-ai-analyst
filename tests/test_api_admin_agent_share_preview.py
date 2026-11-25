@@ -129,6 +129,7 @@ def test_connection_carries_its_catalog_logo(world):
     conn = _connection_item(world)
     assert conn["catalog_slug"] is None
     assert conn["has_icon"] is False
+    assert conn["display_name"] == "Tracker"
     # Registered at a catalog endpoint with a shipped logo.
     mcp_sources_repo().upsert(
         id=world["source_id"],
@@ -141,6 +142,7 @@ def test_connection_carries_its_catalog_logo(world):
     conn = _connection_item(world)
     assert conn["catalog_slug"] == "slack"
     assert conn["has_icon"] is True
+    assert conn["display_name"] == "Slack"
     # Non-connection rows never carry one.
     pkg = next(i for i in _get(world, world["sales"]).json()["items"] if i["type"] == "data_package")
     assert pkg["catalog_slug"] is None

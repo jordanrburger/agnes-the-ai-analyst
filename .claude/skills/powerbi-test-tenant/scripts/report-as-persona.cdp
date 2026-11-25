@@ -4,13 +4,14 @@ from pathlib import Path
 home = Path(os.environ["PBI_HOME"])
 persona = os.environ["PERSONA"]
 upn = f"{persona}@{os.environ['DOMAIN']}"
-state = json.loads((home / "state.json").read_text())
+ws = next(iter(json.loads((home / "state.json").read_text())["workspaces"].values()))
+report_id = next(iter(ws["reports"].values()))
 env = dict(line.split("=", 1) for line in (home / "secrets/personas.env").read_text().splitlines() if "=" in line)
 ctx = await page.context.browser.new_context(viewport={"width": 1600, "height": 900})
 p = await ctx.new_page()
 submit = "input[type=submit]:visible, button[type=submit]:visible"
 try:
-    await p.goto(f"https://app.powerbi.com/groups/{state['workspace_id']}/reports/{state['report_id']}/ReportSection1")
+    await p.goto(f"https://app.powerbi.com/groups/{ws['id']}/reports/{report_id}/ReportSection1")
     for _ in range(40):
         await p.wait_for_timeout(2000)
         if "app.powerbi.com/groups" in p.url:

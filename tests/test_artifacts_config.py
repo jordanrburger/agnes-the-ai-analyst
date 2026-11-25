@@ -53,6 +53,7 @@ def test_artifacts_config_defaults(monkeypatch):
         "code_review_error_cooldown_seconds": 600,
         "status_bars_expiry_warning_days": 14,
         "status_bars_draft_mode": "badge",
+        "access_end_reminder_hours": 72,
         "expiry_reminders_default_days": 14,
         "expiry_reminders_enforce": False,
         "usage_telemetry": {

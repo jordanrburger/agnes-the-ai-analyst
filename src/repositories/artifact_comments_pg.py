@@ -52,6 +52,7 @@ def _filters(
     origin: str | None = None,
     page_id: str | None = None,
     exclude_page_ids: Collection[str] = (),
+    author_guest_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     where = ["artifact_id = :pid"]
     params: dict[str, Any] = {"pid": artifact_id}
@@ -78,6 +79,9 @@ def _filters(
     if author_user_id is not None:
         where.append("author_user_id = :uid")
         params["uid"] = author_user_id
+    if author_guest_id is not None:
+        where.append("author_user_id IS NULL AND author_guest_id = :gid")
+        params["gid"] = author_guest_id
     return " AND ".join(where), params
 
 
@@ -104,7 +108,10 @@ class ArtifactCommentsPgRepository:
         origin: str = "comment",
         events: list[dict[str, Any]] | None = None,
         before_insert: Callable[[Connection], None] | None = None,
+        author_guest_id: str | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
+        link_assets: Callable[[Connection, str], None] | None = None,
+        with_thread: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -116,8 +123,9 @@ class ArtifactCommentsPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_comment_threads
-                          (id, artifact_id, page_id, version_number, selector, title, body, author_user_id, origin)
-                        VALUES (:id, :pid, :page, :n, CAST(:sel AS jsonb), :title, :body, :uid, :origin)
+                          (id, artifact_id, page_id, version_number, selector, title, body, author_user_id,
+                           author_guest_id, origin)
+                        VALUES (:id, :pid, :page, :n, CAST(:sel AS jsonb), :title, :body, :uid, :gid, :origin)
                         RETURNING *
                         """
                     ),
@@ -130,6 +138,7 @@ class ArtifactCommentsPgRepository:
                         "title": title,
                         "body": body,
                         "uid": author_user_id,
+                        "gid": author_guest_id,
                         "origin": origin,
                     },
                 )
@@ -140,6 +149,10 @@ class ArtifactCommentsPgRepository:
             self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=mentions)
             if in_transaction is not None:
                 in_transaction(conn)
+            if link_assets is not None:
+                link_assets(conn, thread_id)
+            if with_thread is not None:
+                with_thread(conn, thread_id)
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread
@@ -244,6 +257,7 @@ class ArtifactCommentsPgRepository:
         origin: str | None = None,
         page_id: str | None = None,
         exclude_page_ids: Collection[str] = (),
+        author_guest_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Threads with their replies embedded, oldest first.
 
@@ -262,6 +276,7 @@ class ArtifactCommentsPgRepository:
             origin=origin,
             page_id=page_id,
             exclude_page_ids=exclude_page_ids,
+            author_guest_id=author_guest_id,
         )
         with self._engine.connect() as conn:
             rows = (
@@ -286,10 +301,15 @@ class ArtifactCommentsPgRepository:
         author_user_id: str | None = None,
         page_id: str | None = None,
         exclude_page_ids: Collection[str] = (),
+        author_guest_id: str | None = None,
     ) -> dict[str, int]:
         """``{"open": n, "addressed": n, "dismissed": n}`` — the list's filter."""
         where, params = _filters(
-            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+            artifact_id,
+            author_user_id=author_user_id,
+            page_id=page_id,
+            exclude_page_ids=exclude_page_ids,
+            author_guest_id=author_guest_id,
         )
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -358,8 +378,16 @@ class ArtifactCommentsPgRepository:
             return None
         return self.get_thread(thread_id)
 
-    def delete_thread(self, thread_id: str, *, events: list[dict[str, Any]] | None = None) -> bool:
+    def delete_thread(
+        self,
+        thread_id: str,
+        *,
+        events: list[dict[str, Any]] | None = None,
+        before_delete: Callable[[Connection], None] | None = None,
+    ) -> bool:
         with self._engine.begin() as conn:
+            if before_delete is not None:
+                before_delete(conn)
             deleted = conn.execute(
                 sa.text("DELETE FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).rowcount
@@ -409,9 +437,14 @@ class ArtifactCommentsPgRepository:
         mention_user_ids: list[str] | tuple[str, ...] = (),
         events: list[dict[str, Any]] | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
+        link_assets: Callable[[Connection, str], None] | None = None,
+        author_guest_id: str | None = None,
+        before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
+            if before_insert is not None:
+                before_insert(conn)
             exists = conn.execute(
                 sa.text("SELECT 1 FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).scalar()
@@ -422,8 +455,8 @@ class ArtifactCommentsPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_comment_replies
-                          (id, thread_id, body, author_user_id)
-                        VALUES (:id, :tid, :body, :uid)
+                          (id, thread_id, body, author_user_id, author_guest_id)
+                        VALUES (:id, :tid, :body, :uid, :gid)
                         RETURNING *
                         """
                     ),
@@ -432,6 +465,7 @@ class ArtifactCommentsPgRepository:
                         "tid": thread_id,
                         "body": body,
                         "uid": author_user_id,
+                        "gid": author_guest_id,
                     },
                 )
                 .mappings()
@@ -441,6 +475,8 @@ class ArtifactCommentsPgRepository:
             self._write_events(conn, events, thread_id=thread_id, comment_id=reply_id, mentions=mentions)
             if in_transaction is not None:
                 in_transaction(conn)
+            if link_assets is not None:
+                link_assets(conn, reply_id)
         reply = dict(row)
         reply["mentions"] = mentions
         return reply
@@ -613,3 +649,54 @@ class ArtifactCommentsPgRepository:
         for row in rows:
             grouped.setdefault(row["thread_id"], []).append(dict(row))
         return grouped
+
+    def capability_evidence(
+        self,
+        *,
+        since: datetime,
+        limit: int,
+        owner_user_id: str | None = None,
+        agent_id: str | None = None,
+        receiver_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "a.trashed_at IS NULL",
+            "c.author_user_id IS NOT NULL",
+            "c.created_at >= :since",
+            "c.author_user_id <> a.owner_user_id",
+            live_person_sql("c.author_user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if owner_user_id is not None:
+            clauses.append("a.owner_user_id = :owner")
+            params["owner"] = owner_user_id
+        if agent_id is not None:
+            clauses.append("a.created_by_agent_id = :agent")
+            params["agent"] = agent_id
+        if receiver_id is not None:
+            clauses.append("c.author_user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "WITH c AS ("
+                        "SELECT t.artifact_id, t.author_user_id, t.created_at FROM artifact_comment_threads t "
+                        "UNION ALL "
+                        "SELECT t.artifact_id, r.author_user_id, r.created_at FROM artifact_comment_replies r "
+                        "JOIN artifact_comment_threads t ON t.id = r.thread_id) "
+                        "SELECT c.artifact_id AS ref, a.owner_user_id, a.created_by_agent_id, "
+                        "c.author_user_id AS receiver_user_id, min(c.created_at) AS occurred_at "
+                        "FROM c JOIN artifacts a ON a.id = c.artifact_id "
+                        f"WHERE {' AND '.join(clauses)} "
+                        "GROUP BY c.artifact_id, a.owner_user_id, a.created_by_agent_id, c.author_user_id "
+                        "ORDER BY occurred_at DESC, c.artifact_id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

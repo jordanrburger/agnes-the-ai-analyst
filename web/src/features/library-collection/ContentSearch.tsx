@@ -1,26 +1,42 @@
-import { Badge } from '@keboola/design'
-import { Search } from '@keboola/design/icons'
+import { FileText } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { AppLink, ListRow } from '../../patterns'
+import { ListRow } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { CollectionClient } from './api'
+import { fileHref } from './FileRow'
+import type { ContentHit } from './types'
 
 const SNIPPET_MAX = 220
 const QUERY_MAX = 2000
 
-const snippetOf = (text: string): string => {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length <= SNIPPET_MAX ? flat : `${flat.slice(0, SNIPPET_MAX).trim()}…`
+const SNIPPET_LEAD = 60
+
+const snippetOf = (text: string, q: string): string => {
+  const flat = text
+    .replace(/^#+\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (flat.length <= SNIPPET_MAX) return flat
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const lower = flat.toLowerCase()
+  const hit = Math.min(...words.map((w) => lower.indexOf(w)).filter((i) => i >= 0), flat.length)
+  const start = hit === flat.length || hit < SNIPPET_LEAD ? 0 : hit - SNIPPET_LEAD
+  const slice = flat.slice(start, start + SNIPPET_MAX).trim()
+  return `${start > 0 ? '…' : ''}${slice}${start + SNIPPET_MAX < flat.length ? '…' : ''}`
 }
+
+const contentHits = (hits: ContentHit[], shown: ReadonlySet<string>) =>
+  hits.filter((hit) => !hit.nameMatch && !(hit.fileId && shown.has(hit.fileId)))
 
 export interface ContentSearchProps {
   client: CollectionClient
   collectionId: string
   slug: string
   q: string
+  shown: ReadonlySet<string>
 }
 
-export const ContentSearch = ({ client, collectionId, slug, q }: ContentSearchProps) => {
+export const ContentSearch = ({ client, collectionId, slug, q, shown }: ContentSearchProps) => {
   const tooLong = Array.from(q).length > QUERY_MAX
   const query = useQuery({
     queryKey: ['library-collection', 'contents', collectionId, q],
@@ -29,67 +45,49 @@ export const ContentSearch = ({ client, collectionId, slug, q }: ContentSearchPr
     retry: false,
     meta: { errorShownInline: true },
   })
+  const hits = query.data ? contentHits(query.data.hits, shown) : []
   return (
     <section aria-labelledby="content-search-title" className="tw:flex tw:flex-col tw:gap-2">
-      <h3
-        id="content-search-title"
-        className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:font-semibold"
-      >
-        <Search aria-hidden size={14} />
-        In the documents
+      <h3 id="content-search-title" className="tw:m-0 tw:text-sm tw:font-semibold">
+        Found inside other files
       </h3>
-      <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-        Matches whole words inside file CONTENTS — not the same as the file-name search above, which
-        matches any substring. There is no wildcard, so “smlou” will not find “smlouva”.
-      </p>
       <div aria-live="polite">
         {tooLong ? (
           <StateView
             state="failed"
-            message="Shorten your query to 2,000 characters to search inside documents."
+            message="Shorten your search to 2,000 characters to look inside files."
           />
         ) : query.isPending ? (
-          <StateView state="loading" message="Searching document contents…" />
+          <StateView state="loading" message="Searching inside files…" />
         ) : query.isError ? (
           <StateView
             state="failed"
-            message="Could not search inside documents right now. Try again in a moment."
+            message="Couldn’t search inside files right now. Try again in a moment."
           />
-        ) : query.data.hits.length === 0 ? (
-          <StateView
-            state="empty"
-            message={`No document contents matched “${q}”.`}
-            hint={query.data.hint}
-          />
+        ) : hits.length === 0 ? (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            No other file mentions “{q}”.
+          </p>
         ) : (
-          <>
-            {query.data.lexicalOnly && (
-              <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-                Word-match only for this search (semantic ranking is not installed).
-              </p>
-            )}
-            {query.data.hits.map((hit, index) => (
-              <ListRow
-                key={`${hit.fileId ?? hit.filename}-${index}`}
-                interactive={false}
-                title={
-                  hit.fileId ? (
-                    <AppLink
-                      href={`/library/${encodeURIComponent(slug)}/f/${encodeURIComponent(hit.fileId)}`}
-                    >
-                      {hit.filename}
-                    </AppLink>
+          <ul className="tw:m-0 tw:list-none tw:p-0">
+            {hits.map((hit, index) => {
+              const row = {
+                mark: <FileText aria-hidden size={16} />,
+                title: hit.filename,
+                sub: snippetOf(hit.text, q) || undefined,
+                clamp: 2,
+              }
+              return (
+                <li key={`${hit.fileId ?? hit.filename}-${index}`}>
+                  {hit.fileId ? (
+                    <ListRow {...row} href={fileHref(slug, hit.fileId)} />
                   ) : (
-                    hit.filename
-                  )
-                }
-                sub={snippetOf(hit.text) || undefined}
-                trailing={
-                  hit.nameMatch ? <Badge color="gray-inverse">name match</Badge> : undefined
-                }
-              />
-            ))}
-          </>
+                    <ListRow {...row} interactive={false} />
+                  )}
+                </li>
+              )
+            })}
+          </ul>
         )}
       </div>
     </section>

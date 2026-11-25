@@ -12,6 +12,7 @@ import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'
 import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
+import { useConfirmOwned } from '../../features/admin-access/ownedGroups'
 import type { AdminUser, LinkResult } from '../../features/admin-users/types'
 import { adminUserDetailApi } from '../../features/admin-user-detail/api'
 import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
@@ -165,9 +166,12 @@ function AdminUserDetailRoute() {
     onError: failed,
   })
 
+  const confirmOwned = useConfirmOwned()
   const addGroup = useMutation({
-    mutationFn: (groupId: string) => client.addMembership(user_id, groupId),
-    onSuccess: () => {
+    mutationFn: (groupId: string) =>
+      confirmOwned.confirmable((confirm) => client.addMembership(user_id, groupId, confirm)),
+    onSuccess: (done) => {
+      if (!done) return
       toast('Added to group', 'success')
       return refresh()
     },
@@ -175,10 +179,14 @@ function AdminUserDetailRoute() {
   })
 
   const removeGroup = useMutation({
-    mutationFn: (membership: Membership) => client.removeMembership(user_id, membership.group_id),
-    onSuccess: () => {
-      toast('Removed from group', 'success')
+    mutationFn: (membership: Membership) =>
+      confirmOwned.confirmable((confirm) =>
+        client.removeMembership(user_id, membership.group_id, confirm),
+      ),
+    onSuccess: (done) => {
       setConfirm(null)
+      if (!done) return
+      toast('Removed from group', 'success')
       return refresh()
     },
     onError: failed,
@@ -327,6 +335,7 @@ function AdminUserDetailRoute() {
           onSubmit={(value) => rename.mutate(value)}
         />
       )}
+      {confirmOwned.dialog}
       <LinkDialog result={link} onClose={() => setLink(null)} />
       <ConfirmAction
         open={confirm !== null}
@@ -389,7 +398,7 @@ function AdminUserDetailRoute() {
       </ConfirmAction>
       <ConfirmAction
         open={syncGroupsMessage !== null}
-        title="Delete its Power BI sync groups too?"
+        title="Delete its owned groups too?"
         body={syncGroupsMessage ?? undefined}
         confirmLabel="Delete account and groups"
         tone="danger"

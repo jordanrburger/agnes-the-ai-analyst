@@ -1,15 +1,26 @@
 import type { Editor } from '@tiptap/core'
-import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { StateView } from '../../patterns'
-import { originallyLabel } from '../artifact-detail/comments'
+import { useMemo } from 'react'
+import type { ApiClient } from '../../api/client'
+import { toast } from '../../patterns/toast'
+import {
+  CommentsBody,
+  useComments,
+  type CommentsContext,
+  type CommentsState,
+} from '../artifact-viewer/CommentsPanel'
+import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { AskAgnesAboutComment } from './assistantSlot'
 import type { EditorSlotContext } from './slots'
-import { KEYS, type CommentThread, type EditorApi } from './api'
+import type { CommentThread } from './api'
 import { locateQuote, quoteHighlightKey, type QuoteSelector } from './highlight'
 
 const SHOW_MS = 4000
+
+export function threadPage(thread: CommentThread): string | null {
+  const page = (thread as { page_id?: string | null }).page_id
+  return page && page !== 'home' ? page : null
+}
 
 function selectorOf(thread: CommentThread): QuoteSelector | null {
   const raw = thread.selector
@@ -32,113 +43,84 @@ function show(editor: Editor, selector: QuoteSelector): boolean {
   return true
 }
 
-export function CommentsList({
-  api,
+export function useEditorComments({
+  client,
   artifactId,
   editor,
   baseVersion,
   context,
   onShown,
+  pages,
+  pageId = null,
+  onOpenPage,
 }: {
-  api: EditorApi
-  artifactId: string
-  editor: Editor
+  client: ApiClient
+  artifactId: string | null
+  editor: Editor | null
   baseVersion: number | null
   context: EditorSlotContext | null
   onShown: () => void
-}) {
-  const comments = useQuery({
-    queryKey: KEYS.comments(artifactId),
-    queryFn: () => api.openComments(artifactId),
-    refetchOnWindowFocus: true,
+  pages?: Record<string, string>
+  pageId?: string | null
+  onOpenPage?: (pageId: string | null) => void
+}): { ctx: CommentsContext; state: CommentsState } {
+  const pageContext = useQuery({
+    queryKey: DETAIL_KEYS.context(artifactId ?? ''),
+    queryFn: () => artifactDetailApi(client).context(artifactId ?? ''),
+    enabled: !!artifactId,
+    staleTime: 60_000,
   })
-  const threads = useMemo(() => comments.data?.data ?? [], [comments.data])
-  const whole = threads.filter((thread) => thread.kind === 'document' || !selectorOf(thread))
-  const passages = threads.filter((thread) => thread.kind !== 'document' && selectorOf(thread))
-  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set())
-
-  const open = (thread: CommentThread) => {
-    const selector = selectorOf(thread)
-    if (!selector) return
-    if (show(editor, selector)) onShown()
-    else setMissing((previous) => new Set(previous).add(thread.id))
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {comments.isPending && <StateView state="loading" message="Loading comments" />}
-      {comments.isError && (
-        <StateView
-          state="failed"
-          message="Comments did not load."
-          action={
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => void comments.refetch()}
-            >
-              Try again
-            </Button>
-          }
-        />
-      )}
-      {comments.isSuccess && threads.length === 0 && (
-        <StateView state="empty" message="No open comments." />
-      )}
-      {[...whole, ...passages].map((thread) => {
+  const imagesEnabled = !!pageContext.data?.knowledge_spaces_enabled
+  const ctx = useMemo<CommentsContext>(
+    () => ({
+      api: client,
+      id: artifactId ?? '',
+      imagesEnabled,
+      manage: true,
+      versions: baseVersion ? [baseVersion] : [],
+      head: baseVersion,
+      reviewUrl: null,
+      foldUrl: null,
+      emptyHint: 'Comments readers leave on the published page show up here while you edit.',
+      pages,
+      onOpenPage: onOpenPage ? (target) => onOpenPage(target) : undefined,
+      onShowPassage: (thread) => {
+        const on = threadPage(thread)
+        if (on !== pageId && onOpenPage) {
+          onOpenPage(on)
+          return
+        }
         const selector = selectorOf(thread)
-        const gone = missing.has(thread.id)
-        return (
-          <div
-            key={thread.id}
-            style={{
-              border: '1px solid var(--ds-border)',
-              borderRadius: 'var(--ds-radius-md)',
-              padding: 10,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-            }}
-          >
-            <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-              {[thread.author_name ?? 'Someone', originallyLabel(thread)]
-                .filter(Boolean)
-                .join(' · ')}
-              {selector ? '' : ' on the whole document'}
-            </span>
-            {selector && (
-              <blockquote
-                style={{
-                  margin: 0,
-                  paddingLeft: 8,
-                  borderLeft: '2px solid var(--ds-border-strong)',
-                  color: 'var(--ds-text-secondary)',
-                  fontSize: 13,
-                }}
-              >
-                {selector.exact}
-              </blockquote>
-            )}
-            <span style={{ fontSize: 14 }}>{thread.body}</span>
-            {context && <AskAgnesAboutComment context={context} thread={thread} />}
-            {selector && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Button type="button" variant="secondary" size="small" onClick={() => open(thread)}>
-                  Show in text
-                </Button>
-                {gone && (
-                  <span role="status" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-                    {baseVersion
-                      ? `Text changed since v${thread.version_number ?? baseVersion}`
-                      : 'Text changed'}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )
-      })}
-    </div>
+        if (!selector || !editor) return
+        if (show(editor, selector)) onShown()
+        else
+          toast.info(
+            thread.version_number
+              ? `That passage has changed since v${thread.version_number}.`
+              : 'That passage has changed.',
+          )
+      },
+      extraActions: context
+        ? (thread) => <AskAgnesAboutComment context={context} thread={thread} />
+        : undefined,
+    }),
+    [
+      client,
+      artifactId,
+      editor,
+      baseVersion,
+      context,
+      onShown,
+      pages,
+      pageId,
+      onOpenPage,
+      imagesEnabled,
+    ],
   )
+  const state = useComments(ctx)
+  return { ctx, state }
+}
+
+export function EditorComments({ ctx, state }: { ctx: CommentsContext; state: CommentsState }) {
+  return <CommentsBody ctx={ctx} state={state} />
 }

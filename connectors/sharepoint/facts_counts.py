@@ -72,7 +72,6 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
         _TERMINAL_SKIP_STATUSES,
         _model,
         _ontology_models,
-        build_system_prompt,
         load_state,
     )
     from src.repositories import corpus_file_sources_repo, source_connections_repo
@@ -85,10 +84,17 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     if not ontology_models:
         return 0, 0
 
-    from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
+    from connectors.sharepoint.facts_prompt import (
+        attribute_detail_enabled,
+        prompt_fingerprint,
+        resolve_extraction_prompt,
+        system_prompt_in_force,
+    )
 
     prompt_text, _prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, render_ontology(ontology_models))
+    system_prompt = system_prompt_in_force(
+        prompt_text, render_ontology(ontology_models, attribute_detail=attribute_detail_enabled())
+    )
     fingerprint = prompt_fingerprint(system_prompt)
     model = _model()
 

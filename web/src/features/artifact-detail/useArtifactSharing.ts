@@ -10,15 +10,35 @@ import {
 } from './api'
 import type { Reach } from './access'
 import {
+  CHECKING,
+  leftOutOf,
+  leftOutText,
+  outcomeLine,
+  partialToast,
+  personOutcomes,
+  savePreview,
+  saveRefusal,
+  skippedIds,
+  type LeftOut,
+  type OutcomeLine,
+} from '../share-dialog/outcome'
+import { useShareCheck } from '../share-dialog/useShareCheck'
+import { extendsEnd } from './accessEnds'
+import {
   SharingConflict,
   SharingSaveFailure,
   readSharing,
   reconcileSharing,
   roleRank,
   saveSharing,
+  draftWithoutSkipped,
+  sharingCheckBody,
   sharingDirty,
   sharingDraft,
   sharingSummary,
+  audienceEndChanges,
+  foreignEndLimit,
+  grantChanges,
   type PasswordMode,
   type SharingDraft,
   type SharingRole,
@@ -57,6 +77,7 @@ export function useArtifactSharing({
   const saving = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [endProblems, setEndProblems] = useState<Record<string, string>>({})
   const [query, setQuery] = useState('')
   const [term, setTerm] = useState('')
   useEffect(() => {
@@ -73,20 +94,43 @@ export function useArtifactSharing({
     setPending(null)
     setProblem(null)
     setFeedback(null)
+    setEndProblems({})
     setQuery('')
+    setLeftOut([])
   }, [id, enabled])
   const actual = state.data?.artifact.id === id ? state.data : null
   const saved = actual ? sharingDraft(actual) : null
   const draft = pending ?? saved
   const dirty = Boolean(draft && saved && sharingDirty(draft, saved))
+  const [leftOut, setLeftOut] = useState<LeftOut[]>([])
+  const check = useShareCheck({
+    id,
+    body: active && draft && saved ? sharingCheckBody(saved, draft) : null,
+    revision: actual?.state.share_generation ?? null,
+    post: client.checkSharing,
+  })
+  const skipped = check.fresh ? skippedIds(check.data) : new Set<string>()
+  const effective = saved && draft ? draftWithoutSkipped(saved, draft, skipped) : draft
+  const linkPending = Boolean(saved && draft && saved.audience !== draft.audience)
+  const refusal = dirty
+    ? saveRefusal(check, {
+        changes: Boolean(effective && saved && sharingDirty(effective, saved)),
+        refusalHolds: !linkPending,
+      })
+    : undefined
+  const outcomeOf = personOutcomes(check.data)
+  const clearLeftOut = (key: string) =>
+    setLeftOut((current) => current.filter((p) => p.key !== key))
   const edit = (change: (value: SharingDraft) => SharingDraft) => {
     if (!draft || busy || !active) return
     if (!baseline && actual) setBaseline(actual)
     setPending(change(draft))
     setProblem(null)
     setFeedback(null)
+    setEndProblems({})
   }
-  const addPerson = (person: PersonMatch) =>
+  const addPerson = (person: PersonMatch) => {
+    clearLeftOut(person.user_id)
     edit((value) => {
       const existing = value.grants.find(
         (g) =>
@@ -117,6 +161,7 @@ export function useArtifactSharing({
         ],
       }
     })
+  }
   const addGroup = (group: ShareTarget) =>
     edit((value) => {
       const existing = value.grants.find((g) => g.kind === 'group' && g.id === group.id)
@@ -143,7 +188,8 @@ export function useArtifactSharing({
         ],
       }
     })
-  const changeRole = (key: string, level: SharingRole) =>
+  const changeRole = (key: string, level: SharingRole) => {
+    clearLeftOut(key.replace(/^person:/, ''))
     edit((value) => ({
       ...value,
       grants: value.grants.map((g) => {
@@ -158,6 +204,7 @@ export function useArtifactSharing({
           : g
       }),
     }))
+  }
   const remove = (key: string) =>
     edit((value) => ({
       ...value,
@@ -168,6 +215,25 @@ export function useArtifactSharing({
       ...value,
       grants: value.grants.map((g) => (g.key === key ? { ...g, removed: false } : g)),
     }))
+  const setEnds = (key: string, endsAt: string | null) =>
+    edit((value) => {
+      const held = baseline ? sharingDraft(baseline) : saved
+      const grant =
+        key !== 'everyone'
+          ? value.grants.find((g) => g.key === key)
+          : value.audience === 'everyone'
+            ? undefined
+            : value.grants.find((g) => g.isEveryone && !g.removed)
+      if (grant && extendsEnd(foreignEndLimit(held, grant), endsAt)) return value
+      return {
+        ...value,
+        ...(key === 'public' ? { publicEndsAt: endsAt } : {}),
+        ...(key === 'everyone' ? { everyoneEndsAt: endsAt } : {}),
+        grants: value.grants.map((g) =>
+          g.key === key && !g.removed && !g.locked && !g.isEveryone ? { ...g, endsAt } : g,
+        ),
+      }
+    })
   const setAudience = (audience: Reach) =>
     edit((value) =>
       audience === 'public' && !context?.public_links ? value : { ...value, audience },
@@ -182,20 +248,45 @@ export function useArtifactSharing({
     queryClient.setQueryData(KEYS.share(id), next.state)
   }
   const save = async () => {
-    if (!draft || !actual || !dirty || saving.current || !active) return
+    if (!draft || !actual || !dirty || refusal || saving.current || !active) return
     saving.current = true
     setBusy(true)
     setProblem(null)
+    setEndProblems({})
+    setLeftOut([])
+    const nameOf = (userId: string) =>
+      draft.grants.find((g) => g.kind === 'person' && g.id === userId)?.name ?? 'A person'
     try {
-      const next = await saveSharing(client, baseline ?? actual, draft)
+      const { outcomes, ...next } = await saveSharing(client, baseline ?? actual, draft)
+      const left = leftOutOf(outcomes, nameOf)
       publish(next)
       setBaseline(null)
       setPending(null)
-      setFeedback('Sharing saved.')
+      setLeftOut(left)
+      setFeedback(
+        left.length > 0
+          ? partialToast(
+              left,
+              sharingDirty(
+                draftWithoutSkipped(
+                  sharingDraft(baseline ?? actual),
+                  draft,
+                  new Set(left.map((p) => p.key)),
+                ),
+                sharingDraft(baseline ?? actual),
+              ),
+            )
+          : 'Sharing saved.',
+      )
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(id) })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save sharing.'
-      setProblem(message)
+      const endField = error instanceof SharingSaveFailure ? error.endField : undefined
+      if (error instanceof SharingSaveFailure) setLeftOut(leftOutOf(error.outcomes, nameOf))
+      if (endField?.key) {
+        setProblem(null)
+        setEndProblems({ [endField.key]: endField.message })
+      } else setProblem(message)
       try {
         const current = await readSharing(client, id)
         publish(current)
@@ -231,6 +322,7 @@ export function useArtifactSharing({
     setBaseline(null)
     setProblem(null)
     setFeedback(null)
+    setEndProblems({})
     void state.refetch()
   }
   const retry = async () => {
@@ -267,6 +359,10 @@ export function useArtifactSharing({
         (level) => roleRank(level) <= roleRank(cap),
       )
     },
+    setEnds,
+    endLimit: (grant: SharingDraft['grants'][number]): string | undefined =>
+      foreignEndLimit(baseline ? sharingDraft(baseline) : saved, grant),
+    endProblems,
     setAudience,
     setPasswordMode,
     setPassword,
@@ -274,32 +370,44 @@ export function useArtifactSharing({
     cancel,
     retry,
     savedSummary: saved ? audienceSummary(saved) : (context?.reach.who.text ?? ''),
-    proposedSummary: draft
-      ? [
-          audienceSummary(draft),
-          ...(saved?.audience === draft.audience ? ['Audience unchanged'] : []),
-          ...draft.grants
-            .filter(
-              (g) =>
-                !g.removed &&
-                !saved?.grants.some((held) => held.key === g.key && held.level === g.level),
-            )
-            .map(
-              (g) =>
-                `${g.name}: ${g.level === 'manage' ? 'Editor' : g.level === 'contribute' ? 'Commenter' : 'Reader'}`,
-            ),
-          ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
-            ? [
-                draft.passwordMode === 'remove'
-                  ? 'Password removed'
-                  : draft.hasPassword
-                    ? 'Password changed'
-                    : 'Password added',
-              ]
-            : []),
-        ].join(' · ')
+    afterSaving: draft
+      ? savePreview({
+          refused: Boolean(refusal && check.data?.refused),
+          changes: Boolean(effective && saved && sharingDirty(effective, saved)),
+          left: check.fresh ? leftOutText(check.data) : '',
+          separator: ' · ',
+          text: [
+            audienceSummary(effective ?? draft),
+            ...(saved?.audience === draft.audience ? ['Audience unchanged'] : []),
+            ...audienceEndChanges(saved, draft),
+            ...grantChanges(saved, effective ?? draft),
+            ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
+              ? [
+                  draft.passwordMode === 'remove'
+                    ? 'Password removed'
+                    : draft.hasPassword
+                      ? 'Password changed'
+                      : 'Password added',
+                ]
+              : []),
+          ].join(' · '),
+        })
       : '',
     feedback,
+    check,
+    linkPending,
+    refusal,
+    leftOut,
+    dismissLeftOut: clearLeftOut,
+    outcomeLineOf: (grant: SharingDraft['grants'][number]): OutcomeLine | null => {
+      if (grant.kind !== 'person' || grant.removed) return null
+      const isNew = !saved?.grants.some((held) => held.key === grant.key)
+      const outcome = outcomeOf(grant)
+      if (outcome) return outcomeLine(outcome, isNew)
+      return isNew && check.checking && check.data?.shared_data
+        ? { text: CHECKING, attention: false }
+        : null
+    },
   }
 }
 export type ArtifactSharing = ReturnType<typeof useArtifactSharing>

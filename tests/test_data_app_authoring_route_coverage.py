@@ -25,6 +25,7 @@ from fastapi.routing import APIRoute
 
 import app.api.data_apps as data_apps_module
 from app.api.data_apps import require_data_app_authoring, router
+from app.api.data_apps_code import router as code_router
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -34,6 +35,17 @@ NOT_AUTHORING: dict[str, str] = {
     "PUT /api/data-apps/{slug}/labels": (
         "Sets the caller's own private labels in the person-to-app label table; nothing "
         "reaches the app's code, repo or container, and anyone who can view the app may label it."
+    ),
+    "POST /api/data-apps/{slug}/trash": (
+        "Stops the app and marks it trashed; nothing new reaches a container, and the owner or an admin "
+        "is checked inside the handler."
+    ),
+    "POST /api/data-apps/{slug}/restore": (
+        "Clears the trash mark and starts nothing: the app comes back stopped, and the owner or an admin "
+        "is checked inside the handler."
+    ),
+    "POST /api/data-apps/purge-trash": (
+        "Admin-only scheduler cleanup that deletes apps left in trash; it puts no code into a container."
     ),
     "POST /api/data-apps": (
         "Checked inside the handler instead: a linked app is a catalogue row "
@@ -69,7 +81,7 @@ def _dependency_callables(route: APIRoute) -> set:
 
 def _write_routes() -> dict[str, APIRoute]:
     out = {}
-    for route in router.routes:
+    for route in [*router.routes, *code_router.routes]:
         if not isinstance(route, APIRoute):
             continue
         for method in sorted((route.methods or set()) & WRITE_METHODS):
@@ -111,6 +123,8 @@ class TestAuthoringPostureIsDeclared:
             "POST /api/data-apps/{slug}/deploy",
             "POST /api/data-apps/{slug}/git-credential",
             "POST /api/data-apps/{slug}/drafts",
+            "POST /api/data-apps/{slug}/code/commit",
+            "POST /api/data-apps/{slug}/code/update",
         ):
             assert name in routes, name
             assert require_data_app_authoring in _dependency_callables(routes[name]), name

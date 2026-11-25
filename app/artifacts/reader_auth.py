@@ -65,7 +65,7 @@ import re
 import secrets as _secrets
 import zlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -177,6 +177,27 @@ def decode_return_cookie(value: str, share_id: str) -> str | None:
         return None
 
 
+PASSAGE_RETURN_COOKIE = "pub_hs_passage"
+PASSAGE_COOKIE_MAX_LENGTH = 3900
+PASSAGE_FRAGMENT_MAX_LENGTH = 4200
+_PASSAGE_FRAGMENT_RE = re.compile(
+    r"(?:[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]{0,512}&)?agnes-passage=[A-Za-z0-9!'()*\-._~%]{1,4100}"
+)
+
+
+def passage_fragment(value: str | None, share_id: str) -> str | None:
+    if not value or not share_id or len(value) > PASSAGE_COOKIE_MAX_LENGTH:
+        return None
+    try:
+        decoded = unquote(value, errors="strict")
+    except UnicodeError:
+        return None
+    share, sep, fragment = decoded.partition("|")
+    if not sep or share != share_id or len(fragment) > PASSAGE_FRAGMENT_MAX_LENGTH:
+        return None
+    return fragment if _PASSAGE_FRAGMENT_RE.fullmatch(fragment) else None
+
+
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
 #: unlocked artifacts coexist in one browser, and part of the signed
 #: payload so the name is routing rather than authorization.
@@ -277,6 +298,10 @@ class ReaderContext:
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
     asset_binding: dict | None = None
+    opened_at: datetime | None = None
+    speculative: bool = False
+    current_version: int | None = None
+    guest: Any = field(default=None, repr=False)
 
     @property
     def share_id(self) -> str:
@@ -290,7 +315,13 @@ class ReaderContext:
     def service_actor(self) -> dict:
         """The actor to hand the service: the signed-in user, or ``{}`` for
         an anonymous public-link reader."""
-        return self.actor if self.actor is not None else {}
+        if self.actor is not None:
+            return self.actor
+        if self.guest is not None:
+            from src.artifacts.guests import guest_actor
+
+            return guest_actor(self.guest)
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +417,7 @@ class _Credentials:
     #: The browser holds a reader session that a view-as change made stale.
     stale: bool = False
     binding: dict | None = None
+    guest: Any = field(default=None, repr=False)
 
 
 def view_as_read_only_error() -> Exception:
@@ -421,13 +453,13 @@ def reader_level(user: Any, artifact: dict) -> str | None:
     answer "no such artifact". ``external_access: deny`` collapses
     ``public`` down to ``instance``, so it opens nothing there.
     """
-    from app.artifacts.access import effective_level
+    from app.artifacts.access import effective_level, public_link_active
     from app.instance_config import artifacts_config
 
     level = effective_level(_without_admin(user), artifact)
     if level is not None:
         return level
-    if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+    if public_link_active(artifact) and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
 
@@ -561,7 +593,7 @@ def origin_credential(request: Request) -> dict | None:
     from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
-        return {"k": "dev"}
+        return _dev_origin(request)
     if non_interactive_credential_kind(request) in _AGENT_DRIVEN_CREDENTIAL_KINDS:
         return None
     header = request.headers.get("authorization") or ""
@@ -581,10 +613,75 @@ def origin_credential(request: Request) -> dict | None:
         return {"k": "pat", "jti": str(payload["jti"]), **ancestry}
     if typ in (None, "session") and payload.get("iat"):
         try:
-            return {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
+            origin = {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
         except (TypeError, ValueError):
             return None
+        return origin if _drives_a_chat(payload) else {**origin, "person": True}
     return None
+
+
+def _dev_origin(request: Request) -> dict:
+    from app.auth.dependencies import _request_credential, non_interactive_credential_kind
+
+    _token, payload = _request_credential(request)
+    supplied = non_interactive_credential_kind(request) is not None or _drives_a_chat(payload or {})
+    return {"k": "dev"} if supplied else {"k": "dev", "person": True}
+
+
+def _drives_a_chat(payload: dict) -> bool:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    return bool(payload.get("chat_session_id") or payload.get(CARRIED_SESSION_CLAIM))
+
+
+def person_origin(origin: Any) -> bool:
+    return interactive_origin(origin) and origin.get("person") is True
+
+
+def browser_reader(request: Request, user: Any) -> Any:
+    from src.artifacts.audience import READER_SESSION_KEY, data_approvals_enabled
+    from src.artifacts.session_readers import BrowserReader
+
+    if request is None or not data_approvals_enabled():
+        return user
+    if interactive_self(request, user) is None or user.get(READER_SESSION_KEY) is not None:
+        return user
+    if getattr(request.state, "chat_session_id", None) or not person_origin(origin_credential(request)):
+        return user
+    return BrowserReader(user)
+
+
+def bound_reader(user: Any, binding: Any, *, view_as: bool = False) -> Any:
+    from src.artifacts.session_readers import BrowserReader
+
+    if view_as or not isinstance(user, dict) or not isinstance(binding, dict):
+        return user
+    admin = {"cookie": "sadm", "code": "cadm"}.get(str(binding.get("sb")))
+    if admin is None or not user.get("id") or str(binding.get(admin) or "") != str(user["id"]):
+        return user
+    return BrowserReader(user) if person_origin(binding.get("org")) else user
+
+
+def interactive_origin(origin: Any) -> bool:
+    from app.auth.dependencies import is_local_dev_mode
+
+    if not isinstance(origin, dict):
+        return False
+    kind = origin.get("k")
+    return kind == "session" or (kind == "dev" and is_local_dev_mode())
+
+
+def interactive_self(request: Request, user: Any) -> str | None:
+    from app.artifacts.access import real_person
+    from app.auth.dependencies import non_interactive_credential_kind
+    from src.source_access.principal import is_view_as
+
+    person = real_person(user)
+    if person is None or not isinstance(user, dict) or is_view_as(user):
+        return None
+    if non_interactive_credential_kind(request) is not None:
+        return None
+    return person if interactive_origin(origin_credential(request)) else None
 
 
 def origin_binding(request: Request, user_id: str) -> dict | None:
@@ -656,6 +753,42 @@ def _pat_live(jti: str, subject: str, ancestry: Any = None) -> bool:
         and not pat_is_expired(record)
         and lineage_refusal(tokens, ancestry) is None
     )
+
+
+def _pat_surface(jti: str) -> str:
+    from src.repositories import access_token_repo
+
+    try:
+        record = access_token_repo().get_by_id(jti) if jti else None
+        if record is None:
+            return "stack"
+        return "all" if (record["surface"] or "all") == "all" else "stack"
+    except Exception:  # noqa: BLE001
+        return "stack"
+
+
+def _narrowed_to_credential(user: dict, admin_id: str | None, origin: dict | None) -> dict:
+    if admin_id and str(admin_id) != str(user.get("id") or ""):
+        return {**user, "credential_surface": "stack"}
+    if origin is None:
+        return user
+    kind = origin.get("k") if isinstance(origin, dict) else None
+    if kind in ("session", "dev"):
+        return user
+    if kind == "pat":
+        return {**user, "credential_surface": _pat_surface(str(origin.get("jti") or ""))}
+    return {**user, "credential_surface": "stack"}
+
+
+def _narrowed_to_binding(user: dict, binding: dict) -> dict:
+    kind = binding.get("sb")
+    if kind == "pat":
+        return _narrowed_to_credential(user, None, {"k": "pat", "jti": binding.get("pjti")})
+    if kind == "cookie":
+        return _narrowed_to_credential(user, binding.get("sadm"), binding.get("org"))
+    if kind == "code":
+        return _narrowed_to_credential(user, binding.get("cadm"), binding.get("org"))
+    return {**user, "credential_surface": "stack"}
 
 
 def origin_credential_live(origin: dict, owner: Any) -> bool:
@@ -758,7 +891,7 @@ def live_session_user(user_id: str, admin_id: str | None, issued_ms: int, *, ori
         return None
     if origin is not None and not origin_credential_live(origin, owner):
         return None
-    return user
+    return _narrowed_to_credential(user, admin_id, origin)
 
 
 def _session_admin(session: Any) -> str | None:
@@ -810,6 +943,8 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
     read_only = False
     if user is not None:
         read_only = bool(session and session.view_as)
+        if read_only:
+            user = _marked_view_as(user)
         if session is not None:
             binding = {
                 "sb": "cookie",
@@ -843,7 +978,28 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
             binding=binding,
         )
 
+    guest = _guest_credentials(request, artifact)
+    if guest is not None:
+        return guest
     return _Credentials(stale=session is not None and session_is_stale(session))
+
+
+def _guest_credentials(request: Request, artifact: dict) -> _Credentials | None:
+    from app.artifacts.guest_auth import GUEST_COOKIE, resolve_guest
+
+    if not request.cookies.get(cookie_name(request, GUEST_COOKIE)):
+        return None
+    principal = resolve_guest(request, artifact)
+    if principal is None:
+        return None
+    return _Credentials(level=principal.level, guest=principal)
+
+
+def _guest_cookie_held(request: Request) -> bool:
+    from app.artifacts.guest_auth import GUEST_COOKIE
+    from src.artifacts.guests import guests_enabled
+
+    return bool(request.cookies.get(cookie_name(request, GUEST_COOKIE))) and guests_enabled()
 
 
 def origin_allowed(request: Request) -> bool:
@@ -951,6 +1107,11 @@ def _handoff_location(share_id: str, nonce: str) -> str:
     return f"{base}/artifacts/handoff?share={quote(share_id, safe='')}&n={nonce_hash(nonce)}"
 
 
+def sign_in_challenge(share_id: str) -> HandoffRequired:
+    nonce = _secrets.token_urlsafe(32)
+    return HandoffRequired(share_id=share_id, nonce=nonce, location=_handoff_location(share_id, nonce))
+
+
 def resolve_reader_context(
     request: Request,
     share_id: str,
@@ -965,12 +1126,19 @@ def resolve_reader_context(
     ``need="meta"`` waives the password gate (metadata is readable while
     locked); everything else is identical.
     """
-    from app.artifacts.access import at_least
+    from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
+    from src.artifacts.recent_opens import speculative_request
+    from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
+    opened_at = request_started_at()
     if request.method in _MUTATING:
-        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
+        require_own_origin(
+            request,
+            cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE)))
+            or _guest_cookie_held(request),
+        )
 
     artifact = prefetched_artifact if prefetched_artifact is not None else artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
@@ -987,15 +1155,15 @@ def resolve_reader_context(
     # Visibility gate. `public` with external access allowed is the only case
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
-    needs_identity = artifact["visibility"] != "public" or external_denied
-    if needs_identity and credentials.actor is None:
+    needs_identity = not public_link_active(artifact) or external_denied
+    if needs_identity and credentials.actor is None and credentials.guest is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
             share_id=str(artifact["share_id"]),
             nonce=nonce,
             location=_handoff_location(str(artifact["share_id"]), nonce),
         )
-    if credentials.stale and credentials.actor is None:
+    if credentials.stale and credentials.actor is None and credentials.guest is None:
         # A browser that WAS signed in here, under a view-as state that has
         # since changed, is signed in again rather than silently read as
         # anonymous: on a public link that would show the wrong person's
@@ -1019,14 +1187,20 @@ def resolve_reader_context(
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
 
+    from src.artifacts.code_review import as_seen_at
+
     return ReaderContext(
-        artifact=artifact,
+        artifact=as_seen_at(artifact, credentials.level),
+        current_version=artifact.get("head_version"),
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,
         read_only=credentials.read_only,
         binding=credentials.binding,
         user=credentials.user,
+        opened_at=opened_at,
+        speculative=speculative_request(request.headers),
+        guest=credentials.guest,
     )
 
 
@@ -1037,7 +1211,7 @@ def resolve_space_members(
     *,
     repo: Any,
 ) -> dict[str, ReaderContext]:
-    from app.artifacts.access import effective_levels, human_id
+    from app.artifacts.access import effective_levels, human_id, public_link_active
     from app.instance_config import artifacts_config
     from src.artifacts.errors import ArtifactError
 
@@ -1048,7 +1222,7 @@ def resolve_space_members(
     for key, artifact in artifacts.items():
         level = levels.get(key)
         if user is not None:
-            if level is None and artifact.get("visibility") == "public" and external_allowed:
+            if level is None and public_link_active(artifact) and external_allowed:
                 level = "read"
             if level is None:
                 continue
@@ -1195,6 +1369,7 @@ class DataContext:
     user: dict
     level: str
     claims: dict
+    current_version: int | None = None
 
     @property
     def artifact_id(self) -> str:
@@ -1203,6 +1378,10 @@ class DataContext:
     @property
     def user_id(self) -> str:
         return str(self.user["id"])
+
+    @property
+    def reader(self) -> Any:
+        return bound_reader(self.user, self.claims.get("bnd"), view_as=bool(self.claims.get("vas")))
 
 
 def mint_data_token(
@@ -1244,7 +1423,7 @@ def mint_data_token(
     outlives its cookie. A token without a binding is refused.
 
     ``pep`` is the artifact's password epoch at mint time. Setting a password
-    moves the epoch but not ``share_generation``, so :func:`renew_data_token`
+    moves the epoch but not ``share_generation``, so :func:`verify_data_token`
     compares it to tell "minted behind this lock" from "minted before it".
     """
     from app.auth.jwt import create_access_token
@@ -1280,6 +1459,29 @@ def _head_queries_hash(artifact: dict) -> str:
         return ""
     version = artifacts_repo().get_version(str(artifact["id"]), int(number))
     return str((version or {}).get("queries_hash") or "")
+
+
+def _marked_view_as(user: dict) -> dict:
+    from src.source_access.principal import with_read_actor
+
+    return with_read_actor(user, actor_user_id=None, via="reader_host_view_as")
+
+
+def _require_password_epoch(artifact: dict, level: str | None, claims: dict) -> None:
+    from app.artifacts.access import at_least
+    from src.artifacts.errors import ArtifactError
+
+    if (
+        password_active(artifact)
+        and not at_least(level, "manage")
+        and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0)
+    ):
+        raise ArtifactError(
+            "password_required",
+            403,
+            "this artifact's link is now protected by a password",
+            hint="reload the document and enter the password",
+        )
 
 
 def verify_data_token(request: Request, share_id: str, *, renewal: bool = False) -> DataContext:
@@ -1324,6 +1526,10 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    from src.artifacts.code_review import reader_view
+
+    current_version = artifact.get("head_version")
+    artifact = reader_view(artifact)
     if str(claims.get("art") or "") != str(artifact["id"]):
         raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
     if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):
@@ -1361,21 +1567,23 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
             hint="reload the document to get a fresh token",
         )
 
+    user = _narrowed_to_binding(user, claims["bnd"])
+
     level = reader_level(user, artifact)
     if not at_least(level, "read"):
         raise NotFound("no such artifact")
+    _require_password_epoch(artifact, level, claims)
     if request.method in _MUTATING and not renewal and view_as_refresh_refused(artifact, claims):
         raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
 
-    require_audience(artifact, status_code=403)
+    viewing_as = bool(claims.get("vas"))
+    require_audience(artifact, reader=bound_reader(user, claims["bnd"], view_as=viewing_as), status_code=403)
     reader = dict(user)
     if claims.get("vas"):
-        from src.source_access.principal import with_read_actor
-
-        reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
-    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
+        reader = _marked_view_as(reader)
+    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version)
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
@@ -1386,11 +1594,10 @@ def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
     artifact exists and is not trashed, same artifact, same share generation
     (a visibility, sharing or data-settings change moves it), same head query
     set, the reader's account still active, the credential the page was
-    opened under still live (``bnd``), the reader's current level, and the
-    backing account's audience. On top of those, the one gate a page render
-    applies that a data call does not: a password now active on the link must
-    be one this token was minted behind (same epoch), unless the reader
-    manages the artifact and bypasses it anyway.
+    opened under still live (``bnd``), the reader's current level, the
+    password gate (a password now active on the link must be one this token
+    was minted behind, unless the reader manages the artifact), and the
+    backing account's audience.
 
     The new token carries the SAME binding: subject, artifact, version
     (``ver``), query set, generation, view-as flag and session binding.
@@ -1402,24 +1609,12 @@ def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
     fails ``bnd`` on the next renewal. A page kept open therefore keeps data
     exactly as long as its reader could reload it and get a token anyway.
     """
-    from app.artifacts.access import at_least
     from src.artifacts.errors import ArtifactError
 
     ctx = verify_data_token(request, share_id, renewal=True)
     artifact, claims = ctx.artifact, ctx.claims
     if (artifact.get("data_mode") or "none") == "none":
         raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
-    if (
-        password_active(artifact)
-        and not at_least(ctx.level, "manage")
-        and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0)
-    ):
-        raise ArtifactError(
-            "password_required",
-            403,
-            "this artifact's link is now protected by a password",
-            hint="reload the document and enter the password",
-        )
     binding = claims.get("bnd") if isinstance(claims.get("bnd"), dict) else None
     ttl_s = data_token_ttl(binding)
     token = mint_data_token(
@@ -1487,6 +1682,10 @@ def _binding_holds(claims: dict, subject: str) -> bool:
             return False
         admin = str(binding.get("cadm") or "") or None
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
+    if kind == "render":
+        from app.render.grants import binding_holds
+
+        return binding_holds(str(binding.get("job") or ""), subject)
     return False
 
 
@@ -1501,15 +1700,53 @@ def public_snapshot_allowed(artifact: dict) -> bool:
     one reader. The backing account's audience rule is checked by the
     caller, exactly as for a token.
     """
+    from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
 
     return (
         bool(artifact.get("public_snapshot_allowed"))
         and (artifact.get("data_mode") or "none") == "shared"
-        and artifact.get("visibility") == "public"
+        and public_link_active(artifact)
         and artifact.get("status") != "trashed"
         and not password_active(artifact)
         and artifacts_config().get("external_access") != "deny"
+    )
+
+
+def _preview_data_context(request: Request, share_id: str) -> DataContext | None:
+    from app.render.grants import preview_binding_holds
+    from src.artifacts.audience import ANYONE, require_audience
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifacts_repo
+
+    header = request.headers.get("authorization") or ""
+    if not header.lower().startswith("bearer "):
+        return None
+    claims = read_data_token(header.split(" ", 1)[1].strip())
+    binding = (claims or {}).get("bnd")
+    if not isinstance(binding, dict) or binding.get("sb") != "preview":
+        return None
+    refused = ArtifactError("invalid_data_token", 403, "this data token is not valid (or has expired)")
+    if str((claims or {}).get("sub") or ""):
+        raise refused
+    artifact = artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
+    if (
+        (artifact.get("data_mode") or "none") != "shared"
+        or str(claims.get("art") or "") != str(artifact["id"])
+        or int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0)
+        or str(claims.get("qh") or "") != _head_queries_hash(artifact)
+        or not preview_binding_holds(binding, artifact)
+    ):
+        raise refused
+    require_audience(artifact, reader=ANYONE, status_code=403)
+    return DataContext(
+        artifact=artifact,
+        user=None,  # type: ignore[arg-type]
+        level="public",
+        claims=claims,
+        current_version=artifact.get("head_version"),
     )
 
 
@@ -1526,7 +1763,8 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
     from src.repositories import artifacts_repo
 
     if (request.headers.get("authorization") or "").strip():
-        return verify_data_token(request, share_id)
+        preview = _preview_data_context(request, share_id)
+        return preview if preview is not None else verify_data_token(request, share_id)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
@@ -1537,9 +1775,9 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
             "live data is for signed-in readers",
             hint="open the artifact while signed in to this Agnes instance",
         )
-    from src.artifacts.audience import require_audience
+    from src.artifacts.audience import ANYONE, require_audience
 
-    require_audience(artifact, status_code=403)
+    require_audience(artifact, reader=ANYONE, status_code=403)
     return DataContext(artifact=artifact, user=None, level="public", claims={})  # type: ignore[arg-type]
 
 
@@ -1578,6 +1816,7 @@ __all__ = [
     "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
     "AccessRequestable",
+    "sign_in_challenge",
     "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",

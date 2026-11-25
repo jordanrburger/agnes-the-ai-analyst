@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
-import { dismissalKey, type DeckRef, type DeckTarget } from '../../islands/deck-preview/events'
-import { smallScreen } from '../../islands/deck-preview/DeckPreviewPane'
+import { dismissalKey, type DeckRef, type DeckTarget } from '../../deck-preview/events'
+import { smallScreen } from '../../deck-preview/DeckPreviewPane'
+import { useLookNext } from '../../patterns'
 import type { SidePane } from './useSidePane'
 import { saveStamp, type FileRef } from './sessionFiles'
 
@@ -21,6 +22,7 @@ export const useDeckPane = (chatId: string | null, sidePane: SidePane): DeckPane
   const [retryRevision, setRetryRevision] = useState(-1)
   const dismissed = useRef(new Set<string>())
   const opens = useRef(0)
+  const lookNext = useLookNext()
 
   const open = useCallback(
     (file: FileRef, decks: DeckRef[], auto: boolean) => {
@@ -36,7 +38,12 @@ export const useDeckPane = (chatId: string | null, sidePane: SidePane): DeckPane
           : [...decks, { path: file.path, name: file.name, version: saveStamp(file) }],
       }
       if (auto) {
-        if (dismissed.current.has(dismissalKey(next)) || smallScreen()) return
+        if (
+          (lookNext && !sidePane.isOpen('deck')) ||
+          dismissed.current.has(dismissalKey(next)) ||
+          smallScreen()
+        )
+          return
       } else {
         dismissed.current.delete(dismissalKey(next))
       }
@@ -45,7 +52,7 @@ export const useDeckPane = (chatId: string | null, sidePane: SidePane): DeckPane
       setRevision((r) => r + 1)
       sidePane.open('deck')
     },
-    [chatId, sidePane],
+    [chatId, sidePane, lookNext],
   )
 
   const close = useCallback(() => {

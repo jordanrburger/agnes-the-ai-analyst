@@ -8,10 +8,13 @@ import { adminUsersApi } from '../../../features/admin-users/api'
 import { refusalText } from '../../../features/admin-users/refusals'
 import type { CreatedToken, TokenKind } from '../../../features/admin-users/types'
 import { serviceAccountApi } from '../../../features/admin-service-account/api'
+import { usePolicyTables } from '../../../features/admin-service-account/policyTables'
 import {
   DeactivateAccountDialog,
   EditDialog,
   MintTokenDialog,
+  useDirectorySourceChoice,
+  useSiteRegistrarChoice,
 } from '../../../features/admin-service-account/dialogs'
 import {
   AccountNotes,
@@ -41,6 +44,8 @@ function ServiceAccountRoute() {
   const brand = bootstrap.instance.name
   const now = Date.now()
   const showApps = bootstrap.switches?.data_app_service_identity === true
+  const showPolicyTables = bootstrap.switches?.synced_row_rules === true
+  const siteRegistrationOn = bootstrap.switches?.sharepoint_site_registration === true
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [editing, setEditing] = useState(false)
@@ -48,10 +53,27 @@ function ServiceAccountRoute() {
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{ token: CreatedToken; kind: TokenKind } | null>(null)
+  const siteRegistration = useSiteRegistrarChoice(
+    client.siteRegistrarConnections,
+    minting ? service_account_id : null,
+    siteRegistrationOn,
+  )
+  const directorySources = useDirectorySourceChoice(client.directorySources, minting, true)
 
   const key = ['admin-service-account', service_account_id] as const
   const query = useQuery({ queryKey: key, queryFn: () => client.get(service_account_id) })
   const groups = useQuery({ queryKey: ['admin-users', 'groups'], queryFn: users.groups })
+  const policyTables = usePolicyTables({
+    api,
+    serviceAccountId: service_account_id,
+    account: query.data,
+    enabled: showPolicyTables,
+    jobsEnabled: bootstrap.flags?.guards.data_app_jobs === true,
+    onEditJobRights: () => {
+      setEditError(null)
+      setEditing(true)
+    },
+  })
 
   useEffect(() => {
     if (query.data) document.title = `${accountName(query.data)} — Service account — ${brand}`
@@ -167,24 +189,27 @@ function ServiceAccountRoute() {
           }}
         />
       )}
-      sections={(account) =>
-        accountSections({
+      sections={(account) => [
+        ...accountSections({
           account,
           now,
           busy: revoke.isPending,
           showApps,
           onMint: openMint,
           onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
-        })
-      }
+        }),
+        ...(showPolicyTables ? [policyTables.section] : []),
+      ]}
       loading="Loading service account…"
       notFound={<StateView state="not_found" message="This service account no longer exists." />}
     >
+      {showPolicyTables && policyTables.dialogs}
       {query.data && (
         <EditDialog
           account={query.data}
           open={editing}
           jobsEnabled={bootstrap.flags?.guards.data_app_jobs === true}
+          policyWritesEnabled={showPolicyTables}
           groups={groups}
           busy={save.isPending}
           error={editError}
@@ -198,6 +223,8 @@ function ServiceAccountRoute() {
         error={mintError}
         minted={minted}
         accountsV2
+        siteRegistration={siteRegistration}
+        directorySources={directorySources}
         onCancel={closeMint}
         onSubmit={(request) => mint.mutate(request)}
       />

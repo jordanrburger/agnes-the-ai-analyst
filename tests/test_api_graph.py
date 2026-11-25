@@ -44,7 +44,8 @@ def _call(app, method, path, body, headers=None):
 
 
 @pytest.mark.parametrize("route", ["search", "neighbors", "claims", "type_map", "facets", "edges", "aggregate"])
-def test_graph_route_404s_when_flag_off(seeded_app, route):
+def test_graph_route_404s_when_flag_off(seeded_app, route, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     r = _call(seeded_app, *_ROUTES[route], headers=_headers(seeded_app))
     assert r.status_code == 404
 

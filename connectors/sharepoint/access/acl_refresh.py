@@ -22,6 +22,7 @@ from connectors.sharepoint.access.walk import (
 )
 from connectors.sharepoint.graph_client import SharePointGraphError
 from connectors.sharepoint.settings import resolve_sharepoint_settings
+from src.job_priority import PERSON_STARTED
 from src.sharepoint_access.settings import REFRESH_JITTER_FRACTION, access_settings
 from src.sharepoint_access.store_types import (
     AclPageEffects,
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 MAX_ANCESTOR_LOOKUPS = 2000
 INLINE_ANCESTOR_LOOKUPS = 50
 INLINE_PATH_READS = 120
-PATH_PRIORITY = 10
+PATH_PRIORITY = PERSON_STARTED
 RUN_BUDGET_S = 50.0
 
 

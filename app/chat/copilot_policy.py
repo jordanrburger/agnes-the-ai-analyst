@@ -74,8 +74,21 @@ def copilot_enabled(config: Any = None) -> bool:
 def fast_conversation_allowed(
     session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
 ) -> bool:
+    return _private_conversation(session, agent, caller_user_id, config=config, fast=True)
+
+
+def background_parent_allowed(
+    session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
+) -> bool:
+    return _private_conversation(session, agent, caller_user_id, config=config, fast=False)
+
+
+def _private_conversation(
+    session: Any, agent: dict | None, caller_user_id: str | None, *, config: Any, fast: bool
+) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
+    from app.chat.copilot_choice import chosen_model
     from app.chat.copilot_providers import default_model
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
@@ -87,7 +100,6 @@ def fast_conversation_allowed(
         or not copilot_enabled(config)
         or getattr(session.surface, "value", session.surface) != "web"
         or session.archived
-        or session.is_co_session
         or getattr(session, "agent_thread", None) not in (None, "main", "topic")
         or getattr(session, "thread_closed_at", None) is not None
         or getattr(session, "profile", None) is not None
@@ -97,18 +109,23 @@ def fast_conversation_allowed(
         or getattr(session, "delegation_depth", None) not in (0, None)
         or getattr(session, "origin", None) not in (None, "session")
         or not session.agent_id
-        or default_model(session.surface) is not None
-        or not claude_tiers(config)
+        or (fast and chosen_model(session, config) is not None)
     ):
         return False
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
     user = users_repo().get_by_email_ci(session.user_email)
+    pinned = agent.get("model") if agent else None
     return bool(
         user
         and user.get("active")
         and agent
         and agent.get("id") == session.agent_id
-        and not agent.get("model")
+        and (
+            pinned in SUPPORTED_MODELS
+            if pinned and not fast
+            else not pinned and default_model(session.surface) is None and claude_tiers(config)
+        )
+        and agent.get("deleted_at") is None
         and agent.get("owner_user_id") == user["id"]
         and (caller_user_id is None or caller_user_id == user["id"])
         and agent_run_block(agent, user["id"]) is None

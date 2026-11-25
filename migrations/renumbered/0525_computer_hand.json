@@ -1,0 +1,20 @@
+{
+  "apply": [
+    "0524_sync_state_disk_wait",
+    "0525_artifact_owner_transfers",
+    "0526_artifact_access_ends",
+    "0527_chat_session_model",
+    "0528_artifact_live_cursors",
+    "0529_data_app_trash",
+    "0530_owned_groups",
+    "0531_workflow_run_error_code",
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants",
+    "0534_google_chat",
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage",
+    "0537_workflow_job_links",
+    "0538_claims_document_status"
+  ],
+  "stamp": "0540_computer_hand"
+}

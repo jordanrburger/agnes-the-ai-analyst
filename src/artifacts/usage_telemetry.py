@@ -409,6 +409,16 @@ def _use_pg() -> bool:
     return use_pg()
 
 
+def _lookup_user_in(conn: Any, user_id: str) -> dict | None:
+    import sqlalchemy as sa
+
+    with conn.begin_nested():
+        row = (
+            conn.execute(sa.text("SELECT email, name FROM users WHERE id = :uid"), {"uid": user_id}).mappings().first()
+        )
+    return dict(row) if row else None
+
+
 def _lookup_user(user_id: str) -> dict | None:
     from src.repositories import users_repo
 
@@ -428,7 +438,7 @@ def in_scope(scope: str | None, data_mode: str | None) -> bool:
 
 def _actor_user_id(actor: Any) -> str | None:
     """The signed-in account behind ``actor`` (a person, or the person an
-    agent/co-session/data-app principal acts for), or ``None``."""
+    agent/data-app principal acts for), or ``None``."""
     if actor is None:
         return None
     try:
@@ -442,8 +452,15 @@ def _actor_user_id(actor: Any) -> str | None:
         return None
 
 
+def _guest_id(actor: Any) -> str | None:
+    from src.artifacts.guests import guest_of
+
+    guest = guest_of(actor)
+    return guest.guest_id if guest is not None else None
+
+
 def is_human(actor: Any) -> bool:
-    """A signed-in person acting as themself — not an agent, co-session or
+    """A signed-in person acting as themself — not an agent or
     data-app viewer principal (``ArtifactsService._restricted``'s rule)."""
     from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -454,8 +471,8 @@ def is_human(actor: Any) -> bool:
     return _actor_user_id(actor) is not None
 
 
-def _identity_attributes(user_id: str) -> dict[str, Any]:
-    user = _lookup_user(user_id) or {}
+def _identity_attributes(user_id: str, conn: Any = None) -> dict[str, Any]:
+    user = (_lookup_user(user_id) if conn is None else _lookup_user_in(conn, user_id)) or {}
     return {"user.id": user_id, "user.email": user.get("email"), "user.full_name": user.get("name")}
 
 
@@ -482,7 +499,7 @@ def emit(
     ``user.full_name`` only when ``include_identity`` is on AND ``actor`` is
     a signed-in person. A read is deduplicated per ``(artifact, reader)``
     over :data:`READ_DEDUPE_SECONDS` BEFORE any identity lookup; its kind is
-    ``user`` (a person), ``agent`` (an agent / co-session / data-app
+    ``user`` (a person), ``agent`` (an agent / data-app
     principal — it resolves to a person, but is neither that person nor a
     unique reader, so it carries no ``_user`` and no identity) or
     ``anonymous`` (never any identity).
@@ -527,15 +544,20 @@ def emit(
         human = user_id is not None and is_human(actor)
         identity = bool(human and cfg.get("include_identity"))
         reader_key = ANONYMOUS_READER_KEY
+        guest_id = _guest_id(actor)
         if event_name == EVENT_READ:
-            if human:
+            if guest_id:
+                attrs["agnes.read.kind"], reader_key = "guest", f"g:{guest_id}"
+            elif human:
                 attrs["agnes.read.kind"], attrs["_user"], reader_key = "user", user_id, f"u:{user_id}"
             elif user_id:
                 attrs["agnes.read.kind"], reader_key = "agent", f"p:{user_id}"
             else:
                 attrs["agnes.read.kind"] = "anonymous"
+        elif guest_id:
+            attrs["agnes.actor.kind"] = "guest"
         elif identity:
-            attrs.update(_identity_attributes(str(user_id)))
+            attrs.update(_identity_attributes(str(user_id), conn))
         repo = _repo()
         common = {
             "event_name": event_name,

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0525_artifact_owner_transfers",
+    "0526_artifact_access_ends"
+  ],
+  "stamp": "0527_chat_session_model"
+}

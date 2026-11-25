@@ -149,6 +149,25 @@ def test_initialize_stores_client_name_and_tool_call_carries_it(mcp_client, pat_
     assert params["client"] == "claude_code"
 
 
+def test_client_without_initialize_is_named_from_request_meta(mcp_client, pat_token, seeded_app_fresh, store, events):
+    meta = {"_meta": {"io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.326"}}}
+    assert _rpc(mcp_client, pat_token, "tools/list", meta).status_code == 200
+    r = _rpc(mcp_client, pat_token, "tools/call", {"name": "probe_ok", "arguments": {}, **meta})
+    assert r.status_code == 200, r.text
+    key = f"pat:{hashlib.sha256(pat_token.encode()).hexdigest()}"
+    assert store[key]["client_name"] == "claude_code"
+    assert store[key]["client_version"] == "2.1.326"
+    (row,) = [e for e in events.rows if e["event"] == "tool.called"]
+    assert row["client_name"] == "claude_code"
+
+    summary = mcp_client.get(
+        "/api/admin/telemetry/summary",
+        headers={"Authorization": f"Bearer {seeded_app_fresh['admin_token']}"},
+    )
+    assert summary.status_code == 200, summary.text
+    assert {"client": "claude_code", "tool_calls": 1, "users": 1, "failed": 0} in summary.json()["mcp_clients"]
+
+
 def test_tool_error_payload_is_not_ok(mcp_client, pat_token, events):
     r = _rpc(mcp_client, pat_token, "tools/call", {"name": "probe_error", "arguments": {}})
     assert r.status_code == 200, r.text

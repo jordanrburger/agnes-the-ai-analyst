@@ -144,13 +144,21 @@ def _resolve_group_id(group_name: str) -> str | None:
     return group["id"] if group else None
 
 
+def _typed_name(group: dict) -> str:
+    from app.auth.group_sources import group_labels
+
+    name = str(group["name"])
+    label = group_labels.group_label(group)
+    return name if label == name else f"{name} ({label})"
+
+
 def _known_group_id(group_name: str) -> str:
     from src.repositories import user_groups_repo
 
     group_id = _resolve_group_id(group_name)
     if group_id is not None:
         return group_id
-    names = sorted(str(g.get("name")) for g in user_groups_repo().list_all() if g.get("name"))
+    names = sorted(_typed_name(g) for g in user_groups_repo().list_all() if g.get("name"))
     raise SkillContributionError(
         f"No group is named {group_name!r}, so nothing was published. Use one of: {', '.join(names) or 'none'}."
     )

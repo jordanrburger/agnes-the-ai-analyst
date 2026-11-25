@@ -7,11 +7,13 @@ import { Markdown } from '@tiptap/markdown'
 import { StarterKit } from '@tiptap/starter-kit'
 import { assistantExtensions } from './assistantSlot'
 import { EditorStyle } from './editorStyle'
-import { QuoteHighlight } from './highlight'
+import { AgnesChangeMarks } from './agnesMarks'
+import { CommentMarks, QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { MathBlock, MathInline, type FormulaTarget } from './mathNodes'
 import { OpaqueBlock } from './opaqueBlock'
 import { MarkdownOrderedList } from './orderedList'
+import { EmbedLink } from './embedLink'
 import { isPageHref, pageLinkId, pageLinkTitles, type LinkTarget } from './pageLinks'
 import { pageExtensions } from './pageSlot'
 import { PendingUpload } from './pendingUpload'
@@ -50,15 +52,16 @@ export function editorExtensions({
       paragraph: false,
       orderedList: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
-      link: {
-        openOnClick: false,
-        autolink: false,
-        linkOnPaste: true,
-        isAllowedUri: (url, context) =>
-          isPageHref(url)
-            ? pageLinkId(url) !== null
-            : isAssetMarker(url) || context.defaultValidate(url),
-      },
+      link: false,
+    }),
+    EmbedLink.configure({
+      openOnClick: false,
+      autolink: false,
+      linkOnPaste: true,
+      isAllowedUri: (url, context) =>
+        isPageHref(url)
+          ? pageLinkId(url) !== null
+          : isAssetMarker(url) || context.defaultValidate(url),
     }),
     Markdown,
     BlockSafeParagraph,
@@ -81,6 +84,8 @@ export function editorExtensions({
     MathInline.configure({ onEdit: onEditFormula }),
     MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,
+    AgnesChangeMarks,
+    CommentMarks,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
     pageLinkTitles(getLinkTargets ?? (() => [])),
     ...assistantExtensions(),

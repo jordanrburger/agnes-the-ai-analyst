@@ -466,6 +466,11 @@ class MarketplaceItemLookup:
         return hashlib.sha256(material.encode()).hexdigest()
 
     def resolve(self, event: ParsedEvent) -> tuple[str, str, str | None, str | None]:
+        return self.resolve_names(event.skill_name, event.subagent_type, event.command_name)
+
+    def resolve_names(
+        self, skill_name: str | None, subagent_type: str | None, command_name: str | None
+    ) -> tuple[str, str, str | None, str | None]:
         """Return ``(source, parent_plugin, name, type)``.
 
         Priority order — first identifier with a ``:`` prefix that matches a
@@ -473,9 +478,9 @@ class MarketplaceItemLookup:
         """
         # (identifier, default_type_when_matched)
         candidates = (
-            (event.skill_name, "skill"),
-            (event.subagent_type, "agent"),
-            (event.command_name, "skill"),  # slash commands counted as skill
+            (skill_name, "skill"),
+            (subagent_type, "agent"),
+            (command_name, "skill"),
         )
         for ident, default_type in candidates:
             if not ident or ":" not in ident:
@@ -500,7 +505,7 @@ class MarketplaceItemLookup:
                 return ("flea", prefix, local, default_type)
             # Unknown plugin prefix — fall through to builtin (matches the
             # rebuild_rollups filter that excludes unattributed events).
-        bare = lookup_bare_name(self._bare_index, event.skill_name, event.subagent_type, event.command_name)
+        bare = lookup_bare_name(self._bare_index, skill_name, subagent_type, command_name)
         if bare is not None:
             source, type_, parent, name = bare
             return (source, parent, name, type_)

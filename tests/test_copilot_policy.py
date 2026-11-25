@@ -9,12 +9,34 @@ def test_background_budget_reads_live_overlay_and_refuses_invalid_limits(monkeyp
 
     settings = {}
     monkeypatch.setattr("app.instance_config.get_value", lambda *args, **kwargs: settings)
-    assert background_run_budget_usd() == 0.25
+    assert background_run_budget_usd() == 1.0
     settings["background_run_budget_usd"] = 0.17
     assert background_run_budget_usd() == 0.17
     settings["background_run_budget_usd"] = invalid
     with pytest.raises((ValueError, TypeError)):
         background_run_budget_usd()
+
+
+def test_background_model_and_time_limit_read_live_overlay_and_refuse_invalid_values(monkeypatch):
+    from app.chat.copilot_background_policy import background_run_model, background_run_time_limit_seconds
+
+    settings = {}
+    monkeypatch.setattr("app.instance_config.get_value", lambda *args, **kwargs: settings)
+    assert (background_run_model(), background_run_time_limit_seconds()) == ("claude-opus-5-5", 600)
+    settings.update(background_run_model="claude-sonnet-5-5", background_run_time_limit_seconds=120)
+    assert (background_run_model(), background_run_time_limit_seconds()) == ("claude-sonnet-5-5", 120)
+    for key, invalid in (
+        ("background_run_model", "gpt-5"),
+        ("background_run_time_limit_seconds", 59),
+        ("background_run_time_limit_seconds", 3601),
+        ("background_run_time_limit_seconds", True),
+    ):
+        current = dict(settings)
+        settings[key] = invalid
+        with pytest.raises((ValueError, TypeError)):
+            background_run_model() if key == "background_run_model" else background_run_time_limit_seconds()
+        settings.clear()
+        settings.update(current)
 
 
 def test_model_policy_uses_explicit_workload_and_preserves_an_agent_pin():

@@ -74,6 +74,7 @@ SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
         "memory_item",
         "memory_domain_curation",
         "decision_domain",
+        "data_package_access_decision",
     }
 )
 
@@ -237,10 +238,11 @@ def grants_reaching_user(user_id: str) -> list:
     Reached through the repository factory, so neither half has to know which
     backend it is on.
     """
+    from app.auth.group_sources import group_labels
     from src.repositories import resource_grants_repo, user_group_members_repo
 
     memberships = user_group_members_repo().list_groups_with_meta_for_user(user_id) or []
-    by_gid = {m["group_id"]: m.get("name") or m["group_id"] for m in memberships}
+    by_gid = {m["group_id"]: group_labels.display_name(m) or m.get("name") or m["group_id"] for m in memberships}
     carrier = carrier_group_id()
 
     out: list = []

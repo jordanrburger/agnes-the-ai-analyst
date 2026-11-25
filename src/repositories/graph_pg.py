@@ -52,16 +52,18 @@ import threading
 import time
 from collections import defaultdict
 from datetime import date, datetime
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src import source_anchors as source_records, url_safety
+from src import graph_document_status, graph_typed_values, source_anchors as source_records, url_safety
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
-from src.sharepoint_access import acl_facets, fact_counts, graph_aggregate
+from src.repositories import graph_resolution_pg as graph_resolution
+from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search, typed_search
+import src.sharepoint_access.collection_stats as collection_stats
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
@@ -377,19 +379,6 @@ def _typed_statement_timeout(budget: _ReadBudget) -> Iterator[None]:
         if exceeded_statement_bound(exc):
             raise GraphQueryTimeout(budget.message, reason=budget.reason) from exc
         raise
-
-
-def _regex_literal(text: str) -> str:
-    """Escape ``text`` for use as a LITERAL inside a Postgres ARE pattern:
-    every ASCII non-alphanumeric character gets a backslash (in an ARE a
-    backslash before a non-alphanumeric character is that character,
-    verbatim), so a caller-supplied ``q`` can never contribute regex syntax.
-    Non-ASCII characters are left alone — none is regex syntax, and a
-    backslash before a locale-alphanumeric one would be an invalid escape.
-    The pattern this feeds is a fixed boundary class plus this literal, so
-    it is linear-time by construction (security playbook: no ReDoS surface
-    over untrusted text)."""
-    return "".join(("\\" + ch) if (ch.isascii() and not ch.isalnum()) else ch for ch in text)
 
 
 class IngestBatchTooLarge(RuntimeError):
@@ -989,6 +978,7 @@ class GraphPgRepository:
         attrs: Optional[dict] = None,
         document_date: Optional[date] = None,
         audience: Optional[str] = None,
+        document_status: Optional[str] = None,
         conn: Optional[Connection] = None,
     ) -> Optional[str]:
         """``conn`` — see :meth:`_write_conn`: pass an already-open
@@ -1043,6 +1033,10 @@ class GraphPgRepository:
             columns += ", audience"
             placeholders += ", :audience"
             params["audience"] = audience
+        if document_status is not None:
+            columns += ", document_status"
+            placeholders += ", :document_status"
+            params["document_status"] = document_status
         with self._write_conn(conn) as c:
             source_records.refuse_row_text(c, corpus_id, corpus_file_id, edge_id, quote, attrs)
             result = c.execute(
@@ -1058,6 +1052,7 @@ class GraphPgRepository:
                     corpus_file_id=corpus_file_id,
                     new_claim_id=claim_id,
                 )
+                graph_typed_values.write_for_claim(c, claim_id=claim_id, fact_id=fact_id, edge_id=edge_id, attrs=attrs)
         return claim_id if result.rowcount else None
 
     # ------------------------------------------------------------------
@@ -1139,6 +1134,8 @@ class GraphPgRepository:
         _bump_corpus_graph_version(corpus_id)
         try:
             with conn.begin_nested():
+                if collection_stats.skip_bump(conn, new_claim_id):
+                    return
                 self._bump_collection_stats_impl(
                     conn,
                     fact_id=fact_id,
@@ -1543,18 +1540,7 @@ class GraphPgRepository:
         collections in sync after a bulk mutation.
 
         Returns ``{"collections_rebuilt": n}``."""
-        if corpus_ids is None:
-            with self._engine.connect() as conn:
-                touched = conn.execute(sa.text("SELECT DISTINCT corpus_id FROM claims")).scalars().all()
-                stale = conn.execute(sa.text("SELECT corpus_id FROM graph_collection_stats")).scalars().all()
-            targets = sorted({*touched, *stale})
-        else:
-            targets = sorted(set(corpus_ids))
-
-        for corpus_id in targets:
-            with self._engine.begin() as conn:
-                self._rebuild_one_collection_stats(conn, corpus_id)
-        return {"collections_rebuilt": len(targets)}
+        return collection_stats.rebuild(self._engine, self._rebuild_one_collection_stats, corpus_ids)
 
     def _rebuild_one_collection_stats(self, conn: Connection, corpus_id: str) -> None:
         """The scoped recompute for ONE collection — see
@@ -2001,7 +1987,9 @@ class GraphPgRepository:
         return {r["subject_id"]: dict(r) for r in rows}
 
     @staticmethod
-    def _projection_cte_sql(*, with_aliases: bool, alias_readable: Sql) -> str:
+    def _projection_cte_sql(
+        *, with_aliases: bool, alias_readable: Sql, with_status: bool = False, with_attrs: bool = True
+    ) -> str:
         """The per-key latest-document_date-wins attrs projection (spec
         §12), factored out of ``search()`` so ``neighbors()`` can serve
         the SAME projected shape on its nodes/edges without duplicating
@@ -2031,48 +2019,7 @@ class GraphPgRepository:
         whose ``corpus_id`` the caller can read — same bypass as attrs: a
         ``revealed`` subject (``target_ids.revealed``) serves every alias
         it carries regardless of grants (spec §4)."""
-        parts = [
-            """attr_kv AS (
-                SELECT cc.subject_id, kv.key, kv.value, cc.document_date
-                FROM counted_claims cc
-                CROSS JOIN LATERAL jsonb_each(cc.attrs) AS kv(key, value)
-            )""",
-            """key_maxdate AS (
-                SELECT subject_id, key, MAX(document_date) AS max_dated
-                FROM attr_kv
-                WHERE document_date IS NOT NULL
-                GROUP BY subject_id, key
-            )""",
-            """winning AS (
-                SELECT ak.subject_id, ak.key, ak.value, ak.document_date
-                FROM attr_kv ak
-                LEFT JOIN key_maxdate kmd ON kmd.subject_id = ak.subject_id AND kmd.key = ak.key
-                WHERE (kmd.max_dated IS NOT NULL AND ak.document_date = kmd.max_dated)
-                   OR (kmd.max_dated IS NULL)
-            )""",
-            """attr_proj AS (
-                SELECT subject_id, key,
-                       COUNT(DISTINCT value) AS n_distinct,
-                       MAX(document_date) AS rep_date,
-                       jsonb_agg(DISTINCT value) AS values_agg,
-                       (array_agg(value))[1] AS single_value
-                FROM winning
-                GROUP BY subject_id, key
-            )""",
-            """attr_value_json AS (
-                SELECT subject_id, key,
-                    CASE WHEN n_distinct = 1
-                        THEN jsonb_build_object('value', single_value, 'document_date', to_jsonb(rep_date))
-                        ELSE jsonb_build_object('conflicted', true, 'values', values_agg)
-                    END AS proj
-                FROM attr_proj
-            )""",
-            """subject_attrs AS (
-                SELECT subject_id, jsonb_object_agg(key, proj) AS attrs
-                FROM attr_value_json
-                GROUP BY subject_id
-            )""",
-        ]
+        parts = attr_projection.attr_ctes(with_status=with_status) if with_attrs else []
         if with_aliases:
             parts.append(
                 f"""aliases AS (
@@ -2123,6 +2070,9 @@ class GraphPgRepository:
         best_variant = scope.best_variant("c")
         revealed_or = scope.revealed_or("t.revealed", "c")
         alias_readable = scope.alias_visible("fa", "t.revealed")
+        status = graph_document_status.provisional_sql("c")
+        with_status = graph_document_status.enabled()
+        status_select = f", {status} AS provisional" if with_status else ""
         alias_select = ", COALESCE(al.aliases, '[]'::jsonb) AS aliases" if with_aliases else ""
         alias_join = "LEFT JOIN aliases al ON al.subject_id = t.subject_id" if with_aliases else ""
         sql = sa.text(
@@ -2131,12 +2081,12 @@ class GraphPgRepository:
                 SELECT * FROM unnest(CAST(:ids AS text[]), CAST(:revealed AS bool[])) AS t(subject_id, revealed)
             ),
             counted_claims AS (
-                SELECT c.id AS claim_id, c.{kind_column} AS subject_id, c.attrs, c.document_date
+                SELECT c.id AS claim_id, c.{kind_column} AS subject_id, c.attrs, c.document_date{status_select}
                 FROM claims c
                 JOIN target_ids t ON t.subject_id = c.{kind_column}
                 WHERE {revealed_or} OR (({vis}) AND {best_variant})
             ),
-            {self._projection_cte_sql(with_aliases=with_aliases, alias_readable=alias_readable)}
+            {self._projection_cte_sql(with_aliases=with_aliases, alias_readable=alias_readable, with_status=with_status)}
             SELECT t.subject_id,
                    COALESCE(cnt.claim_count, 0) AS claim_count{alias_select},
                    COALESCE(satt.attrs, '{{}}'::jsonb) AS attrs
@@ -2149,7 +2099,7 @@ class GraphPgRepository:
         params: Dict[str, Any] = {
             "ids": ids,
             "revealed": revealed_flags,
-            **merge_params(vis, best_variant, alias_readable),
+            **merge_params(vis, best_variant, alias_readable, status),
         }
         rows = conn.execute(sql, params).mappings().all()
         out: Dict[str, Dict[str, Any]] = {}
@@ -2195,10 +2145,7 @@ class GraphPgRepository:
         so it can never reopen the S2 attribute oracle. It is a real FILTER
         (a fact without a matching alias never enters ``candidates`` at
         all — S6's shortfall rule: pre-limit, in SQL, never a Python
-        post-filter), not merely a sort key. The query is normalized
-        (casefolded, spaces -> hyphens) before matching so a natural-
-        language name like "Parts Authority" matches the
-        ``<type>:<kebab-slug>`` alias ``organization:parts-authority``.
+        post-filter), not merely a sort key.
         Matching is by substring, EXCEPT that a normalized ``q`` shorter
         than ``SHORT_Q_TOKEN_PREFIX_LENGTH`` must start a name TOKEN of the
         alias slug (the slug itself or a punctuation-delimited part of it:
@@ -2241,11 +2188,7 @@ class GraphPgRepository:
         match and the cap count READABLE (or revealed) aliases only — the
         same restriction S9 puts on the match itself — so neither can leak
         how many restricted names match. ``limit_applied`` keeps its own
-        meaning (the caller's OWN visible set exceeds ``limit``). Without
-        ``q`` the candidate set is the type filter alone, unbounded as
-        before: the planner has real statistics for ``facts.type``, and a
-        cap there would silently shorten a restricted caller's id-ordered
-        page.
+        meaning (the caller's OWN visible set exceeds ``limit``).
 
         The statement runs under a bounded Postgres statement timeout, same
         mechanism as ``neighbors()``; when it fires the caller gets
@@ -2283,22 +2226,27 @@ class GraphPgRepository:
         q_clean = (q or "").strip()
         if q_clean and len(q_clean) < MIN_SEARCH_Q_LENGTH:
             raise ValueError(f"q must be at least {MIN_SEARCH_Q_LENGTH} characters")
-        q_norm = q_clean.casefold().replace(" ", "-") if q_clean else None
+        name = (
+            name_search.name_match(q_clean, min_length=MIN_SEARCH_Q_LENGTH, short_length=SHORT_Q_TOKEN_PREFIX_LENGTH)
+            if q_clean
+            else None
+        )
 
-        filter_clauses = []
         params: Dict[str, Any] = {
             "type": type,
             "limit_plus_one": limit + 1,
             **merge_params(vis, best_variant, alias_readable, projection_alias_readable),
         }
-        for i, (fkey, fval) in enumerate(filters.items()):
-            params[f"fkey{i}"] = str(fkey)
-            params[f"fval{i}"] = json.dumps(fval)
-            filter_clauses.append(
-                f"EXISTS (SELECT 1 FROM attr_proj ap WHERE ap.subject_id = v.subject_id "
-                f"AND ap.key = :fkey{i} AND ap.n_distinct = 1 AND ap.single_value = CAST(:fval{i} AS JSONB))"
-            )
-        filter_sql = ("AND " + " AND ".join(filter_clauses)) if filter_clauses else ""
+        with_status = graph_document_status.enabled()
+        plan = typed_search.plan(
+            filters,
+            subject_type=type,
+            params=params,
+            with_status=with_status,
+            projection=lambda with_attrs: self._projection_cte_sql(
+                with_aliases=True, alias_readable=projection_alias_readable, with_status=with_status, with_attrs=with_attrs
+            ),
+        )
 
         type_sql = "(CAST(:type AS TEXT) IS NULL OR f.type = :type)"
         withheld_sql = """NOT EXISTS (
@@ -2307,23 +2255,9 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                   )"""
         candidate_cap = max(limit * 4, SEARCH_CANDIDATE_CAP)
-        if q_norm is not None:
-            # ESCAPE '\' per the security playbook (F-series LIKE guidance):
-            # a literal '%'/'_' in the query must never act as a wildcard.
-            q_escaped = q_norm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params["q_norm"] = q_norm
-            params["q_prefix"] = f"{q_escaped}%"
+        if name is not None:
             params["candidate_cap_plus_one"] = candidate_cap + 1
-            if len(q_norm) < SHORT_Q_TOKEN_PREFIX_LENGTH:
-                # Token-start rule for very short queries (see the constant):
-                # a fixed boundary class + an escaped literal, matched
-                # against the slug only so `org` cannot match every
-                # `organization:` alias at position 0. Linear-time.
-                params["q_token_re"] = "(^|[^[:alnum:]])" + _regex_literal(q_norm)
-                alias_match_sql = "split_part(fa.natural_key, ':', 2) ~* :q_token_re"
-            else:
-                params["q_substr"] = f"%{q_escaped}%"
-                alias_match_sql = "fa.natural_key ILIKE :q_substr ESCAPE '\\'"
+            params.update(name.params)
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 -- Ranked + capped: the planner's hard cardinality ceiling
@@ -2337,13 +2271,13 @@ class GraphPgRepository:
                 FROM (
                     SELECT fa.fact_id,
                            MIN(CASE
-                                 WHEN split_part(fa.natural_key, ':', 2) = :q_norm THEN 0
-                                 WHEN split_part(fa.natural_key, ':', 2) ILIKE :q_prefix ESCAPE '\\' THEN 1
+                                 WHEN {name.exact_sql} THEN 0
+                                 WHEN {name.prefix_sql} THEN 1
                                  ELSE 2
                                END) AS match_tier,
                            MIN(LENGTH(fa.natural_key)) AS alias_len
                     FROM node_aliases fa
-                    WHERE {alias_match_sql}
+                    WHERE {name.match_sql}
                       AND {alias_readable}
                     GROUP BY fa.fact_id
                 ) m
@@ -2354,15 +2288,22 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
+            candidate_visibility = scope.node_visible("f.id") if not filters else Sql(withheld_sql)
+            params.update(candidate_visibility.params)
+            page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 SELECT f.id AS subject_id, f.type AS subject_type,
                        CAST(NULL AS INTEGER) AS match_tier, CAST(NULL AS INTEGER) AS alias_len
                 FROM nodes f
                 WHERE {type_sql}
-                  AND {withheld_sql}
+                  AND {candidate_visibility}{plan.narrowing}
+                {page_sql}
             )"""
 
+        status = graph_document_status.provisional_sql("c")
+        status_select = f", {status} AS provisional" if with_status else ""
+        params.update(status.params)
         sql = sa.text(
             f"""
             WITH revealed_ids AS (
@@ -2370,7 +2311,7 @@ class GraphPgRepository:
             ),
             {candidates_sql},
             counted_claims AS (
-                SELECT c.id AS claim_id, c.fact_id AS subject_id, c.attrs, c.document_date
+                SELECT c.id AS claim_id, c.fact_id AS subject_id, c.attrs, c.document_date{status_select}
                 FROM claims c
                 JOIN candidates cand ON cand.subject_id = c.fact_id
                 WHERE {revealed_or} OR (({vis}) AND {best_variant})
@@ -2421,23 +2362,7 @@ class GraphPgRepository:
                         )
                    )
             ),
-            target_ids AS (
-                SELECT subject_id, is_revealed AS revealed FROM visible
-            ),
-            {self._projection_cte_sql(with_aliases=True, alias_readable=projection_alias_readable)},
-            results AS (
-                SELECT v.subject_id, v.subject_type, v.is_revealed, v.match_tier, v.alias_len,
-                       COALESCE(cnt.claim_count, 0) AS claim_count,
-                       COALESCE(al.aliases, '[]'::jsonb) AS aliases,
-                       COALESCE(sa.attrs, '{{}}'::jsonb) AS attrs
-                FROM visible v
-                LEFT JOIN counts cnt ON cnt.subject_id = v.subject_id
-                LEFT JOIN aliases al ON al.subject_id = v.subject_id
-                LEFT JOIN subject_attrs sa ON sa.subject_id = v.subject_id
-                WHERE TRUE {filter_sql}
-                ORDER BY COALESCE(v.match_tier, 3), COALESCE(v.alias_len, 0), v.subject_id
-                LIMIT :limit_plus_one
-            )
+            {plan.page}
             -- The aggregate always yields exactly one row, so the candidate
             -- count reaches Python even when `results` is empty (a capped
             -- selection none of whose members passed visibility/filters is
@@ -2496,7 +2421,7 @@ class GraphPgRepository:
                 subject["claims"] = inline[r["subject_id"]]
             subjects.append(subject)
         result: Dict[str, Any] = {"subjects": subjects, "limit_applied": limit_applied}
-        if q_norm is not None and n_candidates > candidate_cap:
+        if name is not None and n_candidates > candidate_cap:
             # Additive, same convention as `collections_search`/knowledge
             # search: present only when true, so the default shape is
             # unchanged for existing callers.
@@ -2840,7 +2765,7 @@ class GraphPgRepository:
             sql = sa.text(
                 f"""
                 SELECT c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
-                       c.quote, c.attrs, c.document_date,
+                       c.quote, c.attrs, c.document_date, c.document_status,
                        cf.filename, cf.path, cf.sp_origin, cfs.source_url
                 FROM claims c
                 JOIN corpus_files cf ON cf.id = c.corpus_file_id
@@ -2900,6 +2825,7 @@ class GraphPgRepository:
             "quote": quote,
             "attrs": _decode_jsonb(r["attrs"]) or {},
             "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+            **graph_document_status.claim_fields(r.get("document_status") if document is not None else None),
             **source_records.citation_field(r["corpus_id"], r.get("source_url"), readable=document is not None),
         }
         if quote_max is not None and len(quote) > quote_max:
@@ -2951,7 +2877,7 @@ class GraphPgRepository:
             ranked AS (
                 SELECT t.subject_id, t.revealed,
                        c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
-                       c.quote, c.attrs, c.document_date,
+                       c.quote, c.attrs, c.document_date, c.document_status,
                        cf.filename, cf.path, cf.sp_origin, cfs.source_url,
                        ROW_NUMBER() OVER (
                            PARTITION BY t.subject_id ORDER BY c.document_date DESC NULLS LAST, c.id
@@ -5009,6 +4935,7 @@ class GraphPgRepository:
                 .scalars()
                 .all()
             )
+            graph_resolution.purge_keep_apart(conn)
         return {"deleted": len(edge_ids) + len(fact_ids), "skipped": False}
 
     # ------------------------------------------------------------------
@@ -5179,7 +5106,9 @@ class GraphPgRepository:
                     )
         return proposed
 
-    def _resolve_alias(self, conn, node_id: str, declared_type: Optional[str]) -> Dict[str, Any]:
+    def _resolve_alias(
+        self, conn, node_id: str, declared_type: Optional[str], *, resolution=None, attrs=None, incoming_corpora=()
+    ) -> Dict[str, Any]:
         """Resolve a producer node id ``<type>:<slug>`` to a fact_id via
         ``node_aliases`` (spec §7.2): unknown -> new subject + alias (with
         correction re-attachment, above); a TYPE disagreement against an
@@ -5198,14 +5127,14 @@ class GraphPgRepository:
         prefix_type = parts[0]
         resolved_type = declared_type or prefix_type
 
-        existing = (
+        query = sa.text("SELECT fact_id, type FROM node_aliases WHERE natural_key = :nk").bindparams(nk=node_id)
+        existing = conn.execute(query).mappings().first()
+        if existing is None:
             conn.execute(
-                sa.text("SELECT fact_id, type FROM node_aliases WHERE natural_key = :nk"),
-                {"nk": node_id},
+                sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:nk))"),
+                {"class_id": 0x4E414C49, "nk": node_id},
             )
-            .mappings()
-            .first()
-        )
+            existing = conn.execute(query).mappings().first()
         if existing is not None:
             if existing["type"] != resolved_type:
                 return {
@@ -5215,6 +5144,8 @@ class GraphPgRepository:
                     "error": "alias_type_conflict",
                     "reattached": None,
                 }
+            if resolution is not None:
+                resolution.record_keys(conn, resolved_type, node_id, attrs, incoming_corpora)
             return {
                 "fact_id": existing["fact_id"],
                 "type": resolved_type,
@@ -5229,8 +5160,13 @@ class GraphPgRepository:
         # a zero-claims, zero-alias state — see `ingest_batch`'s per-node/
         # per-edge transaction and `EdgeEndpointMissing`'s docstring for the
         # race this closes.
+        found = resolution.resolve(conn, resolved_type, node_id, attrs, incoming_corpora) if resolution else None
+        if found is not None and found.fact_id is not None:
+            return graph_resolution.attach_alias(conn, found, resolved_type, node_id)
         fact_id = self.create_node(type=resolved_type, natural_key=node_id, conn=conn)
         reattached = self._reattach_correction(conn, subject_kind="fact", subject_id=fact_id, natural_key_probe=node_id)
+        if found is not None:
+            resolution.note_candidates(fact_id, node_id, found)
         return {"fact_id": fact_id, "type": resolved_type, "created": True, "error": None, "reattached": reattached}
 
     # ------------------------------------------------------------------
@@ -5669,6 +5605,8 @@ class GraphPgRepository:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
+        statuses = graph_document_status.FileStatuses(documents, nodes, doc_declared_pairs)
+
         joined_cache: Dict[str, str] = {}
 
         def _joined_text(file_id: str) -> str:
@@ -5882,6 +5820,9 @@ class GraphPgRepository:
                     # have been refused with a 422; this stores
                     # whatever survived that gate, verbatim.
                     audience=ev.get("audience"),
+                    document_status=statuses.status(
+                        doc_id, file_id, frow["corpus_id"], texts[:1], frow.get("filename")
+                    ),
                     conn=conn,
                 )
                 for alias_type, alias_natural_key in alias_targets or []:
@@ -5900,6 +5841,7 @@ class GraphPgRepository:
                         corpus_file_id=file_id,
                         conn=conn,
                     )
+                    graph_resolution.accept(resolution_batch, alias_type, alias_natural_key, file_id)
                 if written_id is not None:
                     claims_written += 1
                     claims_written_by_doc[doc_id] = claims_written_by_doc.get(doc_id, 0) + 1
@@ -5912,28 +5854,29 @@ class GraphPgRepository:
 
         # ---- nodes: alias resolution + evidence.
         node_fact_ids: Dict[str, str] = {}
-        # Parallel to `node_fact_ids` — the alias's own `type` (spec §3:
-        # denormalized onto `node_aliases`, not always the node id's own
-        # `<type>:` prefix, since a producer-declared `type` can override
-        # it in `_resolve_alias`). `_endpoint()`'s already-resolved-this-
-        # batch fast path below needs it for `alias_targets`, same as the
-        # freshly-resolved path already gets from `_resolve_alias`.
         node_types: Dict[str, str] = {}
+        resolution_batch = graph_resolution.batch_for_ingest()
+
+        def _corpora(evidence: Optional[List[Dict[str, Any]]], conn) -> Iterable[str]:
+            if resolution_batch is None:
+                return ()
+            return graph_resolution.evidence_corpora_of(evidence or [], _resolve_doc, _file_row, conn)
+
         for idx, node in enumerate(nodes):
             node_id = node.get("id")
             row_ref = f"nodes[{idx}]"
             if not node_id:
                 claims_rejected.append({"row": row_ref, "reason": "missing_node_id"})
                 continue
-            # ATOMICITY: alias resolution (which may mint a new fact + its
-            # alias), correction re-attachment, and this node's OWN evidence
-            # all share ONE transaction — a partial write (e.g. a claim
-            # insert failing mid-loop) rolls the fact back too, rather than
-            # leaving a fact with none of its own evidence for a concurrent
-            # `sweep_orphans()` to race against. See `EdgeEndpointMissing`'s
-            # docstring for the race this closes.
             with self._engine.begin() as conn:
-                resolution = self._resolve_alias(conn, node_id, node.get("type"))
+                resolution = self._resolve_alias(
+                    conn,
+                    node_id,
+                    node.get("type"),
+                    resolution=resolution_batch,
+                    attrs=node.get("attrs") or {},
+                    incoming_corpora=_corpora(node.get("evidence"), conn),
+                )
                 if resolution["error"] is not None:
                     claims_rejected.append({"row": row_ref, "reason": resolution["error"], "node_id": node_id})
                     continue
@@ -5953,13 +5896,14 @@ class GraphPgRepository:
                     row_attrs=node.get("attrs") or {},
                     alias_targets=[(resolution["type"], node_id)],
                 )
+                graph_resolution.flush(resolution_batch, conn)
 
         # ---- edges: endpoints resolve via the SAME alias mechanism (an
         # edge's src/dst are themselves node ids, spec §7.0) + evidence.
         # `possible_duplicate_of` is the one edge type exempt from
         # requiring evidence (§7.0) -- accepted and surfaced as a review
         # item (§7.2) regardless of whether it carries any.
-        def _endpoint(node_id: str, conn) -> Dict[str, Any]:
+        def _endpoint(node_id: str, conn, evidence: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
             if node_id in node_fact_ids:
                 return {
                     "fact_id": node_fact_ids[node_id],
@@ -5968,7 +5912,9 @@ class GraphPgRepository:
                     "error": None,
                     "reattached": None,
                 }
-            return self._resolve_alias(conn, node_id, None)
+            return self._resolve_alias(
+                conn, node_id, None, resolution=resolution_batch, incoming_corpora=_corpora(evidence, conn)
+            )
 
         for idx, edge in enumerate(edges):
             row_ref = f"edges[{idx}]"
@@ -5976,36 +5922,15 @@ class GraphPgRepository:
             if not src_id or not edge_type or not dst_id:
                 claims_rejected.append({"row": row_ref, "reason": "malformed_edge"})
                 continue
-            # `.begin()`, not `.connect()`: `_endpoint()` may mint a brand
-            # new fact via `_resolve_alias` -> `create_node(conn=conn)` — a
-            # real write that must commit regardless of whether THIS edge
-            # itself later succeeds, exactly like the pre-atomicity code's
-            # own `create_node()` always did on its own internal
-            # transaction. A plain `.connect()` here would silently roll
-            # that INSERT back on `with` exit (SQLAlchemy 2.0's implicit-
-            # transaction-rolls-back-if-uncommitted default), leaving
-            # `create_edge` below referencing a `dst`/`src` that was never
-            # actually persisted — a self-inflicted, always-reproducible
-            # version of the same FK violation `EdgeEndpointMissing` exists
-            # to catch for the genuine cross-process race.
             with self._engine.begin() as conn:
-                src_res = _endpoint(src_id, conn)
-                dst_res = _endpoint(dst_id, conn)
+                endpoints = [_endpoint(node_id, conn, edge.get("evidence")) for node_id in sorted((src_id, dst_id))]
+                src_res, dst_res = endpoints if src_id <= dst_id else endpoints[::-1]
             if src_res.get("error") or dst_res.get("error"):
                 claims_rejected.append({"row": row_ref, "reason": "edge_endpoint_unresolved"})
                 continue
             for endpoint_id, res in ((src_id, src_res), (dst_id, dst_res)):
                 if res.get("created"):
                     subjects_created += 1
-                    # Keep `node_fact_ids`/`node_types` parallel (see the
-                    # comment where they're declared, above) — omitting
-                    # `node_types` here left `_endpoint()`'s "already
-                    # resolved this batch" fast path indexing a key that
-                    # was never written, raising `KeyError` the moment a
-                    # SECOND edge in the same batch referenced this same
-                    # resolved-not-emitted endpoint (issue: an edge
-                    # endpoint minted here, rather than via the nodes[]
-                    # loop above, never got a `node_types` entry at all).
                     node_fact_ids[endpoint_id] = res["fact_id"]
                     node_types[endpoint_id] = res["type"]
                     if res.get("reattached"):
@@ -6055,6 +5980,7 @@ class GraphPgRepository:
                         alias_targets=[(src_res["type"], src_id), (dst_res["type"], dst_id)],
                         edge_key=(src_id, edge_type, dst_id),
                     )
+                    graph_resolution.flush(resolution_batch, conn)
             except EdgeEndpointMissing:
                 edges_skipped_missing_endpoint += 1
                 logger.warning(
@@ -6082,6 +6008,9 @@ class GraphPgRepository:
                         conn, new_facts=newly_created_facts, already_proposed=duplicate_pairs_proposed
                     )
                 )
+        resolution_report = resolution_batch and graph_resolution.finish_batch(
+            self, resolution_batch, already_proposed=duplicate_pairs_proposed, review_items=review_items
+        )
 
         # ---- functionally single-valued edges (spec §7.3): a (src, type)
         # pair TOUCHED by this batch (an edge of a configured type was just
@@ -6177,6 +6106,17 @@ class GraphPgRepository:
                     }
                 )
 
+        settled = statuses.settled()
+        if settled:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE claims SET document_status = :status "
+                        "WHERE corpus_file_id = :file_id AND document_status IS DISTINCT FROM :status"
+                    ),
+                    settled,
+                )
+
         # C.12 (see `run_orphan_sweep`'s docstring above): a multi-batch
         # caller opts OUT of this per-batch sweep and runs its own single
         # end-of-pass sweep instead. `sweep_skipped: False` here is honest
@@ -6216,6 +6156,7 @@ class GraphPgRepository:
             # not the fact, and an identity-grounded quote grounds even
             # less).
             "claims_accepted_via_identity": claims_accepted_via_identity,
+            "document_status_routes": statuses.route_counts(),
             "claims_rejected": claims_rejected,
             "source_urls_rejected": source_urls_rejected,
             "deferred": deferred,
@@ -6232,6 +6173,7 @@ class GraphPgRepository:
             "sweep_skipped": sweep_result["skipped"],
             "corrections_active": corrections_active,
             "review_items": review_items,
+            "resolution": resolution_report,
             # Edges NOT written because their src/dst fact was gone by the
             # time the INSERT ran — see `EdgeEndpointMissing`. Never itemized
             # per-edge (unlike `claims_rejected`): the endpoint node ids are

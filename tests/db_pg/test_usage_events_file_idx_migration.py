@@ -29,16 +29,24 @@ class _Op:
         self.created.append((name, table_name, tuple(columns)))
 
 
+_COLUMN = {"0382_usage_events_file_idx": "session_file", "0579_usage_events_time_idx": "occurred_at"}
+
+
+@pytest.fixture(params=sorted(_COLUMN))
+def revision(request):
+    return request.param
+
+
 @pytest.fixture
-def migration():
-    return importlib.import_module("migrations.versions.0382_usage_events_file_idx")
+def migration(revision):
+    return importlib.import_module(f"migrations.versions.{revision}")
 
 
-def test_builds_the_index_in_place_up_to_the_threshold(migration, monkeypatch):
+def test_builds_the_index_in_place_up_to_the_threshold(migration, revision, monkeypatch):
     fake = _Op(False)
     monkeypatch.setattr(migration, "op", fake)
     migration.upgrade()
-    assert fake.created == [(migration.INDEX_NAME, "usage_events", ("session_file",))]
+    assert fake.created == [(migration.INDEX_NAME, "usage_events", (_COLUMN[revision],))]
 
 
 def test_skips_the_build_above_the_threshold_and_names_the_statement(migration, monkeypatch, caplog):

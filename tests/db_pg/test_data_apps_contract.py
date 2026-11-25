@@ -14,6 +14,7 @@ from pathlib import Path
 import duckdb
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,11 +25,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.data_apps import DataAppsRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return DataAppsRepository(conn), conn
 
 
@@ -112,6 +111,19 @@ def test_list_filters_by_owner_and_state(repo):
     assert len(repo.list(limit=1000)) == 2
 
 
+def test_list_filters_by_a_list_of_owners_and_pages(repo):
+    a = repo.create(slug="oa", name="A", owner_user_id="u1")
+    b = repo.create(slug="ob", name="B", owner_user_id="u2")
+    repo.create(slug="oc", name="C", owner_user_id="u3")
+
+    assert {r["id"] for r in repo.list(owner_user_ids=["u1", "u2"])} == {a, b}
+    assert repo.list(owner_user_ids=[]) == []
+    first = repo.list(owner_user_ids=["u1", "u2"], limit=1)
+    rest = repo.list(owner_user_ids=["u1", "u2"], limit=1, offset=1)
+    assert {r["id"] for r in first + rest} == {a, b}
+    assert len(first) == len(rest) == 1
+
+
 def test_set_state_and_record_deploy(repo):
     aid = repo.create(slug="s", name="S", owner_user_id="u1")
     repo.set_state(aid, "deploying", detail="building image")
@@ -130,6 +142,20 @@ def test_touch_last_request(repo):
     assert repo.get(aid)["last_request_at"] is None
     repo.touch_last_request(aid)
     assert repo.get(aid)["last_request_at"] is not None
+
+
+def test_clear_error_only_flips_a_matching_error(repo):
+    aid = repo.create(slug="ce", name="CE", owner_user_id="u1")
+    repo.set_state(aid, "error", "container not listening")
+    assert repo.clear_error(aid, "deploy failed") is False
+    assert repo.get(aid)["state"] == "error"
+    assert repo.clear_error(aid, "container not listening") is True
+    row = repo.get(aid)
+    assert row["state"] == "running"
+    assert not row["state_detail"]
+    repo.set_state(aid, "stopped")
+    assert repo.clear_error(aid, "container not listening") is False
+    assert repo.get(aid)["state"] == "stopped"
 
 
 def test_list_idle_consistent(repo, backend):
@@ -168,6 +194,24 @@ def test_delete_round_trip(repo):
     assert repo.delete(aid) is True
     assert repo.get(aid) is None
     assert repo.delete(aid) is False
+
+
+def test_trashed_rows_are_hidden_unless_asked(repo, backend):
+    aid = repo.create(slug="binned", name="Binned", owner_user_id="u1")
+    assert repo.get_by_slug("binned", include_trashed=True)["id"] == aid
+    assert [r["slug"] for r in repo.list(include_trashed=True)] == ["binned"]
+    if backend == "duckdb":
+        assert repo.list(trashed_only=True) == []
+        return
+    assert repo.trash(aid, "u2") is True
+    assert repo.trash(aid, "u2") is False
+    assert repo.get_by_slug("binned") is None
+    assert repo.list() == []
+    assert [r["slug"] for r in repo.list(trashed_only=True)] == ["binned"]
+    row = repo.get_by_slug("binned", include_trashed=True)
+    assert row["trashed_by"] == "u2" and row["trashed_at"] is not None
+    assert repo.restore(aid) is True
+    assert repo.get_by_slug("binned")["trashed_at"] is None
 
 
 def test_draft_lifecycle(repo):

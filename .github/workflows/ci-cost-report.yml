@@ -51,9 +51,11 @@ jobs:
           --days "$REPORT_DAYS"
           --budget "${CI_MONTHLY_BUDGET_USD:-3000}"
           --markdown report.md --json report.json
+          --pr-selector "$PR_SELECTION"
           >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_SELECTION: ${{ vars.PR_SELECTION }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           CI_MONTHLY_BUDGET_USD: ${{ vars.CI_MONTHLY_BUDGET_USD }}
           KEBOOLA_CI_TEST_RESULTS_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}

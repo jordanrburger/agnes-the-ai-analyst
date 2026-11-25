@@ -53,7 +53,7 @@ function ServerConfigOverviewRoute() {
         history: history.isPending ? 'loading' : history.isError ? 'failed' : 'ready',
       }}
       historyHref={HISTORY_HREF}
-      search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
+      search={{ index: (d) => searchIndex(d, overview.data), synonyms: SYNONYMS, answers }}
       loading="Loading settings…"
       failed={<StateView state="failed" message="Failed to load settings" />}
     />

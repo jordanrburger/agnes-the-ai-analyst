@@ -54,6 +54,8 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
 | DS-23 | Markdown | A mark that the answer is still being written | Shipped in 16.1.0 |
 | DS-24 | AnswerActions, Clipboard | Report whether the copy succeeded | Shipped in 17.1.0 |
 | DS-25 | AnswerActions | A comment that failed to send can be sent again | Shipped in 17.2.0 |
+| DS-26 | Avatar | Initials on an identity tint, and a picture prop | Open |
+| DS-28 | Fields | Fill, edge, padding and focus tokens for every field | Open |
 
 ---
 
@@ -440,3 +442,87 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
   send feedback." and rejects, so `onDownComment` rejects too; the rethrown
   error reaches only the diagnostics buffer of `client_diag.js`, not a toast.
 - **Source:** safety finding 14, TEAG-1191 (#6302), 2026-11-01.
+
+### DS-26 Avatar: initials on an identity tint, and a picture prop
+
+- **Status:** Open.
+- **Problem:** without a Gravatar, `Avatar` draws a generated cartoon face in
+  five fixed blues (boring-avatars `beam`), so people look alike and the colours
+  ignore the theme. It takes no `src`, so a sign-in profile photo can't be shown,
+  and it can't draw initials.
+- **Ask:** a fallback of initials (one letter under 20px, two from 20px) on a
+  soft tint picked by hashing the email over a palette the app passes in, a
+  `picture` prop that wins over Gravatar, and Gravatar requested with `d=404`
+  so a missing one falls back instead of drawing a transparent image.
+- **Where:** every person avatar: artifact cards, chat co-presence, channel
+  messages, members and mentions, agent sharing, admin users, access and
+  adoption, my activity, Library, the rail account menu, API tokens and the
+  admin user header.
+- **Workaround:** `PersonAvatar` in `web/src/patterns/PersonAvatar.tsx` draws
+  the initials on a tint from the 10-hue identity palette agents use, shows
+  the sign-in photo or Gravatar over them once it loads, and replaces `Avatar`
+  in all of those places.
+- **Source:** artifact cards design pass, 2026-11-11.
+
+### DS-27 Fields, selects and secondary buttons on a tinted surface
+
+- **Need:** fields, selects and secondary buttons that sit on a tinted (sunken)
+  group read as the same grey as the group. `TextInput`, `Select` and
+  `DateInput` paint `bg-muted` and `secondary` buttons paint `bg-primary/10`,
+  and each component re-declares its colour tokens, so a parent can't
+  re-scope `--muted`. A surface prop or a `data-surface="sunken"` context the
+  components read would let them switch to the raised surface.
+- **Where:** the artifact Settings sheet's grey groups; the same applies to
+  every `SettingGroup` on a sunken surface.
+- **Workaround:** `patterns.css` gives `[class~='tw:bg-muted']` and
+  `[data-variant='secondary']` inside `.settings-sheet__pane .setting-group__rows`
+  the card colour (white in light, the raised surface in dark). Since DS-28
+  every field already takes the card fill everywhere, so this patch now only
+  matters for secondary buttons and segmented tracks in the sheet.
+- **Source:** artifact settings polish, 2026-11-13.
+
+### DS-28 Field tokens: fill, edge, hover edge and focus halo
+
+- **Need:** one place to set how every field looks. `TextInput`, `Textarea`,
+  `Combobox`, `DateInput` (through `InputGroup`) and `Select` /
+  `DateRangePicker` (through `overlayTriggerVariants`) hard-code `bg-muted`,
+  `border-input`, `px-4` and a 4px `ring-ring/50`, and expose no `data-slot`,
+  so a theme can only reach them by matching class names.
+- **Ask:** field tokens the components read (`--field-bg`, `--field-border`,
+  `--field-border-hover`, `--field-padding-x`, `--field-focus-ring`), defaulting
+  to today's values, plus a `data-slot="field"` on both shells.
+- **Where:** every field in Agnes.
+- **Workaround:** `look-next.css` matches the shell by its `tw:bg-muted`,
+  `tw:border-solid` and `tw:border-input` (or, in error and warning state,
+  `tw:border-destructive` / `tw:border-warning-500`) classes and sets the card
+  fill, an ink hairline, 12px padding (on the inner input and the addons for
+  `InputGroup`) and a 3px halo (D77), skipping OTP slots. It stops applying
+  silently if a design-system upgrade renames those classes, so check fields
+  in the new look after each `@keboola/design` bump until this ships.
+- **Source:** field refresh, 2026-11-13. It also covers fields on a sunken
+  group, so no surface needs its own field patch.
+
+### DS-29 A kind colour for spaces
+
+- **Need:** spaces now read as folders in the Artifacts grid, but there is no
+  colour of their own, so a space's folder thumbnail uses the Page colour and
+  looks like one more document.
+- **Ask:** a `space` entry in the kind palette (tint and ink, light and dark),
+  next to page, sheet and app.
+- **Where:** `FolderThumb` in the Artifacts grid, the folder icon in lists,
+  pickers and the viewer's Contents panel.
+- **Workaround:** `web/src/patterns/FolderThumb.css` sets
+  `--sheet-tone: var(--ds-kind-page)`.
+- **Source:** space folders, PR #7543, 2026-11-16.
+
+### DS-30 Checkbox: an unchecked edge people can see
+
+- **Need:** the unchecked `Checkbox` edge is about 1.25:1 against white, below
+  the 3:1 that WCAG asks of a control's boundary, so the select box on cards
+  and rows is hard to find.
+- **Ask:** an unchecked border token that reaches 3:1 on card and page
+  surfaces in both themes.
+- **Where:** select boxes on Artifacts cards and rows, and every list with
+  bulk selection.
+- **Workaround:** none.
+- **Source:** space folders, PR #7543, 2026-11-16.

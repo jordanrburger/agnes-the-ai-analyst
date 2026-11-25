@@ -78,6 +78,7 @@ from src.sharepoint_access.admin_surface import (
     subject_visible,
 )
 from src.sharepoint_access.scope import ReadScope
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,15 @@ class GraphSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Optional[str] = None
-    filters: Optional[Dict[str, Any]] = None
+    filters: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            'Attribute filters. A plain value matches exactly, e.g. {"status": "active"}. With graph_typed_values on, '
+            'a value can be {"after": "2024-11-18"} or {"before": ...} for a declared date or datetime (strict, UTC), '
+            '{"contains": "ASC 606"} for a declared list attribute, or {"gte": 1000} (gt/gte/lt/lte) for a declared '
+            'number. Several ops in one value all apply, e.g. {"after": "2024-01-01", "before": "2025-01-01"}.'
+        ),
+    )
     q: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=20, ge=1, le=100)
     # TCRD-295: k newest readable claims inline per subject (0 = none).
@@ -165,8 +174,8 @@ class GraphAggregateFilter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     attribute: str = Field(min_length=1, max_length=200)
-    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
-    op: str = Field(pattern="^(eq|gt|gte|lt|lte)$")
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge|far|via)$")
+    op: str = Field(pattern="^(eq|gt|gte|lt|lte|before|after|contains)$")
     value: Any
     period: Optional[GraphAggregatePeriod] = None
 
@@ -175,9 +184,18 @@ class GraphAggregateGroupBy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     attribute: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge)$")
+    on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge|far|via)$")
     period: Optional[GraphAggregatePeriod] = None
-    node: Optional[str] = Field(default=None, pattern="^(src|dst)$")
+    node: Optional[str] = Field(default=None, pattern="^(src|dst|far)$")
+
+
+class GraphAggregateVia(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    edge_type: str = Field(min_length=1, max_length=200)
+    from_side: str = Field(default="dst", alias="from", pattern="^(src|dst)$")
+    far_type: Optional[str] = Field(default=None, max_length=200)
+    far_id: Optional[str] = Field(default=None, max_length=200)
 
 
 class GraphAggregateRequest(BaseModel):
@@ -196,9 +214,12 @@ class GraphAggregateRequest(BaseModel):
     period: Optional[GraphAggregatePeriod] = None
     filters: List[GraphAggregateFilter] = Field(default_factory=list, max_length=graph_aggregate.MAX_FILTERS)
     group_by: Optional[GraphAggregateGroupBy] = None
+    via: Optional[GraphAggregateVia] = None
+    row_attributes: List[str] = Field(default_factory=list, max_length=graph_aggregate.MAX_ROW_ATTRIBUTES)
     limit: int = Field(default=graph_aggregate.DEFAULT_PAGE, ge=1, le=graph_aggregate.MAX_PAGE)
     rows_after: Optional[str] = Field(default=None, max_length=2000)
     groups_after: Optional[str] = Field(default=None, max_length=2000)
+    include_provisional: bool = False
 
 
 class GraphAggregateRow(BaseModel):
@@ -208,6 +229,15 @@ class GraphAggregateRow(BaseModel):
     src: Optional[str] = None
     dst: Optional[str] = None
     aliases: Optional[List[str]] = None
+    attributes: Optional[Dict[str, Any]] = None
+    provisional: Optional[bool] = None
+    unit: Optional[str] = None
+
+
+class GraphAggregateUnit(BaseModel):
+    unit: Optional[str] = None
+    counted: int
+    value: Optional[int | float | str] = None
 
 
 class GraphAggregateGroup(BaseModel):
@@ -217,6 +247,9 @@ class GraphAggregateGroup(BaseModel):
     conflicted: int
     unparsed: int
     no_value: int
+    no_via: Optional[int] = None
+    provisional: Optional[int] = None
+    mixed_units: Optional[bool] = None
 
 
 class GraphAggregateOut(BaseModel):
@@ -226,6 +259,9 @@ class GraphAggregateOut(BaseModel):
     conflicted: int
     unparsed: int
     no_value: int
+    no_via: Optional[int] = None
+    provisional: Optional[int] = None
+    provisional_included: Optional[bool] = None
     exact_over: str
     scope_note: str
     rows: List[GraphAggregateRow]
@@ -235,16 +271,43 @@ class GraphAggregateOut(BaseModel):
     groups: Optional[List[GraphAggregateGroup]] = None
     groups_truncated: Optional[bool] = None
     next_groups_after: Optional[str] = None
+    groups_overlap: Optional[bool] = None
+    units: Optional[List[GraphAggregateUnit]] = None
 
 
-DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
+DEFAULT_FACET_COUNT = 4
+MAX_FACET_TYPES = 12
+
+
+def configured_facet_types() -> list[str]:
+    from app.instance_config import get_value
+
+    configured = get_value("graph", "facet_types", default=None)
+    if isinstance(configured, (list, tuple)):
+        return [str(t) for t in configured][:MAX_FACET_TYPES]
+    return []
+
+
+def ontology_facet_types() -> list[str]:
+    from src.repositories.graph_resolution_pg import ontology_vocabulary
+
+    try:
+        vocabulary = ontology_vocabulary()
+    except Exception:
+        logger.warning("graph facets: ontology types unavailable, no default facets", exc_info=True)
+        return []
+    return [t for t in vocabulary.node_types if t not in vocabulary.person_types]
+
+
+def default_facet_types() -> list[str]:
+    return configured_facet_types() or ontology_facet_types()[:DEFAULT_FACET_COUNT]
 
 
 @router.get("/facets")
 def facts_facets(
     types: Optional[str] = Query(
         default=None,
-        description="Comma-separated fact types to facet on. Defaults to the Library's four.",
+        description="Comma-separated fact types to facet on. Defaults to the first types of the instance's own ontology.",
         max_length=200,
     ),
     limit_per_type: int = Query(default=50, ge=1, le=200),
@@ -253,9 +316,9 @@ def facts_facets(
     """Filterable entity values per type, with a document count each — what
     the Library's filter menu offers instead of hand-entered tags.
 
-    The vocabulary comes from the extraction pass (client, industry, service
-    offering, document type), so it is maintained by ingestion rather than by
-    somebody remembering to tag a file.
+    The vocabulary comes from the extraction pass and the instance's own
+    ontology, so it is maintained by ingestion rather than by somebody
+    remembering to tag a file.
 
     Gated exactly as :func:`facts_search` is: a facet lists only subjects
     this caller could reach, and each `document_count` counts only documents
@@ -264,17 +327,23 @@ def facts_facets(
     collection they cannot open. Response: ``{"facets": {type: [{"subject_id",
     "label", "document_count"}]}}``.
     """
-    wanted = [t.strip() for t in types.split(",") if t.strip()] if types else list(DEFAULT_FACET_TYPES)
-    if not wanted:
+    requested = [t.strip() for t in types.split(",") if t.strip()] if types else []
+    if types and not requested:
         raise HTTPException(status_code=422, detail="no facet types requested")
-    if len(wanted) > 12:
-        raise HTTPException(status_code=422, detail="too many facet types (max 12)")
+    if len(requested) > MAX_FACET_TYPES:
+        raise HTTPException(status_code=422, detail=f"too many facet types (max {MAX_FACET_TYPES})")
+    repo = graph_repo()
+    wanted = requested or default_facet_types()
+    if not wanted:
+        return {"facets": {}}
     try:
-        facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+        facets = repo.facet_values(scope, types=wanted, limit_per_type=limit_per_type)
     except GraphQueryTimeout as exc:
         raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     except LibraryReadTimeoutMisconfigured as exc:
         raise HTTPException(status_code=503, detail={"reason": exc.reason, "hint": str(exc)}) from None
+    if not requested:
+        facets = {t: values for t, values in facets.items() if values}
     turn_marks.note_graph_result(scope, facets)
     return {"facets": facets}
 
@@ -408,7 +477,7 @@ def facts_neighbors(
         params={"node_count": len(result.get("nodes", [])), "edge_count": len(result.get("edges", []))},
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/edges")
@@ -463,7 +532,7 @@ def facts_edges(
         },
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)
@@ -474,13 +543,15 @@ def facts_aggregate(
     was left out and a page of the rows behind it. Same posture as
     :func:`facts_edges`: any authenticated caller, all of the gate in SQL
     before any arithmetic. Answers ``404`` while ``graph.exact_answers`` is
-    off, ``409`` while the SharePoint read model is ``document``, ``429`` with
+    off, ``409`` while the SharePoint read model is ``document`` unless
+    ``graph.exact_answers_document_mode`` is on and the visibility mode is
+    ``any_evidence``, ``429`` with
     no queue past ``graph.aggregate_max_concurrent``, and ``504`` with no
     partial total when the read can't finish in time."""
     if not graph_aggregate.enabled():
         raise HTTPException(status_code=404, detail="Not found")
     try:
-        result = graph_repo().aggregate(scope, graph_aggregate.parse_spec(body.model_dump()))
+        result = graph_repo().aggregate(scope, graph_aggregate.parse_spec(body.model_dump(by_alias=True)))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except graph_aggregate.AggregateBusy as exc:
@@ -501,6 +572,7 @@ def facts_aggregate(
             "edge_type": body.edge_type,
             "filter_count": len(body.filters),
             "grouped": body.group_by is not None,
+            "via_edge_type": body.via.edge_type if body.via else None,
             "counted": result["counted"],
             "conflicted": result["conflicted"],
             "unparsed": result["unparsed"],

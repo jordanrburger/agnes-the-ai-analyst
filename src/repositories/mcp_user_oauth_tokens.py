@@ -34,6 +34,8 @@ class MCPUserOAuthTokenRepository:
         refresh_token: Optional[str] = None,
         expires_at: Optional[datetime] = None,
         scopes: Optional[str] = None,
+        *,
+        reconnected: bool = False,
     ) -> None:
         now = datetime.now(timezone.utc)
         access_enc = encrypt_secret(access_token)
@@ -47,7 +49,8 @@ class MCPUserOAuthTokenRepository:
                    refresh_token_enc = excluded.refresh_token_enc,
                    expires_at        = excluded.expires_at,
                    scopes            = excluded.scopes,
-                   updated_at        = excluded.updated_at""",
+                   updated_at        = excluded.updated_at"""
+            + (", created_at = excluded.created_at" if reconnected else ""),
             [source_id, user_id, access_enc, refresh_enc, expires_at, scopes, now, now],
         )
 

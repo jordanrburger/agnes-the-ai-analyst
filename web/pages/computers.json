@@ -1,0 +1,16 @@
+{
+  "path": "/computers",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Computers",
+    "chrome": "app",
+    "admin": false,
+    "guard": "computers",
+    "full_width": true,
+    "sheet": true
+  },
+  "gate": {}
+}

@@ -58,6 +58,18 @@ export function userMemoryApi(api: ApiClient) {
           params: { path: { agent_id: agentId, memory_id: memoryId } },
         }),
       ),
+    questionOffers: async (): Promise<boolean | null> => {
+      const { data, response } = await api.GET('/api/me/preferences/question-offers')
+      if (response.status === 404) return null
+      if (!response.ok || !data) throw new Error(`${response.status} ${response.statusText}`.trim())
+      return data.question_offers
+    },
+    setQuestionOffers: async (on: boolean): Promise<boolean> =>
+      (
+        await unwrap(
+          api.PUT('/api/me/preferences/question-offers', { body: { question_offers: on } }),
+        )
+      ).question_offers,
     setMode: (agentId: string, mode: WriteMode) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {

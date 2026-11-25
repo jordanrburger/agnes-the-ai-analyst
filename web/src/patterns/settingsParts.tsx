@@ -5,6 +5,7 @@ import {
   ChipEditor,
   Combobox,
   FileUpload,
+  MultiCombobox,
   PasswordInput,
   RadioGroup,
   SearchInput,
@@ -15,8 +16,17 @@ import {
   type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { ConfirmAction } from './ConfirmAction'
+import { multiPicker, type PickerGroup } from './EditableRows'
 import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
 import { StatusMark } from './StatusMark'
@@ -70,7 +80,10 @@ export interface SettingOption {
   value: string
   label: string
   description?: string
+  group?: string
+  groupIcon?: ReactNode
   swatch?: string
+  unavailable?: string
 }
 
 export interface UploadRule {
@@ -92,6 +105,8 @@ export interface SettingItem {
   kind: SettingKind
   control?: SettingControl
   options?: SettingOption[]
+  pickOnly?: boolean
+  allowNone?: boolean
   unit?: string | null
   displayScale?: number | null
   value: SettingValue
@@ -112,6 +127,7 @@ export interface SettingItem {
   implicitValue?: SettingValue
   example?: string
   warning?: string
+  emptyLabel?: string
 }
 
 export interface SettingsChange {
@@ -159,7 +175,7 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
     return value ? 'new key' : item.secretSet ? 'stored' : 'not set'
   }
   if (item.control === 'duration' && !value) return 'forever'
-  if (item.control === 'chips' && isEmptyValue(asList(value))) return 'any domain'
+  if (item.control === 'chips' && isEmptyValue(asList(value))) return item.emptyLabel ?? 'none'
   if (item.control === 'checks' || item.control === 'chips') {
     return asList(value)
       .map((v) => item.options?.find((o) => o.value === v)?.label ?? v)
@@ -379,7 +395,106 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
   )
 }
 
-function ChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
+function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
+  const [query, setQuery] = useState('')
+  const explicit = asList(value)
+  const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
+  const options = item.options ?? []
+  const filtering = options.length > QUICK_FILTER_THRESHOLD
+  const shown = filtering
+    ? options.filter((o) => matchesAllTerms([o.label, o.description ?? '', o.value], query))
+    : options
+  return (
+    <div className="settings__control-stack">
+      {filtering && (
+        <SearchInput
+          aria-label={`Filter ${item.label.toLowerCase()}`}
+          placeholder="Filter"
+          value={query}
+          disableDebounce
+          allowClear
+          onValueChange={setQuery}
+        />
+      )}
+      <div className="settings__checks" role="group" aria-label={item.label} id={id}>
+        {shown.map((o) => {
+          const on = list.includes(o.value)
+          const last = !item.allowNone && on && list.length === 1
+          return (
+            <Checkbox
+              key={o.value}
+              aria-label={o.label}
+              checked={on}
+              disabled={disabled || last || (!!o.unavailable && !on)}
+              description={o.unavailable ?? o.description}
+              title={
+                last
+                  ? item.key === 'auth.providers'
+                    ? 'Keep at least one way to sign in'
+                    : 'Keep at least one ticked'
+                  : undefined
+              }
+              onCheckedChange={(next: boolean) =>
+                onChange({
+                  value: next ? [...list, o.value] : list.filter((v) => v !== o.value),
+                })
+              }
+            >
+              {o.label}
+            </Checkbox>
+          )
+        })}
+        {filtering && shown.length === 0 && (
+          <p className="settings__hint">Nothing matches “{query}”.</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
+  const { options, accepts } = item
+  const picker = useMemo(
+    () =>
+      multiPicker(
+        (options ?? []).map((o) => ({
+          value: o.value,
+          label: o.label,
+          detail: o.description,
+          group: o.group,
+          groupIcon: o.groupIcon,
+        })),
+        { accepts: accepts && ((v: string) => accepts.test(v)) },
+      ),
+    [options, accepts],
+  )
+  const list = asList(value)
+  return (
+    <MultiCombobox<string, PickerGroup>
+      {...picker}
+      id={id}
+      aria-label={item.label}
+      value={list}
+      disabled={disabled}
+      placeholder={list.length ? 'Add another' : 'Search, then pick'}
+      allowClear
+      allowCreate
+      selectableGroups
+      collapsibleGroups
+      createSeparator=","
+      onValueChange={(next: string[]) =>
+        onChange({ value: item.kind === 'list' ? next : next.join(', ') })
+      }
+    />
+  )
+}
+
+function ChipsControl(props: ControlProps) {
+  if (props.item.options?.length) return <OptionChipsControl {...props} />
+  return <FreeChipsControl {...props} />
+}
+
+function FreeChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = asList(value)
   const [error, setError] = useState<string | null>(null)
   const write = (next: string[]) =>
@@ -622,40 +737,7 @@ function Control(props: ControlProps) {
     item.kind === 'number'
   )
     return <NumberControl {...props} />
-  if (control === 'checks') {
-    const explicit = asList(value)
-    const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
-    return (
-      <div className="settings__checks" role="group" aria-label={item.label} id={id}>
-        {(item.options ?? []).map((o) => {
-          const on = list.includes(o.value)
-          const last = on && list.length === 1
-          return (
-            <Checkbox
-              key={o.value}
-              aria-label={o.label}
-              checked={on}
-              disabled={disabled || last}
-              title={
-                last
-                  ? item.key === 'auth.providers'
-                    ? 'Keep at least one way to sign in'
-                    : 'Keep at least one ticked'
-                  : undefined
-              }
-              onCheckedChange={(next: boolean) =>
-                onChange({
-                  value: next ? [...list, o.value] : list.filter((v) => v !== o.value),
-                })
-              }
-            >
-              {o.label}
-            </Checkbox>
-          )
-        })}
-      </div>
-    )
-  }
+  if (control === 'checks') return <ChecksControl {...props} />
   if (control === 'seg') {
     return (
       <Segmented
@@ -713,6 +795,10 @@ function Control(props: ControlProps) {
             disabled={disabled}
             filter={(option, query) => matchesAllTerms(option.label, query)}
             itemToStringLabel={(option) => option.label}
+            itemToDisabled={(option) => !!option.unavailable}
+            itemToLabel={(option) =>
+              option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+            }
             isItemEqualToValue={(a, b) => a.value === b.value}
             onValueChange={(next) => {
               if (next) onChange({ value: next.value })
@@ -728,13 +814,18 @@ function Control(props: ControlProps) {
             onValueChange={(next: string) => onChange({ value: next })}
           >
             {options.map((o) => (
-              <RadioGroup.Item key={o.value} value={o.value} description={o.description}>
+              <RadioGroup.Item
+                key={o.value}
+                value={o.value}
+                disabled={!!o.unavailable}
+                description={o.unavailable ?? o.description}
+              >
                 {o.label}
               </RadioGroup.Item>
             ))}
           </RadioGroup>
         )}
-        {control === 'model' && (
+        {control === 'model' && !item.pickOnly && (
           <TextInput
             aria-label={`Other ${item.label.toLowerCase()}`}
             value={known || value === null ? '' : String(value)}
@@ -764,7 +855,12 @@ function Control(props: ControlProps) {
         id={id}
         aria-label={item.label}
         disabled={disabled}
-        items={(item.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
+        items={(item.options ?? []).map((o) => ({
+          value: o.value,
+          label: o.label,
+          hint: o.unavailable,
+          disabled: !!o.unavailable,
+        }))}
         value={value === null || value === undefined ? undefined : String(value)}
         placeholder={placeholder}
         onValueChange={(next: string) => onChange({ value: next })}
@@ -772,8 +868,6 @@ function Control(props: ControlProps) {
     )
   if (item.kind === 'list' || item.kind === 'map' || item.kind === 'json')
     return <TextAreaControl {...props} />
-  if (item.kind === 'readonly')
-    return <p className="settings__readonly">{formatValue(item, value)}</p>
   return (
     <TextInput
       id={id}
@@ -800,7 +894,7 @@ export interface RowProps {
   onUndo: () => void
 }
 
-export function SettingRow({
+export function ConfigRow({
   item,
   entry,
   value,
@@ -826,19 +920,21 @@ export function SettingRow({
     item.control !== 'secret' &&
     overridden &&
     !entry?.reset &&
-    !sameValue(value, resetTo)
+    !sameValue(value, resetTo) &&
+    !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable
   const resetLabel =
     item.resetFrom === 'config_file'
       ? `Use the server's value (${shownValue(item, resetTo)})`
-      : `Use the default (${shownValue(item, resetTo)})`
+      : `Use the default (${shownValue(item, resetTo) || 'none'})`
   const placeholder = inUse
     ? `In use: ${inUse}`
     : isEmptyValue(item.defaultValue)
       ? 'Not set'
       : `In use: ${shownValue(item, item.defaultValue)} (default)`
   const stated =
-    !!item.lockedReason &&
-    (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select')
+    item.kind === 'readonly' ||
+    (!!item.lockedReason &&
+      (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select'))
   const showInUseLine =
     !!inUse && ['chips', 'checks', 'upload', 'radio', 'model'].includes(item.control ?? '')
   return (
@@ -878,11 +974,13 @@ export function SettingRow({
       <div className="settings__row-control">
         {stated ? (
           <p className="settings__readonly" aria-labelledby={`${id}-label`}>
-            {item.kind === 'select'
-              ? shownValue(item, value ?? item.defaultValue)
-              : (value ?? item.defaultValue) === true
-                ? 'On'
-                : 'Off'}
+            {item.kind === 'readonly'
+              ? formatValue(item, value)
+              : item.kind === 'select'
+                ? shownValue(item, value ?? item.defaultValue)
+                : (value ?? item.defaultValue) === true
+                  ? 'On'
+                  : 'Off'}
           </p>
         ) : (
           <Control

@@ -1,10 +1,10 @@
 import type { AnyExtension } from '@tiptap/core'
 import { useRouteContext } from '@tanstack/react-router'
-import { SparklesIcon } from '@keboola/design/icons'
 import { useEditorState } from '@tiptap/react'
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
+import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconButton, Note } from '../../patterns'
+import { AgnesSparkle, IconButton, Note } from '../../patterns'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { EditPreview } from './assistant/editPreview'
 import { AssistantTarget } from './assistant/proposal'
@@ -12,15 +12,17 @@ import { commentTarget, readSelection } from './assistant/selection'
 import { DiagramAnchor } from './assistant/diagram'
 import { SlideBreaks } from './assistant/slides'
 import { SummaryPreview } from './assistant/summary'
-import { storeFor } from './assistant/store'
+import { QUICK_ACTIONS, storeFor } from './assistant/store'
 import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
 import type { EditorSlotContext, PanelTab } from './slots'
+import { QUICK_PROMPTS } from '../agnes-panel/quick'
+import { passageOf, type EditorAgnes } from './agnesTab'
 
 export const ASSISTANT_TAB = 'agnes'
 
-function useAssistantSettings(): { enabled: boolean; configured: boolean } {
+export function useAssistantSettings(): { enabled: boolean; configured: boolean } {
   const settings = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
   return {
     enabled: settings?.enabled === true,
@@ -36,7 +38,10 @@ function useDocumentLimit(): void {
   }, [limit])
 }
 
-export function useAssistantTab(context: EditorSlotContext | null): PanelTab | null {
+export function useAssistantTab(
+  context: EditorSlotContext | null,
+  agnes: EditorAgnes | null = null,
+): PanelTab | null {
   const { enabled, configured } = useAssistantSettings()
   useDocumentLimit()
   const editor = context?.editor ?? null
@@ -50,14 +55,48 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
       ),
     )
   }, [enabled, editor, subscribe])
+  if (context && agnes?.panel) {
+    const brand = agnes.panel.label
+    return agnes.more
+      ? {
+          value: ASSISTANT_TAB,
+          label: brand,
+          title: brand,
+          fill: true,
+          body: (
+            <>
+              <div className="tw:self-start tw:pb-2">
+                <ButtonInline onClick={agnes.back}>
+                  <ChevronLeftIcon aria-hidden size={14} />
+                  Back
+                </ButtonInline>
+              </div>
+              <AssistantPanel context={context} configured={configured} />
+            </>
+          ),
+        }
+      : {
+          value: ASSISTANT_TAB,
+          label: brand,
+          title: brand,
+          body: agnes.panel.body,
+          footer: agnes.panel.footer,
+        }
+  }
   if (!enabled || !context) return null
   return {
     value: ASSISTANT_TAB,
     label: 'Agnes',
-    title: 'Ask Agnes',
+    title: 'Agnes',
     fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
+}
+
+export function ClassicAssistant({ context }: { context: EditorSlotContext }): ReactNode {
+  const { enabled, configured } = useAssistantSettings()
+  if (!enabled) return null
+  return <AssistantPanel context={context} configured={configured} />
 }
 
 export function refreshAssistantChat(context: EditorSlotContext | null): void {
@@ -68,21 +107,92 @@ export function assistantExtensions(): AnyExtension[] {
   return [AssistantTarget, SlideBreaks, SummaryPreview, EditPreview, DiagramAnchor]
 }
 
-export function AssistantBubbleAction({ context }: { context: EditorSlotContext }): ReactNode {
+export function AssistantBubbleAction({
+  context,
+  onOpen,
+}: {
+  context: EditorSlotContext
+  onOpen: () => void
+}): ReactNode {
   const { enabled, configured } = useAssistantSettings()
-  if (!enabled || !configured) return null
+  if (!context.agnes && (!enabled || !configured)) return null
   return (
     <IconButton
-      label="Ask Agnes"
+      label={context.agnes ? `Change with ${context.agnes.brand}` : 'Ask Agnes'}
       variant="invisible"
       size="icon-sm"
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => context.openPanel(ASSISTANT_TAB)}
+      onClick={onOpen}
     >
-      <SparklesIcon aria-hidden size={16} />
+      <AgnesSparkle />
     </IconButton>
   )
 }
+
+export function AssistantBubbleRow({
+  context,
+  onBack,
+}: {
+  context: EditorSlotContext
+  onBack: () => void
+}): ReactNode {
+  const store = storeFor(context.editor)
+  const agnes = context.agnes
+  const run = (action: (typeof QUICK_ACTIONS)[number]['value']) => {
+    if (agnes) {
+      agnes.ask(QUICK_PROMPTS[action], passageOf(context.editor))
+      onBack()
+      return
+    }
+    store.send(context, { action })
+    context.openPanel(ASSISTANT_TAB)
+    onBack()
+  }
+  const keep = (event: { preventDefault: () => void }) => event.preventDefault()
+  return (
+    <>
+      <IconButton
+        label="Back to formatting"
+        variant="invisible"
+        size="icon-sm"
+        onMouseDown={keep}
+        onClick={onBack}
+      >
+        <ChevronLeftIcon aria-hidden size={16} />
+      </IconButton>
+      {QUICK_ACTIONS.map((item) => (
+        <Button
+          key={item.value}
+          type="button"
+          variant="invisible"
+          size="small"
+          disabled={!!agnes?.busy}
+          disabledReason={agnes?.busy ? BUSY(agnes.brand) : undefined}
+          onMouseDown={keep}
+          onClick={() => run(item.value)}
+        >
+          {item.label}
+        </Button>
+      ))}
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        onMouseDown={keep}
+        onClick={() => {
+          if (agnes) agnes.open(passageOf(context.editor))
+          context.openPanel(ASSISTANT_TAB)
+          onBack()
+        }}
+      >
+        <AgnesSparkle size={14} />
+        {agnes ? 'Describe a change…' : 'Ask Agnes…'}
+      </Button>
+    </>
+  )
+}
+
+const BUSY = (brand: string) => `${brand} is still working on the last request.`
 
 const SELECT_FIRST = 'Select the passage first, then ask Agnes to fix this'
 
@@ -113,6 +223,34 @@ export function AskAgnesAboutComment({
   })
   const [note, setNote] = useState<string | null>(null)
   const hintId = useId()
+  const agnes = context.agnes
+  if (agnes)
+    return (
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        disabled={context.readiness !== 'ready' || agnes.busy}
+        disabledReason={
+          agnes.busy
+            ? BUSY(agnes.brand)
+            : context.readiness !== 'ready'
+              ? `${agnes.brand} can’t change the page until it’s saved and editable.`
+              : undefined
+        }
+        onClick={() =>
+          agnes.ask(
+            `Change the page as this comment asks: “${thread.body ?? ''}”`,
+            quote
+              ? { exact: quote.exact, prefix: quote.prefix ?? '', suffix: quote.suffix ?? '' }
+              : passageOf(context.editor),
+          )
+        }
+      >
+        <AgnesSparkle size={14} />
+        {`Ask ${agnes.brand} to fix this`}
+      </Button>
+    )
   if (!enabled || !configured) return null
   const busy = state.phase === 'pending' || context.readiness !== 'ready'
   const needsSelection = !quote && !(selection?.ok ?? false)
@@ -127,16 +265,17 @@ export function AskAgnesAboutComment({
     context.openPanel(ASSISTANT_TAB)
   }
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
       <Button
         type="button"
-        variant="secondary"
+        variant="invisible"
         size="small"
         disabled={busy}
         disabledReason={needsSelection ? SELECT_FIRST : undefined}
         aria-describedby={needsSelection || note ? hintId : undefined}
         onClick={ask}
       >
+        <AgnesSparkle size={14} />
         Ask Agnes to fix this
       </Button>
       {needsSelection && (

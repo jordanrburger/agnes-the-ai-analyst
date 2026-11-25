@@ -7,6 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app import switches
+from app.auth.agent_surface_parity import (
+    require_human_credential_to_raise,
+    require_person_credential_to_read_own,
+)
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.human_witnessed import deny_non_human
 from src.audit_helpers import log_safe
@@ -84,6 +88,74 @@ def set_artifact_comment_emails(
     return ArtifactCommentEmails(artifact_comment_emails=value)
 
 
+class GoogleChatNotifications(BaseModel):
+    """Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off."""
+
+    google_chat_notifications: bool
+
+
+def _require_google_chat() -> None:
+    if not switches.switch_value("google_chat_notifications"):
+        raise HTTPException(status_code=404, detail={"kind": "google_chat_disabled"})
+
+
+@router.get("/google-chat-notifications", response_model=GoogleChatNotifications)
+def get_google_chat_notifications(user: dict = Depends(current_user)) -> GoogleChatNotifications:
+    """Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off."""
+    _require_google_chat()
+    return GoogleChatNotifications(
+        google_chat_notifications=user_preferences_repo().get_google_chat_notifications(str(user["id"]))
+    )
+
+
+@router.put("/google-chat-notifications", response_model=GoogleChatNotifications)
+def set_google_chat_notifications(
+    body: GoogleChatNotifications, user: dict = Depends(current_user)
+) -> GoogleChatNotifications:
+    """Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged."""
+    _require_google_chat()
+    value = user_preferences_repo().set_google_chat_notifications(str(user["id"]), body.google_chat_notifications)
+    log_safe(
+        user_id=user["id"],
+        action="user.google_chat_notifications.update",
+        resource=f"user:{user['id']}",
+        params={"google_chat_notifications": value},
+    )
+    return GoogleChatNotifications(google_chat_notifications=value)
+
+
+class QuestionOffers(BaseModel):
+    """Whether Agnes may offer the caller open knowledge questions colleagues raised, under a finished chat answer. `true` until they turn it off."""
+
+    question_offers: bool
+
+
+def _require_question_offers() -> None:
+    if not (switches.switch_value("corporate_memory_v2") and switches.switch_value("memory_question_offers")):
+        raise HTTPException(status_code=404, detail={"error": "question_offers_disabled"})
+
+
+@router.get("/question-offers", response_model=QuestionOffers)
+def get_question_offers(user: dict = Depends(current_user)) -> QuestionOffers:
+    """Whether Agnes may offer the caller open knowledge questions in chat. On until they turn it off."""
+    _require_question_offers()
+    return QuestionOffers(question_offers=user_preferences_repo().get_question_offers(str(user["id"])))
+
+
+@router.put("/question-offers", response_model=QuestionOffers)
+def set_question_offers(body: QuestionOffers, user: dict = Depends(current_user)) -> QuestionOffers:
+    """Turn offers of open knowledge questions in chat on or off for the caller. Offers already shown stay answerable."""
+    _require_question_offers()
+    value = user_preferences_repo().set_question_offers(str(user["id"]), body.question_offers)
+    log_safe(
+        user_id=user["id"],
+        action="user.question_offers.update",
+        resource=f"user:{user['id']}",
+        params={"question_offers": value},
+    )
+    return QuestionOffers(question_offers=value)
+
+
 ApprovalLevelValue = Literal["ask", "except_critical", "everything"]
 
 
@@ -93,12 +165,20 @@ class ApprovalLevel(BaseModel):
     level: ApprovalLevelValue
 
 
+class ApprovalLevelOut(ApprovalLevel):
+    """Your default approval level. `limit` is the highest level the instance admin allows; `effective` is what applies, your level held to that limit."""
+
+    limit: ApprovalLevelValue
+    effective: ApprovalLevelValue
+
+
 class AgentApprovalLevel(BaseModel):
-    """Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies."""
+    """Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows."""
 
     agent_id: str
     level: ApprovalLevelValue | None = None
     effective: ApprovalLevelValue
+    limit: ApprovalLevelValue
 
 
 class AgentApprovalLevelUpdate(BaseModel):
@@ -124,29 +204,62 @@ def _usable_agent(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) ->
     return _load_agent(agent_id, user, conn, require_owner=False)
 
 
+def _require_within_limit(level: str | None) -> None:
+    from app.chat.approval_level import instance_limit, within_limit
+
+    if level is not None and not within_limit(level):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "approval_level_above_instance_limit",
+                "message": f"your admin allows at most {instance_limit()} on this instance",
+                "limit": instance_limit(),
+            },
+        )
+
+
+def _default_level(user_id: str) -> ApprovalLevelOut:
+    from app.chat.approval_level import capped, instance_limit
+
+    level = user_preferences_repo().get_approval_level(user_id)
+    return ApprovalLevelOut(level=level, limit=instance_limit(), effective=capped(level))
+
+
+def _require_session_to_raise(request: Request, user: dict, before: str, after: str) -> None:
+    from app.chat.approval_level import raises
+
+    if raises(before, after):
+        require_session_token(request, user)
+
+
 def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
+    from app.chat.approval_level import capped, instance_limit
+
     repo = user_preferences_repo()
     return AgentApprovalLevel(
         agent_id=agent_id,
         level=repo.get_agent_approval_level(user_id, agent_id),
-        effective=repo.effective_approval_level(user_id, agent_id),
+        effective=capped(repo.effective_approval_level(user_id, agent_id)),
+        limit=instance_limit(),
     )
 
 
-@router.get("/approval-level", response_model=ApprovalLevel)
-def get_approval_level(user: dict = Depends(current_user)) -> ApprovalLevel:
-    """Your default approval level for every agent you use. `ask` until you choose otherwise."""
+@router.get("/approval-level", response_model=ApprovalLevelOut)
+def get_approval_level(user: dict = Depends(require_person_credential_to_read_own)) -> ApprovalLevelOut:
+    """Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run."""
     _require_approval_levels()
-    return ApprovalLevel(level=user_preferences_repo().get_approval_level(str(user["id"])))
+    return _default_level(str(user["id"]))
 
 
-@router.put("/approval-level", response_model=ApprovalLevel)
+@router.put("/approval-level", response_model=ApprovalLevelOut)
 def set_approval_level(
-    body: ApprovalLevel, request: Request, user: dict = Depends(require_session_token)
-) -> ApprovalLevel:
-    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token."""
+    body: ApprovalLevel, request: Request, user: dict = Depends(require_human_credential_to_raise)
+) -> ApprovalLevelOut:
+    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
+    _require_within_limit(body.level)
+    _require_session_to_raise(request, user, user_preferences_repo().get_approval_level(str(user["id"])), body.level)
     level = user_preferences_repo().set_approval_level(str(user["id"]), body.level)
     log_safe(
         user_id=user["id"],
@@ -154,16 +267,16 @@ def set_approval_level(
         resource=f"user:{user['id']}",
         params={"level": level},
     )
-    return ApprovalLevel(level=level)
+    return _default_level(str(user["id"]))
 
 
 @router.get("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
 def get_agent_approval_level(
     agent_id: str,
-    user: dict = Depends(current_user),
+    user: dict = Depends(require_person_credential_to_read_own),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Your approval level for one agent you own or that is shared with you."""
+    """Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector."""
     _require_approval_levels()
     _usable_agent(agent_id, user, conn)
     return _agent_level(str(user["id"]), agent_id)
@@ -174,14 +287,18 @@ def set_agent_approval_level(
     agent_id: str,
     body: AgentApprovalLevelUpdate,
     request: Request,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_human_credential_to_raise),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you."""
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _usable_agent(agent_id, user, conn)
-    level = user_preferences_repo().set_agent_approval_level(str(user["id"]), agent_id, body.level)
+    _require_within_limit(body.level)
+    repo = user_preferences_repo()
+    after = body.level if body.level is not None else repo.get_approval_level(str(user["id"]))
+    _require_session_to_raise(request, user, repo.effective_approval_level(str(user["id"]), agent_id), after)
+    level = repo.set_agent_approval_level(str(user["id"]), agent_id, body.level)
     log_safe(
         user_id=user["id"],
         action="user.approval_level.agent_update",

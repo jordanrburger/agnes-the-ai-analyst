@@ -502,7 +502,7 @@ def undelivered_subscriptions(
     ]
 
 
-def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List[dict]:
+def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection | None, user: dict) -> List[dict]:
     """Return the distinct, prefixed plugin list this user is allowed to install.
 
     Each entry:
@@ -708,7 +708,7 @@ def _store_install_in_scope(row: dict, scoped: frozenset[str]) -> bool:
     return row.get("id") in scoped or f"{STORE_MARKETPLACE_ID}/{row.get('name')}" in scoped
 
 
-def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection, principal) -> List[dict]:
+def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection | None, principal) -> List[dict]:
     """Served plugin set for a restricted principal (V1d seam 3).
 
     The live intersection is the authority: an admin-curated entry survives
@@ -719,8 +719,8 @@ def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection, principal) -
     not the raw grant table — so the agent can never receive a plugin the
     owner is granted but has not put in their stack, and a scope row naming
     a plugin the owner does not hold is silently dropped (never an
-    elevation). A ``SessionPrincipal`` has no single owner, so its candidate
-    set is built from the intersection alone.
+    elevation). A principal with no owner builds its candidate set from
+    the intersection alone.
 
     **Store installs** (``source`` ``store`` / ``store-bundle``) are the
     owner's PERSONAL installs, resolved through ``user_store_installs`` and
@@ -749,8 +749,6 @@ def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection, principal) -
     allowed = frozenset(principal.intersection.get(ResourceType.MARKETPLACE_PLUGIN.value, frozenset()))
     owner_user_id = getattr(principal, "owner_user_id", None)
     if not owner_user_id:
-        # Co-session: no owner to resolve a served set from. The intersection
-        # (built from the live participant set) is the whole authority.
         return _entries_for_grant_keys(allowed)
 
     scoped_plugins = agent_scope_filter(getattr(principal, "agent_id", None), "plugins_mode", "plugin")
@@ -804,7 +802,7 @@ def _entries_for_grant_keys(keys: frozenset[str]) -> List[dict]:
 
 
 def resolve_user_marketplace(
-    conn: duckdb.DuckDBPyConnection,
+    conn: duckdb.DuckDBPyConnection | None,
     user,
     *,
     store_install_filter: Optional[Callable[[dict], bool]] = None,
@@ -815,7 +813,7 @@ def resolve_user_marketplace(
 
         (admin_granted ∩ (subscriptions ∪ required)) ∪ store_installs
 
-    A restricted principal (co-session / agent-session token) takes the
+    A restricted principal (agent-session token) takes the
     intersection-filtered path — see ``_resolve_principal_marketplace``.
 
     ``store_install_filter`` narrows the trailing ``∪ store_installs`` union,

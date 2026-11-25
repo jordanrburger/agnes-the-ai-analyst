@@ -167,6 +167,8 @@ async def delete_datasource_secret(
     system_secrets_repo().delete(name)
     if name == "BIGQUERY_SERVICE_ACCOUNT_JSON":
         from connectors.bigquery.access import get_bq_access
+        from connectors.bigquery.auth import clear_token_cache
 
+        clear_token_cache()
         get_bq_access.cache_clear()
     _audit(user["id"], "datasource.secret.clear", f"datasource_secret:{name}")

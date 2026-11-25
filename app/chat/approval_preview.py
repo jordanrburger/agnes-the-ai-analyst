@@ -25,7 +25,7 @@ What the server vouches for is the artifact's identity: the title, the
 reader link and the version numbers come from the registry, resolved for
 the session's EFFECTIVE identity — :func:`lookup_principal`, through the
 same ``content_principal`` the delivered content and the broker's tool calls
-resolve for, so a co-session or a scoped agent sees its intersection and
+resolve for, so a scoped agent sees its intersection and
 never the owner's whole authority — and gated by the predicate the write
 route itself applies (``require_artifact_level("read")`` =
 :func:`app.artifacts.access.effective_level`; NOT the public-link rule the
@@ -64,7 +64,7 @@ import logging
 import re
 from typing import Any
 
-from src.artifacts.queries import MAX_SQL_CHARS
+from src.artifacts.queries import MAX_SQL_CHARS, lock_choices_of
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +161,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "html",
             "markdown",
             "markdown_source",
+            "parts",
             "title",
             "note",
             "design_system",
@@ -285,10 +286,10 @@ def _resolve_artifact(ref: Any, user: Any) -> tuple[dict | None, str | None]:
         return None, None
     try:
         from app.artifacts import access
-        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+        from src.artifacts.refs import ArtifactRefError
 
         try:
-            _kind, token = parse_artifact_ref(ref)
+            token = access.ref_token(ref, user)
         except ArtifactRefError:
             return None, None
         artifact = access.resolve_agent_artifact(token)
@@ -443,6 +444,11 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
     }
 
 
+UNLOCK_WARNING = (
+    "Numbers of an earlier version disappear until the newest certified version has run, and stay hidden while the "
+    "query is not certified or metric governance is off. Agnes cannot lock back to an earlier version."
+)
+
 #: The fields of a query that are published with it — every one
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
@@ -478,6 +484,17 @@ def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | No
         return None, []
     invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
     return [q.as_dict() for q in manifest.queries], invalid
+
+
+def version_lock_facts(choices: dict[str, bool]) -> tuple[list[dict[str, str]], list[str]]:
+    locked = [name for name, value in choices.items() if value]
+    unlocked = [name for name, value in choices.items() if not value]
+    facts = []
+    if locked:
+        facts.append({"label": "Keeps at its current certified version", "value": ", ".join(locked)})
+    if unlocked:
+        facts.append({"label": "Follows the newest certified version", "value": ", ".join(unlocked)})
+    return facts, [UNLOCK_WARNING] if unlocked else []
 
 
 def _query_change(before: dict, after: dict) -> dict | None:
@@ -790,8 +807,28 @@ def _version_dry_run(
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),
         media=asset_refs.media_lookup(artifact_id),
+        artifact_id=artifact_id,
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
+
+
+def _composed_payload(parts: dict, title: str | None, artifact: dict | None) -> tuple[dict, list[str]]:
+    from src.artifacts import composed as model
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import service
+
+    try:
+        require_enabled()
+        composed = ComposedArtifacts(service())
+        effective = title or (artifact or {}).get("title") or "Untitled artifact"
+        built = composed.build(composed.canonical(model.parse_parts(parts)), str(effective))
+    except ArtifactError as exc:
+        return {}, [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: composed parts failed", exc_info=True)
+        return {}, ["the parts could not be checked — review them before allowing"]
+    return {"html": built.html, "markdown_source": built.markdown}, []
 
 
 def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[str]]:
@@ -1065,6 +1102,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             return value if isinstance(value, str) else None
 
         payload = _artifact_content_payload(_str("html"), _str("markdown"), _str("markdown_source"))
+        composed_refusals: list[str] = []
+        if isinstance(args.get("parts"), dict):
+            payload, composed_refusals = _composed_payload(args["parts"], _str("title"), artifact)
         content = None
         fmt = None
         if payload.get("html"):
@@ -1123,7 +1163,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             viewer=_viewer(user),
             artifact_id=str(artifact["id"]) if artifact else None,
         )
-        preview["refusals"] = list(dict.fromkeys(base_refusals + preview["refusals"]))
+        preview["refusals"] = list(dict.fromkeys(base_refusals + composed_refusals + preview["refusals"]))
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
         explicit_title = args.get("title") if isinstance(args.get("title"), str) and args["title"].strip() else None
         if checked is not None:
@@ -1168,6 +1208,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
+        lock_facts, lock_warnings = version_lock_facts(lock_choices_of(args.get("queries")))
+        if lock_facts:
+            preview["facts"], preview["warnings"] = lock_facts, lock_warnings
         preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
             args,
@@ -1219,7 +1262,7 @@ def arguments_of(frame: dict) -> dict | None:
 def lookup_principal(session: Any, user_email: str | None) -> Any:
     """The identity the preview resolves the artifact for: the session's
     EFFECTIVE principal — the owner row for a solo session, a restricted
-    ``SessionPrincipal`` / ``AgentPrincipal`` for a co-session or a
+    ``AgentPrincipal`` for a
     narrowing agent session — through the same resolver the delivered
     content and the broker's tool calls use
     (:func:`app.chat.session_identity.content_principal`), so a card can

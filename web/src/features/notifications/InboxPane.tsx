@@ -2,6 +2,7 @@ import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PaneHostContext } from '../../patterns/PaneHost'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import { StateView } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
@@ -27,6 +28,7 @@ export interface InboxPaneProps {
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
+  onRemove: (item: NotificationItem) => void
   onLeave: (href: string) => void
   onChanged?: () => void
 }
@@ -68,6 +70,7 @@ export function InboxPane({
   onClose,
   onOpenPage,
   onMarkRead,
+  onRemove,
   onLeave,
   onChanged,
 }: InboxPaneProps) {
@@ -154,23 +157,11 @@ export function InboxPane({
           />
         )}
         {item && (
-          <span
-            title={displayTitle(item)}
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              fontSize: 14,
-              fontWeight: 500,
-              color: 'var(--ds-text-primary)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <RecordTitle variant="bar" title={displayTitle(item)}>
             {displayTitle(item)}
-          </span>
+          </RecordTitle>
         )}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
           {item && content.kind === 'panel' && content.panel.name === 'share_request' && (
             <PageLink
               item={item}
@@ -210,7 +201,10 @@ export function InboxPane({
         </div>
       </div>
       <div style={WRAP_STYLE}>
-        <div style={framedSrc && !frameFailed ? FRAMED_BODY_STYLE : BODY_STYLE}>
+        <div
+          className="inbox-pane__body"
+          style={framedSrc && !frameFailed ? FRAMED_BODY_STYLE : BODY_STYLE}
+        >
           {!item && loading ? (
             <PaneSkeleton />
           ) : !item ? (
@@ -262,6 +256,7 @@ export function InboxPane({
               agentProfiles={agentProfiles}
               now={now}
               onMarkRead={onMarkRead}
+              onRemove={onRemove}
               onViewDetails={setDetailsId}
               onOpenPage={onOpenPage}
               onLeave={onLeave}

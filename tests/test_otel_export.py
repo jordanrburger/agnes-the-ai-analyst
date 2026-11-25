@@ -713,15 +713,16 @@ def test_summarize_sse_reassembles_text_and_tool_use():
     assert summary["blocks"][1]["input"] == {"cmd": "ls"}
 
 
-def test_summarize_sse_reads_an_in_band_error_type_and_never_its_message():
+def test_summarize_sse_reads_an_in_band_error_type_and_a_bounded_message():
     body = (
         'event: message_start\ndata: {"type":"message_start","message":{"model":"m"}}\n\n'
         'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"PROMPT TEXT"}}\n\n'
     ).encode()
     summary = otel.summarize_completion(body, "text/event-stream")
     assert summary["error_type"] == "rate_limit_error"
-    assert "PROMPT TEXT" not in json.dumps(summary)
+    assert summary["error_message"] == "PROMPT TEXT"
     assert otel.sse_error_type(body) == "rate_limit_error"
+    assert otel.sse_error_message(body) == "PROMPT TEXT"
 
 
 def test_summarize_sse_bounds_an_unshaped_error_type_and_ignores_clean_streams():

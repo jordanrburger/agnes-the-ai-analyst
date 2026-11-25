@@ -83,6 +83,21 @@ describe('paneContent', () => {
     ).toEqual({ kind: 'summary' })
   })
 
+  it('frames a full app screen the server can embed', () => {
+    expect(
+      paneContent(
+        {
+          kind: 'artifact_watch',
+          url: '/artifacts/a1#rv-thread-t1',
+          frame_url: '/artifacts/a1?embedded=1#rv-thread-t1',
+          target_id: 'a1',
+        },
+        [{ path: '/artifacts/{artifact_id}', spa: true, app_screen: true }],
+        ORIGIN,
+      ),
+    ).toEqual({ kind: 'framed', src: '/artifacts/a1?embedded=1#rv-thread-t1' })
+  })
+
   it('still renders an ordinary page natively', () => {
     expect(
       paneContent(

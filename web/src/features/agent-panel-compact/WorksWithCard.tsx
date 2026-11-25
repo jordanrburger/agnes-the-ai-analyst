@@ -1,16 +1,28 @@
+import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ReachChips } from '../agent-conversation/ReachChips'
+import { agentReachQuery } from '../agents-list/agentQueries'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
 
-export function WorksWithCard({ agent, client }: { agent: AgentIndexRow; client: AgentsListApi }) {
+export function WorksWithCard({
+  agent,
+  client,
+  onAdd,
+  connectionMarks = false,
+}: {
+  agent: AgentIndexRow
+  client: AgentsListApi
+  onAdd?: () => void
+  connectionMarks?: boolean
+}) {
   const reach = useQuery<AgentReach>({
-    queryKey: ['agent-reach', agent.id],
-    queryFn: () => client.reach(agent.id),
+    ...agentReachQuery(agent.id, () => client.reach(agent.id)),
     retry: false,
   })
   const recipient = isRecipient(agent)
@@ -18,16 +30,22 @@ export function WorksWithCard({ agent, client }: { agent: AgentIndexRow; client:
   const areas = reach.data?.areas ?? []
   const groups = reachGroups(areas, areas.length > 0 && areas.every((a) => a.open_ended))
   const missing = reach.data?.missing ?? 0
+  const add = onAdd ? (
+    <ButtonInline color="link" onClick={onAdd}>
+      Add
+    </ButtonInline>
+  ) : undefined
   if (reach.isError)
     return (
-      <PanelCard card="works" title="Works with">
+      <PanelCard card="works" title="Works with" actions={add}>
         <CardFailed
           message="What this agent works with could not be loaded."
           onRetry={() => void reach.refetch()}
         />
       </PanelCard>
     )
-  if (groups.length === 0 && missing === 0) return null
+  const empty = groups.length === 0 && missing === 0
+  if (empty && (!add || !reach.isSuccess)) return null
   const reconnect = reconnectCount(
     groups.flatMap((g) => g.items),
     recipient ? owner : null,
@@ -37,8 +55,19 @@ export function WorksWithCard({ agent, client }: { agent: AgentIndexRow; client:
       card="works"
       title="Works with"
       meta={reconnect > 0 ? `${reconnect} to reconnect` : undefined}
+      actions={add}
     >
-      <ReachChips groups={groups} missing={missing} recipient={recipient} owner={owner} />
+      {empty ? (
+        <StateView state="empty" message="No connections yet." />
+      ) : (
+        <ReachChips
+          groups={groups}
+          missing={missing}
+          recipient={recipient}
+          owner={owner}
+          connectionMarks={connectionMarks}
+        />
+      )}
     </PanelCard>
   )
 }

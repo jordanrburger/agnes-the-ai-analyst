@@ -217,7 +217,7 @@ def test_removing_one_spender_succeeds_after_another_lost_access(people, wallet,
     monkeypatch.setattr("src.wallet.mandates._agent_owner_id", lambda agent_id: "u1")
     owner = {"id": "u1", "email": "u1@example.com"}
     revision = people.get_mandate(mandate["id"])["revision"]
-    updated = update_mandate_for(owner, mandate["id"], revision, {}, [("user", "u3")])
+    updated = update_mandate_for(owner, mandate["id"], revision, {}, [("user", "u3")], now=NOW)
     assert updated["revision"] == revision + 1
     assert [s["principal_id"] for s in people.spenders_of(mandate["id"])] == ["u3"]
 

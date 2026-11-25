@@ -95,6 +95,7 @@ def _build(
     lookup: Any,
     prior: Mapping[str, Any] | None = None,
     cut: datetime | None = None,
+    carry_cwds: bool = False,
 ) -> tuple[dict[str, Any], ProjectionPass]:
     projected = project_rows(
         session,
@@ -105,6 +106,7 @@ def _build(
         lookup=lookup,
         prior=prior,
         cut=cut,
+        carry_cwds=carry_cwds,
     )
     return _assemble(session, projected, session_file=session_file, username=username, user_id=user_id), projected
 
@@ -143,6 +145,7 @@ class _Checkpoint:
     excluded: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     since: datetime | None = None
     reopened: Sequence[str] = ()
+    reattribute: MarketplaceItemLookup | None = None
 
     def row(self, revision: int, turns: Sequence[Mapping[str, Any]], elsewhere: set[str]) -> dict | None:
         if self.state is None or self.cut is None:
@@ -173,6 +176,7 @@ def _write(
     summary = projection["summary"]
     since = checkpoint.since if checkpoint else None
     excluded = checkpoint.excluded if checkpoint else {}
+    reattribute = checkpoint.reattribute if checkpoint else None
     with store.engine.begin() as conn:
         marks = _marks(session) if checkpoint else None
         if not store.claim_projection_in(conn, session["id"], session["revision"], marks=marks):
@@ -200,6 +204,7 @@ def _write(
             since=since,
             event_uuids=checkpoint.reopened if checkpoint else (),
         )
+        reattributed = usage.reattribute_in(conn, session_file, reattribute) if reattribute is not None else 0
         usage.upsert_summary_in(conn, summary, processor_version=USAGE_PROCESSOR_VERSION)
         record_session_summary(summary, client_name=projection["client"], conn=conn)
         if checkpoint is not None:
@@ -209,7 +214,7 @@ def _write(
             else:
                 store.save_projection_checkpoint_in(conn, session["id"], saved)
         store.mark_projected_in(conn, session["id"], session["revision"], clean=checkpoint is not None)
-    return {**written, "events": len(projection["events"])}
+    return {**written, "events": len(projection["events"]), "reattributed": reattributed}
 
 
 def _inputs(session_file: str, username: str | None, user_id: str | None, lookup: Any) -> dict[str, Any]:
@@ -223,10 +228,15 @@ def _inputs(session_file: str, username: str | None, user_id: str | None, lookup
 
 
 def _stale_reason(
-    session: Mapping[str, Any], checkpoint: Mapping[str, Any] | None, inputs: Mapping[str, Any]
+    session: Mapping[str, Any],
+    checkpoint: Mapping[str, Any] | None,
+    inputs: Mapping[str, Any],
+    *,
+    reattribution: bool,
+    merged_upload: bool,
 ) -> str | None:
     dirty_from, full = _marks(session)
-    if session.get("has_file"):
+    if merged_upload:
         return "merged_upload"
     if checkpoint is None:
         return "no_checkpoint"
@@ -239,6 +249,8 @@ def _stale_reason(
     if dirty_from is None:
         return "unmarked"
     for key, value in inputs.items():
+        if reattribution and key == "lookup_fingerprint":
+            continue
         if checkpoint[key] != value:
             return f"changed_{key}"
     if dirty_from < checkpoint["checkpoint_at"]:
@@ -251,12 +263,20 @@ def _cut(rows: Sequence[Mapping[str, Any]]) -> datetime:
 
 
 def _project_checkpointed(
-    store: Any, session: Mapping[str, Any], *, session_file: str, username: str | None, user_id: str | None
+    store: Any,
+    session: Mapping[str, Any],
+    *,
+    session_file: str,
+    username: str | None,
+    user_id: str | None,
+    reattribution: bool,
+    merged: bool,
 ) -> tuple[dict | None, str | None]:
     lookup = MarketplaceItemLookup()
     inputs = _inputs(session_file, username, user_id, lookup)
     stored = store.projection_checkpoint(session["id"])
-    reason = _stale_reason(session, stored, inputs)
+    merged_upload = bool(session.get("has_file")) and not merged
+    reason = _stale_reason(session, stored, inputs, reattribution=reattribution, merged_upload=merged_upload)
     if reason is None and stored is not None:
         since = stored["checkpoint_at"]
         prior = stored["state"]
@@ -272,6 +292,7 @@ def _project_checkpointed(
                 lookup=lookup,
                 prior=prior,
                 cut=cut,
+                carry_cwds=merged,
             )
             if store.has_events_before(session["id"], session["part"], projected.probe_keys, since):
                 raise Fallback("crosses_checkpoint")
@@ -282,6 +303,7 @@ def _project_checkpointed(
                 excluded=prior.get("excluded") or {},
                 since=since,
                 reopened=projected.reopened,
+                reattribute=lookup if stored["lookup_fingerprint"] != inputs["lookup_fingerprint"] else None,
             )
             return _write(store, session, session_file, projection, user_id, checkpoint), None
         except Fallback as exc:
@@ -289,9 +311,16 @@ def _project_checkpointed(
         except ValueError:
             reason = "fold_order"
     rows = store.events(session["id"])
-    cut = _cut(rows) if rows and not session.get("has_file") else None
+    cut = _cut(rows) if rows and not merged_upload else None
     projection, projected = _build(
-        session, rows, session_file=session_file, username=username, user_id=user_id, lookup=lookup, cut=cut
+        session,
+        rows,
+        session_file=session_file,
+        username=username,
+        user_id=user_id,
+        lookup=lookup,
+        cut=cut,
+        carry_cwds=merged,
     )
     return _write(store, session, session_file, projection, user_id, _Checkpoint(projected.state, cut, inputs)), reason
 
@@ -319,10 +348,19 @@ def project_session(session_id: str) -> dict[str, Any]:
         username, user_id = _owner(session)
         path: dict[str, Any] = {}
         if switch_value("session_projection_incremental"):
+            reattribution = bool(switch_value("session_projection_reattribution"))
             written, reason = _project_checkpointed(
-                store, session, session_file=session_file, username=username, user_id=user_id
+                store,
+                session,
+                session_file=session_file,
+                username=username,
+                user_id=user_id,
+                reattribution=reattribution,
+                merged=bool(switch_value("session_projection_merged_incremental")),
             )
             path = {"projection": "full" if reason else "incremental", "fallback": reason}
+            if reattribution and written is not None:
+                path["reattributed"] = written["reattributed"]
         else:
             projection = build_projection(
                 session,

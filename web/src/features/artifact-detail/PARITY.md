@@ -141,19 +141,19 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] Person search (≥2 chars, 250 ms debounce, out-of-order responses dropped), datalist "Name <email>"; 429 → "Too many searches, try again in a minute." — `#pd-people-add-input` → `GET /api/artifacts/people?q=…&limit=10` — owner+, not trashed (React: design-system Combobox; each term is one cached query, so late answers cannot overwrite newer ones)
 - [x] "Add person" / Enter: exact label or email match; already listed → "{email} already has access to this artifact."; no match → "No person matches “{typed}”. Type at least 2 characters and pick one from the list." — `#pd-people-add`, `addPerson`, `#pd-people-err` — owner+, not trashed
 - [x] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+ (TEAG-1147: React keeps people in the Share dialog's draft; adds, role changes and removals show in the dialog's change summary and save with its Save, in the same request as the groups)
-- [x] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed
+- [x] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed (decided 2026-11-13: dropped from Share, the role picker on each added row already says Reader)
 
 ### Who can open the link
 
-- [x] Heading "Who can open the link" — all
-- [x] Choice cards (radiogroup; whole card clickable): "Public link" — "Anyone with the link can open it, signed in or not." (absent when `public-off`); "Everyone signed in" — "Everyone signed in to {instance} can open it."; "Only the people and groups above" — "Only you and the people and groups listed above." — `#pd-access-reach`, `[data-reach-card]` — owner+, not trashed (decided, D46: the choices are titled with the shared vocabulary, "Public link" / "Everyone" / "Only the people and groups above"; the descriptions keep the Jinja wording)
+- [x] Heading "Who can open the link" — all (decided 2026-11-13: in Share it reads "General access", one select plus the chosen option's one-line description)
+- [x] Choice cards (radiogroup; whole card clickable): "Public link" — "Anyone with the link can open it, signed in or not." (absent when `public-off`); "Everyone signed in" — "Everyone signed in to {instance} can open it."; "Only the people and groups above" — "Only you and the people and groups listed above." — `#pd-access-reach`, `[data-reach-card]` — owner+, not trashed (decided, D46: the choices are titled with the shared vocabulary, "Public link" / "Everyone" / "Only people with access"; 2026-11-13: one select, only the chosen option's description shows, password and end date appear under it for Public link and Everyone)
 - [x] Read-only: chosen title + description — `.pd-access__value` — read, contribute, manage (and anyone on a trashed artifact)
 - [x] Password block shown only while "Public link" is picked: checkbox "Require a password to open the link" (hint "Anyone opening the public link enters it first; you and Editors skip it."), password input (placeholder "Password is set; type a new one to change it" / "Enter at least 8 characters") shown while ticked, focused on tick — `#pd-access-password`, `#pd-access-password-on`, `#pd-access-password-input` — owner+, not trashed, not `public-off`
 - [x] Public link turned off but artifact is public: "Public link turned off on this instance — only signed-in people it is shared with can open it." + " Pick another option to change who can open it." for editors of groups — `#pd-access-public-off` — all, `public-off`
 
 ### How others can contribute / Comments rules
 
-- [x] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
+- [x] Heading "Collaboration settings" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all (decided 2026-11-13: comment rules are not in Share any more; they live in Settings › Access › Comments, and Share links there with "Comment settings")
 - [x] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
 - [x] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
 - [x] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed
@@ -383,6 +383,10 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 - [x] Section "Transfer ownership (Admin)" (collapse `artifact-transfer`, collapsed), status "admin only"; note "The new owner gets full control; you keep your current level." — `#pd-transfer` — page-admin (also on trashed)
 - [x] "New owner user ID" (placeholder "usr_…") + danger "Transfer": empty → toast "Enter the new owner's user ID"; confirm "Transfer ownership?" → toast "Ownership transferred", reload — `#pd-new-owner`, `#pd-transfer-owner` → `POST /api/admin/artifacts/{id}/transfer-ownership` `{new_owner_user_id}` — page-admin
+
+## Settings and Share from the web editor
+
+- [x] Decided 2026-11-13: the editor's title menu has Share… (manage and up) and Settings… once the document exists; both open the viewer's Share dialog and Settings sheet over the editor, so lifecycle, access, comments, analytics, Space and pages, reader view, live data and notifications are reachable while editing. Rename stays the editor's own title field. Rotate link, password, owner offer, trash, Details and Versions stay in the viewer's Settings, one Back away; the draft is kept.
 
 ## Rail (paper theme only)
 

@@ -2363,13 +2363,13 @@ class TestPolicyPreviewMatrix:
 
 
 class _FakeBqJob:
-    def __init__(self, *, table=None, bytes_processed=0, schema=(), job_id=None):
+    def __init__(self, *, table=None, bytes_processed=0, schema=(), job_id=None, referenced_tables=()):
         self._table = table
         self.total_bytes_processed = bytes_processed
         self.total_bytes_billed = bytes_processed
         self.schema = list(schema)
         self.job_id = job_id
-        self.referenced_tables = []
+        self.referenced_tables = list(referenced_tables)
         self.statement_type = "SELECT"
 
     def to_arrow(self, create_bqstorage_client=True):
@@ -2418,6 +2418,7 @@ class _FakeBqClient:
         self.costly_column = costly_column
         self.calls = []
         self._jobs = 0
+        self._referenced = []
 
     def get_table(self, ref):
         from types import SimpleNamespace
@@ -2440,7 +2441,7 @@ class _FakeBqClient:
             bytes_processed = None
         elif self.table_type == "EXTERNAL":
             bytes_processed = 0
-        return _FakeBqJob(bytes_processed=bytes_processed, schema=schema)
+        return _FakeBqJob(bytes_processed=bytes_processed, schema=schema, referenced_tables=self._referenced)
 
     def _policied(self, source, groups):
         return [{k: v for k, v in r.items() if k != "secret"} for r in source if self.visible(r, groups)]
@@ -2456,6 +2457,9 @@ class _FakeBqClient:
         return str(row[self.date_column])[:10]
 
     def query(self, sql, job_config=None):
+        import re
+        from types import SimpleNamespace
+
         import pyarrow as pa
         from google.api_core.exceptions import BadRequest
         from google.cloud.bigquery import SchemaField
@@ -2464,6 +2468,10 @@ class _FakeBqClient:
 
         params = {p["name"]: p["parameterValue"] for p in job_config._properties["query"].get("queryParameters", [])}
         self.calls.append((sql, job_config))
+        self._referenced = [
+            SimpleNamespace(project=project, dataset_id=dataset, table_id=table)
+            for project, dataset, table in dict.fromkeys(re.findall(r"`([\w-]+)\.(\w+)\.(\w+)`", sql))
+        ]
         dry = bool(getattr(job_config, "dry_run", False))
         extra = (SchemaField(self.date_column, self.date_type),) if self.date_column else ()
         if self.costly_column:
@@ -2551,7 +2559,7 @@ def native_bq_preview(policied_bq_remote_for_preview, monkeypatch):
         {"id": "5", "unit": "Legal", "secret": "s5"},
     ]
     client = _FakeBqClient(rows, full_bytes=50 * 2**30, count_bytes=2**20)
-    _override_bq_access(policied_bq_remote_for_preview, client)
+    policied_bq_remote_for_preview["bq"] = _override_bq_access(policied_bq_remote_for_preview, client)
     policied_bq_remote_for_preview["bq_client"] = client
     return policied_bq_remote_for_preview
 
@@ -2620,6 +2628,84 @@ class TestPolicyPreviewNativeBigQuery:
         params = json.loads(params) if isinstance(params, str) else params
         assert params["native"] == "bigquery"
         assert params["bytes_billed"] >= 0
+
+    @pytest.mark.parametrize(
+        ("persona", "mapping"),
+        [
+            ({"as_groups": ["Finance"]}, None),
+            ({"as_user": "viewer@test.com"}, None),
+            ({"as_groups": ["Finance"]}, ("fin", "units")),
+        ],
+        ids=["column-filter-groups", "column-filter-user", "service-mapping"],
+    )
+    def test_column_filter_samples_while_some_tables_read_as_each_person(
+        self, native_bq_preview, persona, mapping, monkeypatch
+    ):
+        import re
+
+        from src.repositories import table_registry_repo
+        from src.source_access import bq_references
+        from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+
+        monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: native_bq_preview["bq"])
+        set_bigquery_connection_mode("passthrough", connection_id="bq-people", default=False)
+        registry = table_registry_repo()
+        registry.register(
+            id="people_bq",
+            name="people_bq",
+            source_type="bigquery",
+            bucket="hr",
+            source_table="people",
+            query_mode="remote",
+            connection_id="bq-people",
+        )
+        request = dict(persona)
+        if mapping is not None:
+            registry.register(
+                id="map_units",
+                name="map_units",
+                source_type="bigquery",
+                bucket=mapping[0],
+                source_table=mapping[1],
+                query_mode="remote",
+            )
+            registry.set_policy_mapping("map_units", True)
+            request["sql"] = (
+                "SELECT * EXCLUDE (secret) FROM preview_bq_invoices "
+                "WHERE unit IN (SELECT unit FROM map_units WHERE list_contains($user_groups, unit))"
+            )
+        client = native_bq_preview["bq_client"]
+        gate = bq_references.assert_service_statement
+
+        def gated(user, bq, sql, **kwargs):
+            client.calls.append((sql, None))
+            return gate(user, bq, sql, **kwargs)
+
+        monkeypatch.setattr(bq_references, "assert_service_statement", gated)
+
+        def paths(sql):
+            return re.findall(r"`([\w-]+\.\w+\.\w+)`", sql)
+
+        resp = native_bq_preview["client"].post(
+            "/api/admin/registry/preview_bq_invoices/policy/preview",
+            json=request,
+            headers=_auth(native_bq_preview["admin_token"]),
+        )
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["native_execution"]["sample_method"] == "tablesample"
+        assert [r["id"] for r in body["base_sample_rows"]] == ["1", "2", "3", "4", "5"]
+        assert [r["id"] for r in body["sample_rows"]] == (["1", "2"] if "as_groups" in persona else [])
+        gated = None
+        for sql, cfg in client.calls:
+            if cfg is None:
+                gated = set(paths(sql))
+            elif not cfg.dry_run:
+                assert gated is not None and set(paths(sql)) <= gated, sql
+                if "@__agnes_policy_base" in sql:
+                    assert gated == {*paths(sql), "data-proj.fin.invoices"}, sql
+                gated = None
 
     def test_byte_cap_refuses_before_any_job_runs(self, native_bq_preview, monkeypatch):
         from app.api import access_policy_native_preview as native_mod
@@ -2931,7 +3017,13 @@ class TestPolicyPreviewNativeBigQuery:
         )
         assert resp.status_code == 200, resp.text
         by_group = {g["group"]: g for g in resp.json()["groups"]}
-        assert by_group["Finance"] == {"group": "Finance", "rows_visible": 2, "error": None, "row_verdict": None}
+        assert by_group["Finance"] == {
+            "group": "Finance",
+            "label": "Finance",
+            "rows_visible": 2,
+            "error": None,
+            "row_verdict": None,
+        }
         assert by_group["Ops"]["rows_visible"] is None
         assert by_group["Ops"]["error"].startswith("policy_preview_failed:")
         assert "oops" not in by_group["Ops"]["error"]

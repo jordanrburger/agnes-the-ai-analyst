@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 PERSON_OK_TTL_SECONDS = 600
 REFUSAL_CODE = "person_approval_required"
+PERSON_REQUIRED = "person_required"
+ANSWER_CARD_HINT = "Only a person can answer an approval card. It waits for them."
 SHARE_WITH_EVERYONE = "Sharing with everyone"
 MAKE_PUBLIC = "Making an artifact public"
 ASK_FOR_A_CARD = (
@@ -19,7 +21,7 @@ ASK_FOR_A_CARD = (
     "or the share tool, so the person gets an approval card. A script cannot do it on its own."
 )
 ASK_IN_WEB_UI = "Ask the person to do it in the web UI."
-_AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session", "co_session"})
+_AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session"})
 
 
 def _key(session_id: str, turn_id: str) -> str:
@@ -120,7 +122,9 @@ __all__ = [
     "ASK_FOR_A_CARD",
     "ASK_IN_WEB_UI",
     "MAKE_PUBLIC",
+    "ANSWER_CARD_HINT",
     "PERSON_OK_TTL_SECONDS",
+    "PERSON_REQUIRED",
     "REFUSAL_CODE",
     "SHARE_WITH_EVERYONE",
     "grant_person_ok",

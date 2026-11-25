@@ -6,13 +6,17 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { CreateSourcePanel } from '../../features/semantic-sources/CreateSourcePanel'
+import { SourceTokenPanel } from '../../features/semantic-sources/SourceTokenPanel'
 import { semanticSourcesApi } from '../../features/semantic-sources/api'
 import {
   SEMANTIC_SOURCE_COLUMNS,
   searchText,
   semanticSourceRowActions,
 } from '../../features/semantic-sources/columns'
-import type { SemanticSource } from '../../features/semantic-sources/types'
+import type {
+  CreateSemanticSourceRequest,
+  SemanticSource,
+} from '../../features/semantic-sources/types'
 import { humanError } from '../../api/errorMessages'
 import { useUrlSearchTerm } from '../../patterns/listState'
 
@@ -30,6 +34,7 @@ const QUERY_KEY = ['semantic-sources'] as const
 const syncTarget = (id: string) => 'sync:' + id
 const toggleTarget = (id: string) => 'toggle:' + id
 const deleteTarget = (id: string) => 'delete:' + id
+const tokenTarget = (id: string) => 'token:' + id
 const without = (targets: readonly string[], one: string) => {
   const at = targets.indexOf(one)
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
@@ -45,6 +50,10 @@ function SemanticSourcesRoute() {
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
+  const [tokenFor, setTokenFor] = useState<SemanticSource | null>(null)
+  const [removingToken, setRemovingToken] = useState<SemanticSource | null>(null)
+  const vaultToken = bootstrap.switches?.semantic_source_vault_token === true
+  const powerbiImport = bootstrap.switches?.semantic_ossie_0_3 === true
   const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
@@ -63,13 +72,59 @@ function SemanticSourcesRoute() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   const create = useMutation({
-    mutationFn: client.create,
-    onSuccess: () => {
-      toast('Semantic source added', 'success')
+    mutationFn: async ({ body, token }: { body: CreateSemanticSourceRequest; token?: string }) => {
+      const created = await client.create(body)
+      if (!token) return { created, tokenError: null }
+      try {
+        await client.setSecret(created.id, token)
+        return { created, tokenError: null }
+      } catch (e) {
+        return { created, tokenError: e as Error }
+      }
+    },
+    onSuccess: ({ tokenError }) => {
+      if (tokenError) {
+        toast(
+          'Semantic source added, but the token was not saved: ' +
+            humanError(tokenError) +
+            '. Use Set token on its row to try again.',
+          'error',
+        )
+      } else {
+        toast('Semantic source added', 'success')
+      }
       setCreating(false)
       return invalidate()
     },
     onError: (e: Error) => toast('Add failed: ' + humanError(e), 'error'),
+  })
+
+  const saveToken = useMutation({
+    onMutate: (v: { id: string; token: string }) => beginWrite(tokenTarget(v.id)),
+    onSettled: (_result, _error, v) => endWrite(tokenTarget(v.id)),
+    mutationFn: (v: { id: string; token: string }) => client.setSecret(v.id, v.token),
+    onSuccess: () => {
+      toast('Access token stored', 'success')
+      setTokenFor(null)
+      return invalidate()
+    },
+    onError: (e: Error) => toast('Could not store the token: ' + humanError(e), 'error'),
+  })
+
+  const removeToken = useMutation({
+    onMutate: (id: string) => beginWrite(tokenTarget(id)),
+    onSettled: (_result, _error, id) => endWrite(tokenTarget(id)),
+    mutationFn: (id: string) => client.clearSecret(id),
+    onSuccess: () => {
+      toast('Access token removed', 'success')
+      setRemovingToken(null)
+      setTokenFor(null)
+      return invalidate()
+    },
+    onError: (e: Error) => {
+      toast('Could not remove the token: ' + humanError(e), 'error')
+      setRemovingToken(null)
+    },
   })
 
   const toggle = useMutation({
@@ -149,6 +204,7 @@ function SemanticSourcesRoute() {
             setDeleting,
             writing.includes(syncTarget(s.id)),
             writing.includes(toggleTarget(s.id)),
+            vaultToken ? setTokenFor : undefined,
           ),
         pinnedActions: true,
         messages: {
@@ -173,8 +229,32 @@ function SemanticSourcesRoute() {
         open={creating}
         onOpenChange={setCreating}
         busy={create.isPending}
-        onSubmit={(body) => create.mutate(body)}
+        vaultToken={vaultToken}
+        powerbiImport={powerbiImport}
+        onSubmit={(body, token) => create.mutate({ body, token })}
         onValidationError={(message) => toast(message, 'error')}
+      />
+      <SourceTokenPanel
+        source={tokenFor}
+        busy={tokenFor !== null && writing.includes(tokenTarget(tokenFor.id))}
+        saving={saveToken.isPending}
+        onClose={() => setTokenFor(null)}
+        onSave={(token) => tokenFor && saveToken.mutate({ id: tokenFor.id, token })}
+        onRemove={() => setRemovingToken(tokenFor)}
+      />
+      <ConfirmAction
+        open={removingToken !== null}
+        title="Remove the access token?"
+        body={
+          removingToken
+            ? `Private-repository sync for "${removingToken.name || removingToken.id}" stops working until a new token is set.`
+            : undefined
+        }
+        confirmLabel="Remove token"
+        busyLabel="Removing…"
+        busy={removeToken.isPending}
+        onCancel={() => setRemovingToken(null)}
+        onConfirm={() => removingToken && removeToken.mutate(removingToken.id)}
       />
       <ConfirmAction
         open={deleting !== null}

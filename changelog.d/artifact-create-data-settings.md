@@ -1,2 +1,0 @@
-### Added
-- **Publish a live-data artifact over warehouse tables in one step.** `POST /api/artifacts`, the `artifact_create` MCP tool and `agnes artifact create` (`--mode`, `--identity`, `--cadence`, `--remote`, `--public-snapshot`) now take the live-data settings, so a first publish whose queries read remote tables no longer needs create, `data-settings` and a second publish. The same checks as the data-settings call run first and a refusal publishes nothing. The remote-table refusal now says how to allow it. Omitting the settings behaves as before.

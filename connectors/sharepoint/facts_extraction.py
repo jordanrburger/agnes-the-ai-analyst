@@ -79,7 +79,6 @@ Cost: this is the expensive stage, so it is off by default
 (``facts_usage``, into the run report and ``extraction_runs.usage``).
 
 Two transports share everything above except step 3's actual model call.
-``extraction.facts.transport: sync`` (default) is the flow just described.
 ``transport: batch`` submits pending documents through the Anthropic
 Batches API instead — no per-minute rate ceiling and half the price, at
 the cost of latency (usually under an hour, up to 24h per batch): the
@@ -128,7 +127,7 @@ import secrets
 import threading
 import time
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -141,11 +140,15 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
-from connectors.sharepoint import facts_table_parts as table_parts
-from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_transport import DEFAULT_TRANSPORT, pass_resolves_to_batch
+from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
+from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
+from connectors.sharepoint.facts_ontology import attribute_detail_on, gate_report, ontology_vocabulary, render_ontology
+from connectors.sharepoint.facts_prompt import build_system_prompt as build_system_prompt, system_prompt_in_force
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
+from connectors.sharepoint.facts_quotes import empty_quote_stats, quote_length_bucket
 from connectors.sharepoint.facts_quotes import retry_listing_entry, trim_evidence_quote_markup
 from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
@@ -306,16 +309,6 @@ DEFAULT_BATCH_CLAIMS = 1_000
 DEFAULT_CONCURRENCY = 3
 MIN_CONCURRENCY = 1
 MAX_CONCURRENCY = 64
-
-#: ``extraction.facts.transport``. The synchronous Messages API is bound by
-#: the model account's tokens-per-minute limit — measured on a live
-#: instance at ~13k input + ~4.3k output tokens/document, 285 documents/min
-#: needs ~1.2M output tokens/min, well above what most accounts allow. The
-#: Batches API has no per-minute ceiling and is half the price; the cost is
-#: latency (usually under an hour, up to 24h per batch) rather than rate
-#: limiting, which is the right trade for a bulk pass over an existing
-#: corpus and the wrong one for "extract this one document now".
-DEFAULT_TRANSPORT = "sync"
 
 #: ``extraction.facts.provider`` — which LLM provider this stage's client is
 #: built against. ``inherit`` (the default) follows the instance's own
@@ -767,9 +760,9 @@ def facts_surface_enabled() -> bool:
     ``app.api.admin_sharepoint``'s standalone-trigger readiness check reads
     it too, before a job is even enqueued.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
+    return graph_enabled()
 
 
 def _standalone_timeout_seconds() -> float:
@@ -944,14 +937,6 @@ def resolve_concurrency() -> Tuple[int, str]:
 
 
 def _transport_mode() -> str:
-    """``extraction.facts.transport``: ``sync`` (default) or ``batch``.
-
-    An unrecognized value falls back to ``sync`` rather than raising — the
-    same "loudly named, quietly corrected" posture :func:`resolve_
-    concurrency` takes for an out-of-range value, since a typo in an
-    optional cost-shape knob must never turn into a run that refuses to
-    start.
-    """
     from app.instance_config import get_value
 
     raw = get_value("extraction", "facts", "transport", default=DEFAULT_TRANSPORT)
@@ -1969,20 +1954,6 @@ _FENCE_BEGIN = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "<<<END_UNTRUSTED_SOURCE_DATA"
 
 
-def build_system_prompt(prompt_text: str, ontology_text: str) -> str:
-    """The system message: rules, then the ontology, in that order.
-
-    Byte-identical for every document of a run, which is the shape a prompt
-    cache can actually serve — see :func:`_create` for the breakpoint.
-    """
-    return (
-        prompt_text.strip()
-        + "\n\n---\n\nThe ontology (authoritative, do not deviate):\n\n```\n"
-        + ontology_text.strip()
-        + "\n```\n"
-    )
-
-
 def build_user_message(metadata: Dict[str, Any], text: str) -> str:
     """The per-document turn: the metadata row, then the fenced text."""
     sentinel = secrets.token_hex(8)
@@ -2179,17 +2150,6 @@ def verbatim_failures(
 QUOTE_LENGTH_BUCKETS: Tuple[int, ...] = (40, 80, 160, 240, 320, 400)
 
 
-def _quote_length_bucket(length: int) -> str:
-    for edge in QUOTE_LENGTH_BUCKETS:
-        if length <= edge:
-            return f"<={edge}"
-    return f">{QUOTE_LENGTH_BUCKETS[-1]}"
-
-
-def empty_quote_stats() -> Dict[str, Any]:
-    return {"count": 0, "chars": 0, "max": 0, "buckets": {}}
-
-
 def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
     """Fold every evidence quote's LENGTH in ``facts`` into ``stats``, in place.
 
@@ -2220,7 +2180,7 @@ def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
             stats["chars"] = int(stats.get("chars", 0)) + length
             if length > int(stats.get("max", 0)):
                 stats["max"] = length
-            bucket = _quote_length_bucket(length)
+            bucket = quote_length_bucket(length, QUOTE_LENGTH_BUCKETS)
             buckets = stats.setdefault("buckets", {})
             buckets[bucket] = int(buckets.get(bucket, 0)) + 1
 
@@ -2631,7 +2591,7 @@ class _Extractor:
             return self._client, (self._call_model or self.model)
 
     def _create(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> Any:
-        from src.observability import llm_context, trace_generation
+        from src.observability import current_llm_context, llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
         client, model = self._ensure_client()
@@ -2657,7 +2617,7 @@ class _Extractor:
             trace_generation(
                 provider=provider_label(self.provider),
                 model=model,
-                purpose="facts_extraction",
+                purpose=current_llm_context().purpose or "facts_extraction",
                 subject_id=subject_id,
             ) as cap,
         ):
@@ -2972,7 +2932,8 @@ class _Report:
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None) -> None:
+    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None, *, connection_id: str = "") -> None:
+        self.connection_id = connection_id
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -2986,11 +2947,9 @@ class _Report:
         #: entry from before this change is treated as stale and
         #: re-extracted, never counted here again.
         self.docs_skipped_tabular = 0
-        self.docs_skipped_no_text = 0
-        self.docs_skipped_not_indexed = 0
-        self.docs_skipped_excluded = 0
+        self.docs_skipped_no_text = self.docs_skipped_not_indexed = self.docs_skipped_excluded = 0
         self.docs_skipped_before_since = 0
-        self.facts_dropped_off_ontology = 0
+        gate_report.start(self, ontology_models)
         self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
@@ -3005,8 +2964,8 @@ class _Report:
         #: general-ledger/EDI-shaped export to be worth extracting.
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
-        self.docs_in_parts = 0
-        self.document_parts = 0
+        self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
+        self.empty_replies = self.empty_replies_rescued = self.empty_replies_still_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
         #: (:class:`FactsDocumentError`), keyed by their short reason class
@@ -3016,9 +2975,7 @@ class _Report:
         #: `FactsDocumentError` branch, :func:`_requeue_or_fail`'s
         #: `permanent=True` branch).
         self.facts_failed_reasons: Dict[str, int] = {}
-        self.facts_quotes_dropped = 0
-        self.facts_quotes_repaired = 0
-        self.facts_retries = 0
+        self.facts_quotes_dropped = self.facts_quotes_repaired = self.facts_retries = 0
         #: Documents (or retries) served from the content-hash LLM
         #: response cache instead of a model call — cost-levers spec
         #: 2026-09-02, lever B. A first-pass hit and a retry hit on the
@@ -3060,8 +3017,7 @@ class _Report:
         #: corrected before shipping, never that anything was lost.
         self.facts_evidence_doc_id_rewritten = 0
         self.parse_errors = 0
-        self.nodes_emitted = 0
-        self.edges_emitted = 0
+        self.nodes_emitted = self.edges_emitted = 0
         self.claims_written = 0
         self.claims_rejected = 0
         #: Edges the ingest chokepoint skipped because their src/dst fact
@@ -3070,6 +3026,7 @@ class _Report:
         #: (`EdgeEndpointMissing` in `src/repositories/graph_pg.py`), never
         #: a fault in what THIS pass produced.
         self.edges_skipped_missing_endpoint = 0
+        self.document_status_routes: Counter[str] = Counter()
         self.ingest_batches = 0
         self.ingest_failures: List[Dict[str, Any]] = []
         self.interrupted = False
@@ -3082,8 +3039,7 @@ class _Report:
         #: fell back to sync (``retry_transport: sync``) still counts as
         #: ``docs_via_batch``, its INITIAL (and dominant-cost) completion.
         #: Sync-mode passes leave `docs_via_batch` at 0.
-        self.docs_via_batch = 0
-        self.docs_via_sync = 0
+        self.docs_via_batch = self.docs_via_sync = 0
         #: Subjects (facts/edges) removed by THIS PASS's own end-of-pass
         #: orphan sweep (TCRD-296 C.12 — live finding, 2026-09: with
         #: `sweep_orphans()` running per BATCH, 7 parallel passes deleted
@@ -3201,12 +3157,13 @@ class _Report:
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
-            "docs_in_parts": self.docs_in_parts,
-            "document_parts": self.document_parts,
+            **table_parts.render(self),
+            **empty_reply.render(self),
+            **coverage.render(self),
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
-            "facts_dropped_off_ontology": self.facts_dropped_off_ontology,
+            **gate_report.render(self),
             "facts_quotes_repaired": self.facts_quotes_repaired,
             "facts_retries": self.facts_retries,
             "facts_cache_hits": self.facts_cache_hits,
@@ -3221,6 +3178,7 @@ class _Report:
             "claims_written": self.claims_written,
             "claims_rejected": self.claims_rejected,
             "edges_skipped_missing_endpoint": self.edges_skipped_missing_endpoint,
+            "document_status_routes": dict(self.document_status_routes),
             "ingest_batches": self.ingest_batches,
             "ingest_failures": self.ingest_failures,
             "docs_via_batch": self.docs_via_batch,
@@ -3417,6 +3375,7 @@ class _BatchShipper:
         self._report.claims_written += int(result.get("claims_written") or 0)
         self._report.claims_rejected += len(result.get("claims_rejected") or [])
         self._report.edges_skipped_missing_endpoint += int(result.get("edges_skipped_missing_endpoint") or 0)
+        self._report.document_status_routes.update(result.get("document_status_routes") or {})
         self._correct_ledger(result)
         self._reset()
 
@@ -3466,6 +3425,7 @@ class _BatchShipper:
         give up with a terminal ``"failed"`` entry rather than retry
         forever.
         """
+        coverage.discard(self._report, file_id, entry)
         retries = int(entry.get("retry_count") or 0) + 1
         if retries >= MAX_LEDGER_RETRY_ATTEMPTS:
             self._docs_state[file_id] = {
@@ -3555,6 +3515,8 @@ def _fold_accepted_result(
     report.facts_quotes_repaired += result.repaired
     report.facts_cache_hits += result.cache_hits
     report.facts_evidence_doc_id_rewritten += result.evidence_doc_id_rewritten
+    if empty_reply.fold(report, docs_state, result, model=model, fingerprint=fingerprint):
+        return
     # The LAST point both transports share before `shipper.add` below hands
     # these facts to ingest — and therefore the only place a citation can be
     # guaranteed present no matter which transport produced `result`.
@@ -3573,7 +3535,7 @@ def _fold_accepted_result(
     # here rather than at each parse site is what stops a third transport
     # from reintroducing it.
     report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
-    report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, _ontology_models))
+    gate_report.fold(report, result, _ontology_models)
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     # Folded HERE, not at `_plan_documents`, for the same reason the
     # citation above is: a batch left in flight when a pass's deadline
@@ -3616,7 +3578,7 @@ def _fold_accepted_result(
         "seconds": result.seconds,
         "at": _now_iso(),
     }
-    table_parts.note_done(report, work, docs_state[work.file_id])
+    coverage.note_done(report, work, result, docs_state[work.file_id])
 
 
 class _Work:
@@ -3704,6 +3666,8 @@ class _DocResult:
     """What one worker produced: the accepted facts, plus the counters the
     main thread folds into the report."""
 
+    empty_reply = ""
+
     def __init__(
         self,
         *,
@@ -3753,6 +3717,7 @@ def _plan_documents(
     partition: Optional[Tuple[int, int]] = None,
     compare_version: bool = False,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Any:
     """Yield the documents that actually need a model call — the SAME walk
     for BOTH transports (:func:`run_facts_extraction`'s sync loop and
@@ -3874,13 +3839,7 @@ def _plan_documents(
             if truncated:
                 report.docs_truncated += 1
 
-            metadata = {
-                "doc_id": doc_id,
-                "name": filename,
-                "path": path,
-                "collection_id": collection_id,
-            }
-            work = _Work(
+            yield table_parts.document_work(
                 file_id=file_id,
                 doc_id=doc_id,
                 collection_id=collection_id,
@@ -3889,12 +3848,12 @@ def _plan_documents(
                 sha256=sha256,
                 mapping=mapping,
                 chunk_texts=chunk_texts,
-                user_message=build_user_message(metadata, text),
+                text=text,
                 tabular=tabular,
-                sent_chars=len(text),
                 overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
+                limits=table_part_limits,
+                reask=table_reask,
             )
-            yield table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits)
 
 
 def extract_one(
@@ -3933,18 +3892,14 @@ def extract_one(
     else:
         meta: Dict[str, Any] = {}
         reply = extractor.call(work.user_message, subject_id=work.file_id, cache_prefix=work.user_message, meta=meta)
-        # A reply the model cut off at `max_tokens` is a PREFIX of the
-        # answer, and the content-hash cache is keyed on the document, not
-        # on the reply — so storing one would replay the same incomplete
-        # facts for every byte-identical document from then on, silently
-        # and without even re-counting the truncation. The truncation is
-        # already counted and logged for THIS document; it must not become
-        # the cached answer for others.
-        if not meta.get("truncated"):
+        if not meta.get("truncated") and not empty_reply.reply_is_empty(work, reply):
             _cache_store(
                 cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix=suffix, reply=reply
             )
     nodes, edges, parse_errors = parse_streams(reply)
+    if empty_reply.is_empty(work, nodes, edges):
+        kwargs = {"retry_mode": retry_mode, "fingerprint": fingerprint, "cache": cache, "cache_hits": cache_hits}
+        return empty_reply.rescue(extract_one, extractor, work, parse_errors=parse_errors, started=started, **kwargs)
     # See `_normalize_evidence_doc_ids`'s docstring: a cache hit replays a
     # PRIOR reply verbatim, including whatever `doc_id` that reply cited —
     # which is only guaranteed correct when the cache key's content hash
@@ -4471,6 +4426,7 @@ def _load_work_for_file(
     system_prompt_tokens: int = 0,
     max_prompt_tokens: int = DEFAULT_MAX_PROMPT_TOKENS,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Optional[Tuple["_Work", bool]]:
     """Re-derive one document's ``_Work`` FRESH from the database at
     collection time, rather than caching what :func:`_plan_documents` built
@@ -4510,8 +4466,7 @@ def _load_work_for_file(
     if len(text) > char_budget:
         text = text[:char_budget]
         truncated = True
-    metadata = {"doc_id": doc_id, "name": filename, "path": path, "collection_id": collection_id}
-    work = _Work(
+    work = table_parts.document_work(
         file_id=file_id,
         doc_id=doc_id,
         collection_id=collection_id,
@@ -4520,12 +4475,13 @@ def _load_work_for_file(
         sha256=sha256,
         mapping=mapping,
         chunk_texts=chunk_texts,
-        user_message=build_user_message(metadata, text),
+        text=text,
         tabular=tabular,
-        sent_chars=len(text),
         overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
+        limits=table_part_limits,
+        reask=table_reask,
     )
-    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits), truncated
+    return work, truncated
 
 
 def _requeue_or_fail(
@@ -4801,14 +4757,14 @@ def run_facts_extraction(
             "(or import one with scripts/ontology/import_ontology.py) before running the "
             "extraction pass. Extracting against no schema produces facts nothing can read."
         )
-    ontology_text = render_ontology(ontology_models)
+    ontology_text = render_ontology(ontology_models, attribute_detail=attribute_detail_on())
     if not doc_ids and not reread:
         clear_pass_skipped(connection)
 
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, ontology_text)
+    system_prompt = system_prompt_in_force(prompt_text, ontology_text)
     fingerprint = prompt_fingerprint(system_prompt)
 
     model = _model()
@@ -4859,6 +4815,7 @@ def run_facts_extraction(
         )
         mode = "sync"
     table_part_limits = table_parts.resolve_limits()
+    table_reask = table_parts.resolve_reask(ontology_models)
     if mode == "batch":
         # Same precedence as the sync loop below: an explicit `retry_mode`
         # (the test seam) wins, else the connection's override, else the
@@ -4883,6 +4840,7 @@ def run_facts_extraction(
             reread=reread,
             max_documents=max_documents,
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         )
 
     # Explicit param (the test seam, same precedence as `concurrency` below)
@@ -4919,7 +4877,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report(ontology_models)
+    report = _Report(ontology_models, connection_id=connection_id)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
@@ -4976,12 +4934,6 @@ def run_facts_extraction(
             _persist_facts_docs(connection_id, state, docs_state, partition=partition)
 
     def _accept(result: _DocResult) -> None:
-        """Fold one finished document into the report, the batch and the
-        state file. Main thread only — which is what makes the report
-        counters, the shipper and ``docs_state`` need no locks of their
-        own. The fold itself is :func:`_fold_accepted_result`, shared with
-        :func:`_run_batch_pass` so a document's final "done" shape can
-        never drift between transports."""
         _fold_accepted_result(
             report=report, shipper=shipper, docs_state=docs_state, result=result, model=model, fingerprint=fingerprint
         )
@@ -5066,12 +5018,8 @@ def run_facts_extraction(
                 type(exc).__name__,
                 exc,
             )
-        # Reported for BOTH branches above (and the hard-stop one): a
-        # document that errored, or the one whose failure just set
-        # `hard_stop`, is still one fewer left in flight — the checkpoint
-        # this drives must move even on a run that is about to fail.
         _report_progress(
-            docs_done=report.docs_extracted + report.facts_failed + docs_unavailable,
+            docs_done=report.docs_extracted + report.facts_failed + docs_unavailable + report.empty_replies_still_empty,
             current_path=work.path or work.filename,
         )
 
@@ -5098,6 +5046,7 @@ def run_facts_extraction(
             partition=partition,
             compare_version=bool(reread or wanted_doc_ids),
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         ):
             # Checked between SUBMISSIONS: everything already in flight is
             # drained below rather than abandoned, because those calls are
@@ -5119,7 +5068,7 @@ def run_facts_extraction(
             inflight.append(
                 (
                     executor.submit(
-                        extract_one,
+                        second_pass.wrap(extract_one, extractor, report, deadline),
                         extractor,
                         work,
                         retry_mode=resolved_retry_mode,
@@ -5239,6 +5188,7 @@ def _run_batch_pass(
     reread: bool = False,
     max_documents: Optional[int] = None,
     table_part_limits: Optional[Tuple[int, int]] = None,
+    table_reask: Optional[table_parts.TableReask] = None,
 ) -> Dict[str, Any]:
     """The Batches-API transport's own pass — dispatched from
     :func:`run_facts_extraction` when ``extraction.facts.transport`` (or
@@ -5266,7 +5216,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report(ontology_models)
+    report = _Report(ontology_models, connection_id=connection_id)
     state = load_state(connection_id)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
@@ -5346,6 +5296,7 @@ def _run_batch_pass(
         retried: bool,
         repaired: int,
         parse_errors: int,
+        empty: str = "",
     ) -> None:
         nonlocal docs_done
         result = _DocResult(
@@ -5358,6 +5309,8 @@ def _run_batch_pass(
             parse_errors=parse_errors,
             seconds=0.0,
         )
+        result.empty_reply = empty
+        second_pass.before_batch_fold(report, result, client, resolved_model, system_prompt, deadline, _record_usage)
         _fold_accepted_result(
             report=report, shipper=shipper, docs_state=docs_state, result=result, model=model, fingerprint=fingerprint
         )
@@ -5420,8 +5373,13 @@ def _run_batch_pass(
     # produced them finishes collecting.
     pending_retries: List[table_parts.PendingRetry] = []
 
+    rescue = empty_reply.BatchRescue(system_prompt, resolved_model, client, usage, deadline, retry_mode, fingerprint)
+
     def _finalize_initial(work: "_Work", reply_text: str) -> None:
         nodes, edges, parse_errors, failures, repaired = table_parts.gate_initial_reply(work, reply_text)
+        if empty_reply.reply_is_empty(work, reply_text):
+            _accept(*rescue.run(extract_one, work, parse_errors))
+            return
         if not failures:
             _accept(work, nodes, edges, 0, False, repaired, parse_errors)
             return
@@ -5491,6 +5449,7 @@ def _run_batch_pass(
         "max_doc_chars": max_doc_chars,
         "system_prompt_tokens": system_prompt_tokens,
         "max_prompt_tokens": resolved_max_prompt_tokens,
+        "table_reask": table_reask,
     }
 
     def _record_message(file_id: str, message: Any) -> str:
@@ -5683,6 +5642,7 @@ def _run_batch_pass(
             max_prompt_tokens=resolved_max_prompt_tokens,
             compare_version=bool(reread or wanted_doc_ids),
             table_part_limits=table_part_limits,
+            table_reask=table_reask,
         )
         limit = gate.document_limit
         pending_works = list(islice(plan, limit + 1)) if limit is not None else list(plan)
@@ -5857,13 +5817,12 @@ def maybe_run_after_crawl(
     ``on_progress`` is passed straight through to :func:`run_facts_extraction`
     — see its docstring for the liveness contract.
     """
-    if not facts_extraction_enabled():
-        return None
-    if not facts_surface_enabled():
-        logger.info(
-            "facts extraction: extraction.facts.enabled is on but graph.enabled is off — "
-            "skipping the pass rather than writing claims no surface can serve"
-        )
+    from connectors.sharepoint.facts_gate import chained_pass_skip
+
+    skip = chained_pass_skip()
+    if skip is not None:
+        if skip:
+            logger.info(skip)
         return None
     connection_id = str(connection["id"])
     from connectors.sharepoint.state_store import FactsPassLocked, facts_pass_lock
@@ -6132,7 +6091,11 @@ def enqueue_facts_extraction_passes(
     )
     limit = resolve_document_limit(extras.get("max_documents"))
     count = plan_facts_partition_count(resolved_pending if limit is None else min(resolved_pending, limit))
-    if named or extras.get("reread") or (count > 1 and unpartitioned_pass_in_flight(connection_id)):
+    if (
+        named
+        or extras.get("reread")
+        or (count > 1 and (unpartitioned_pass_in_flight(connection_id) or pass_resolves_to_batch(connection_id)))
+    ):
         count = 1
 
     from app.worker.registry import job_max_attempts

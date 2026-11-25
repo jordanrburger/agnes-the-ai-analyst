@@ -83,7 +83,9 @@ def _version_runs_only_the_pinned_query(version: dict, query_key: str) -> bool:
         manifest = json.loads(raw) if raw else None
     except (OSError, ValueError, RuntimeError):
         return False
-    queries = manifest.get("queries") if isinstance(manifest, dict) else None
+    if not isinstance(manifest, dict) or "fetches" in manifest:
+        return False
+    queries = manifest.get("queries")
     if not isinstance(queries, list) or len(queries) != 1 or not isinstance(queries[0], dict):
         return False
     query = queries[0]
@@ -91,7 +93,7 @@ def _version_runs_only_the_pinned_query(version: dict, query_key: str) -> bool:
     max_rows = query.get("max_rows")
     if query.get("name") != "value" or not isinstance(sql, str) or query_key_of(sql) != query_key:
         return False
-    if any(query.get(extra) for extra in ("metric", "pin", "certified_query", "params", "reader_filters")):
+    if any(query.get(extra) for extra in ("metric", "pin", "certified_query", "params", "reader_filters", "over")):
         return False
     return isinstance(max_rows, int) and not isinstance(max_rows, bool) and 0 < max_rows <= 2
 

@@ -374,6 +374,24 @@ class DataPackagesRepository:
 
         return [{"id": r[0], "name": r[1]} for r in rows if not switched_off_table(r[0])]
 
+    def list_tables_for_packages(self, package_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+        tables: Dict[str, List[Dict[str, Any]]] = {package_id: [] for package_id in package_ids}
+        if not tables:
+            return tables
+        placeholders = ", ".join("?" for _ in tables)
+        rows = self.conn.execute(
+            "SELECT dpt.package_id, tr.id, tr.name "
+            "FROM data_package_tables dpt JOIN table_registry tr ON tr.id = dpt.table_id "
+            f"WHERE dpt.package_id IN ({placeholders}) ORDER BY tr.name",
+            list(tables),
+        ).fetchall()
+        from connectors.internal.registry import switched_off_table
+
+        for package_id, table_id, name in rows:
+            if not switched_off_table(table_id):
+                tables[package_id].append({"id": table_id, "name": name})
+        return tables
+
     # --- MCP tool junction (v64, RFC #461 §6) -----------------------------
     #
     # Symmetric with the table-junction methods above. ``related_tools``

@@ -3,7 +3,6 @@ import { Popover } from '@keboola/design'
 import { SlidersHorizontal } from '@keboola/design/icons'
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
 import { IconButton, Segmented } from '../../patterns'
-import { useNarrow } from '../../patterns/useNarrow'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import { toast } from '../../patterns/toast'
 import { DesignSystemRow, useDesignFonts } from './DesignSystemPicker'
@@ -31,8 +30,12 @@ const WIDTH_LABEL: Record<WidthChoice, string> = { normal: 'Normal', wide: 'Wide
 
 function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
-      <span id={id} className="tw:text-sm" style={{ color: 'var(--ds-text-secondary)' }}>
+    <div className="tw:flex tw:flex-col tw:gap-1.5">
+      <span
+        id={id}
+        className="tw:text-sm tw:font-medium"
+        style={{ color: 'var(--ds-text-primary)' }}
+      >
         {label}
       </span>
       {children}
@@ -40,9 +43,18 @@ function Row({ id, label, children }: { id: string; label: string; children: Rea
   )
 }
 
-export function PageButton({ context }: { context: EditorSlotContext }): ReactNode {
+export function PageButton({
+  context,
+  open,
+  onOpenChange,
+  anchored = false,
+}: {
+  context: EditorSlotContext
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  anchored?: boolean
+}): ReactNode {
   const focus = usePointerOpen()
-  const narrow = useNarrow()
   const settings = readPageSettings(context.frontMatter)
   const { heading, body } = settings
   const design = readDesignSystem(context.frontMatter)
@@ -66,19 +78,27 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
   }
 
   return (
-    <Popover>
-      <Popover.Trigger asChild>
-        <IconButton
-          label="Page settings"
-          disabledReason={context.readiness === 'locked' ? 'This page is read-only.' : undefined}
-          variant="invisible"
-          size={narrow ? 'icon-sm' : 'small'}
-          {...focus.triggerProps}
-        >
-          <SlidersHorizontal aria-hidden size={16} />
-          {narrow ? null : 'Page settings'}
-        </IconButton>
-      </Popover.Trigger>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      {anchored ? (
+        <Popover.Anchor asChild>
+          <span
+            aria-hidden
+            style={{ position: 'absolute', top: 48, right: 16, width: 1, height: 1 }}
+          />
+        </Popover.Anchor>
+      ) : (
+        <Popover.Trigger asChild>
+          <IconButton
+            label="Page style"
+            disabledReason={context.readiness === 'locked' ? 'This page is read-only.' : undefined}
+            variant="invisible"
+            size="icon-sm"
+            {...focus.triggerProps}
+          >
+            <SlidersHorizontal aria-hidden size={16} />
+          </IconButton>
+        </Popover.Trigger>
+      )}
       <Popover.Content
         align="end"
         collisionPadding={16}
@@ -145,14 +165,14 @@ export function pageExtensions(): AnyExtension[] {
   return []
 }
 
-export function surfaceStyle(frontMatter: string): CSSProperties {
+export function surfaceStyle(frontMatter: string, reading = false): CSSProperties {
   const { width } = readPageSettings(frontMatter)
   return {
     position: 'relative',
     boxSizing: 'content-box',
     maxWidth: widthValue(width),
     margin: '0 auto',
-    padding: '24px 16px 96px',
+    padding: reading ? '2.5rem 1.25rem 5rem' : '24px 16px 96px',
   }
 }
 

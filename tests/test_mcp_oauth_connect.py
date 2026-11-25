@@ -361,6 +361,28 @@ def test_callback_happy_path_persists_tokens_and_redirects(seeded_app, monkeypat
     assert row["expires_at"] is not None
 
 
+def test_a_reconnect_through_the_callback_starts_a_new_connection(seeded_app, monkeypatch):
+    from src.repositories import mcp_user_oauth_tokens_repo
+
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_again")
+    hdr = _analyst_hdr(seeded_app)
+    mcp_user_oauth_tokens_repo().upsert(source_id, "analyst1", "first", refresh_token="r1")
+    before = mcp_user_oauth_tokens_repo().get(source_id, "analyst1")["created_at"]
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr)
+    _patch_exchange(monkeypatch, result=_FakeTokenSet(access_token="second"))
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-456", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    row = mcp_user_oauth_tokens_repo().get(source_id, "analyst1")
+    assert row["access_token"] == "second"
+    assert row["created_at"] > before
+
+
 def test_callback_admin_origin_redirects_to_the_source_detail_page(seeded_app, monkeypatch):
     source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_ok")
     hdr = _admin_hdr(seeded_app)
@@ -650,9 +672,9 @@ def test_callback_unreachable_as_redirects_with_unreachable_error(seeded_app, mo
 def test_callback_deny_principal_for_restricted_token(seeded_app):
     """A co-session/agent-session token must never redeem a connect flow."""
     from app.auth.dependencies import get_optional_user as get_current_user
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal(session_id="s1", participant_user_ids=[], participant_emails=[], intersection={})
+    principal = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email='u1@example.com', intersection={})
     app = seeded_app["client"].app
     app.dependency_overrides[get_current_user] = lambda: principal
     try:

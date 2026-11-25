@@ -1,15 +1,41 @@
 import { ButtonInline, Card } from '@keboola/design'
 import { useState } from 'react'
-import { AppLink, Note } from '../../patterns'
+import { AppLink, Note, formatExact } from '../../patterns'
 import { ArtifactCallError, type ArtifactsApi } from './artifactsApi'
-import { revertShares, roleLabel, type ShareChange, type ShareEntry } from './shareChangeResult'
+import {
+  endChanged,
+  levelChanged,
+  revertShares,
+  roleLabel,
+  type ShareChange,
+  type ShareEntry,
+} from './shareChangeResult'
 
 type Failure = 'changed' | 'failed' | null
 
-const transition = (entry: ShareEntry): string =>
+const endLabel = (value: string | null): string =>
+  value === null ? 'No end date' : `Ends ${formatExact(value)}`
+
+const roleTransition = (entry: ShareEntry): string =>
   entry.before === null
     ? roleLabel(entry.after)
     : `${roleLabel(entry.before)} → ${roleLabel(entry.after)}`
+
+const joined = (...parts: (string | null)[]): string => parts.filter(Boolean).join(' · ')
+
+const transition = (entry: ShareEntry): string =>
+  joined(
+    levelChanged(entry) ? roleTransition(entry) : null,
+    endChanged(entry) ? `${endLabel(entry.endsBefore)} → ${endLabel(entry.endsAfter)}` : null,
+  )
+
+const restored = (entry: ShareEntry): string =>
+  levelChanged(entry) && entry.before === null
+    ? roleLabel(null)
+    : joined(
+        levelChanged(entry) ? roleLabel(entry.before) : null,
+        endChanged(entry) ? endLabel(entry.endsBefore) : null,
+      )
 
 export const ShareChangeCard = ({
   change,
@@ -59,7 +85,7 @@ export const ShareChangeCard = ({
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-0.5 tw:p-0">
             {entries.map((entry) => (
               <li key={entry.key} className="tw:text-sm tw:text-muted-foreground tw:wrap-anywhere">
-                {entry.label} · {undone ? roleLabel(entry.before) : transition(entry)}
+                {entry.label} · {undone ? restored(entry) : transition(entry)}
               </li>
             ))}
           </ul>

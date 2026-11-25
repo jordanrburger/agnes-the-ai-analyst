@@ -38,6 +38,7 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
+    PASSED_TO_OWNERS_KEY,
     OPEN_STATUSES,
     STATUS_APPLIED,
     STATUS_EVALUATING,
@@ -400,6 +401,10 @@ def decide(
                 closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
+    if item is not None and decision == "approve" and proposal.get("target_kind", TARGET_KIND_MEMORY) == TARGET_KIND_MEMORY:
+        from src.corporate_memory.question_decide import announce_applied_answer
+
+        announce_applied_answer(proposal_id, item, actor_id)
     if semantic is not None:
         annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:
@@ -625,6 +630,9 @@ def merge_proposals(
             extra[DEFINED_TERMS_KEY] = defined_terms
         if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
             extra[SCOPE_HELD_KEY] = True
+        handed_off = kept.get(PASSED_TO_OWNERS_KEY) or merged.get(PASSED_TO_OWNERS_KEY)
+        if handed_off:
+            extra[PASSED_TO_OWNERS_KEY] = handed_off
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
@@ -829,6 +837,8 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
 
 
 def sweep_verified() -> dict[str, int]:
+    from src.corporate_memory.team_pick import pick_team
+
     stats = {"considered": 0, "applied": 0}
     if not may_auto_apply(get_memory_config()):
         return stats
@@ -844,6 +854,7 @@ def sweep_verified() -> dict[str, int]:
         _sweep_cursor["after"] = position
         stats["considered"] += 1
         try:
+            pick_team(position[1])
             applied = auto_apply_if_allowed(position[1])
         except Exception:
             logger.exception("memory auto-apply sweep: proposal %s failed; it waits for the next pass", position[1])

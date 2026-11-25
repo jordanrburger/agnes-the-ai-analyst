@@ -26,7 +26,7 @@ so the stdio server is not extended for either client and decision 8 stands.
 The forwarded request runs as the chat's own user, with the identity the
 `agnes-api` replay already gives it (`scope=chat`, stack data surface): a
 scope-limited agent session or an all-`'all'` agent whose session user is not
-its owner runs as the live `AgentPrincipal`, a co-session is refused. One
+its owner runs as the live `AgentPrincipal`. One
 thing differs from the kai path: the brokered token carries no admin
 authority at all. The native broker has never replayed an admin mutation for
 a sandbox, whoever the user is; the tools call REST directly and would
@@ -69,6 +69,14 @@ token's subject only, the same way a read-only view-as narrows them.
   it is on `_READ_ONLY_FOUNDATION_MCP_TOOLS`, a copy of the foundation tools'
   `readOnlyHint` annotations pinned equal by a test. Admin and open-world tools
   are left off it, so they ask.
+  Amended 2026-11-20 (#7171): the gate still asks for every connected-service
+  (passthrough) tool on either server, but with the rollout switch
+  `chat_passthrough_read_only_autoallow` on, the chat manager answers that
+  request `allow` without a card when the name maps to exactly one tool whose
+  registry row an admin marked read-only (`mutating = false`,
+  `admin_read_only = true`). The decision is on the server and reads the
+  registry per request, so the gate's static lists stay unchanged and an
+  admin's change applies to the next call.
 - A docker agent sees most tools twice, as `mcp__agnes__<tool>` and
   `mcp__agnes-foundation__<tool>`. The stdio copy is the older and stays; the
   duplication is not removed here.

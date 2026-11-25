@@ -113,6 +113,31 @@ export const KEPT: Kept[] = [
     output: 'See [a](https://x.test "T").\n',
   },
   {
+    name: 'an embed link keeps its suffix next to an ordinary link',
+    input: '[Demo](https://youtu.be/dQw4w9WgXcQ){embed}[Site](https://example.com) and more\n',
+    output: '[Demo](https://youtu.be/dQw4w9WgXcQ){embed}[Site](https://example.com) and more\n',
+  },
+  {
+    name: 'an embed link with a title and bold text writes one suffix',
+    input: '[**Demo** clip](https://youtu.be/dQw4w9WgXcQ "Watch"){embed}\n',
+    output: '[**Demo** clip](https://youtu.be/dQw4w9WgXcQ "Watch"){embed}\n',
+  },
+  {
+    name: 'a reference embed link becomes an inline embed link',
+    input: 'See [a][1]{embed}.\n\n[1]: https://youtu.be/dQw4w9WgXcQ\n',
+    output: 'See [a](https://youtu.be/dQw4w9WgXcQ){embed}.\n',
+  },
+  {
+    name: 'an embed suffix on a link Agnes cannot embed is kept',
+    input: '[Site](https://example.com){embed}\n',
+    output: '[Site](https://example.com){embed}\n',
+  },
+  {
+    name: 'an escaped embed suffix after an ordinary link stays literal',
+    input: '[Site](https://example.com)\\{embed} and `[x](https://example.com){embed}`\n',
+    output: '[Site](https://example.com)\\{embed} and `[x](https://example.com){embed}`\n',
+  },
+  {
     name: 'an image title is kept',
     input: '![alt](https://x.test/a.png "Title")\n',
     output: '![alt](https://x.test/a.png "Title")\n',

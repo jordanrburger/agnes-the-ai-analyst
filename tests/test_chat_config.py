@@ -175,6 +175,7 @@ def test_llm_provider_defaults_to_anthropic(tmp_path: Path):
     assert cfg.llm_provider == "anthropic"
     assert cfg.vertex_project_id == ""
     assert cfg.vertex_region == ""
+    assert cfg.follows_main is False
 
 
 def test_unknown_llm_provider_is_kept_for_boot_gate(tmp_path: Path):
@@ -185,6 +186,33 @@ def test_unknown_llm_provider_is_kept_for_boot_gate(tmp_path: Path):
     y.write_text("chat:\n  enabled: true\n  llm:\n    provider: bedrock\n")
     cfg = load_chat_config(y)
     assert cfg.llm_provider == "bedrock"
+
+
+@pytest.mark.parametrize(
+    ("ai", "expected"),
+    [
+        ("ai:\n  provider: anthropic\n", ("anthropic", "anthropic", "", "")),
+        (
+            "ai:\n  provider: vertex\n  vertex:\n    project_id: main-proj\n    region: Europe-West1\n",
+            ("vertex", "vertex", "main-proj", "europe-west1"),
+        ),
+        ("ai:\n  provider: openai\n", ("main", "openai", "", "")),
+    ],
+)
+def test_llm_provider_main_resolves_to_the_main_provider(tmp_path: Path, monkeypatch, ai, expected):
+    from app import instance_config
+
+    monkeypatch.setattr(instance_config, "load_instance_config", lambda **_: {})
+    monkeypatch.delenv("ANTHROPIC_VERTEX_PROJECT_ID", raising=False)
+    monkeypatch.delenv("CLOUD_ML_REGION", raising=False)
+    y = tmp_path / "instance.yaml"
+    y.write_text(
+        ai + "chat:\n  enabled: true\n  llm:\n    provider: main\n    vertex:\n"
+        "      project_id: chat-proj\n      region: us-east5\n"
+    )
+    cfg = load_chat_config(y)
+    assert (cfg.llm_provider, cfg.main_kind, cfg.vertex_project_id, cfg.vertex_region) == expected
+    assert cfg.follows_main is True
 
 
 def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path, caplog):
@@ -201,7 +229,6 @@ def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path,
         "  docker_max_total_sandboxes:\n"
         "  concurrency_per_user:\n"
         "  detach_linger_seconds:\n"
-        "  bootstrap_marketplace:\n"
         "  rate_messages_per_hour: not-a-number\n"
     )
     cfg = load_chat_config(y)
@@ -211,7 +238,6 @@ def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path,
     assert cfg.concurrency_per_user == 3
     assert cfg.detach_linger_seconds == 60
     assert cfg.idle_grace_seconds == 60
-    assert cfg.bootstrap_marketplace is True  # blank yaml value → the (on) default
     assert cfg.rate_messages_per_hour == 100
     assert "rate_messages_per_hour" in caplog.text
 

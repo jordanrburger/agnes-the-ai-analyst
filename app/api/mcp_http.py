@@ -18,7 +18,7 @@ invalid_token`` there:
   fallback exists for a client that cannot set headers on an SSE GET, but is
   OFF by default (issue #1656; see ``_query_param_token_allowed``) — an
   operator opts back in only for a documented client that genuinely cannot
-  send the header. A restricted principal (co-session / agent-session) is
+  send the header. A restricted principal (agent-session) is
   refused by design.
 - ``/api/mcp/http`` (``app/api/mcp_streamable.py``, Streamable-HTTP) sits
   behind the MCP SDK's own bearer middleware, whose verifier is

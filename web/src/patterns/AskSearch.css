@@ -18,14 +18,14 @@
 :root[data-look='next'] .ask-search[data-ready] {
   box-shadow:
     0 0 0 1.5px transparent,
-    0 6px 20px -8px color-mix(in srgb, var(--ai-light-b, var(--ds-primary)) 45%, transparent);
+    0 6px 20px -8px color-mix(in srgb, var(--ai-light-b, var(--ds-accent)) 45%, transparent);
   background:
     linear-gradient(var(--ds-surface), var(--ds-surface)) padding-box,
     linear-gradient(
         95deg,
-        var(--ai-light-a, var(--ds-primary)),
-        var(--ai-light-b, var(--ds-primary)),
-        var(--ai-light-c, var(--ds-primary))
+        var(--ai-light-a, var(--ds-accent)),
+        var(--ai-light-b, var(--ds-accent)),
+        var(--ai-light-c, var(--ds-accent))
       )
       border-box;
   border: 1.5px solid transparent;
@@ -38,11 +38,12 @@
   gap: 6px;
   margin: -6px 0 14px;
   font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13);
   color: var(--ds-text-secondary);
 }
 
 .ask-search__spark {
-  color: var(--ai-light-b, var(--ds-primary));
+  color: var(--ai-light-b, var(--ds-accent-text));
 }
 
 .ask-search__lead {
@@ -60,9 +61,9 @@
     linear-gradient(var(--ds-surface-sunken), var(--ds-surface-sunken)) padding-box,
     linear-gradient(
         95deg,
-        var(--ai-light-a, var(--ds-primary)),
-        var(--ai-light-b, var(--ds-primary)),
-        var(--ai-light-c, var(--ds-primary))
+        var(--ai-light-a, var(--ds-accent)),
+        var(--ai-light-b, var(--ds-accent)),
+        var(--ai-light-c, var(--ds-accent))
       )
       border-box;
   border: 1px solid transparent;
@@ -82,8 +83,8 @@
   padding: 0 10px;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
-  color: var(--ds-primary);
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
+  color: var(--ds-accent-text);
   font: inherit;
   font-weight: var(--fw-600, 600);
   cursor: pointer;

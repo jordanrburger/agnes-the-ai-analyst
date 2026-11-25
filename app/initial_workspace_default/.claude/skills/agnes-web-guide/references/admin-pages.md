@@ -18,11 +18,22 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/artifact-handover` — Artifact handover: deactivated people who
+  still own artifacts, with how many each owns. Open one to see what a move
+  changes for each artifact (live data, workflows, pins) and hand over all or
+  some of them to one active person; the result is listed per artifact.
+- `/admin/artifact-data-approvals` — Data approvals (only where the
+  `artifact_data_approvals` switch is on): who an admin allowed the live data
+  of which artifact, whether it still holds and why not, and revoking it.
 - `/admin/service-accounts/{id}` — one service account (when service
   accounts for automations is on; its name on `/admin/users` opens it): owner
   group, purpose, its groups and grants, and its tokens with what each can do
   and when it expires. Edit, deactivate, mint a token (read-only by default)
   and revoke one here.
+- `/admin/directory` — **Directory**: where people sit in the company. The
+  sources imported into the directory, the correction reports people sent to
+  apply or decline, and the agents without an active owner to transfer to
+  their backup or their owner's manager. Only with the People section on.
 
 ### Data
 
@@ -123,8 +134,7 @@ who receives it:
     none reached (in the same Topics when topic clustering has an active run),
     per Conversation Theme, Category and Topic. This is not a measure of effect:
     who an item reaches isn't random.
-  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
-    is Review filtered on the Resolve conflict action (an Items involved
+  - There are five tabs: Conflicts is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.
@@ -260,6 +270,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   Counts only, no names. Hidden until the app opens switch is on; answers 404 while
   it is off.
 - `/admin/adoption` — adoption overview per user.
+- `/admin/artifacts` — the Artifacts tab of the Activity center: how artifacts are
+  used, exposed, read and rendered (tabs Attention, Usage, Exposure, Live data,
+  Reading, Services over a 7, 30 or 90 day window). Owners, sizes and counts, never
+  content. The admin can turn off one artifact's public link and retry failed
+  previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
   chat and analyst corpora. Off by default (`session_analysis.enabled`).

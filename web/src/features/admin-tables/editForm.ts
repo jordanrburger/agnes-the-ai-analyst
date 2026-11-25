@@ -61,15 +61,15 @@ export const BQ_SYNC_OPTIONS = [
 export const KB_MODES = [
   {
     value: 'whole',
-    label: 'Whole table (extension)',
+    label: 'Whole table (Storage API export)',
     queryMode: 'materialized',
-    hint: 'DuckDB Keboola extension pulls the full table each tick.',
+    hint: 'Keboola exports the full table to parquet each tick. Fast for large tables.',
   },
   {
     value: 'direct',
-    label: 'Direct extract (Storage API)',
+    label: 'Direct extract (extension)',
     queryMode: 'local',
-    hint: 'Supports incremental, partitioned, where_filters.',
+    hint: 'Supports incremental, partitioned, where_filters. A plain full refresh reads through the DuckDB Keboola extension.',
   },
   {
     value: 'custom',
@@ -292,6 +292,7 @@ export function kbInitialValues(row: RegistryRow): FormValues {
   const refresh = kbRefreshForSchedule(row.sync_schedule)
   return {
     mode,
+    connection_id: row.connection_id ?? '',
     bucket: row.bucket ?? '',
     source_table: row.source_table ?? '',
     filter: mode === 'custom' ? (row.source_query ?? '').trim() : '',
@@ -350,7 +351,16 @@ function kbWhereFilters(values: FormValues): EditPayload['where_filters'] {
   }
 }
 
-export function kbPayload(values: FormValues): EditPayload {
+export function kbPayload(values: FormValues, row?: RegistryRow): EditPayload {
+  const payload = kbBasePayload(values)
+  if (row && 'connection_id' in values) {
+    const connection = text(values, 'connection_id')
+    if (connection !== (row.connection_id ?? '')) payload.connection_id = orNull(connection)
+  }
+  return payload
+}
+
+function kbBasePayload(values: FormValues): EditPayload {
   const mode = text(values, 'mode')
   const bucket = text(values, 'bucket')
   const sourceTable = text(values, 'source_table')
@@ -443,7 +453,7 @@ export function editInitialValues(row: RegistryRow): FormValues {
 export function editPayload(row: RegistryRow, values: FormValues): EditPayload {
   const kind = editKind(row)
   if (kind === 'bigquery') return bqPayload(values, row)
-  if (kind === 'keboola') return kbPayload(values)
+  if (kind === 'keboola') return kbPayload(values, row)
   return genericPayload(values)
 }
 

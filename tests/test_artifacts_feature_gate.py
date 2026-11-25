@@ -8,6 +8,7 @@ _OFF_GET_ROUTES = (
     "/api/artifacts/facets",
     "/api/artifacts/people?q=ab",
     "/api/artifacts/by-share/some-share",
+    "/api/artifacts/by-code/acorn-acorn-acorn-acorn",
     "/api/artifacts/art_1",
     "/api/artifacts/art_1/comments",
     "/api/artifacts/art_1/decisions",

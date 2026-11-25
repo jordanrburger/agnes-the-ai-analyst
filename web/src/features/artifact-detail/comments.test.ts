@@ -6,6 +6,7 @@ import {
   commentPreview,
   commentStatusText,
   emptyText,
+  guestDiscussionNote,
 } from './comments'
 
 const thread = (over: Partial<CommentThread>): CommentThread => ({ id: 't1', ...over })
@@ -43,5 +44,14 @@ describe('artifact comments', () => {
 
   it('tells a reader they see only their own comments', () => {
     expect(emptyText('open', 'own')).toBe('No open comments. You see only your own comments.')
+  })
+})
+
+describe('guestDiscussionNote', () => {
+  it('tells a member composer what invited guests can read, and nothing without live guests', () => {
+    expect(guestDiscussionNote('all')).toMatch(/guests can read this discussion/)
+    expect(guestDiscussionNote('own')).toMatch(/threads they start/)
+    expect(guestDiscussionNote(null)).toBeNull()
+    expect(guestDiscussionNote(undefined)).toBeNull()
   })
 })

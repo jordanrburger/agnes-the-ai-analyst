@@ -5,17 +5,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.semantic_models import SemanticModelsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return SemanticModelsRepository(conn), conn
 
 
@@ -271,3 +269,14 @@ def test_counts_by_provenance_counts_invalid_documents_too(repo):
     _upsert(repo, id="m2", slug="broken", source="ossie_git", source_ref="ss_a", status="invalid")
 
     assert repo.counts_by_provenance()[("ossie_git", "ss_a")] == 2
+
+
+def test_translator_version_staleness(repo):
+    _upsert(repo, id="git/repo-a/m1", slug="m1")
+    assert repo.list_stale_translator(1) == []
+    repo.stamp_translator_version("git/repo-a/m1", 2)
+    from src.repositories.semantic_models_pg import SemanticModelsPgRepository
+
+    if isinstance(repo, SemanticModelsPgRepository):
+        assert repo.list_stale_translator(3)[0]["id"] == "git/repo-a/m1"
+        assert repo.list_stale_translator(2) == []

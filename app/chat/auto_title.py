@@ -406,6 +406,7 @@ async def generate_title(
     llm_provider: str = "anthropic",
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
+    follows_main: bool = False,
 ) -> str | None:
     """Ask Haiku for a short title for a conversation. Best-effort.
 
@@ -427,6 +428,20 @@ async def generate_title(
     if not user_message or not user_message.strip():
         return None
     import asyncio
+
+    if follows_main and llm_provider == "vertex" and (vertex is None or not all(vertex)):
+        _warn_no_credential(RuntimeError("chat follows a Vertex main provider without a project and region"))
+        return None
+    if follows_main and llm_provider != "vertex":
+        if llm_provider != "anthropic":
+            return None
+        from app.chat.llm_main import main_anthropic_key
+
+        main_key = await asyncio.to_thread(main_anthropic_key)
+        if not main_key:
+            _warn_no_credential(RuntimeError("chat follows the main AI provider, which has no key"))
+            return None
+        return await asyncio.to_thread(_generate_title_sync, user_message, api_key=main_key, session_id=session_id)
 
     if llm_provider == "vertex":
         # The caller (manager) passes chat.llm.vertex.* directly; fall back

@@ -75,6 +75,19 @@ def _instance_view(c, path: str, headers: dict, hidden: dict) -> None:
 
 
 @pytest.mark.pg_only
+def test_each_row_says_whether_its_head_is_a_document_or_a_page(state_backend, seeded_app_both):
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    doc = _create(c, me, "Travel rules")
+    r = c.post("/api/artifacts", json={"html": "<h1>Q3</h1>", "title": "Q3 dashboard"}, headers=me)
+    assert r.status_code == 201, r.text
+    page = r.json()
+
+    rows = {row["id"]: row for row in c.get("/api/artifacts", headers=me).json()["data"]}
+    assert rows[doc["id"]]["head_source_type"] == "markdown"
+    assert rows[page["id"]]["head_source_type"] == "html"
+
+
+@pytest.mark.pg_only
 @pytest.mark.parametrize("path", ["/api/artifacts", "/api/artifacts/facets"])
 def test_instance_view_is_admin_only(state_backend, seeded_app_both, super_admin_on, path):
     c = seeded_app_both["client"]
@@ -127,6 +140,33 @@ def test_search_and_pagination(state_backend, seeded_app_both):
     assert [r["id"] for r in page["data"]] == [a["id"]] and page["total"] == 3
     bad_sort = c.get("/api/artifacts", params={"sort": "random"}, headers=me)
     assert bad_sort.status_code == 422
+
+
+@pytest.mark.pg_only
+def test_search_ignores_accents_both_ways(state_backend, seeded_app_both):
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    accented = _create(c, me, "Přehled tržeb")
+    plain = _create(c, me, "Prehled nakladu")
+
+    assert _ids(c.get("/api/artifacts", params={"q": "trzeb"}, headers=me)) == {accented["id"]}
+    assert _ids(c.get("/api/artifacts", params={"q": "přehled"}, headers=me)) == {accented["id"], plain["id"]}
+    assert _ids(c.get("/api/artifacts", params={"q": "100%"}, headers=me)) == set()
+
+
+@pytest.mark.pg_only
+def test_markdown_download_from_the_app(state_backend, seeded_app_both):
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "Quarterly notes")
+
+    r = c.get(f"/api/artifacts/{mine['id']}/markdown", headers=me)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("text/markdown")
+    assert r.headers["content-disposition"].startswith("attachment; filename=")
+    assert "# Quarterly notes" in r.text
+    assert c.get(f"/api/artifacts/{mine['id']}/markdown", params={"version": 1}, headers=me).status_code == 200
+    assert c.get(f"/api/artifacts/{mine['id']}/markdown", params={"version": 9}, headers=me).status_code == 404
+    assert c.get(f"/api/artifacts/{mine['id']}/markdown", headers=other).status_code == 404
 
 
 @pytest.mark.pg_only

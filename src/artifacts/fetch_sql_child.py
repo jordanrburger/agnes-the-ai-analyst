@@ -72,6 +72,19 @@ def apply_limits(address_space: int, cpu_seconds: int, open_files: int) -> None:
             raise OSError(f"resource limit {which} was not applied")
 
 
+def stop_default_instance_threads() -> None:
+    duckdb.default_connection().execute("SET threads = 1")
+
+
+def address_space_in_use() -> int:
+    with open("/proc/self/status") as status:
+        for line in status:
+            fields = line.split()
+            if len(fields) == 3 and fields[0] == "VmSize:" and fields[1].isdigit() and fields[2] == "kB":
+                return int(fields[1]) * 1024
+    raise OSError("the process address space size is not available")
+
+
 def connect() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(
         ":memory:",
@@ -224,9 +237,10 @@ def _emit(payload: dict[str, Any]) -> None:
 
 def main(argv: list[str]) -> int:
     try:
-        address_space, cpu_seconds, open_files = (int(a) for a in argv[1:4])
-        apply_limits(address_space, cpu_seconds, open_files)
-    except (OSError, ValueError) as exc:
+        headroom, cpu_seconds, open_files = (int(a) for a in argv[1:4])
+        stop_default_instance_threads()
+        apply_limits(address_space_in_use() + headroom, cpu_seconds, open_files)
+    except (OSError, ValueError, duckdb.Error) as exc:
         _emit({"fatal": {"error": "sql_isolation_unavailable", "message": _message(exc)}})
         return 3
     try:

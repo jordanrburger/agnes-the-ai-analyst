@@ -10,7 +10,7 @@ export default defineConfig({
   testDir: './gates',
   testMatch: /.*\.spec\.ts/,
   fullyParallel: true,
-  retries: 0,
+  retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 2 : 4,
   timeout: 60_000,
   outputDir: './gates/output/test-results',

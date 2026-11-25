@@ -73,10 +73,11 @@ against an allowlist). Each connection has up to three slots, selected by
 | `passphrase` | the passphrase that decrypts a key-pair private key | `snowflake` |
 
 Not every type has a credential of its own: a BigQuery connection
-authenticates instance-wide (ADC, then the `BIGQUERY_SERVICE_ACCOUNT_JSON`
-datasource secret), and nothing under `connectors/bigquery/` reads a
-connection slot — so a secret written there is dead storage that badges as SET
-and authenticates nothing. The spec declares this
+authenticates instance-wide (`GOOGLE_APPLICATION_CREDENTIALS`, then the
+`BIGQUERY_SERVICE_ACCOUNT_JSON` datasource secret, then ambient ADC), and
+nothing under `connectors/bigquery/` reads a connection slot — so a secret
+written there is dead storage that badges as SET and authenticates nothing.
+The spec declares this
 (`ConnectionSpec.uses_connection_secret`), and the CLI refuses `add --token`
 for such a type rather than reporting a false success.
 
@@ -248,7 +249,68 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 ### Requirements
 
 - Google Cloud project with BigQuery access
-- Application Default Credentials (ADC) configured
+- Credentials: a service account key stored as the `BIGQUERY_SERVICE_ACCOUNT_JSON`
+  datasource secret, or Application Default Credentials (ADC). A stored key wins
+  over ambient ADC, including the VM's own service account on GCE; only
+  `GOOGLE_APPLICATION_CREDENTIALS` takes precedence over it. A
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` environment variable, when set, replaces the
+  vault value, as for every datasource secret.
+
+### Service account roles
+
+The service account needs these roles. Grant them before the first table is
+registered: building a remote table's view runs a query and reads its result,
+and a materialized table does the same at its first sync.
+
+| Role | Where | What it is for |
+|---|---|---|
+| `roles/bigquery.jobUser` | the billing project | runs queries: the connection test, remote queries, views, scan estimates, materialized tables, snapshots |
+| `roles/bigquery.readSessionUser` | the billing project | reads query results and remote tables through the BigQuery Storage Read API |
+| `roles/bigquery.dataViewer` | every dataset Agnes reads (or the data project) | reads table data and metadata |
+| `roles/serviceusage.serviceUsageConsumer` | the billing project, when the service account lacks `serviceusage.services.use` there | lets the service account use BigQuery in that project |
+
+The billing project is the connection's `billing_project`, else
+`data_source.bigquery.billing_project`, else the data project; a
+`BIGQUERY_PROJECT` environment variable replaces both. See
+[Project moves and the billing project](#project-moves-and-the-billing-project).
+
+Without `roles/bigquery.readSessionUser`, the BigQuery connection test
+(`POST /api/admin/bigquery/test-connection`) and a plain remote count can pass,
+but the rebuild that creates a remote table's view fails with `BigQuery Storage
+Read API permission denied while creating a read session`, and a materialized
+table fails the same way at its first sync. The table stays registered; after
+granting the role, rebuild the registry to create a remote table's view
+(`POST /api/admin/registry/rebuild` when BigQuery is the primary data source,
+otherwise register another remote BigQuery table without `defer_rebuild`), and
+run `agnes admin sync <table>` to fill a materialized table.
+
+Without `serviceusage.services.use` on the billing project, BigQuery rejects
+every query the service account runs there with 403 `USER_PROJECT_DENIED`
+("Caller does not have required permission to use project"); Agnes usually
+reports it as `cross_project_forbidden` with HTTP 502. In testing, a service account created in the billing project
+had that permission without an extra grant, and one created in another project
+did not.
+
+Columns protected by policy tags or data masking need the matching
+fine-grained reader or masked reader grant for the service account as well.
+A view also needs read access to the tables it selects from. When those tables
+live in another dataset, grant `roles/bigquery.dataViewer` there too, or make
+the view an authorized view of that dataset.
+
+Example for a service account `agnes-reader` created in the data project
+`my-data-project`, reading the dataset `sales`:
+
+```bash
+SA=agnes-reader@my-data-project.iam.gserviceaccount.com
+for role in roles/bigquery.jobUser roles/bigquery.readSessionUser; do
+  gcloud projects add-iam-policy-binding my-data-project \
+    --member="serviceAccount:$SA" --role="$role"
+done
+```
+
+Then grant `roles/bigquery.dataViewer` on the dataset `sales`: in the Google
+Cloud console, open the dataset, choose **Sharing** > **Permissions** >
+**Add principal**, or grant the role on the whole project.
 
 ### Configuration
 
@@ -269,13 +331,16 @@ filtered subsets locally.
 ### Requirements
 
 - DuckDB BigQuery extension (auto-installed by the extractor on first run).
-- A GCP service account with `bigquery.metadata.get` on the dataset and
-  `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
-  billing project for views and `agnes snapshot create` queries.
+- A service account with the roles listed in
+  [Service account roles](#service-account-roles).
 - Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
   `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
   Application Default Credentials (`gcloud auth application-default login`).
-  See `connectors/bigquery/auth.py`.
+  The DuckDB extension token and the Python BigQuery client share the explicit
+  part of this order (`GOOGLE_APPLICATION_CREDENTIALS`, then the vault secret;
+  `connectors/bigquery/auth.py`), so a configured key is the service identity of
+  both. Without one, the Python client uses ambient ADC (google-auth's own order:
+  gcloud user credentials, then the GCE metadata server). Delegated (per-user) BigQuery access is separate.
 
 ### Configuration
 
@@ -286,9 +351,8 @@ data_source:
   type: bigquery
   bigquery:
     project: my-data-project              # data + default billing project
-    billing_project: my-billing-project   # optional override; needed when SA
-                                          # lacks serviceusage.services.use on
-                                          # the data project
+    billing_project: my-billing-project   # optional override: where queries
+                                          # run and are billed
     location: us
 ```
 

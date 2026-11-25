@@ -339,6 +339,8 @@ class Renderer:
                     + [f"| {entity.name} | {self._table_material(f, when, states)} |" for f in uses]
                 ),
             ]
+            if len(entity.aliases) > 2:
+                blocks.append(f"Internally the team calls it the {entity.aliases[2]}.")
             if self.rng.random() < TRIAL_MENTION_SHARE:
                 used = {f.object for f in uses}
                 trial = self.rng.choice([m for m in materials if m.id not in used])

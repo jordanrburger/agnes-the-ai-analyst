@@ -364,7 +364,18 @@ agnes_resolve_compose_file() {
         _acf_list="$_acf_list:docker-compose.gcp-logging.yml"
     fi
 
+    _acf_list="$_acf_list$(agnes_memory_limit_overlays "$_acf_compose_dir" "$_acf_backend")"
+
     printf '%s' "$_acf_list"
+}
+
+agnes_memory_limit_overlays() {
+    if [ -f "$1/docker-compose.caddy-memory.yml" ]; then
+        printf '%s' ":docker-compose.caddy-memory.yml"
+    fi
+    if [ "$2" = "side_car" ] && [ -f "$1/docker-compose.postgres-memory.yml" ]; then
+        printf '%s' ":docker-compose.postgres-memory.yml"
+    fi
 }
 
 # The closed set of overlays agnes_resolve_compose_file decides on by
@@ -376,7 +387,8 @@ agnes_resolve_compose_file() {
 AGNES_MANAGED_OVERLAYS="docker-compose.yml docker-compose.prod.yml \
 docker-compose.postgres.yml docker-compose.host-mount.yml \
 docker-compose.postgres-host-mount.yml docker-compose.tls.yml \
-docker-compose.gcp-logging.yml"
+docker-compose.gcp-logging.yml docker-compose.caddy-memory.yml \
+docker-compose.postgres-memory.yml"
 
 # agnes_compose_file_reconcile <resolved> <candidate>
 #

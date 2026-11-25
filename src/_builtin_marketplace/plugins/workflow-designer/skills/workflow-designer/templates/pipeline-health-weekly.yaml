@@ -1,0 +1,32 @@
+template:
+  title: Weekly pipeline health
+  department: Sales
+  summary: Every Friday, finds open deals that have not moved for two weeks, writes a short risk note per deal on the pipeline page and points the sales channel to it.
+definition:
+  workflow: pipeline-health-weekly
+  goal: "Sales leads see every Friday which open deals stalled and what to do about each"
+  trigger: {schedule: "cron 0 14 * * 5"}
+  bindings:
+    analyst: {agent: your-sales-analyst}
+    report: {artifact: "your-pipeline-report-artifact-id"}
+    channel: {slack_channel: "#your-sales-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - stalled:
+        call: agnes.query
+        input: {sql: "SELECT deal_name, owner, stage, amount, last_activity_date FROM your_deals_table WHERE status = 'open' AND last_activity_date < CURRENT_DATE - 14 ORDER BY amount DESC LIMIT 50"}
+    - review:
+        agent: $bindings.analyst
+        task: "For each stalled deal write one line: why it may be stuck and one concrete next step for its owner. Start with a one-sentence headline."
+        input: {deals: $stalled.output.rows}
+        output_schema: {markdown: string, headline: string}
+        budget: {usd: 0.5, tokens: 50000, minutes: 5}
+    - publish:
+        call: artifact.update
+        input: {artifact: $bindings.report, markdown: $review.output.markdown}
+        approval: none
+    - tell:
+        call: slack.post_message
+        input: {channel: $bindings.channel, text: "Pipeline health: $review.output.headline"}
+        approval: none

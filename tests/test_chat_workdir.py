@@ -80,7 +80,7 @@ def test_session_dir_creates_subtree(workdir_mgr: WorkdirManager):
 def test_regular_session_includes_claude_local_md(workdir_mgr: WorkdirManager):
     """Regression: a regular per-user session must symlink the analyst's
     personal CLAUDE.local.md by default (include_personal_override defaults
-    to True). Co-sessions exclude it via prepare_ephemeral_session_dir."""
+    to True)."""
     workdir_mgr.ensure_user_workdir("u@x")
     ws = workdir_mgr.user_workspace("u@x")
     (ws / "CLAUDE.local.md").write_text("# personal override\n")
@@ -702,16 +702,6 @@ class TestTurningTheFeatureBackOnRestoresTheSkill:
         assert (ws / ".claude" / "skills" / "agnes-data-apps-extras" / "SKILL.md").read_text(encoding="utf-8") == "x"
 
 
-# ---------------------------------------------------------------------------
-# Marketplace delivery (#1552) — the workspace half of
-# `chat.bootstrap_marketplace`. The server writes the caller's filtered
-# marketplace as a directory here and enables the plugins for the project; the
-# runner then installs from that directory OFFLINE inside the sandbox. What
-# reaches the agent is real plugins — skills, agents, commands, hooks, MCP
-# servers — not just skills.
-# ---------------------------------------------------------------------------
-
-
 def _fake_export(names: "list[str]", *, boom: bool = False):
     """Stand-in for `app/chat/marketplace_payload.export_marketplace_tree` —
     the injected seam. Writes a minimal but real marketplace layout so the
@@ -1007,20 +997,6 @@ def test_a_passing_mention_of_the_fence_is_not_the_contract():
 
 
 @pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
-def test_prepare_ephemeral_session_dir_refuses_an_unsafe_id_before_touching_disk(
-    workdir_mgr: WorkdirManager, tmp_path: Path, bad
-):
-    data_dir = tmp_path / "data"
-    (data_dir / "ephemeral_sessions").mkdir(parents=True)
-    sentinel = data_dir / "sentinel.txt"
-    sentinel.write_text("keep")
-    with pytest.raises(ValueError):
-        workdir_mgr.prepare_ephemeral_session_dir(bad, ["a@x", "b@x"], {})
-    assert sentinel.read_text() == "keep"
-    assert not (data_dir / "CLAUDE.md").exists()
-
-
-@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
 def test_prepare_session_dir_refuses_an_unsafe_id_before_touching_disk(
     workdir_mgr: WorkdirManager, tmp_path: Path, bad
 ):
@@ -1045,7 +1021,7 @@ def test_session_context_rules_cannot_modify_a_shared_workspace(tmp_path, monkey
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     (session_dir / ".claude").symlink_to(shared, target_is_directory=True)
-    session = SimpleNamespace(user_email="owner@example.com", profile=None, is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="owner@example.com", profile=None, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "owner"})
     monkeypatch.setattr(
         session_context, "_data_overview_members", lambda *args: {".claude/rules/agnes_data.md": b"Visible tables"}
@@ -1075,7 +1051,7 @@ def test_native_context_materializes_linked_prompts_before_scoped_docker_mount(t
     session_dir.mkdir(parents=True)
     for name in ("CLAUDE.md", "CLAUDE.local.md", ".claude"):
         (session_dir / name).symlink_to(workspace / name)
-    session = SimpleNamespace(user_email="reader@example.com", profile=None, is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="reader@example.com", profile=None, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
     monkeypatch.setattr(
@@ -1105,7 +1081,7 @@ def test_native_prompt_materialization_rejects_unexpected_links(tmp_path, monkey
     other = tmp_path / "other.md"
     other.write_text("Unrelated private file")
     (session_dir / "CLAUDE.md").symlink_to(other)
-    session = SimpleNamespace(user_email="reader@example.com", profile=None, is_co_session=False, agent_id=None)
+    session = SimpleNamespace(user_email="reader@example.com", profile=None, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
@@ -1190,6 +1166,35 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
         assert (session / ".claude/agnes-marketplace/SKILL.md").read_text() == "session"
         assert (session / ".claude/settings.json").read_bytes() == settings_before
         assert not list((session / ".claude").glob(".marketplace-*"))
+
+
+def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path, monkeypatch):
+    from app.chat.session_context import refresh_session_marketplace
+
+    workspace = tmp_path / "workspace"
+    session = tmp_path / "session"
+    (workspace / ".claude/agnes-marketplace").mkdir(parents=True)
+    (session / ".claude").mkdir(parents=True)
+    big = b"x" * (17 * 1024 * 1024)
+    (workspace / ".claude/agnes-marketplace/knowledge.sqlite").write_bytes(big)
+    import yaml
+
+    from app.instance_config import reset_cache
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    overlay = tmp_path / "state" / "instance.yaml"
+    overlay.parent.mkdir(parents=True)
+    reset_cache()
+    with pytest.raises(ValueError, match="max_file_bytes=16777216"):
+        refresh_session_marketplace(session, workspace)
+    assert not (session / ".claude/agnes-marketplace").exists()
+    assert not list((session / ".claude").glob(".marketplace-*"))
+
+    overlay.write_text(yaml.safe_dump({"chat": {"marketplace_delivery": {"max_file_bytes": 32 * 1024 * 1024}}}))
+    reset_cache()
+    refresh_session_marketplace(session, workspace)
+    assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
 
 
 @pytest.mark.parametrize("profile_name", [None, "agent-builder"])

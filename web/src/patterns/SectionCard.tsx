@@ -59,7 +59,7 @@ export function SectionCard({
     </span>
   ) : null
   const heading = collapsible ? (
-    <Card.Title as={titleAs}>
+    <Card.Title as={titleAs} className="section-card__title">
       <Collapsible.Trigger className="pattern-section__toggle">
         {mark}
         {title}
@@ -67,7 +67,7 @@ export function SectionCard({
       </Collapsible.Trigger>
     </Card.Title>
   ) : (
-    <Card.Title as={titleAs}>
+    <Card.Title as={titleAs} className="section-card__title">
       {mark}
       {title}
     </Card.Title>

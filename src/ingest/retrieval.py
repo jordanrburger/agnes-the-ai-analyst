@@ -77,7 +77,6 @@ DB fetch order, not relevance. Fixed by:
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -85,14 +84,19 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from src.db_pg import exceeded_statement_bound
-from src.ingest.embeddings import embed_query, embedding_capability
+from src.ingest.embeddings import (
+    builtin_capability,
+    builtin_min_cosine,
+    default_min_cosine,
+    embed_query,
+    embedding_capability,
+)
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+from src.search.words import words as _tokenize
 from src.source_links import source_urls_for_files
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
-
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 #: Default cap on the number of candidate chunks a single search loads,
 #: overridable via ``knowledge.retrieval.max_candidate_chunks`` (see
@@ -127,7 +131,6 @@ def _max_candidate_chunks() -> int:
 
 
 _DEFAULT_MIN_LEXICAL = 0.3
-_DEFAULT_MIN_COSINE = 0.58
 
 
 def _float_setting(key: str, default: float) -> float:
@@ -287,7 +290,7 @@ _HIGH_MARGIN = 0.2  # top-vs-runner-up normalized-score gap required for "high"
 _LOW_MARGIN = 0.05  # below this gap, ranking is effectively a toss-up → "low"
 
 
-def retrieval_mode() -> str:
+def retrieval_mode(*, builtin: bool = False) -> str:
     """``"hybrid"`` when semantic scoring is active, else ``"lexical_only"``.
 
     Surfaces the silent lexical-only degradation (no ``agnes[embeddings]``
@@ -298,11 +301,7 @@ def retrieval_mode() -> str:
     probe that never loads the model — so labeling a response can't force
     an expensive model init on requests where no ranking ran.
     """
-    return "hybrid" if embedding_capability() else "lexical_only"
-
-
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall((text or "").lower())
+    return "hybrid" if (builtin_capability() if builtin else embedding_capability()) else "lexical_only"
 
 
 _TOKEN_MEMO: ContextVar[dict[str, tuple[list[str], frozenset[str]]] | None] = ContextVar("_TOKEN_MEMO", default=None)
@@ -441,6 +440,7 @@ def rank_chunks(
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
     relevance_floor: bool | None = None,
+    builtin_vectors: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -492,7 +492,7 @@ def rank_chunks(
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
-        min_cosine = _float_setting("min_cosine", _DEFAULT_MIN_COSINE)
+        min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
         if q_vec is None:
             relevant = [lex_content[i] > 0 for i in range(len(chunks))]
         else:
@@ -694,6 +694,7 @@ def apply_filename_fallback(
     *,
     k: int = 10,
     prepare: Any = None,
+    body_unavailable: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str, set]:
     """Let file NAMES answer when they explain the question better than any body.
 
@@ -728,7 +729,7 @@ def apply_filename_fallback(
     # passage that explains the whole question but ranked k+1 would otherwise
     # be invisible here and the pass would fire on a partial view.
     # (Devin Review on #1267.)
-    best_body_cover = max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
+    best_body_cover = 0.0 if body_unavailable else max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
     if best_body_cover >= _NAME_PASS_BODY_CEILING:
         # Some passage already explains the WHOLE question — no name can beat
         # that, so neither the pass nor whatever `prepare` loads is needed.
@@ -757,7 +758,7 @@ def apply_filename_fallback(
         name_cover = _cover(filename_of(pair[1].get("file_id")) or "")
         if name_cover <= best_body_cover:
             continue
-        if _cover(pair[1].get("text", "")) >= name_cover:
+        if not body_unavailable and _cover(pair[1].get("text", "")) >= name_cover:
             continue
         name_hits.append(pair)
         if len(name_hits) >= k:
@@ -888,8 +889,15 @@ def _search_with_meta(
     # second ceiling on the same candidate set, so the SQL LIMIT is the
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
-    body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
-    body_timed_out = bool(getattr(body_chunks, "partial", False))
+    try:
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+    except sa.exc.OperationalError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        body_chunks = []
+        body_timed_out = True
+    else:
+        body_timed_out = bool(getattr(body_chunks, "partial", False))
     body_capped = len(body_chunks) >= cap or body_timed_out
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
@@ -999,7 +1007,14 @@ def _search_with_meta(
     # `_load_pool_names` resolves names for exactly that pool — never an
     # unbounded full corpus listing.
     top, confidence, filename_ids = apply_filename_fallback(
-        fallback_pool, query, _filename, top, confidence, k=k, prepare=_load_pool_names
+        fallback_pool,
+        query,
+        _filename,
+        top,
+        confidence,
+        k=k,
+        prepare=_load_pool_names,
+        body_unavailable=body_timed_out and not body_chunks,
     )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))

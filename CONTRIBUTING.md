@@ -7,9 +7,24 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 ## Dev workflow
 
-1. Work on a branch (or an isolated git worktree).
-2. No new test by default: verify the change by running it (the impacted
-   lane, the app, the CLI). A new test is written only under an exception in
+1. Deliver one task in one PR per repository. Use local branches, worktrees
+   and commits to build independent parts. Integrate them on the task branch.
+   Split delivery only when the next step depends on deploying and verifying
+   the preceding step. Name the deployed behavior and the observation that
+   must succeed before the next step can proceed.
+2. For a behavior change, verify the requested scenario through its real entry
+   point on the integrated candidate. Run it locally if the environment
+   faithfully exercises the behavior. Behavior that depends on the deployment
+   environment is verified on a test deployment: an instance whose operator has
+   agreed that it follows the branch image `:dev-<branch-slug>`, which
+   `release.yml` builds on every push that changes code
+   ([`docs/RELEASING.md`](docs/RELEASING.md#releaseyml--auto-build-on-every-push)),
+   never an instance a customer or another branch is using. With no such
+   instance, ask the person you work for before marking the PR ready. Record the
+   revision, environment, action and observed result in the PR. Fix failures in
+   the same PR and repeat the affected scenario; a later commit that changes
+   behavior, a review fix included, repeats it too. A change with no behavior to
+   observe (documentation, a refactor, tooling) needs no scenario. A new test is written only under an exception in
    `CONTRIBUTING.md` → *Tests are the exception, not the default*, named in the PR
    description.
 3. Keep customer-specific content out of what ships. The repository is private,
@@ -87,6 +102,13 @@ automation lives in the private infra repositories that consume this one.
 
 Before opening a PR, scan the diff of shipped files for customer-specific
 tokens.
+
+Agnes holds only generic platform capabilities; code specific to one outside
+integration that builds on them, such as a BI tool's row-rule sync, lives in
+that integration's own app. `tests/test_platform_genericity_guard.py` holds
+the words that must not appear in generic code, the generic capability modules
+and the allowlist, with a reason per entry; a legitimate integration feature
+gets an entry there.
 
 ## Issue economy
 
@@ -201,29 +223,85 @@ Not comments in this sense, and still allowed:
   release annotations beside pinned GitHub Action SHAs required by
   `tests/test_workflow_action_pins.py`.
 
-## New features ship behind a rollout switch
+## Keep the event loop free
 
-**A feature** is a change that a user, an admin or an agent can newly see or
-use, or that changes how an existing capability behaves for them: a page or
-route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
-integration or new outbound destination, a background job with a user-visible
-effect, a changed behaviour of an existing feature. **Not a feature**, no
-switch needed: a bug fix that restores intended behaviour, a security fix, a
-copy or text change, a refactor, internal tooling, CI, tests, dev skills and
-agents, documentation, a performance change without a behaviour change, and
-an additive low-risk improvement to an existing capability (it adds a field, a
-link or a clearer message and removes or changes nothing a user, caller or test
-relies on) when the PR author judges it so and says why in the PR description.
-Otherwise, when in doubt, it is a feature.
+Every uvicorn server process (`app`, `api`, `gateway`, and the `worker` role,
+which serves its own `/readyz` and renews job leases from coroutines) serves
+requests on one asyncio event loop, and the default instance is a single
+process ([runtime shape](docs/architecture.md#runtime-shape)).
+While synchronous code runs on that loop, nothing else scheduled on it moves:
+other requests, health probes, WebSockets, streamed chat and background
+coroutines all wait (threads keep running, unless the code holds the GIL). Two rules decide what leaves the loop — in an `async def` route, a
+dependency, middleware, a lifespan hook or a background coroutine:
 
-**The rule.** Every new feature ships behind a rollout switch: a `Switch` in
-`app/switches.py` with `purpose="rollout"`, `default=False`, the feature's
-GitHub `issue` and the `introduced` date, read with `switch_value(...)` so the
-code path is unreachable while it is off. One switch gates one feature; a
-feature split over several PRs reuses its switch. The three purposes are
-`rollout` (temporary, gates a feature through its lifecycle), `kill` (a
-permanent emergency off switch for a shipped capability, default on) and
-`config` (a permanent per-instance setting, not part of a rollout).
+1. **A synchronous wait always leaves the loop, whatever a benchmark says:** a
+   DuckDB or Postgres call (the Postgres engine is synchronous, and waiting for
+   a pooled connection blocks too), an HTTP call through a synchronous client,
+   waiting on a subprocess, acquiring a contended `threading.Lock`, file I/O.
+   How long it takes depends on the state of the system (an exhausted pool, a
+   database lock, a slow disk), not on the code, so a local measurement of
+   1 ms says nothing about the 20 s it can take in production.
+2. **CPU work leaves the loop when it can take more than 10 ms** on the
+   largest input production can send it, not on development data: building or
+   serializing a structure (the OpenAPI schema, `jsonable_encoder` or
+   `json.dumps`, validating a payload), parsing, compressing or hashing
+   (YAML, Markdown, ZIP, Parquet), a Python loop whose work grows with the
+   data. The threshold applies to one uninterrupted synchronous stretch, and
+   the PR states the measured time and the input size it was measured on.
+   Work under 10 ms may stay; a thread hop costs roughly 0.05-0.1 ms, so
+   offloading very short work buys little.
+
+10 ms on the loop delays every request ready on the process by up to as much
+(ten of them: up to 10 ms each, 100 request-ms in total), and it leaves a
+tenfold margin below the 100 ms at which asyncio's debug mode reports a slow
+callback.
+
+How to offload without breaking anything, what the move changes and must be
+listed in the PR description, how to find offenders and the incidents behind
+this rule: [`docs/event-loop.md`](docs/event-loop.md).
+
+`scripts/verify_syncmap.py` (`check_async_route_blocking_repo`) is a partial
+syntactic check: it blocks a direct `*_repo()` call on the loop in some async
+routes the diff declares or re-declares (its code and
+`tests/test_verify_syncmap_agent_rules.py` define which);
+anything it does not match is left to review.
+`tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
+of routes as plain `def`, and targeted regression tests cover a few more paths
+(`tests/test_blocking_routes_run_in_threadpool.py`,
+`tests/test_artifacts_routes_off_event_loop.py`,
+`tests/test_broker_event_loop_blocking.py`); no general check detects
+blocking work elsewhere, so review holds the line there ([`REVIEW.md`](REVIEW.md#10-no-blocking-work-on-the-event-loop)).
+
+## When a feature needs a rollout switch
+
+A verified feature is available as soon as its release is deployed. Use a
+rollout switch when operators need to enable the capability in stages. When
+the only need is a rapid independent shutdown, use a default-on kill switch. State the operational
+reason in the plan and PR when a switch is needed.
+
+**Changes that always need an off control.** A change that sends instance data
+to a new outbound destination, exports data, adds a paid external call or
+opens a surface reachable without sign-in can be turned off by an operator
+without a deployment. The control is a default-on kill switch, a rollout
+switch that is kept as a kill switch when its rollout ends, an existing switch
+that already covers the path, or configuration without which the path does not
+run (a destination or credential an admin has to set). The PR names the
+control. The fleet telemetry export follows
+[its own rule](#telemetry-export--ask-before-a-column-or-table-is-exported)
+instead.
+
+Check whether an existing switch already controls that capability. Reuse it
+across the UI, API, CLI, MCP and background jobs that deliver the same outcome.
+A separate switch requires a separate operational decision. For example,
+if operators must be able to pause an external integration while the rest
+of a feature keeps working, identify that need before adding a switch.
+
+A new rollout `Switch` in `app/switches.py` has `purpose="rollout"`,
+`default=False`, the feature's GitHub `issue` and an `introduced` date.
+Read it with `switch_value(...)` so it gates the capability on every surface.
+A permanent emergency control uses `purpose="kill"` and defaults on, whether
+it ships together with the capability or is kept from its rollout switch.
+Permanent per-instance settings use `purpose="config"`.
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in
@@ -237,15 +315,30 @@ with a one-line reason. A rollout switch past that window is overdue, and one st
 lifecycle job fails on both, so a feature cannot stay dark on every instance
 unnoticed.
 
-**Decided at the start.** When work on an issue begins, before planning,
-decide whether it is a feature and which rollout switch gates it (an existing
-one or a new one); when that is unclear, ask the person first. A Feature issue
-names its switch in a `## Feature switch` section
-(`.claude/skills/agnes-backlog/`). The full lifecycle and the fields are in
-[`docs/feature-flags.md`](docs/feature-flags.md) → "Lifecycle of a feature
-switch". A `UserPromptSubmit` hook
-(`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
-mentions an issue or a feature.
+When a feature needs a switch, name it under `## Feature switch` in its issue.
+See the [backlog instructions](.claude/skills/agnes-backlog/SKILL.md) and
+the [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
+
+## Telemetry export — ask before a column or table is exported
+
+Instances push aggregates to the fleet telemetry project (`src/ops_export/`; the destination tables are
+`src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet`, the rules `docs/runbooks/ops-export.md` there).
+Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/`), changing what an exported column holds, or adding a table to
+`src/ops_export/rows.py` decides what leaves an instance, so the person decides it, not the change.
+
+- **Ask first.** Before writing it, ask with `AskUserQuestion` whether the column or table goes to telemetry or
+  stays on the instance. Name each column, what it holds, and whether it can single out a person. Do it for every
+  column added to an already exported view and every new table, also when the feature is not about telemetry.
+- **Yes** — a matching fleet PR adds it to `ops_export_schema.py` (a new column appended at the end of the table's
+  tuple, never in the middle or in a key), and this PR names it and says that the **Ops export tables** workflow
+  must run on `main` (`docs/runbooks/ops-export.md` → *Rolling out a column or table change*). **No** — the PR
+  description says the column stays out of the fleet schema.
+- **Never without an explicit yes:** anything per person (an account, e-mail, user or person id, a hash of one),
+  free text, prompts, tool arguments. The runbook's promise is counts, tokens, cost, latency, outcomes and names of
+  tools or actions.
+- **No rollout switch.** What the person decided to export ships as decided, so an export change carries no
+  `Switch` (rule 19 does not apply to it).
+- **Unattended run (no `AskUserQuestion`):** do not export; list the column in the final report as a decision left.
 
 ## Existing code is not precedent
 
@@ -618,8 +711,7 @@ seeded its provenance row explicitly, and every test that omitted it
 happened to assert through an admin token — silently vacuous instead of red.
 
 - The primary assertion for a visibility property must go through a
-  non-admin caller (an ordinary user, a scoped `AgentPrincipal`, a
-  `SessionPrincipal`) that is denied or narrowed by construction — e.g. a
+  non-admin caller (an ordinary user, a scoped `AgentPrincipal`) that is denied or narrowed by construction — e.g. a
   fixture uploaded/owned by someone else, a grant deliberately withheld.
 - An admin-sees-everything case is legitimate and worth keeping, but as a
   **named sibling** ("positive control"), never the only case — see
@@ -733,7 +825,7 @@ the suite). Such a diff skips the test matrices and `docker-build` and runs
 only the `docs-tests` job: the test files measured opening a changed file or
 listing one of its directories, the test files whose string literals hold its
 full path, the test files added or changed since the measurement that name it,
-and `ALWAYS_RUN`. The weekly `coverage-map` workflow measures this:
+and `ALWAYS_RUN`. The daily `coverage-map` workflow measures this:
 `scripts/ci/markdown_reads_plugin.py` records which test file opens which
 tracked `*.md` and lists which directory (in the test process and in the Python
 subprocesses it starts) and uploads the table as the `markdown-reads` artifact.
@@ -757,7 +849,7 @@ that no agent instruction names the fast lane as a command without
 
 The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 -m scripts.dev.test_health_report --since "7 days ago"` (add `--with-ci --with-coverage` when `gh` is signed in).
 
-**Coverage-based selection is opt-in per repository.** The weekly `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days). `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the Postgres-tier magnets, the patterns that read a migration's tables and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
+**Coverage-based selection is opt-in per repository.** The daily `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days), leaving out setup and teardown contexts and any scope that more than `map_filter.hub_test_file_share` (`selection_rules.json`) of the test files execute. `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the whole-tree guards a Python change selects, the Postgres-tier magnets, the patterns that read a migration's tables and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
 
 The repository variable **`PR_SELECTION`** chooses what a pull request runs. Unset, or any value other than `coverage`, is today's impacted lane and sample, unchanged. `PR_SELECTION=coverage` makes `decide` download the latest `coverage-map` artifact of `main` and run `coverage_select` on the PR's diff: the shards run exactly the selected test files and test ids (plus what an ejection retest adds; for a *hot scope*, a changed function so many tests pass through that its covering tests exceed the `hot_scopes` thresholds in `selection_rules.json`, the pull request runs only the covering tests close to it — a small footprint, or a test file that names the function or its module — plus a sample of the rest seeded by the head SHA, while `coverage_select` without `--sample-hot-scopes`, as the merge queue and the weekly replay call it, keeps every covering test), a full-suite trigger from `selection_rules.json` still gives the full suite, and a markdown-only diff still takes the docs lane. With no artifact (never built, expired, download failed) the selector runs its rule layer only and the step summary says so. `scripts/ci/shard_files.py` packs a test id by its recorded duration (the sum over its parametrizations; an unrecorded id weighs the median test of its file, else of the suite), and `conftest.py` collects only that id from its file. The `decide` step summary lists the selector that ran, the selection size and its share of the recorded runtime. The `full-ci` label still wins. Change it with `gh variable set PR_SELECTION --body coverage`; `gh variable delete PR_SELECTION` reverts the next run.
 
@@ -827,6 +919,7 @@ reds. Quarantine keeps it running and visible without letting it gate.
   and the entry removed, or the entry is renewed with a new reason.
 - **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
   refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
+  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.
 - **vitest:** not covered; a flaky vitest test is listed in the linked issue and
   retried by hand until the owner decides.
 ## Sync-map
@@ -857,9 +950,10 @@ mirror is missing.
 | Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
+| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
 | `query_mode='remote'` table | `_remote_attach` row in `extract.duckdb` when the table is served through a DuckDB ATTACH view; an engine that ships each statement to the upstream (dispatched by `src/remote_engines.py`, e.g. Databricks) writes it only for its optional ATTACH | BLOCKING | `scripts/verify_syncmap.py` (connector must mention `_remote_attach`) |
-| New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or the `atomic_publish_temp_path` + `atomic_publish_finalize` pair for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
+| New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or `claim_publish_temp` + `atomic_publish_finalize`, with `discard_publish_temp` on every failure exit, for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
 | Change to WHICH parquet layout wins for a table — the flat `data/<table>.parquet` or the sibling `data/<table>/` partition directory | change the ONE shared comparator, `src/parquet_publish.py`'s `partition_dir_supersedes_flat` (the fresher layout wins: any part with mtime `>=` the flat file's, so a tie goes to the directory), never a rule restated at a call site. Every precedence site must keep routing through it: `src/orchestrator.py`'s `_update_sync_state` (what the manifest advertises, i.e. what `agnes pull` ships) and `app/utils.py`'s `resolve_local_parquet_glob` + `local_parquet_size_bytes` + `resolve_local_layout_target` (what `/api/v2/schema`, `/api/v2/scan`, `/api/v2/sample`, the catalog and the profiler read). A second copy of the verdict makes the manifest and the read surfaces serve DIFFERENT data with nothing to say so — the failure mode #1339 was filed for, in a new direction. Only the LOSING flat sibling is ever reclaimed (`retire_superseded_parquet`), and only when the directory won; in the mirror direction nothing is deleted | BLOCKING | partial (`tests/test_parquet_retire_superseded.py` pins the comparator; `tests/test_orchestrator_sync_state_hash.py` + `tests/test_utils_parquet_layout_collision.py` pin each site in both directions; nothing statically proves a new site calls it) |
 | New function-scoped test fixture needing a FastAPI app | request the session-shared `shared_app` (or `seeded_app`) — never call `create_app()` per test (~430 ms each) | BLOCKING | `tests/test_shared_app_contract.py` |
 | New web page | React: a `web/src/routes/` file that is exactly one `web/src/patterns/` archetype, a `web/pages/<page>.json` route record, slots from `web/src/patterns/README.md`, no `stylesheets` entry | BLOCKING | `web/src/patterns/archetype-guard.test.ts` + `web/src/design-system-baseline.test.ts` |
@@ -881,9 +975,10 @@ mirror is missing.
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
 | New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
+| Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `scripts/verify_syncmap.py` (direct `*_repo()` calls in some new or re-declared async routes), `tests/test_event_loop_offload_guard.py` and targeted regression tests (named paths); the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
-| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
-| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change, nor an additive low-risk improvement its PR author exempts with a reason) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + its RC flag-sweep entry (`SWEEP`, or a reasoned `EXCLUDED_FROM_SWEEP` entry, in `tests/remote/test_admin_config.py`) + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields; the sweep entry) for the switch; `none — review only` for whether the feature is gated |
+| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
+| A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |
 | New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`) |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`, dispatched with the calendar version) owns the cut, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |
@@ -989,15 +1084,24 @@ exception that covers a whole file is a `per-file-ignores` entry in
 ([`REVIEW.md`](REVIEW.md) §1). Style (import order and modern annotations,
 ruff's `I` and `UP` rules, and `ruff format`) is not gated: the post-edit hook
 fixes it in every file an agent edits without blocking the edit, and
-reformatting the whole tree would conflict with every open PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
-type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
+reformatting the whole tree would conflict with every open PR. `make lint` runs the same check.
+
+Type checking blocks per package, not over the whole tree. The `mypy` CI job
+(part of the required `test` check) runs `scripts/typecheck-core.sh`, which
+checks the packages listed in its `CORE_MODULES` with the mypy version and
+dependencies `uv.lock` pins and the `[tool.mypy]` settings in `pyproject.toml`.
+The rest of the tree is not checked, and there is no baseline file or paydown
+budget. When you clean a package anyway, add its path to `CORE_MODULES`: run
+`scripts/typecheck-core.sh` with the path added and it must report no errors,
+and from then on the job keeps it clean. A module that uses `assert_never` has
+to be on the list (`tests/test_exhaustiveness_gate.py`).
 
 ### Frontend toolchain (web/)
 
 Only needed if your change touches `web/`. Node >= 22 with corepack
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
 `pnpm --dir web install`. The one command that mirrors CI is
-`pnpm --dir web check` (`@keboola/agent-precheck` for oxfmt + oxlint, the
+`pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
 `web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook

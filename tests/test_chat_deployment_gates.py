@@ -168,6 +168,95 @@ def test_chat_gateway_boots_only_on_an_allowlisted_address(monkeypatch, tmp_path
     assert _chat_llm_provider_ok(cfg) is False
 
 
+def _main_cfg(**overrides):
+    from app.chat.config import ChatConfig
+
+    kwargs = {"enabled": True, "llm_provider": "anthropic", "follows_main": True, "main_kind": "anthropic"}
+    kwargs.update(overrides)
+    return ChatConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "dispatcher", "switch", "ok"),
+    [
+        ({}, "", True, True),
+        ({}, "", False, False),
+        ({"llm_provider": "vertex", "main_kind": "vertex"}, "", True, False),
+        (
+            {
+                "llm_provider": "vertex",
+                "main_kind": "vertex",
+                "vertex_project_id": "main-proj",
+                "vertex_region": "global",
+            },
+            "",
+            True,
+            True,
+        ),
+        ({"llm_provider": "main", "main_kind": "openai"}, "", True, False),
+        ({"llm_provider": "main", "main_kind": "openai_compat"}, "", True, False),
+        ({"llm_auth": "workload_identity"}, "", True, False),
+        ({}, "http://dispatcher:8600", True, False),
+    ],
+)
+def test_chat_main_provider_boots_only_on_a_claude_main_provider(monkeypatch, overrides, dispatcher, switch, ok):
+    from app.main import _chat_llm_provider_ok
+
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: switch)
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("LLM_DISPATCHER_URL", dispatcher)
+    assert _chat_llm_provider_ok(_main_cfg(**overrides)) is ok
+
+
+def test_chat_main_provider_needs_the_main_key_not_the_chat_key(monkeypatch):
+    from app.chat import llm_main
+    from app.main import _chat_anthropic_key_ok
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    monkeypatch.setattr(llm_main, "main_anthropic_key", lambda: "")
+    assert _chat_anthropic_key_ok(_main_cfg()) is False
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr(llm_main, "main_anthropic_key", lambda: "sk-ant-main-KEY")
+    assert _chat_anthropic_key_ok(_main_cfg()) is True
+
+
+_NAMED = {
+    "providers": {
+        "router": {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}
+    }
+}
+_ALL_NAMED = {"conversation": {"model": "open-large"}, "work": {"model": "open-large"}}
+
+
+@pytest.mark.parametrize(
+    ("harness", "copilot", "off", "ok"),
+    [
+        pytest.param("copilot", _ALL_NAMED, (), True, id="every-default-model-named"),
+        pytest.param(
+            "copilot",
+            {"routing": {tier: {"model": "open-large"} for tier in ("light", "standard", "heavy")}},
+            (),
+            True,
+            id="automatic-on-named-tiers",
+        ),
+        pytest.param("copilot", {"conversation": {"model": "open-large"}}, (), False, id="agent-runs-on-claude"),
+        pytest.param("claude-code", _ALL_NAMED, (), False, id="claude-code-engine"),
+        pytest.param("copilot", _ALL_NAMED, ("ai_settings_redesign",), False, id="redesign-switch-off"),
+    ],
+)
+def test_chat_without_a_claude_key_boots_only_when_it_needs_no_claude(monkeypatch, harness, copilot, off, ok):
+    from app.chat.config import ChatConfig
+    from app.main import _chat_anthropic_key_ok
+
+    sections = {("chat", "copilot"): copilot, ("ai",): _NAMED}
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: sections.get(keys, default))
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name not in off)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_anthropic_key_ok(ChatConfig(enabled=True, provider="docker", harness=harness)) is ok
+
+
 # ---------------------------------------------------------------------------
 # Removed-provider refusal (the e2b provider was removed in 0.89.0)
 # ---------------------------------------------------------------------------

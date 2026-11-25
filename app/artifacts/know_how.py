@@ -30,6 +30,7 @@ SKILL_ORDER: tuple[str, ...] = (
     "artifact-live-data",
     "artifact-collaboration",
     "artifact-content-systems",
+    "artifact-outreach",
 )
 
 #: The subagent file ``GET /agent`` serves.

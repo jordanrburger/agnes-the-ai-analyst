@@ -32,6 +32,7 @@ from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
+from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
 
@@ -99,9 +100,9 @@ def _display_ref(ref: str) -> str:
 def _doctor_client_section() -> dict:
     """The client half of `agnes doctor` (never the admin-only server half —
     that one calls out to the server and can carry another user's data)."""
-    from cli.commands.doctor import _build_bundle
+    from cli.commands.doctor import attachable_client_section
 
-    return _build_bundle()["client"]
+    return attachable_client_section()
 
 
 def _age(iso_ts: str | None) -> str:
@@ -281,10 +282,7 @@ def show_issue(
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
     for c in comments:
-        # `author_display_name` first — a synced comment has no local
-        # identity, so the other two are None and this printed "None".
-        _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
-        typer.echo(f"[{c.get('author_team') or c.get('author_kind')}] {_who} {c.get('created_at')}")
+        typer.echo(f"[{c.get('author_team') or c.get('author_kind')}] {_comment_author(c)} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 
@@ -304,6 +302,26 @@ def add_comment(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Comment added to {_display_ref(ref)}")
+
+
+@issue_app.command("escalate")
+def escalate(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Ask for a person on a report held for an automated answer."""
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/escalate", headers=_CLIENT_HEADER)
+    detail = error_detail_object(resp) if resp.status_code == 404 else None
+    if isinstance(detail, dict) and detail.get("error") == "not_found":
+        typer.echo(detail.get("message", "Not available on this instance."), err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Sent #{body['report'].get('number')} to a person")
 
 
 @issue_app.command("assigned")
@@ -328,10 +346,13 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -
     if not rows:
         typer.echo(empty)
         return
-    typer.echo(f"{'#':<6} {'STATUS':<10}{'REPORTER':<28}{'AGE':<6}TITLE")
+    teamed = any(r.get("responder") for r in rows)
+    team_head = f"{'TEAM':<18}" if teamed else ""
+    typer.echo(f"{'#':<6} {'STATUS':<10}{team_head}{'REPORTER':<28}{'AGE':<6}TITLE")
     for r in rows:
+        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}"
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}{team}"
             f"{_fit(r.get('created_by_email'), 28):<28}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )
     truncated = body.get("truncated")
@@ -469,7 +490,7 @@ def list_participants(
         typer.echo(json.dumps(block, indent=2, default=str))
         return
     if block is None:
-        typer.echo("Participants are off on this instance.")
+        typer.echo("Participants are not available on this server.")
         return
     people = block.get("people") or []
     if not people:

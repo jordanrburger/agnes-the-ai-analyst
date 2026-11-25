@@ -37,6 +37,7 @@ class TestSemanticSourceSummaryTyping:
             "owned_model_count": 3,
             "owned_model_source_ref": "ss_abc123456789",
             "scan_scope": "PUBLIC as ANALYST_ROLE",
+            "secret_stored": False,
         }
         old_untyped = _old_untyped(row)
         typed = SemanticSourceSummary.model_validate(row).model_dump(mode="json")
@@ -58,6 +59,7 @@ class TestSemanticSourceSummaryTyping:
             "owned_model_count": None,
             "owned_model_source_ref": None,
             "scan_scope": None,
+            "secret_stored": False,
         }
         old_untyped = _old_untyped(row)
         typed = SemanticSourceSummary.model_validate(row).model_dump(mode="json")

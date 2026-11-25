@@ -6,11 +6,11 @@ import {
   type StripFact,
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
-import { humanize } from './present'
+import { humanize, type StepTitles } from './present'
 import type {
   NextSchedule,
   RunActivity,
-  RunBudget,
+  RunCost,
   RunConsole,
   RunInvocation,
   RunsSummary,
@@ -63,10 +63,53 @@ export function stepState(step: StepLike): string {
   return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
 }
 
+export const SENT_BACK = 'sent_back'
+
+export function sentBackSteps(
+  steps: Pick<RunStep, 'id' | 'run_id' | 'step_path' | 'branch' | 'state' | 'decision'>[],
+): Set<string> {
+  const rounds = steps.flatMap((step) => {
+    const iteration = step.decision?.iteration
+    return typeof iteration === 'number' && step.decision && 'phase' in step.decision
+      ? [{ runId: step.run_id, prefix: `${step.branch}${step.step_path}~`, current: iteration }]
+      : []
+  })
+  const found = new Set<string>()
+  for (const step of steps) {
+    if (step.state !== 'failed' && step.state !== 'rejected') continue
+    for (const { runId, prefix, current } of rounds) {
+      if (runId !== step.run_id || !step.branch.startsWith(prefix)) continue
+      const round = step.branch.slice(prefix.length).split('/')[0] ?? ''
+      if (/^\d+$/.test(round) && Number(round) < current) found.add(step.id)
+    }
+  }
+  return found
+}
+
+export function inReworkRound(step: Pick<RunStep, 'branch'>): boolean {
+  return step.branch.includes('~')
+}
+
+export function runProblem(run: Pick<WorkflowRun, 'state' | 'error'>): {
+  heading: string
+  text: string
+} | null {
+  if (run.state === 'cancelled')
+    return run.error && run.error !== 'cancelled'
+      ? { heading: 'This run was stopped', text: run.error }
+      : null
+  if (!run.error) return null
+  return {
+    heading: isOpen(run) ? 'This run needs attention' : 'This run did not finish',
+    text: run.error,
+  }
+}
+
 export function stepMark(step: StepLike): Mark {
   switch (stepState(step)) {
     case 'pending':
     case 'skipped':
+    case SENT_BACK:
       return { tone: 'stopped', label: STATUS_WORDS.stopped }
     case 'succeeded':
       return { tone: 'stopped', label: FINISHED_WORD }
@@ -139,13 +182,16 @@ export function stepPathText(step: Pick<RunStep, 'step_path' | 'branch'>): strin
   return `${step.branch}${step.step_path}`
 }
 
-export function stepName(step: Pick<RunStep, 'step_path' | 'branch' | 'iteration'>): string {
+export function stepName(
+  step: Pick<RunStep, 'step_path' | 'branch' | 'iteration'>,
+  titles?: StepTitles,
+): string {
   const words = step.branch
     ? repeatWords(step.branch)
     : step.iteration > 0
       ? [`round ${step.iteration + 1}`]
       : []
-  return [humanize(step.step_path), ...words].join(' · ')
+  return [titles?.get(step.step_path) ?? humanize(step.step_path), ...words].join(' · ')
 }
 
 export function previewOf(value: unknown): string | null {
@@ -238,9 +284,10 @@ export function runElapsed(
 }
 
 export function startedBy(
-  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id'>,
+  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id' | 'started_from'>,
 ): string {
   const who = run.initiator_name ?? (run.initiator_user_id ? 'A person' : null)
+  if (run.trigger_kind === 'webhook' && run.started_from === 'jira') return 'Jira'
   switch (run.trigger_kind) {
     case 'schedule':
     case 'webhook':
@@ -265,7 +312,11 @@ export function money(value: string): string {
   return formatUsd(amount, amount > 0 && amount < 1 ? 4 : 2)
 }
 
-const RESERVED_NOTE = 'includes money set aside'
+const NOT_FINAL = 'so far'
+
+function costValue(usd: string, final: boolean): string {
+  return final ? money(usd) : `${money(usd)} ${NOT_FINAL}`
+}
 
 export function summaryFacts(summary: RunsSummary): StripFact[] {
   return [
@@ -273,30 +324,25 @@ export function summaryFacts(summary: RunsSummary): StripFact[] {
     { label: 'Steps run', value: String(summary.steps_executed) },
     {
       label: 'Total cost',
-      value: summary.includes_reserved
-        ? `${money(summary.total_usd)} · ${RESERVED_NOTE}`
-        : money(summary.total_usd),
-      hint: summary.includes_reserved
-        ? 'The cost of the runs started in this period. Includes money set aside for steps that are still running or whose outcome is not known yet.'
-        : 'The cost of the runs started in this period.',
+      value: costValue(summary.total_usd, summary.cost_final),
+      hint: summary.cost_final
+        ? 'What the runs started in this period cost.'
+        : 'What the runs started in this period have cost so far. A step that is still running, or whose cost is not known yet, is added once its cost is known.',
     },
     {
       label: 'Average per run',
-      value:
-        summary.average_usd == null
-          ? '—'
-          : summary.includes_reserved
-            ? `${money(summary.average_usd)} · ${RESERVED_NOTE}`
-            : money(summary.average_usd),
+      value: summary.average_usd == null ? '—' : costValue(summary.average_usd, summary.cost_final),
     },
   ]
 }
 
-export function budgetText(budget: RunBudget | null | undefined): string | null {
-  if (!budget) return null
-  return budget.includes_reserved
-    ? `Budget accounted ${money(budget.accounted_usd)}, of which ${money(budget.reserved_usd)} is reserved and not yet final`
-    : `Budget accounted ${money(budget.accounted_usd)}`
+export function costFact(cost: RunCost | null | undefined): string | null {
+  return cost ? costValue(cost.usd, cost.final) : null
+}
+
+export function costText(cost: RunCost | null | undefined): string | null {
+  const value = costFact(cost)
+  return value ? `Cost ${value}` : null
 }
 
 export function scheduleNote(schedule: NextSchedule | null | undefined): string | null {
@@ -306,7 +352,7 @@ export function scheduleNote(schedule: NextSchedule | null | undefined): string 
     case 'inactive':
       return 'No version is active'
     case 'previous_open':
-      return 'The previous scheduled run is still open, so the next one waits'
+      return 'The previous run is still open, so the next one waits'
     case 'due':
       return 'Due now, starts at the next check'
     default:
@@ -332,11 +378,12 @@ const MILESTONES: Record<string, string> = {
   task_opened: 'Task opened',
   task_answered: 'Task answered',
   action_sent: 'Action sent',
+  data_read: 'Data read',
 }
 
-export function milestoneText(item: RunActivity): string {
+export function milestoneText(item: RunActivity, titles?: StepTitles): string {
   const where = item.step_path
-    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 })}`
+    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 }, titles)}`
     : ''
   switch (item.kind) {
     case 'run_finished':

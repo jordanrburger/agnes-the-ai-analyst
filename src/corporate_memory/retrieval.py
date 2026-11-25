@@ -3,6 +3,9 @@ from __future__ import annotations
 from src.corporate_memory.scope import ALL, MemoryReader
 
 import re
+import threading
+from array import array
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -157,26 +160,55 @@ def load_candidates() -> list[Candidate]:
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
     out = [
-        Candidate(
-            "item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]), str(i.get("scope") or ALL)
-        )
+        Candidate("item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]), str(i.get("scope") or ALL))
         for i in memory_items_repo().list_items(status="active", limit=None, reader=MemoryReader.organisation())
     ]
     for status in OPEN_STATUSES:
-        out.extend(_proposal_candidate(p) for p in improvement_proposals_repo().list(status=status, limit=None, reader=MemoryReader.organisation()))
+        out.extend(
+            _proposal_candidate(p)
+            for p in improvement_proposals_repo().list(status=status, limit=None, reader=MemoryReader.organisation())
+        )
     return out
 
 
-def load_rejected_candidates(
-    limit: int = REJECTED_CANDIDATE_LIMIT, *, target_kind: str = "memory"
-) -> list[Candidate]:
+def load_rejected_candidates(limit: int = REJECTED_CANDIDATE_LIMIT, *, target_kind: str = "memory") -> list[Candidate]:
     from src.repositories import improvement_proposals_repo
 
-    rows = improvement_proposals_repo().rejected_lessons(limit=limit, target_kind=target_kind, reader=MemoryReader.organisation())
+    rows = improvement_proposals_repo().rejected_lessons(
+        limit=limit, target_kind=target_kind, reader=MemoryReader.organisation()
+    )
     return [_proposal_candidate(p) for p in rows]
 
 
-def default_embedder() -> Embedder | None:
-    from src.ingest.embeddings import embed_texts, embedding_available
+EMBEDDING_CACHE_SIZE = 10_000
+_embedding_cache: OrderedDict[tuple[str, str], array] = OrderedDict()
+_embedding_cache_lock = threading.Lock()
 
-    return embed_texts if embedding_available() else None
+
+def _cached_builtin_embed(texts: list[str]) -> list[list[float]] | None:
+    from src.ingest.embeddings import builtin_model_name, embed_builtin_texts
+
+    model = builtin_model_name()
+    keys = [(model, text) for text in texts]
+    with _embedding_cache_lock:
+        found = {key: _embedding_cache[key] for key in keys if key in _embedding_cache}
+        for key in found:
+            _embedding_cache.move_to_end(key)
+    missing = list(dict.fromkeys(key for key in keys if key not in found))
+    if missing:
+        vectors = embed_builtin_texts([text for _model, text in missing])
+        if vectors is None or len(vectors) != len(missing) or builtin_model_name() != model:
+            return None
+        fresh = {key: array("f", vector) for key, vector in zip(missing, vectors)}
+        found.update(fresh)
+        with _embedding_cache_lock:
+            _embedding_cache.update(fresh)
+            while len(_embedding_cache) > EMBEDDING_CACHE_SIZE:
+                _embedding_cache.popitem(last=False)
+    return [found[key].tolist() for key in keys]
+
+
+def default_embedder() -> Embedder | None:
+    from src.ingest.embeddings import builtin_available
+
+    return _cached_builtin_embed if builtin_available() else None

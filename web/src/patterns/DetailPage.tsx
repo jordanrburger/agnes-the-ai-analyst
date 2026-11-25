@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
-import { usePaneTitleTag } from './PaneHost'
+import { usePaneSectionTag } from './PaneHost'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import { StateView } from './StateView'
@@ -196,7 +196,7 @@ export function DetailPage<T>({
   nav,
   children,
 }: DetailPageProps<T>) {
-  const sectionTitleAs = usePaneTitleTag() === 'h1' ? 'h2' : 'h3'
+  const sectionTitleAs = usePaneSectionTag()
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
   const [anchor, setAnchor] = useState(readAnchor)
   useEffect(() => {
@@ -209,7 +209,8 @@ export function DetailPage<T>({
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   useScrollToHash(query.data !== undefined)
-  if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
+  if (query.isPending)
+    return withSideNav(nav, <PageSkeleton kind="detail" single={wide} label={loading} />)
   if (query.isError) {
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
     return withSideNav(

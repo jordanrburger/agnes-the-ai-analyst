@@ -37,6 +37,12 @@ def _audience_group(audience: str) -> str | None:
     return ""
 
 
+def _label(group: Mapping[str, Any] | str) -> str:
+    from app.auth.group_sources import group_labels
+
+    return group_labels.group_label(group)
+
+
 class DomainSharing:
     def __init__(self, grants: Iterable[Mapping[str, Any]], group_names: Mapping[str, str] | None = None) -> None:
         self._groups: dict[str, set[str]] = {}
@@ -52,8 +58,8 @@ class DomainSharing:
                 group = str(grant.get("group_id") or "")
                 if group:
                     self._groups.setdefault(domain_id, set()).add(group)
-                    if grant.get("group_name"):
-                        self._names.setdefault(group, str(grant["group_name"]))
+                    if grant.get("group_name") and group not in self._names:
+                        self._names[group] = _label(grant["group_name"])
 
     @classmethod
     def load(cls) -> DomainSharing:
@@ -61,7 +67,7 @@ class DomainSharing:
 
         return cls(
             resource_grants_repo().list_all(resource_type=MEMORY_DOMAIN_RESOURCE_TYPE),
-            {g["id"]: g["name"] for g in user_groups_repo().list_all()},
+            {g["id"]: _label(g) for g in user_groups_repo().list_all()},
         )
 
     def _named(self, group_ids: Iterable[str]) -> tuple[str, ...]:

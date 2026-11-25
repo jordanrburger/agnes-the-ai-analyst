@@ -13,14 +13,14 @@ routes `library_file_detail` / `library_file_graph_section`. `[x]` = covered by 
 
 ## Header
 
-- [x] Type word "File", filename title, "One file in the {collection} collection, with its own sharing." — `detail.hero`
-- [x] Meta: "{TYPE} · {size}" and "Added {date}" — `_meta`
-- [x] Trail: Library (`detail_back('files')` + `open={collection id}`) and the collection; the back arrow on the Library with `?from=library`, else on the collection — `_crumbs` (decided: `PageHeader` grew a `crumbs` slot after `back`)
-- [x] Preview opens the file preview — `#lfd-preview-btn` (decided: the chat's `FilePreviewDialog`, same endpoint)
+- [x] Type word "File", filename title — `detail.hero` (decided: no subtitle sentence; a one-file collection shows its name and description, D3)
+- [x] Meta: "{TYPE} · {size}" — `_meta` (decided: Added lives in the rail only)
+- [x] Trail: Library (`detail_back('files')` + `open={collection id}`), the collection and the file's folders below where browsing starts — `_crumbs` (decided: always root first, as on artifact pages)
+- [x] Preview — `#lfd-preview-btn` (decided: the file shows inline as the first section, D2; Open full screen opens `FilePreviewDialog`)
 - [x] Download / "Download Markdown copy" for a SharePoint file, only when stored — `#lfd-download-btn`
 - [x] Open in source when the source link is known — `#lfd-source-btn` (decided: in the ⋯ menu, D22)
 - [x] Publish for html/htm/md/markdown when artifacts are on — `#lfd-publish-btn` (decided: ⋯ menu, D22)
-- [x] Ask Agnes → `/chat?q=Tell me what is in {file} from the {collection} collection.` — `detail.ask_agnes` (decided: ⋯ menu, D22)
+- [x] Ask Agnes → `/chat?q=Tell me what is in {file} from the {collection} collection.` — `detail.ask_agnes` (decided: a header button, as on the folder page)
 - [x] Delete file for callers who may edit the collection (`can_edit`) on a collection no source manages — `data-delete-file` (decided: ⋯ menu as on the twin's redesign path, `ConfirmAction`)
 
 ## Publish dialog
@@ -30,16 +30,16 @@ routes `library_file_detail` / `library_file_graph_section`. `[x]` = covered by 
 
 ## Main column
 
-- [x] How sharing works here, linking the collection — `section_open('How sharing works here')`
-- [x] Indexing prose for indexed, rejected, needs review (and "re-ingesting will not help"), pending — `section_open('Indexing')`
+- [x] How sharing works here, linking the collection — `section_open('How sharing works here')` (decided: "Who can see it" in the rail says it: access through the collection, then the file's own share)
+- [x] Indexing prose for rejected, needs review (and "re-ingesting will not help"), pending — `section_open('Indexing')` (decided: a note at the top only when not searchable; Re-ingest in ⋯)
 - [x] Knowledge graph card only when the graph is on and has something to say; loads after the page — `facts_lazy_url`
 - [x] Graph: "Read from this file on …", groups with counts, attributes inline, "corrected by an admin", quotes behind the row, "differs elsewhere" with document links, "Show N more", relationships, the limit line, and the non-extracted states with "Reason recorded" for admins — `library_file_graph_section.html` (decided: rows are `ListRow`s that expand to their quotes)
 
 ## Rail
 
-- [x] Format, Size, Indexing status mark, Added — `side_rows` (decided: Added is a `Timestamp`, D28)
+- [x] Indexing status mark, Added, Folder — `side_rows` (decided: Format and Size are in the header line)
 - [x] Sharing chip is the control for owner/admin, the dialog notes the file is shared on its own — `side_sharing` (decided: `AccessCell` + `ShareDialog`)
-- [x] In this collection: the collection, linked, with its kind — `detail.related` (decided: `RelatedList`)
+- [x] In this collection — `detail.related` (decided: dropped, the trail and "Through {collection}" link it)
 - [x] Classic (blue) theme Details/Sharing/Manage cards — `not detail.redesign` (decided: React draws the rail in every theme)
 
 ## Both looks

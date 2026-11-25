@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -46,6 +46,9 @@ const pageBody = (over: Record<string, unknown> = {}) => ({
   files_total_pages: 1,
   q: '',
   status: '',
+  folder: '',
+  folder_root: '',
+  subfolders: [],
   status_counts: [
     { status: 'indexed', count: 1 },
     { status: 'rejected', count: 1 },
@@ -97,8 +100,9 @@ const mount = (overrides: Record<string, Handler> = {}, entry = PAGE) => {
       {
         path: '/library/{slug}',
         spa: true,
-        detail_back: { href: '/knowledge?tab=files', label: 'Knowledge' },
+        detail_back: { href: '/knowledge?tab=files&open=col_1', label: 'Knowledge' },
       },
+      { path: '/library/{slug}/f/{file_id}', spa: true },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
@@ -115,20 +119,19 @@ describe('/library/{slug}', () => {
     expect(await screen.findByRole('heading', { name: 'Q3 reports' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Knowledge' })).toHaveAttribute(
       'href',
-      '/knowledge?tab=files',
+      '/knowledge?tab=files&open=col_1',
     )
     expect(screen.getByText('2 files')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'plan.pdf' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /plan\.pdf/ })).toHaveAttribute(
       'href',
       '/library/q3-reports/f/f1',
-    )
-    expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href',
-      '/library/q3-reports?q=Reports#files-section',
     )
     expect(screen.getByText('unsupported layout')).toBeInTheDocument()
     expect(screen.getByText('Rejected')).toBeInTheDocument()
     expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Add files/ })).toBeInTheDocument()
     expect(
       screen.getByRole('button', {
         name: 'Sharing: Private — only you can see this. Change who can see Q3 reports.',
@@ -138,50 +141,238 @@ describe('/library/{slug}', () => {
       'href',
       `/chat?q=${encodeURIComponent('Search the Q3 reports collection and answer from its files.')}`,
     )
+    expect(screen.queryByText('How this is used')).not.toBeInTheDocument()
+    expect(screen.queryByText('Add files', { selector: 'h2, h3' })).not.toBeInTheDocument()
   })
 
-  it('reads a one-file collection as the file', async () => {
+  it('stays on the collection when only one of its files is readable', async () => {
+    const single = { ...FILE, processing_status: 'indexed', reason: null }
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(
+          pageBody({
+            files_total_all: 1,
+            files_total: 1,
+            single_file: single,
+            files: [single],
+            opens_as_file: false,
+          }),
+        ),
+    })
+    expect(await screen.findByRole('heading', { name: 'Q3 reports' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/files/'))).toBe(false)
+  })
+
+  it('lists subfolders first and links them to their own view', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(
+          pageBody({
+            folder: 'Reports',
+            folder_root: 'Reports',
+            files: [],
+            files_total: 0,
+            subfolders: [
+              { name: '2026', path: 'Reports/2026', files: 3, updated_at: '2026-10-02T10:00:00Z' },
+            ],
+          }),
+        ),
+    })
+    expect(await screen.findByRole('link', { name: /2026/ })).toHaveAttribute(
+      'href',
+      '/library/q3-reports?folder=Reports%2F2026',
+    )
+    expect(screen.getByText('3 files')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Folder' })).not.toBeInTheDocument()
+  })
+
+  it('shows the folder trail inside a subfolder and asks for that folder', async () => {
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () =>
+          json(pageBody({ folder: 'Reports/2026', folder_root: 'Reports' })),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const trail = await screen.findByRole('navigation', { name: 'Folder' })
+    expect(within(trail).getByRole('link', { name: 'Q3 reports' })).toHaveAttribute(
+      'href',
+      '/library/q3-reports',
+    )
+    expect(within(trail).getByText('2026')).toHaveAttribute('aria-current', 'page')
+    expect(calls.find((c) => c.path === '/api/library/collections/q3-reports')?.search).toBe(
+      '?folder=Reports%2F2026',
+    )
+  })
+
+  it('opens a one-file collection as its file page', async () => {
     const single = { ...FILE, processing_status: 'indexed', reason: null, path_segments: [] }
     mount({
       'GET /api/library/collections/q3-reports': () =>
         json(
-          pageBody({ files_total_all: 1, files_total: 1, single_file: single, files: [single] }),
+          pageBody({
+            files_total_all: 1,
+            files_total: 1,
+            single_file: single,
+            files: [single],
+            opens_as_file: true,
+          }),
         ),
+      'GET /api/library/collections/q3-reports/files/f1': () =>
+        json({ detail: 'file_not_found' }, 404),
     })
-    expect(await screen.findByText('plan.pdf · 2.0 KB')).toBeInTheDocument()
-    expect(screen.getByText('File')).toBeInTheDocument()
-    expect(screen.getByText(/Adding more files turns this file into a/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete file' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/library/collections/q3-reports/files/f1')).toBe(
+        true,
+      ),
+    )
   })
 
-  it('passes the search and status to the API and offers to clear them', async () => {
+  it('passes the search and status to the API, counts the matches and searches inside files', async () => {
     mount(
       {
         'GET /api/library/collections/q3-reports': () =>
-          json(pageBody({ q: 'plan', status: 'rejected', files_total: 1 })),
+          json(pageBody({ q: 'plan', status: 'rejected', files_total: 1, folder: null })),
         'GET /api/collections/search': () => json({ results: [], hint: 'Try fewer words.' }),
       },
       `${PAGE}?q=plan&status=rejected`,
     )
-    expect(
-      await screen.findByText(/1 of 2 files matches “plan” with status rejected\./),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Clear' })).toHaveAttribute(
-      'href',
-      '/library/q3-reports#files-section',
-    )
+    expect(await screen.findByRole('heading', { name: 'File names 1' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search files' })).toHaveValue('plan')
+    expect(screen.getByText('Reports / 2026')).toBeInTheDocument()
     expect(calls.find((c) => c.path === '/api/library/collections/q3-reports')?.search).toBe(
       '?q=plan&status=rejected',
     )
-    expect(await screen.findByText('No document contents matched “plan”.')).toBeInTheDocument()
+    expect(await screen.findByText(/No other file mentions “plan”\./)).toBeInTheDocument()
   })
 
-  it('deletes a file after confirming', async () => {
+  it('adds dropped files to the open folder and says where they went', async () => {
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () =>
+          json(pageBody({ folder: 'Reports/2026', folder_root: 'Reports' })),
+        'POST /api/collections/col_1/files': () => json({ uploaded: [] }, 201),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const file = new File(['a,b'], 'budget.csv', { type: 'text/csv' })
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [file] } })
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toMatch(/Reports\/2026\/budget\.csv/),
+    )
+    expect(await screen.findByText('Added 1 file to 2026')).toBeInTheDocument()
+  })
+
+  it('asks before replacing a file with the same name in the open folder', async () => {
+    const user = userEvent.setup()
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () =>
+          json(pageBody({ folder: 'Reports/2026', folder_root: 'Reports' })),
+        'POST /api/collections/col_1/files': () => json({ uploaded: [] }, 201),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const file = new File(['%PDF'], 'plan.pdf', { type: 'application/pdf' })
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [file] } })
+    const dialog = await screen.findByRole('dialog', { name: 'Replace “plan.pdf”?' })
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    await user.click(within(dialog).getByRole('button', { name: 'Replace' }))
+    expect(await screen.findByText('Replaced 1 file in 2026')).toBeInTheDocument()
+  })
+
+  it('adds a file dropped during a search to the folder the search started from', async () => {
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': (req) =>
+          json(
+            new URL(req.url).searchParams.get('q')
+              ? pageBody({ q: 'plan', folder: null })
+              : pageBody({ folder: 'Reports/2026', folder_root: 'Reports', files: [] }),
+          ),
+        'GET /api/collections/search': () => json({ results: [], hint: '' }),
+        'POST /api/collections/col_1/files': () => json({ uploaded: [] }, 201),
+      },
+      `${PAGE}?q=plan&folder=Reports%2F2026`,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const file = new File(['a,b'], 'budget.csv', { type: 'text/csv' })
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [file] } })
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toMatch(/Reports\/2026\/budget\.csv/),
+    )
+  })
+
+  it('refuses a drop that holds two files with the same name', async () => {
+    mount({}, PAGE)
+    const search = await screen.findByRole('searchbox', { name: 'Search files' })
+    const a = new File(['a'], 'notes.md')
+    const b = new File(['b'], 'notes.md')
+    fireEvent.drop(search, { dataTransfer: { types: ['Files'], files: [a, b] } })
+    expect(
+      await screen.findByText('Two files are named “notes.md”. Add them one at a time.'),
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('keeps the open folder while searching, so clearing the search returns to it', async () => {
+    const user = userEvent.setup()
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': (req) =>
+          json(
+            new URL(req.url).searchParams.get('q')
+              ? pageBody({ q: 'plan', folder: null })
+              : pageBody({ folder: 'Reports/2026', folder_root: 'Reports' }),
+          ),
+        'GET /api/collections/search': () => json({ results: [], hint: '' }),
+      },
+      `${PAGE}?folder=Reports%2F2026`,
+    )
+    const box = await screen.findByRole('searchbox', { name: 'Search files' })
+    await user.type(box, 'plan')
+    await screen.findByRole('heading', { name: /File names/ })
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Searching all of Q3 reports, not only 2026.',
+    )
+    await user.clear(box)
+    const trail = await screen.findByRole('navigation', { name: 'Folder' })
+    expect(within(trail).getByText('2026')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('names the groups a sharer shared with, and only a reader’s own groups to a reader', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(pageBody({ visibility: 'shared', shared_with: ['Finance team', 'Leadership'] })),
+    })
+    expect(await screen.findByText('Shared with Finance team, Leadership')).toBeInTheDocument()
+  })
+
+  it('tells a reader which of their groups gives them access', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(
+          pageBody({
+            visibility: 'shared',
+            shared_with: ['Finance team'],
+            can_share: false,
+            can_manage: false,
+            can_edit: false,
+          }),
+        ),
+    })
+    expect(await screen.findByText('You have access through Finance team')).toBeInTheDocument()
+  })
+
+  it('deletes a file from its row menu after confirming', async () => {
     const user = userEvent.setup()
     mount({
       'DELETE /api/collections/col_1/files/f1': () => new Response(null, { status: 204 }),
     })
-    await user.click(await screen.findByRole('button', { name: 'Delete plan.pdf' }))
+    await user.click(await screen.findByRole('button', { name: 'More for plan.pdf' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete file' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete “plan.pdf”?' })
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
@@ -191,7 +382,8 @@ describe('/library/{slug}', () => {
     )
   })
 
-  it('shows the source note instead of the drop zone for a managed collection', async () => {
+  it('names the source and hides upload and delete for a managed collection', async () => {
+    const user = userEvent.setup()
     mount({
       'GET /api/library/collections/q3-reports': () =>
         json(
@@ -201,10 +393,13 @@ describe('/library/{slug}', () => {
           }),
         ),
     })
-    expect(await screen.findByText('Finance SharePoint')).toBeInTheDocument()
-    expect(screen.getByText(/In SharePoint, this folder is visible to/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Edit details' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Delete plan.pdf' })).not.toBeInTheDocument()
+    expect(await screen.findByText(/The Finance SharePoint connection keeps/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/In SharePoint, this folder is visible to Finance, Ops/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add files/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More for plan.pdf' }))
+    expect(screen.queryByRole('menuitem', { name: 'Delete file' })).not.toBeInTheDocument()
   })
 
   it('shows the not-found state for a 404', async () => {

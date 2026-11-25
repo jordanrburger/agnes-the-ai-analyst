@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.grant_access_levels import validate as validate_access_level
+from src.request_memo import ends_memoized_reads
 from src.source_anchors import refuse_anchor_grant
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import normalize as normalize_scope
@@ -87,6 +88,15 @@ class ResourceGrantsPgRepository:
         from src.grant_scopes import carrier_group_id
 
         return carrier_group_id() or group_id
+
+    @staticmethod
+    def _mcp_source_scope(resource_type: str, group_id: str, scope: Optional[str]) -> Optional[str]:
+        scope = normalize_scope(scope)
+        if scope is not None or resource_type != "mcp_source":
+            return scope
+        from src.grant_scopes import carrier_group_id
+
+        return SCOPE_EVERYONE if group_id == carrier_group_id() else None
 
     @staticmethod
     def _audience_clause(
@@ -271,6 +281,7 @@ class ResourceGrantsPgRepository:
             row = conn.execute(sa.text(sql), params).first()
         return row is not None
 
+    @ends_memoized_reads
     def create(
         self,
         group_id: str,
@@ -313,7 +324,7 @@ class ResourceGrantsPgRepository:
         if requirement is not None and requirement not in ("available", "required"):
             raise ValueError(f"requirement must be 'available' or 'required', got {requirement!r}")
         access_level = validate_access_level(resource_type, access_level)
-        scope = normalize_scope(scope)
+        scope = self._mcp_source_scope(resource_type, group_id, scope)
         group_id = self._carrier_or(group_id, scope)
         refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
@@ -358,6 +369,7 @@ class ResourceGrantsPgRepository:
             own.execute(sql, params)
         return grant_id
 
+    @ends_memoized_reads
     def update_requirement(self, grant_id: str, requirement: str) -> Optional[str]:
         """Update the ``requirement`` enum on a grant. Returns the prior value
         (None if the grant is missing) so callers can detect transitions
@@ -378,6 +390,7 @@ class ResourceGrantsPgRepository:
             )
         return before[0]
 
+    @ends_memoized_reads
     def update_access_level(self, grant_id: str, access_level: str) -> Optional[str]:
         with self._engine.begin() as conn:
             before = conn.execute(
@@ -393,6 +406,7 @@ class ResourceGrantsPgRepository:
             )
         return before[1]
 
+    @ends_memoized_reads
     def ensure_grant(
         self,
         group_id: str,
@@ -431,7 +445,7 @@ class ResourceGrantsPgRepository:
         then propagates: swallowing it would leave the caller's transaction
         aborted behind a ``True``.
         """
-        scope = normalize_scope(scope)
+        scope = self._mcp_source_scope(resource_type, group_id, scope)
         group_id = self._carrier_or(group_id, scope)
         refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
@@ -469,6 +483,7 @@ class ResourceGrantsPgRepository:
             pass
         return True
 
+    @ends_memoized_reads
     def repoint_group(
         self,
         from_group_id: str,
@@ -542,6 +557,7 @@ class ResourceGrantsPgRepository:
         ).all()
         return len(rows)
 
+    @ends_memoized_reads
     def delete(self, grant_id: str, *, conn: Optional[Connection] = None) -> bool:
         """Remove a grant by id. ``conn`` runs it in the caller's transaction
         (see :meth:`ensure_grant`)."""
@@ -564,6 +580,7 @@ class ResourceGrantsPgRepository:
             ).scalars()
             return wanted - set(found)
 
+    @ends_memoized_reads
     def delete_by_resource(
         self,
         resource_type: str,
@@ -580,6 +597,7 @@ class ResourceGrantsPgRepository:
             ).all()
         return len(rows)
 
+    @ends_memoized_reads
     def delete_for_marketplace_plugins(self, marketplace_id: str) -> int:
         """PG sibling of the DuckDB ``delete_for_marketplace_plugins`` — drop
         every ``marketplace_plugin`` grant belonging to a marketplace. See the
@@ -597,6 +615,7 @@ class ResourceGrantsPgRepository:
             ).all()
         return len(rows)
 
+    @ends_memoized_reads
     def delete_all_for_group(self, group_id: str) -> int:
         """Drop every grant for ``group_id``. Used by the group-delete cascade."""
         with self._engine.begin() as conn:
@@ -677,6 +696,7 @@ class ResourceGrantsPgRepository:
     # test_everyone_scope_reconcile.py` pins the two to the same meaning, which
     # is the check that matters — a reconciler with a LOOSER guard than the
     # migration would hand out access the migration refused to.
+    @ends_memoized_reads
     def reconcile_everyone_scope(self, *, dry_run: bool = False) -> Dict[str, Any]:
         """Convert the grants 0098 left on the ``Everyone`` group, if it is now
         safe to. Returns a report; never raises on a blocked instance.

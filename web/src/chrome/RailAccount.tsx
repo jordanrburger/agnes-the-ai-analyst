@@ -5,6 +5,7 @@ import { RailFooter } from './RailFooter'
 import type { RailCards } from './RailCards'
 import { Glyphs, MenuIcon, ThemeGlyphs } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
+import { initialsAvatarsOn, PersonAvatar } from '../patterns/PersonAvatar'
 
 type Menus = ReturnType<typeof useRailMenu>
 type ThemeChoice = 'light' | 'dark' | 'system'
@@ -162,7 +163,13 @@ export function RailAccount({
           aria-controls="userMenuPanel"
           {...account.trigger}
         >
-          {user.picture ? (
+          {initialsAvatarsOn() ? (
+            <PersonAvatar
+              aria-hidden
+              user={{ name: user.name, email: user.email, picture: user.picture }}
+              size={24}
+            />
+          ) : user.picture ? (
             <img src={user.picture} alt="" className="app-avatar-img" />
           ) : (
             <span className="app-avatar" aria-hidden="true">
@@ -225,7 +232,7 @@ export function RailAccount({
             className="app-user-menu-item"
             icon="user"
             href="/settings/profile"
-            active={path.startsWith('/settings')}
+            active={path.startsWith('/settings') || path.startsWith('/computers')}
           >
             Settings
           </MenuLink>
@@ -316,8 +323,16 @@ export function RailAccount({
           >
             How {brand.short} works
           </MenuLink>
-          <MenuLink className="rail-help-item" icon="plug" href="/home#connect" id="nav-connect">
-            Take {brand.short} to your tools
+          <MenuLink
+            className="rail-help-item"
+            icon="plug"
+            href={can.connect_page ? '/connect' : '/home#connect'}
+            active={can.connect_page ? path.startsWith('/connect') : undefined}
+            id="nav-connect"
+          >
+            {can.connect_page
+              ? `Use ${brand.short} in your AI tool`
+              : `Take ${brand.short} to your tools`}
           </MenuLink>
           {can.can_agnes_features ? (
             <>

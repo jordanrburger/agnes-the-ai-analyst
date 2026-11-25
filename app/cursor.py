@@ -36,8 +36,6 @@ MAX_OFFSET = 2**53 - 1
 
 MAX_INT4 = 2**31 - 1
 
-MIN_INT4 = -(2**31)
-
 #: The one `400 invalid_cursor` body every paged route in this family
 #: answers with (task-13 final-review I-3) — `agnes library list` and
 #: `agnes chat sessions`/`transcript` both parse THIS shape
@@ -194,3 +192,21 @@ def decode_key_cursor(cursor: str | None, *, parts: int) -> tuple[str, ...] | No
     if len(key) != parts:
         raise ValueError("malformed cursor")
     return key
+
+
+def decode_offset(cursor: str | None) -> int:
+    try:
+        return decode_cursor(cursor)
+    except ValueError:
+        raise_invalid_cursor()
+
+
+def offset_envelope(rows: list, *, total: int, offset: int) -> dict:
+    end = offset + len(rows)
+    has_more = end < total
+    return {
+        "data": rows,
+        "has_more": has_more,
+        "next_cursor": encode_cursor(end) if has_more and rows else None,
+        "total": total,
+    }

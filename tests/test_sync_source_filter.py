@@ -244,7 +244,7 @@ def _run_sync_harness(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sync_module.subprocess, "Popen", _FakePopen)
 
-    def _spy_materialized(_conn, _bq, *, tables=None, source_type=None):
+    def _spy_materialized(_conn, _bq, *, tables=None, source_type=None, cancel_event=None):
         # Use the connection `_run_sync` already passed (single-writer).
         repo2 = TableRegistryRepository(_conn)
         for row in repo2.list_all():
@@ -313,7 +313,7 @@ def test_run_sync_returns_false_on_per_table_errors(tmp_path, monkeypatch):
     though a table failed."""
     _run_sync_harness(tmp_path, monkeypatch)
 
-    def _materialized_with_error(_conn, _bq, *, tables=None, source_type=None):
+    def _materialized_with_error(_conn, _bq, *, tables=None, source_type=None, cancel_event=None):
         return {"materialized": [], "skipped": [], "errors": [{"table": "bq_sessions", "error": "boom"}]}
 
     monkeypatch.setattr("app.api.sync._run_materialized_pass", _materialized_with_error)

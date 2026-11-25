@@ -1,0 +1,33 @@
+{
+  "workflow_path": ".github/workflows/ci.yml",
+  "jobs": [
+    "test-shard",
+    "test-pg",
+    "cq-plus-shard",
+    "cq-plus-pg",
+    "base-recheck",
+    "guards",
+    "queue-guards",
+    "docs-tests",
+    "rich-extras",
+    "docker-e2e",
+    "Web unit tests"
+  ],
+  "buckets": {
+    "pull_request": "pr",
+    "merge_group": "merge_queue"
+  },
+  "post_merge": {
+    "events": [
+      "push",
+      "workflow_dispatch"
+    ],
+    "branch": "main",
+    "bucket": "post_merge"
+  },
+  "recall": {
+    "workflow": "selection-recall-weekly.yml",
+    "artifact": "selection-recall-reports",
+    "file": "shadow-recall.json"
+  }
+}

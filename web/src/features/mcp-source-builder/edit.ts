@@ -107,6 +107,10 @@ export function isEdited(baseline: EditBaseline, input: EditInput): boolean {
   )
 }
 
+export function memberAccessUnsaved(baseline: EditBaseline, input: EditInput): boolean {
+  return signsInPerUser(input.draft) && !baseline.memberAccess.enabled && input.groupIds.length > 0
+}
+
 async function step(prefix: string, run: () => Promise<unknown>): Promise<void> {
   try {
     await run()

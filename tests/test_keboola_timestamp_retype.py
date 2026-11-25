@@ -25,6 +25,9 @@ def _write(path, **columns):
         "2026-10-20 10:40:01 +0200",
         "2026-10-20 08:40:01",
         "2026-10-20T08:40:01Z",
+        "Tue, 20 Oct 2026 08:40:01 Z",
+        "Tue, 20 Oct 2026 08:40:01.000 Z",
+        "Tue, 20 Oct 2026 08:40:01.000000000 Z",
     ],
 )
 def test_storage_timestamp_text_loads_as_utc(tmp_path, text):
@@ -38,9 +41,9 @@ def test_storage_timestamp_text_loads_as_utc(tmp_path, text):
 
 def test_timestamptz_target_reads_the_space_before_z(tmp_path):
     path = tmp_path / "t.parquet"
-    _write(path, ts=["2026-10-20 08:40:01.000 Z"])
+    _write(path, ts=["2026-10-20 08:40:01.000 Z", "Tue, 20 Oct 2026 08:40:01 Z"])
     _retype_parquet_streaming(path, pa.schema([("ts", pa.timestamp("us", tz="UTC"))]))
-    assert pq.read_table(path).column("ts").to_pylist() == [UTC_8_40.replace(tzinfo=dt.UTC)]
+    assert pq.read_table(path).column("ts").to_pylist() == [UTC_8_40.replace(tzinfo=dt.UTC)] * 2
 
 
 def test_a_stray_unparsable_value_becomes_null_and_the_column_stays_typed(tmp_path):

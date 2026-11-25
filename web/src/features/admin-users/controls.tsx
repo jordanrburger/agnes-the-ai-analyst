@@ -14,7 +14,7 @@ export function GroupFilter({
 }) {
   const items = [
     { value: ALL_GROUPS, label: 'All groups' },
-    ...groups.map((g) => ({ value: g.id, label: g.name })),
+    ...groups.map((g) => ({ value: g.id, label: g.display_name || g.name })),
   ]
   return (
     <div className="tw:w-56 tw:max-w-full tw:shrink-0">

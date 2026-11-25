@@ -52,9 +52,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from app.auth.access import require_sharepoint_enabled
 from connectors.sharepoint import change_scope
+from connectors.sharepoint.access.gates import content_managed_drives
 from connectors.sharepoint.access.webhook_route import dispatch_generation, partition_by_management, route_directory
 from connectors.sharepoint.webhook_secret import webhook_secret
 from src.audit_helpers import log_safe
@@ -148,7 +150,7 @@ def _verified_notifications(notifications: List[Any], secret: str) -> List[Dict[
 @router.post("/sharepoint/{connection_id}")
 async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Response:
     """Graph validation handshake + change-notification delivery — see the
-    module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+    module docstring for the full contract. ``200``/``202``/``413``/``499``, or ``503``
     when a notification that passed the ``clientState`` check could not be
     recorded (Graph retries it); never a status that reveals whether
     ``connection_id`` names a real SharePoint connection or a configured secret."""
@@ -158,7 +160,11 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
         # effects (Graph's own contract: echo verbatim within 10s).
         return PlainTextResponse(validation_token, status_code=200)
 
-    body = await _read_bounded_body(request)
+    try:
+        body = await _read_bounded_body(request)
+    except ClientDisconnect:
+        logger.warning("sharepoint webhook: the sender closed the connection before the body was read")
+        return Response(status_code=499)
 
     try:
         payload = json.loads(body) if body else {}
@@ -392,6 +398,16 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     if not usable:
         return
 
+    managed = await run_in_threadpool(content_managed_drives, connection_id)
+    if managed:
+        drive_of = [change_scope.notification_drive_id(row, n) for n in verified]
+        unmanaged = [(n, d) for n, d in zip(verified, drive_of) if d is not None and d not in managed]
+        if unmanaged:
+            await _record_unmanaged_drives(connection_id, unmanaged)
+        verified = [n for n, d in zip(verified, drive_of) if d is None or d in managed]
+        if not verified:
+            return
+
     assessments = await _assess_notifications(row, verified)
     decision = change_scope.combine(assessments)
     params: Dict[str, Any] = {
@@ -423,6 +439,30 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         connection_id,
         decision,
         params["job_id"],
+    )
+
+
+async def _record_unmanaged_drives(connection_id: str, unmanaged: List[tuple[Dict[str, Any], str]]) -> None:
+    notifications = [n for n, _drive in unmanaged]
+    drive_ids = list(dict.fromkeys(drive for _n, drive in unmanaged))
+    await run_in_threadpool(
+        log_safe,
+        user_id=None,
+        action="webhook.sharepoint_received",
+        resource=f"source_connection:{connection_id}",
+        params={
+            "notification_count": len(notifications),
+            "subscription_ids": _bounded_strings(notifications, "subscriptionId"),
+            "resources": _bounded_strings(notifications, "resource"),
+            "change_types": _bounded_strings(notifications, "changeType"),
+            "decision": "unmanaged_drive",
+            "drive_ids": [d[:_AUDIT_FIELD_MAX_CHARS] for d in drive_ids[:_AUDIT_LIST_MAX_ITEMS]],
+        },
+    )
+    logger.info(
+        "sharepoint webhook: connection %s notification for %d drive(s) without a first load, no crawl queued",
+        connection_id,
+        len(drive_ids),
     )
 
 

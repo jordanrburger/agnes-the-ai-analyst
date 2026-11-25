@@ -114,6 +114,9 @@ def build_message_parts(frames: list[dict]) -> list[dict] | None:
                 # on the part is what lets a reloaded tool row still say
                 # "approved by you" (issue #2161).
                 part["approval"] = approval
+            action = frame.get("approval_action")
+            if isinstance(action, str) and action:
+                part["approval_action"] = action
             if tool_use_id:
                 tool_positions[tool_use_id] = len(parts)
             parts.append(part)

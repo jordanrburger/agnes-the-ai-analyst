@@ -14,6 +14,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from app.auth.group_sources import group_labels
+
 logger = logging.getLogger(__name__)
 
 
@@ -186,12 +188,14 @@ def collect_inventory(conn, user: dict) -> Inventory:
     # page owns the edit, next to the delivery read-out that answers for it.
     try:
         for rt, sink in (("data_package", inv.pkg_sharing), ("memory_domain", inv.dom_sharing)):
-            for g in resource_grants_repo().list_all(resource_type=rt):
+            grants = resource_grants_repo().list_all(resource_type=rt)
+            labels = group_labels.labels_for(g.get("group_name") for g in grants)
+            for g in grants:
                 sink.setdefault(g["resource_id"], []).append(
                     {
                         "grant_id": g["id"],
                         "group_id": g["group_id"],
-                        "group_name": g.get("group_name") or g["group_id"],
+                        "group_name": labels.get(g.get("group_name") or "") or g["group_id"],
                         "requirement": g.get("requirement") or "available",
                     }
                 )

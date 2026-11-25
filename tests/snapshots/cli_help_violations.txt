@@ -11,7 +11,6 @@ summary-internal agnes chat topic read
 summary-internal agnes chat topics
 summary-internal agnes chat upload
 summary-internal agnes config set-server
-summary-internal agnes design-system register
 summary-internal agnes diagnose system
 summary-internal agnes docs api
 summary-internal agnes global disable
@@ -125,7 +124,6 @@ summary-too-long agnes content-system publish
 summary-too-long agnes decision-request confirm
 summary-too-long agnes decision-request decide
 summary-too-long agnes decision-request file
-summary-too-long agnes design-system register
 summary-too-long agnes desktop download
 summary-too-long agnes global disable
 summary-too-long agnes global enable

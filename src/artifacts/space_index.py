@@ -22,6 +22,7 @@ def project_index(
     limit: int = 50,
     offset: int = 0,
     q: str = "",
+    resolve_locked: Callable[[str], dict[str, Any] | None] | None = None,
 ) -> dict:
     if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
         raise InvalidContent("Use a limit between 1 and 100 and an offset between 0 and 100000")
@@ -33,10 +34,28 @@ def project_index(
     partial = False
     for row in memberships:
         member = resolve_member(row["member_artifact_id"])
-        if member is None:
+        locked = None if member is not None or resolve_locked is None else resolve_locked(row["member_artifact_id"])
+        if member is None and locked is None:
             partial = True
             continue
         label = row.get("group_label") or None
+        if locked is not None:
+            if all(term in _fold(" ".join((str(locked["title"]), str(label or "")))) for term in terms):
+                grouped.setdefault(label, []).append(
+                    {
+                        "id": locked["id"],
+                        "title": str(locked["title"])[:500],
+                        "url": None,
+                        "summary": None,
+                        "cover_url": None,
+                        "group_label": label,
+                        "locked": True,
+                        "request_access_url": locked.get("request_access_url"),
+                    }
+                )
+            continue
+        if member is None:
+            continue
         text = _fold(" ".join((str(member["title"]), str(member.get("summary") or ""), str(label or ""))))
         if not all(term in text for term in terms):
             continue
@@ -47,6 +66,9 @@ def project_index(
                 "url": member_url(member),
                 "summary": str(member.get("summary") or "")[:2000] or None,
                 "cover_url": member.get("cover_url"),
+                "cover_source": member.get("cover_source"),
+                **({"thumb": member["thumb"]} if "thumb" in member else {}),
+                "updated_at": member.get("updated_at"),
                 "group_label": label,
             }
         )
@@ -89,6 +111,9 @@ def index_markdown(projection: dict) -> str:
         for item in group["items"]:
             title = _text(item["title"])
             url = item.get("url")
+            if item.get("locked"):
+                parts.append(f"- {title} (locked)")
+                continue
             parts.append(f"- [{title}](<{url}>)" if url else f"- {title}")
             if item.get("summary"):
                 parts.append(f"  {_text(item['summary'])}")

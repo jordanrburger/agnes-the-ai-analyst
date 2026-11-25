@@ -26,6 +26,10 @@ snowflake = softwareSystem "Snowflake" "Attached through DuckDB's snowflake exte
     tags "Vendor" "DataSource"
 }
 
+claudeAnalytics = softwareSystem "Claude Enterprise Analytics API" "Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content." {
+    tags "Vendor" "DataSource"
+}
+
 jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
     tags "Vendor" "DataSource"
 }
@@ -67,6 +71,10 @@ openaiCompat = softwareSystem "OpenAI-compatible endpoint" "LiteLLM, OpenRouter,
 }
 
 searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings." {
+    tags "Vendor" "AI"
+}
+
+sensitivityProvider = softwareSystem "Sensitivity provider" "An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider." {
     tags "Vendor" "AI"
 }
 
@@ -138,6 +146,10 @@ msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed acti
     tags "Vendor" "Messaging"
 }
 
+googleChat = softwareSystem "Google Chat" "Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only." {
+    tags "Vendor" "Messaging"
+}
+
 telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications and watch digests." {
     tags "Vendor" "Messaging"
 }
@@ -146,7 +158,7 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
-apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content." {
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content, and silent retracts of answered cards. An APNs auth key of the Apple team that signs the app (one for both environments, or one per environment) serves every instance that pushes to that bundle ID; each instance holds its own copy in its vault with its own push.apns settings." {
     tags "Vendor" "Messaging"
 }
 
@@ -154,7 +166,7 @@ smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expir
     tags "Vendor" "Messaging"
 }
 
-publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies." {
+publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile." {
     tags "Vendor"
 }
 
@@ -167,6 +179,10 @@ webhookReceivers = softwareSystem "Webhook receivers" "Owner-registered agent an
 }
 
 supportTracker = softwareSystem "Support tracker" "External issue tracker that receives mirrored problem reports and pushes status changes back." {
+    tags "Vendor"
+}
+
+issueConnector = softwareSystem "Issue Connector" "A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token." {
     tags "Vendor"
 }
 
@@ -194,7 +210,7 @@ clientApp = softwareSystem "Client application" "Calls a named agent profile wit
     tags "Vendor"
 }
 
-iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out." {
     tags "Vendor"
 }
 

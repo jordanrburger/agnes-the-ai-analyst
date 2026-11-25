@@ -9,9 +9,11 @@ from uuid import uuid4
 import sqlalchemy as sa
 
 from src.artifacts import asset_refs, original_dates, page_tree
+from src.artifacts.embeds import built_embed_flags
 from src.artifacts.errors import (
     ArtifactError,
     InvalidContent,
+    KindMismatch,
     NotFound,
     QuotaExceeded,
     RetentionFull,
@@ -99,6 +101,8 @@ class ArtifactPagesService:
             raise ArtifactError("artifact_trashed", 409, "Restore the artifact before editing its pages")
         if write:
             self.artifacts._refuse_if_finalized(artifact)
+        if write and artifact.get("content_kind") == "sheet":
+            raise KindMismatch("a Sheet has no pages or sections to edit", hint="edit the Sheet in the Sheet editor")
         return artifact
 
     def _require_edit(self, actor: Any, parent: dict) -> None:
@@ -387,7 +391,7 @@ class ArtifactPagesService:
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
             raise
-        return self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+        return {**self.get(actor=actor, artifact_id=artifact_id, page_id=page_id), **built_embed_flags(built[0].html)}
 
     def reserve_ids(self, *, actor: Any, artifact_id: str, count: int) -> builtins.list[str]:
         self._parent(actor, artifact_id, write=True)
@@ -559,7 +563,7 @@ class ArtifactPagesService:
             properties,
         )
         built = checked["built"]
-        return self.artifacts._write_version(
+        written = self.artifacts._write_version(
             artifact_id=artifact_id,
             actor=actor,
             built=built,
@@ -579,6 +583,7 @@ class ArtifactPagesService:
             properties=checked["properties"],
             in_version_txn=in_version_txn,
         )
+        return {**written, **built_embed_flags(built[0].html)}
 
     def validate_page(self, artifact_id: str, title: str, markdown: str) -> Any:
         if not title.strip() or len(title) > 500:
@@ -605,7 +610,7 @@ class ArtifactPagesService:
         self._parent(actor, artifact_id, write=True)
         built = self.validate_page(artifact_id, title, markdown)
         try:
-            return self.write_version(
+            written = self.write_version(
                 artifact_id=artifact_id,
                 page_id=page_id,
                 actor=actor,
@@ -620,6 +625,7 @@ class ArtifactPagesService:
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
             raise
+        return {**written, **built_embed_flags(built[0].html)}
 
     def _check_new_parent(self, conn: Any, artifact_id: str, page_id: str, parent_page_id: str | None) -> None:
         if parent_page_id is None:

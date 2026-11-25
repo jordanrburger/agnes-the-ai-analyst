@@ -450,9 +450,19 @@ def test_a_push_after_the_approval_dismisses_it_until_devin_analyses_the_new_hea
     assert actions == ["DISMISS", "777"]
 
 
-@pytest.mark.parametrize(("pusher", "expected"), [("Bot", []), ("User", ["DISMISS", "777"])])
+@pytest.mark.parametrize(
+    ("pusher", "verdict", "verdict_id", "resolved", "expected"),
+    [
+        ("Bot", CLEAN, VERDICT_ID, True, []),
+        ("User", CLEAN, VERDICT_ID, True, ["DISMISS", "777"]),
+        ("Bot", ONE_ISSUE, VERDICT_ID, True, []),
+        ("Bot", ONE_ISSUE, VERDICT_ID, False, ["DISMISS", "777"]),
+        ("Bot", CLEAN, 900, True, ["DISMISS", "777"]),
+        ("Bot", SECURITY, VERDICT_ID, True, ["DISMISS", "777"]),
+    ],
+)
 def test_a_migration_renumber_bot_push_keeps_the_approval_of_the_head_it_merged_main_into(
-    tmp_path: Path, pusher: str, expected: list[str]
+    tmp_path: Path, pusher: str, verdict: str, verdict_id: int, resolved: bool, expected: list[str]
 ) -> None:
     proof = {
         "activity": [{"before": REVIEWED, "after": HEAD, "activity_type": "push", "actor": {"id": 42, "type": pusher}}],
@@ -461,8 +471,8 @@ def test_a_migration_renumber_bot_push_keeps_the_approval_of_the_head_it_merged_
     }
     actions = run_bridge(
         tmp_path,
-        reviews=[devin_review(VERDICT_ID, CLEAN, REVIEWED), our_approval(REVIEWED)],
-        threads=[],
+        reviews=[devin_review(verdict_id, verdict, REVIEWED), our_approval(REVIEWED)],
+        threads=[thread(resolved, verdict_id)],
         statuses=[],
         approval_proof=proof,
         renumber_bot_id="42",

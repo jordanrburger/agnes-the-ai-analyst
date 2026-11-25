@@ -10,17 +10,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.idempotency import IdempotencyRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return IdempotencyRepository(conn), conn
 
 
@@ -116,6 +114,19 @@ def test_purge_expired_removes_only_expired_rows(repo):
 def test_purge_expired_noop_when_nothing_expired(repo):
     repo.put("fresh-2", "owner-1", "agent-1", "hash", "body", 200, ttl_s=3600)
     assert repo.purge_expired() == 0
+
+
+def test_creation_record_names_the_agent_that_made_it_while_the_record_lives(repo):
+    repo.put("conversational-agent:op-1", "owner-1", "maker", "hash", '{"agent_id": "made"}', 201, ttl_s=3600)
+    repo.put("conversational-agent:op-2", "owner-1", "maker", "hash", '{"agent_id": "old"}', 201, ttl_s=-1)
+    repo.put("other:op-3", "owner-1", "maker", "hash", '{"agent_id": "elsewhere"}', 201, ttl_s=3600)
+
+    record = repo.creation_record("owner-1", "made")
+    assert record is not None and record["source_agent_id"] == "maker" and record["created_at"] is not None
+    assert repo.creation_record("owner-2", "made") is None
+    assert repo.creation_record("owner-1", "another") is None
+    assert repo.creation_record("owner-1", "old") is None
+    assert repo.creation_record("owner-1", "elsewhere") is None
 
 
 # ---------------------------------------------------------------------------

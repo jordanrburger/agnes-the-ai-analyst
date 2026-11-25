@@ -86,6 +86,8 @@ class DataApp(Base):
     # on — never an enforcement boundary, see module docstring.
     data_package_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     size: Mapped[str | None] = mapped_column(String, nullable=True)
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trashed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     usage_tracking: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     criticality: Mapped[int] = mapped_column(Integer, server_default=text("3"), nullable=False)
@@ -112,6 +114,21 @@ class DataAppUserTag(Base):
     )
 
     __table_args__ = (Index("ix_data_app_user_tags_user_tag", "user_id", "tag"),)
+
+
+class DataAppAgentAccess(Base):
+    __tablename__ = "data_app_agent_access"
+
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    manifest_sha: Mapped[str | None] = mapped_column(String, nullable=True)
+    allowed_agent_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
 
 
 _ALERT_EVENTS_DEFAULT = text("""'["deploy_succeeded","deploy_failed","app_error"]'::jsonb""")

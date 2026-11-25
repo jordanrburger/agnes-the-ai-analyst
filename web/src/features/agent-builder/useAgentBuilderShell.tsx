@@ -1,5 +1,5 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -15,6 +15,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { LeaveCopy } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
+import { computersAvailable, computersApi } from '../computers/api'
 import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { AgentPane } from '../chat/AgentPane'
@@ -242,6 +243,14 @@ export function useAgentBuilderShell(
     ready && !builder.isNew && ready.agent.slug && ready.row?.ownership.kind !== 'shared'
       ? { id: ready.agent.id, slug: ready.agent.slug }
       : null
+  const ownComputer = useQuery({
+    queryKey: ['agent-own-computer', target?.slug ?? ''],
+    queryFn: () => computersApi.agentComputer(target?.slug ?? ''),
+    enabled: deleting && target !== null && computersAvailable(),
+    retry: false,
+  })
+  const ownComputerName =
+    ownComputer.data?.source === 'own' ? (ownComputer.data.computer?.name ?? null) : null
   const autonomy = useAutonomy(
     api,
     target,
@@ -503,7 +512,11 @@ export function useAgentBuilderShell(
       <ConfirmAction
         open={deleting}
         title={`Delete “${displayName(agent, 'Untitled')}”?`}
-        body={builder.deleteBody}
+        body={
+          ownComputerName
+            ? `${builder.deleteBody} Its own computer, ${ownComputerName}, is removed with it.`
+            : builder.deleteBody
+        }
         confirmLabel="Delete"
         busy={builder.deleting}
         onCancel={() => setDeleting(false)}
@@ -535,7 +548,7 @@ export function useAgentBuilderShell(
     (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
     (recipientSpending ? 1 : 0) +
     (recipientApprovals ? 1 : 0)
-  const instructionsShown = mineOwner && voiceOn && !instructionsGone
+  const instructionsShown = mineOwner && !instructionsGone
   const voiceShown = mineOwner && voiceOn && !more.voice.hidden
   const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
   const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
@@ -578,6 +591,7 @@ export function useAgentBuilderShell(
                 template={scheduleTemplate.template}
                 api={api}
                 enabled={!isNew && row?.ownership.kind !== 'shared'}
+                personalAgent={owner && !isNew}
                 link={{
                   schedule: search.schedule,
                   newSchedule: search.newSchedule,

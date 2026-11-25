@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -9,6 +8,7 @@ from typing import Any
 from src.agent_exchanges import texts
 from src.agent_exchanges.language import person_language
 from src.agent_handoffs import prompts, settings
+from src.agent_runnable import fold_agent_ref, match_agent, usable_agents
 from src.agent_tasks.commands import TaskRefusal
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,12 @@ class HandoffAgentNotFound(TaskRefusal):
     def __init__(self, candidates: list[dict[str, Any]]) -> None:
         super().__init__(404, "handoff_agent_not_found")
         self.candidates = candidates
+
+
+class HandoffNeedsPermission(TaskRefusal):
+    def __init__(self, result: dict[str, Any]) -> None:
+        super().__init__(409, "handoff_needs_permission")
+        self.result = result
 
 
 def _now() -> datetime:
@@ -106,11 +112,6 @@ def _conversation_url(session_id: str) -> str:
     return f"{origin}{path}" if origin else path
 
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", str(text or "").lower())
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).strip()
-
-
 def _short(text: str, limit: int) -> str:
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
@@ -152,15 +153,6 @@ def _owner_agents(owner_id: str) -> list[dict[str, Any]]:
     return [a for a in agents_repo().list_for_user(owner_id) if a.get("deleted_at") is None]
 
 
-def _usable_agents(person_id: str) -> list[dict[str, Any]]:
-    from src.agent_runnable import granted_agent_ids
-
-    owned = _owner_agents(person_id)
-    seen = {str(a["id"]) for a in owned}
-    shared = [_agent(agent_id) for agent_id in sorted(granted_agent_ids(person_id) - seen)]
-    return owned + [a for a in shared if a is not None and (a.get("status") or "") not in ("draft", "scratch")]
-
-
 def may_open(person_id: str, agent: dict[str, Any] | None) -> bool:
     if agent is None:
         return False
@@ -169,27 +161,45 @@ def may_open(person_id: str, agent: dict[str, Any] | None) -> bool:
     return bool(runnable_agent_ids(str(person_id), {str(agent["id"]): agent}))
 
 
+def _same_owner(agent: dict[str, Any] | None, other: dict[str, Any] | None) -> bool:
+    if agent is None or other is None:
+        return False
+    return str(agent.get("owner_user_id")) == str(other.get("owner_user_id"))
+
+
+def _reaches(person_id: str, from_agent: dict[str, Any], target: dict[str, Any]) -> bool:
+    return _same_owner(target, from_agent) or _caller_is_owner(from_agent, person_id)
+
+
+def _pairable(person_id: str, from_agent: dict[str, Any], target: dict[str, Any]) -> bool:
+    if settings.chains_enabled():
+        return _reaches(person_id, from_agent, target)
+    return _same_owner(from_agent, target)
+
+
+def _pool(person_id: str, from_agent: dict[str, Any], *, chains: bool) -> list[dict[str, Any]]:
+    if not chains:
+        return _owner_agents(person_id)
+    return [a for a in usable_agents(person_id) if _reaches(person_id, from_agent, a)]
+
+
 def _resolve_target(owner_id: str, ref: str, from_agent: dict[str, Any], *, chains: bool = False) -> dict[str, Any]:
     from src.repositories import agents_repo
 
     value = str(ref or "").strip()
     if not value:
         raise TaskRefusal(422, "handoff_agent_required")
-    agent = agents_repo().get_runnable_by_slug(owner_id, value)
+    namespace = str(from_agent.get("owner_user_id")) if chains else owner_id
+    agent = agents_repo().get_runnable_by_slug(namespace, value)
     if agent is None:
-        wanted = _fold(value)
-        pool = _usable_agents(owner_id) if chains else _owner_agents(owner_id)
-        others = [a for a in pool if str(a["id"]) != str(from_agent["id"])]
-        matches = [a for a in others if wanted in (_fold(a.get("name") or ""), _fold(a.get("slug") or ""))]
-        if not matches:
-            matches = [a for a in others if wanted and wanted in _fold(a.get("name") or "")]
-        if len(matches) != 1:
-            raise HandoffAgentNotFound(
-                [{"slug": a.get("slug"), "name": a.get("name")} for a in (matches or others)][:20]
-            )
-        agent = matches[0]
+        pool = _pool(owner_id, from_agent, chains=chains)
+        agent, candidates = match_agent(value, [a for a in pool if str(a["id"]) != str(from_agent["id"])])
+        if agent is None:
+            raise HandoffAgentNotFound(candidates)
     if agent.get("deleted_at") is not None or not (
-        may_open(owner_id, agent) if chains else str(agent.get("owner_user_id")) == str(owner_id)
+        may_open(owner_id, agent) and _reaches(owner_id, from_agent, agent)
+        if chains
+        else str(agent.get("owner_user_id")) == str(owner_id)
     ):
         raise TaskRefusal(403, "handoff_agent_not_yours")
     if str(agent["id"]) == str(from_agent["id"]):
@@ -348,7 +358,7 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     if parent_handoff is not None and str(parent_handoff["owner_user_id"]) != owner_id:
         raise TaskRefusal(403, "handoff_owner_only")
     chain = _chain_of(parent_handoff, from_agent, target) if chains else None
-    pending_since = _now() - timedelta(hours=settings.wait_hours()) if chains else None
+    pending_since = _now() - timedelta(hours=settings.wait_hours())
     if _repo().count_open_from(str(from_agent["id"]), pending_since=pending_since) >= settings.max_open():
         raise TaskRefusal(429, "handoff_limit_open")
     if _repo().count_since_from(str(from_agent["id"]), _now() - timedelta(days=1)) >= settings.max_per_day():
@@ -359,7 +369,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     handoff_id = f"ho_{uuid.uuid4().hex[:16]}"
     to_name = agent_label(target)
     label = _short(f"{to_name}: {goal_text}", LABEL_MAX_CHARS)
-    needs_permission = chains and not _repo().permitted(owner_id, str(from_agent["id"]), str(target["id"]))
+    asks = chains or origin == "unattended"
+    needs_permission = asks and not _repo().permitted(owner_id, str(from_agent["id"]), str(target["id"]))
     waiting_task = None
     if origin == "unattended" and opened is not None:
         waiting_task = _hold_unattended(opened, caller_user_id, handoff_id, f"Waiting for {label}")
@@ -371,6 +382,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     try:
         with _engine().begin() as conn:
             _lock_sender_under_limit_on(conn, str(from_agent["id"]), pending_since)
+            if asks and not needs_permission and not _permitted_on(conn, owner_id, from_agent, target):
+                raise TaskRefusal(409, "handoff_permission_changed")
             if parent_handoff is not None:
                 _lock_live_parent_on(conn, parent_handoff)
             if not needs_permission:
@@ -396,7 +409,7 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
                 awaiting=needs_permission,
             )
             if needs_permission:
-                _post_permission_on(conn, row, from_agent, target)
+                _post_permission_on(conn, row, from_agent, target, person_id=owner_id)
             else:
                 row = _start_on(conn, row, from_agent, target)
     except Exception:
@@ -446,8 +459,16 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
             + "Your task now waits for its result; stop now and take no further action in this run. A new run "
             "continues with the result."
         )
+        if needs_permission and origin == "unattended":
+            raise HandoffNeedsPermission(result)
         return result
     result["waiting"] = False
+    if needs_permission and origin == "unattended":
+        result["message"] = (
+            f"Nothing was handed to {to_name} yet: your owner has not allowed you to hand work to {to_name}, and "
+            "they are asked to allow it. Do not try again in this run; carry on without it."
+        )
+        raise HandoffNeedsPermission(result)
     elsewhere = origin == "chat" and str(row["parent_session_id"]) != str(session_id)
     there = (
         f"your owner's conversation with {agent_label(from_agent)}, not this chat: "
@@ -488,6 +509,12 @@ def _lock_sender_under_limit_on(conn: Any, from_agent_id: str, pending_since: da
     AgentHandoffsPgRepository.lock_sender_on(conn, from_agent_id)
     if AgentHandoffsPgRepository.count_open_on(conn, from_agent_id, pending_since=pending_since) >= settings.max_open():
         raise TaskRefusal(429, "handoff_limit_open")
+
+
+def _permitted_on(conn: Any, person_id: str, from_agent: dict[str, Any], target: dict[str, Any]) -> bool:
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    return AgentHandoffsPgRepository.permitted_on(conn, person_id, str(from_agent["id"]), str(target["id"]))
 
 
 def _lock_live_parent_on(conn: Any, parent: dict[str, Any]) -> None:
@@ -550,21 +577,36 @@ def _insert_on(
     )
 
 
-def _post_permission_on(conn: Any, row: dict[str, Any], from_agent: dict[str, Any], target: dict[str, Any]) -> None:
+def other_owner_name(target: dict[str, Any] | None, person_id: str) -> str | None:
+    owner_id = str((target or {}).get("owner_user_id") or "")
+    if not owner_id or owner_id == str(person_id):
+        return None
+    owner = _user(owner_id) or {}
+    return str(owner.get("name") or owner.get("email") or "Its owner")
+
+
+def _post_permission_on(
+    conn: Any, row: dict[str, Any], from_agent: dict[str, Any], target: dict[str, Any], *, person_id: str
+) -> None:
     from src.agent_tasks.commands import _conversations
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
     from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
 
+    language = person_language(str(row["owner_user_id"]))
+    content = texts.t(
+        language,
+        "handoff_permission",
+        from_agent=agent_label(from_agent),
+        agent=agent_label(target),
+        goal=_short(row["goal"], 300),
+    )
+    reader = other_owner_name(target, person_id)
+    if reader:
+        content += " " + texts.t(language, "handoff_other_owner_reads", owner=reader)
     post = _conversations().append_agent_post(
         conn,
         session_id=row["parent_session_id"],
-        content=texts.t(
-            person_language(str(row["owner_user_id"])),
-            "handoff_permission",
-            from_agent=agent_label(from_agent),
-            agent=agent_label(target),
-            goal=_short(row["goal"], 300),
-        ),
+        content=content,
         client_msg_id=f"{AGENT_POST_KEY_PREFIX}{PERMISSION_KEY}:{row['id']}",
     )
     AgentHandoffsPgRepository.update_on(conn, row["id"], permission_message_id=post.message.id)
@@ -617,7 +659,7 @@ def _start_on(conn: Any, row: dict[str, Any], from_agent: dict[str, Any], target
 
 
 def _own_handoff(handoff_id: str, user_id: str) -> dict[str, Any]:
-    require_chains()
+    require_enabled()
     row = _repo().get(str(handoff_id))
     if row is None or str(row["owner_user_id"]) != str(user_id):
         raise TaskRefusal(404, "handoff_not_found")
@@ -633,7 +675,12 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
     probe = _own_handoff(handoff_id, user_id)
     from_agent = _agent(probe["from_agent_id"])
     target = _agent(probe["to_agent_id"])
-    if allow and (target is None or from_agent is None or not may_open(str(user_id), target)):
+    if allow and (
+        target is None
+        or from_agent is None
+        or not may_open(str(user_id), target)
+        or not _pairable(str(user_id), from_agent, target)
+    ):
         raise TaskRefusal(409, "handoff_agent_unavailable")
     resumed = False
     with _engine().begin() as conn:
@@ -674,6 +721,145 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
         {"handoff_id": handoff_id, "to_agent_id": probe["to_agent_id"], "chain_id": probe.get("chain_id")},
     )
     return {"handoff_id": handoff_id, "state": row["state"], "changed": True}
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _openable_agent(person_id: str, ref: str) -> dict[str, Any]:
+    from src.repositories import agents_repo
+
+    value = str(ref or "").strip()
+    agent = _agent(value) or (agents_repo().get_runnable_by_slug(person_id, value) if value else None)
+    if agent is None or agent.get("deleted_at") is not None or not may_open(person_id, agent):
+        raise TaskRefusal(404, "handoff_agent_not_found")
+    return dict(agent)
+
+
+def _pair_view(from_agent: dict[str, Any], target: dict[str, Any], person_id: str) -> dict[str, Any]:
+    return {
+        "from_agent_id": str(from_agent["id"]),
+        "from_agent": agent_label(from_agent),
+        "to_agent_id": str(target["id"]),
+        "to_agent": agent_label(target),
+        "to_agent_owner": other_owner_name(target, person_id),
+    }
+
+
+def _waiting_view(row: dict[str, Any], person_id: str) -> dict[str, Any] | None:
+    from_agent, target = _agent(row["from_agent_id"]), _agent(row["to_agent_id"])
+    if from_agent is None or target is None:
+        return None
+    return {
+        "handoff_id": str(row["id"]),
+        **_pair_view(from_agent, target, person_id),
+        "goal": row["goal"],
+        "origin": row["origin"],
+        "created_at": _iso(row.get("created_at")),
+    }
+
+
+def permissions_for(person_id: str, *, agent_ref: str | None = None) -> dict[str, Any]:
+    require_enabled()
+    person = str(person_id)
+    from_agent = _openable_agent(person, agent_ref) if agent_ref else None
+    from_id = str(from_agent["id"]) if from_agent else None
+    pairs = []
+    for row in _repo().permissions_for(person, from_agent_id=from_id):
+        source, target = _agent(row["from_agent_id"]), _agent(row["to_agent_id"])
+        if source is not None and target is not None:
+            pairs.append({**_pair_view(source, target, person), "allowed_at": _iso(row.get("allowed_at"))})
+    waiting = [
+        v
+        for v in (_waiting_view(r, person) for r in _repo().awaiting_for(person, from_agent_id=from_id))
+        if v is not None
+    ]
+    out: dict[str, Any] = {"data": pairs, "waiting": waiting, "candidates": []}
+    if from_agent is not None and _may_hand_off_from(person, from_agent):
+        held = {p["to_agent_id"] for p in pairs}
+        out["candidates"] = [
+            {"id": str(a["id"]), "name": agent_label(a), "owner": other_owner_name(a, person)}
+            for a in _pool(person, from_agent, chains=settings.chains_enabled())
+            if str(a["id"]) != from_id and str(a["id"]) not in held and (a.get("status") or "") != "scratch"
+        ]
+    return out
+
+
+def _pair_target(person_id: str, from_agent: dict[str, Any], ref: str) -> dict[str, Any]:
+    try:
+        return _openable_agent(str(from_agent.get("owner_user_id")), ref)
+    except TaskRefusal:
+        if not settings.chains_enabled():
+            raise
+    wanted = fold_agent_ref(ref)
+    matches = [
+        a
+        for a in _pool(person_id, from_agent, chains=True)
+        if wanted and wanted in (fold_agent_ref(a.get("slug") or ""), fold_agent_ref(a.get("name") or ""))
+    ]
+    if len(matches) != 1:
+        raise TaskRefusal(404, "handoff_agent_not_found")
+    return dict(matches[0])
+
+
+def _may_hand_off_from(person_id: str, from_agent: dict[str, Any]) -> bool:
+    return settings.chains_enabled() or _caller_is_owner(from_agent, person_id)
+
+
+def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    require_enabled()
+    person = str(person_id)
+    from_agent = _openable_agent(person, from_ref)
+    if not _may_hand_off_from(person, from_agent):
+        raise TaskRefusal(403, "handoff_owner_only")
+    target = _pair_target(person, from_agent, to_ref)
+    if not may_open(person, target):
+        raise TaskRefusal(404, "handoff_agent_not_found")
+    if not _pairable(person, from_agent, target):
+        raise TaskRefusal(403, "handoff_agent_not_yours")
+    if str(target["id"]) == str(from_agent["id"]):
+        raise TaskRefusal(422, "handoff_to_self")
+    with _engine().begin() as conn:
+        AgentHandoffsPgRepository.permit_on(conn, person, str(from_agent["id"]), str(target["id"]))
+    _audit(
+        person,
+        "agent.handoff.permission.allow",
+        f"agent:{from_agent['id']}",
+        {"to_agent_id": str(target["id"])},
+    )
+    started = []
+    for row in _repo().awaiting_for(
+        person, from_agent_id=str(from_agent["id"]), to_agent_id=str(target["id"]), limit=None
+    ):
+        try:
+            if decide_permission(str(row["id"]), person, allow=True)["changed"]:
+                started.append(str(row["id"]))
+        except TaskRefusal:
+            logger.info("agent handoff: waiting handoff %s not started on pre-allow", row["id"])
+    allowed: dict[str, Any] = next(
+        (
+            r
+            for r in _repo().permissions_for(person, from_agent_id=str(from_agent["id"]))
+            if str(r["to_agent_id"]) == str(target["id"])
+        ),
+        {},
+    )
+    return {**_pair_view(from_agent, target, person), "allowed_at": _iso(allowed.get("allowed_at")), "started": started}
+
+
+def revoke_pair(person_id: str, from_agent_id: str, to_agent_id: str) -> None:
+    require_enabled()
+    person = str(person_id)
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    with _engine().begin() as conn:
+        AgentHandoffsPgRepository.lock_sender_on(conn, str(from_agent_id))
+        if not AgentHandoffsPgRepository.revoke_on(conn, person, str(from_agent_id), str(to_agent_id)):
+            raise TaskRefusal(404, "handoff_permission_not_found")
+    _audit(person, "agent.handoff.permission.revoke", f"agent:{from_agent_id}", {"to_agent_id": str(to_agent_id)})
 
 
 def _chain_agents(rows: list[dict[str, Any]], person_id: str) -> list[dict[str, Any]]:
@@ -739,6 +925,7 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
                 "handoff_id": r["id"],
                 "from_agent": agent_label(_agent(r["from_agent_id"])),
                 "to_agent": agent_label(_agent(r["to_agent_id"])),
+                "to_agent_id": str(r["to_agent_id"]),
                 "goal": r["goal"],
                 "status": _step_status(r),
                 "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
@@ -749,9 +936,11 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
     }
 
 
-def chains_for(person_id: str, *, session_id: str | None = None, agent_id: str | None = None) -> list[dict[str, Any]]:
+def chains_for(
+    person_id: str, *, session_id: str | None = None, agent_id: str | None = None, limit: int = 20
+) -> list[dict[str, Any]]:
     require_chains()
-    ids = _repo().chain_ids_for(str(person_id), session_id=session_id, agent_id=agent_id)
+    ids = _repo().chain_ids_for(str(person_id), session_id=session_id, agent_id=agent_id, limit=limit)
     return [chain_view(c, person_id) for c in ids]
 
 
@@ -828,7 +1017,7 @@ def _cancel_task_on(conn: Any, task_id: str, person_id: str, now: datetime, flag
 def message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, dict[str, Any]]:
     from src.request_memo import active, request_memo
 
-    if not settings.chains_enabled():
+    if not settings.enabled():
         return {}
     if active():
         return _message_cards(message_keys, person_id)
@@ -848,18 +1037,25 @@ def _message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, di
     rows = _repo().get_many(sorted({h for _k, h in wanted.values()}), str(person_id))
     chains: dict[str, dict[str, Any]] = {}
     out: dict[str, dict[str, Any]] = {}
+    chains_on = settings.chains_enabled()
     for message_id, (kind, handoff_id) in wanted.items():
         row = rows.get(handoff_id)
-        if row is None or not row.get("chain_id"):
+        if row is None:
             continue
         card: dict[str, Any] = {"handoff_id": handoff_id, "permission": None, "chain": None}
         if kind == PERMISSION_KEY:
+            target = _agent(row["to_agent_id"])
             card["permission"] = {
                 "state": _permission_state(row),
                 "from_agent": agent_label(_agent(row["from_agent_id"])),
-                "to_agent": agent_label(_agent(row["to_agent_id"])),
+                "to_agent": agent_label(target),
+                "other_owner": other_owner_name(target, str(person_id)),
+                "from_agent_owner": other_owner_name(_agent(row["from_agent_id"]), str(person_id)),
+                "from_agent_id": str(row["from_agent_id"]),
+                "to_agent_id": str(row["to_agent_id"]),
+                "goal": row.get("goal"),
             }
-        elif str(row["chain_id"]) == handoff_id:
+        elif chains_on and row.get("chain_id") and str(row["chain_id"]) == handoff_id:
             if handoff_id not in chains:
                 chains[handoff_id] = chain_view(handoff_id, str(person_id))
             card["chain"] = chains[handoff_id]

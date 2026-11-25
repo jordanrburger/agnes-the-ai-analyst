@@ -110,6 +110,23 @@ def test_ingest_tabular_publishes_a_queryable_table(tmp_path):
     assert rows == 2
 
 
+def test_ingest_tabular_keeps_whole_numbers_beyond_bigint_exact(tmp_path):
+    src = tmp_path / "upload" / "ids.csv"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text("a,big\n1,1234567890123456789\n2,9007199254740993\n3,18446744073709551615\n")
+
+    table_id = tabular.ingest_tabular("corpus1", "cf_abc123", str(src), "csv", filename="ids.csv")
+
+    pq_path = _extracts_data_dir(tmp_path, "corpus1") / f"{table_id}.parquet"
+    con = duckdb.connect()
+    assert con.execute("SELECT typeof(big) FROM read_parquet(?) LIMIT 1", [str(pq_path)]).fetchone()[0] == "DECIMAL(38,0)"
+    assert con.execute("SELECT big::VARCHAR FROM read_parquet(?) ORDER BY a", [str(pq_path)]).fetchall() == [
+        ("1234567890123456789",),
+        ("9007199254740993",),
+        ("18446744073709551615",),
+    ]
+
+
 def test_ingest_tabular_killed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
     storage_path = _write_source_csv(tmp_path)
 

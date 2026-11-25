@@ -14,6 +14,7 @@ Covers:
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -1252,7 +1253,7 @@ class TestConcurrentPublishSafety:
             orgs.refresh_organizations(extract_dir=tmp_path)
 
         assert seen, "expected a parquet write"
-        assert seen[0] == f"data.parquet.{os.getpid()}.tmp", seen
+        assert re.fullmatch(rf"data\.parquet\.{os.getpid()}\.[0-9a-f]+\.tmp", seen[0]), seen
         # A second process would pick a different name, so neither can replace or
         # delete the other's in-flight temp.
         assert str(os.getpid()) in seen[0]

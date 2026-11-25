@@ -166,7 +166,6 @@ _GRANDFATHERED_DIRECT_INSTANTIATION: dict[str, set[str]] = {
         "ChatMessagePgRepository",
         "ChatSessionPgRepository",
         "UserWorkdirPgRepository",
-        "ChatSessionParticipantPgRepository",
     },
     # main.py lifespan seed-admin: group membership routes through
     # user_group_members_repo() (factory); the cowork-bundle workspace-prompt
@@ -174,7 +173,6 @@ _GRANDFATHERED_DIRECT_INSTANTIATION: dict[str, set[str]] = {
     # Sanctioned `if conn is not None and not use_pg(): UserRepository(conn) else:
     # users_repo()` escape hatch (same pattern as app/auth/access.py). On Postgres
     # the read routes through the factory.
-    "src/grant_intersection.py": {"UserRepository"},
     # app/web/router.py — migrated to table_registry_repo()/sync_state_repo()
     # (catalog detail pages); entry removed as the residual shrank.
     # cli/commands/admin_data_semantics.py — the entry claimed the sanctioned
@@ -250,9 +248,6 @@ _GRANDFATHERED_GET_SYSTEM_DB: set[str] = {
     # app/auth/access.py — mint_session_jwt migrated off get_system_db() onto
     # users_repo() (#518); entry removed.
     "app/auth/dependencies.py",
-    # app/auth/pat_resolver.py — co-session resolution now routes through
-    # chat_session_participants_repo()/chat_session_repo() (factory); entry
-    # removed as the residual shrank.
     "app/auth/providers/google.py",
     # app/auth/router.py — the _audit helper dropped its unused get_system_db()
     # handle; audit_repo() is factory-routed. Entry removed.
@@ -676,7 +671,7 @@ def test_no_real_secret_in_sandbox_spawn_env():
     real ``ANTHROPIC_API_KEY``/``AGNES_TOKEN`` values must never be assigned
     into that env dict — only a dummy (or absence) is allowed."""
     targets = [
-        (REPO_ROOT / "app/chat/manager.py", "_spawn_runner"),
+        (REPO_ROOT / "app/chat/manager.py", "_spawn_runner_unnoted"),
         (REPO_ROOT / "app/chat/runner.py", "_agnes_mcp_servers"),
     ]
     for path, func_name in targets:

@@ -318,8 +318,14 @@ export function adminDataSourcesApi(api: ApiClient) {
         .map(packageOption)
         .filter((p): p is PackageOption => p !== null)
         .sort((a, b) => a.name.localeCompare(b.name)),
-    createPackage: async (name: string, slug: string): Promise<string> =>
-      createdId(await unwrap(api.POST('/api/admin/data-packages', { body: { name, slug } }))),
+    createPackage: async (name: string, slug: string, description?: string): Promise<string> =>
+      createdId(
+        await unwrap(
+          api.POST('/api/admin/data-packages', {
+            body: { name, slug, ...(description ? { description } : {}) },
+          }),
+        ),
+      ),
     addTable: (pkg_id: string, table_id: string) =>
       unwrap(
         api.POST('/api/admin/data-packages/{pkg_id}/tables', {
@@ -327,6 +333,26 @@ export function adminDataSourcesApi(api: ApiClient) {
           body: { table_id },
         }),
       ),
+    setAccessPolicy: (table_id: string, sql: string, note: string) =>
+      unwrap(
+        api.PUT('/api/admin/registry/{table_id}', {
+          params: { path: { table_id } },
+          body: { access_policy_sql: sql, access_policy_note: note, confirm_widen: false },
+        }),
+      ),
+    enableAccessPolicies: async (): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/server-config', {
+          body: {
+            sections: { access_policies: { enabled: true } },
+            confirm_danger: false,
+            confirm_connection_change: false,
+            confirm_widen: false,
+            acknowledge_subprocessor: false,
+          },
+        }),
+      )
+    },
     spStatus: async (id: string): Promise<SpStatus> =>
       spStatusFrom(
         await unwrap(
@@ -430,6 +456,10 @@ export function adminDataSourcesApi(api: ApiClient) {
       )) as { facts?: unknown; edges?: unknown } | null
       const n = (v: unknown) => (typeof v === 'number' ? v : null)
       return { facts: n(raw?.facts), edges: n(raw?.edges) }
+    },
+    spServerCredentials: async (): Promise<{ certificateEnvs: string[] }> => {
+      const raw = await unwrap(api.GET('/api/admin/sharepoint/server-credentials'))
+      return { certificateEnvs: raw?.certificate_envs ?? [] }
     },
     spCertificate: async (id: string): Promise<{ ok: boolean; reason: string | null }> => {
       const raw = (await unwrap(
@@ -557,7 +587,7 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>
-      unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),
+      unwrap(api.POST('/api/admin/groups', { body: { name, description: null, owned: false } })),
     grant: (pkg_id: string, group_id: string, requirement: Requirement) =>
       unwrap(
         api.POST('/api/admin/grants', {

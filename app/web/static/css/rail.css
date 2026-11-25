@@ -309,6 +309,13 @@ html[data-ui-layout="rail"] .rail-logo-mono {
    collapsed). Persistently visible here, in the expanded row — the
    collapsed-strip overrides below (icon mode) are where it goes quiet
    until hover/focus/touch reveals it in the logo's place instead. */
+html[data-ui-layout="rail"] .rail-user,
+html[data-ui-layout="rail"] .rail-toggle {
+    font: inherit;
+    font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13, 1.2);
+}
+
 html[data-ui-layout="rail"] .rail-toggle {
     display: inline-flex;
     align-items: center;
@@ -401,6 +408,7 @@ html[data-ui-layout="rail"] .rail-logo-txt {
 
 html[data-ui-layout="rail"] .rail-logo-name {
     font-size: var(--fs-15, 15px);
+    line-height: var(--lhr-15);
     /* 600, not a half-step: 650 only exists on a VARIABLE font, and where Inter
        is loaded as static faces it snaps to 700 — chrome that renders a full
        weight heavier depending on how the font shipped. */
@@ -417,6 +425,7 @@ html[data-ui-layout="rail"] .rail-logo-name {
    email has to its own: one step down, muted. */
 html[data-ui-layout="rail"] .rail-logo-sub {
     font-size: var(--fs-11-5, 11.5px);
+    line-height: var(--lhr-11-5);
     font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted);
     overflow: hidden;
@@ -462,7 +471,7 @@ html[data-ui-layout="rail"] .rail-i {
     /* Explicit line-height so the label's line-box never exceeds the icon and
        every row resolves to the same height from `--rail-row-h` rather than from
        whatever its text happens to measure. */
-    line-height: 1.2;
+    line-height: var(--lhr-13, 1.2);
     text-decoration: none;
     border: none;
     background: none;
@@ -521,7 +530,7 @@ html[data-ui-layout="rail"] .rail-i-count {
     font-size: var(--fs-11, 11px);
     font-weight: var(--fw-600, 600);
     font-variant-numeric: tabular-nums;
-    line-height: 1.5;
+    line-height: var(--lhr-11, 1.5);
     text-align: center;
 }
 
@@ -583,7 +592,7 @@ html[data-ui-layout="rail"] .rail-i-kbd {
     font-family: inherit;
     font-size: var(--fs-10-5, 10.5px);
     font-weight: var(--fw-500, 500);
-    line-height: 1.5;
+    line-height: var(--lhr-10-5, 1.5);
 }
 
 html[data-ui-layout="rail"] .rail-i-kbd--hover {
@@ -643,6 +652,7 @@ html[data-ui-layout="rail"] .rail-shortcuts-head {
 html[data-ui-layout="rail"] .rail-shortcuts-title {
     margin: 0;
     font-size: var(--fs-15, 15px);
+    line-height: var(--lhr-15);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
@@ -686,6 +696,7 @@ html[data-ui-layout="rail"] .rail-shortcuts-row:first-child {
 }
 html[data-ui-layout="rail"] .rail-shortcuts-row dt {
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .rail-shortcuts-row dd {
@@ -699,7 +710,7 @@ html[data-ui-layout="rail"] .rail-shortcuts-row kbd {
     color: var(--ds-text-secondary);
     font-family: inherit;
     font-size: var(--fs-12, 12px);
-    line-height: 1.6;
+    line-height: var(--lhr-12, 1.6);
     white-space: nowrap;
 }
 @media (hover: none) and (pointer: coarse) {
@@ -729,6 +740,7 @@ html[data-ui-layout="rail"] .agnes-search-input {
     background: none;
     font-family: inherit;
     font-size: var(--fs-15, 15px);
+    line-height: var(--lhr-15);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .agnes-search-input::placeholder { color: var(--ds-text-muted); }
@@ -800,7 +812,7 @@ html[data-ui-layout="rail"] .agnes-search-composer .agnes-search-input {
     padding: 10px 8px;
     overflow-y: auto;
     resize: none;
-    line-height: 20px;
+    line-height: var(--lh-16, 20px);
 }
 html[data-ui-layout="rail"] .agnes-search-composer .agnes-search-input:placeholder-shown {
     overflow: hidden;
@@ -834,7 +846,7 @@ html[data-ui-layout="rail"] .agnes-search-send {
     width: 36px;
     height: 36px;
     margin: 2px;
-    background: var(--ds-primary);
+    background: var(--ds-action);
     color: var(--ds-primary-ink);
 }
 html[data-ui-layout="rail"] .agnes-search-send:disabled {
@@ -900,10 +912,12 @@ html[data-ui-layout="rail"] .agnes-search-add-menu span {
 html[data-ui-layout="rail"] .agnes-search-add-menu b {
     font-weight: var(--fw-500, 500);
     font-size: var(--fs-14, 14px);
+    line-height: var(--lhr-14);
 }
 html[data-ui-layout="rail"] .agnes-search-add-menu small {
     color: var(--ds-text-muted);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
 }
 html[data-ui-layout="rail"] .agnes-search-context {
     display: inline-flex;
@@ -916,6 +930,7 @@ html[data-ui-layout="rail"] .agnes-search-context {
     background: var(--ds-state-selected-bg);
     color: var(--ds-primary-dark);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     font-weight: var(--fw-500, 500);
     white-space: nowrap;
 }
@@ -955,7 +970,7 @@ html[data-ui-layout="rail"] .agnes-search-foot kbd {
     color: var(--ds-text-secondary);
     font-family: inherit;
     font-size: var(--fs-11, 11px);
-    line-height: 1.6;
+    line-height: var(--lhr-11, 1.6);
 }
 html[data-ui-layout="rail"] .agnes-search-results {
     flex: 1 1 auto;
@@ -979,6 +994,7 @@ html[data-ui-layout="rail"] .agnes-search-typed .agnes-search-row-sub {
 html[data-ui-layout="rail"] .agnes-search-group {
     padding: 10px 10px 4px;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-600, 600);
     letter-spacing: var(--ls-label, .04em);
     text-transform: var(--tt-label, uppercase);
@@ -992,6 +1008,7 @@ html[data-ui-layout="rail"] .agnes-search-row {
     border-radius: 8px;
     color: var(--ds-text-primary);
     font-size: var(--fs-13-5, 13.5px);
+    line-height: var(--lhr-13-5);
     text-decoration: none;
     cursor: pointer;
 }
@@ -1011,6 +1028,7 @@ html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-searc
 html[data-ui-layout="rail"] .agnes-search-status {
     padding: 4px 16px 10px;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-status[hidden] {
@@ -1023,7 +1041,7 @@ html[data-ui-layout="rail"] .agnes-search-row-ico {
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-row--ask .agnes-search-row-ico {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
 }
 html[data-ui-layout="rail"] .agnes-search-row-main {
     display: flex;
@@ -1040,11 +1058,13 @@ html[data-ui-layout="rail"] .agnes-search-row-sub {
 }
 html[data-ui-layout="rail"] .agnes-search-row-sub {
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-secondary);
 }
 html[data-ui-layout="rail"] .agnes-search-row-where {
     flex: none;
     font-size: var(--fs-11-5, 11.5px);
+    line-height: var(--lhr-11-5);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-foot {
@@ -1054,6 +1074,7 @@ html[data-ui-layout="rail"] .agnes-search-foot {
     padding: 8px 14px;
     border-top: 1px solid var(--ds-border);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-foot kbd {
@@ -1223,7 +1244,7 @@ html[data-ui-layout="rail"] .rail-history-foot {
     color: var(--ds-primary-dark);
     font-size: var(--fs-13, 13px);
     font-weight: var(--fw-600, 600);
-    line-height: 1.2;
+    line-height: var(--lhr-13, 1.2);
     text-decoration: none;
 }
 html[data-ui-layout="rail"] .rail-history-foot svg {
@@ -1354,7 +1375,7 @@ html[data-ui-layout="rail"][data-look="next"] .rail-chatsec.is-collapsed .rail-c
     width: 8px;
     height: 8px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1389,7 +1410,7 @@ html[data-ui-layout="rail"] .rail-chatsec-hd {
     font-size: var(--fs-11, 11px);
     font-weight: var(--fw-600, 600);
     letter-spacing: var(--ls-label, .04em);
-    line-height: 1.6;
+    line-height: var(--lhr-11, 1.6);
     text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
@@ -1411,7 +1432,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     padding: 0;
     border-radius: 8px;
     font-size: var(--fs-13, 13px);
-    line-height: 1.3;
+    line-height: var(--lhr-13, 1.3);
     color: var(--ds-text-secondary);
     border: 1px solid transparent;
 }
@@ -1521,13 +1542,14 @@ html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::aft
 
 html[data-ui-layout="rail"][data-look="next"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 /* Origin pill (Slack) — small, non-interactive. */
 html[data-ui-layout="rail"] .rail-history .cloud-chat-surface-badge {
     flex-shrink: 0;
     font-size: var(--fs-9-5, 9.5px);
+    line-height: var(--lhr-9-5);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.04em);
     text-transform: var(--tt-label, uppercase);
@@ -1535,12 +1557,6 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-surface-badge {
     background: var(--ds-surface-dim);
     border-radius: 5px;
     padding: 1px 5px;
-}
-
-/* Paused badge reports an infra state the user can't act on — noise in the
-   narrow rail; drop it (matches the retired history column's behavior). */
-html[data-ui-layout="rail"] .rail-history .cloud-chat-paused-badge {
-    display: none;
 }
 
 /* Pinned-state indicator — a static glyph, not a control (the pin ACTION lives
@@ -1553,7 +1569,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-pin-flag {
     align-items: center;
     justify-content: center;
     line-height: 1;
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
     pointer-events: none;
 }
 
@@ -1664,6 +1680,7 @@ html[data-ui-layout="rail"] .rail-history-empty {
     margin: 4px 0 0;
     padding: 6px 9px;
     font-size: var(--fs-12-5, 12.5px);
+    line-height: var(--lhr-12-5);
     color: var(--ds-text-muted);
 }
 
@@ -1680,6 +1697,7 @@ html[data-ui-layout="rail"] .rail-history-all {
     border-radius: 6px;
     color: var(--ds-text-muted);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     font-weight: var(--fw-500, 500);
     letter-spacing: 0;
     text-transform: none;
@@ -1716,7 +1734,7 @@ html[data-ui-layout="rail"] .rail-i.rail-exit {
     font-weight: var(--fw-600, 600);
 }
 html[data-ui-layout="rail"] .rail-i.rail-exit:hover {
-    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+    background: color-mix(in srgb, var(--ds-accent) 7%, transparent);
     color: var(--ds-primary-dark);
 }
 
@@ -1752,7 +1770,7 @@ html[data-ui-layout="rail"] .rail-admin-nav__label {
     font-size: var(--fs-11, 11px);
     font-weight: var(--fw-600, 600);
     letter-spacing: var(--ls-label, .04em);
-    line-height: 1.6;
+    line-height: var(--lhr-11, 1.6);
     text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
@@ -1791,7 +1809,7 @@ html[data-ui-layout="rail"] .rail-admin-group__link {
     color: var(--ds-text-secondary);
     font-size: var(--fs-13, 13px);
     font-weight: var(--fw-500, 500);
-    line-height: 1.25;
+    line-height: var(--lhr-13, 1.25);
     text-decoration: none;
 }
 html[data-ui-layout="rail"] .rail-admin-group__link:hover {
@@ -2004,7 +2022,7 @@ html[data-ui-layout="rail"] .rail-help-item {
     font-family: inherit;
     font-size: var(--fs-13, 13px);
     font-weight: var(--fw-500, 500);
-    line-height: 1.3;
+    line-height: var(--lhr-13, 1.3);
     text-align: left;
     text-decoration: none;
     cursor: pointer;
@@ -2033,7 +2051,7 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item {
     color: var(--ds-text-primary);
     font-size: var(--fs-13, 13px);
     font-weight: var(--fw-500, 500);
-    line-height: 1.3;
+    line-height: var(--lhr-13, 1.3);
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:hover {
@@ -2063,6 +2081,7 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-name {
     gap: 6px;
     color: var(--ds-text-primary);
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     font-weight: var(--fw-600, 600);
 }
 
@@ -2080,6 +2099,7 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-email {
     margin-top: 1px;
     color: var(--ds-text-muted);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     font-weight: var(--fw-400, 400);
 }
 
@@ -2092,7 +2112,7 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-role {
     color: var(--ds-text-secondary);
     font-size: var(--fs-10, 10px);
     font-weight: var(--fw-600, 600);
-    line-height: 1.6;
+    line-height: var(--lhr-10, 1.6);
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-theme-toggle {
@@ -2202,6 +2222,7 @@ html[data-ui-layout="rail"] .rail-user .app-avatar-img {
        the pair LESS consistent. Take the anatomy, not the radius. */
     border-radius: var(--ds-radius-pill);
     font-size: var(--fs-10, 10px);
+    line-height: var(--lhr-10);
 }
 
 html[data-ui-layout="rail"] .rail-user-txt {
@@ -2229,6 +2250,7 @@ html[data-ui-layout="rail"] .rail-user-name {
 html[data-ui-layout="rail"] .rail-user-txt b {
     font-weight: var(--fw-500, 500);
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2436,6 +2458,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-head {
 html[data-ui-layout="rail"] .cloud-chat-journey-head h3 {
     margin: 0;
     font-size: var(--fs-14, 14px);
+    line-height: var(--lhr-14);
     font-weight: var(--fw-650, 650);
     color: var(--ds-text-primary);
     min-width: 0;
@@ -2446,6 +2469,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-head h3 {
 
 html[data-ui-layout="rail"] .cloud-chat-journey-badge {
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-accent-success-ink);
     background: var(--ds-accent-success-bg);
     border: 1px solid var(--ds-accent-success-line);
@@ -2518,6 +2542,7 @@ html[data-ui-layout="rail"][data-look="next"] .cloud-chat-journey-iconbtn:hover 
 html[data-ui-layout="rail"] .cloud-chat-journey-sub {
     margin: 2px 0 8px;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
 }
 
@@ -2544,7 +2569,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step {
     background: transparent;
     color: var(--ds-text-secondary);
     font-size: var(--fs-13-5, 13.5px);
-    line-height: 1.35;
+    line-height: var(--lhr-13-5, 1.35);
     font-family: inherit;
     cursor: pointer;
 }
@@ -2581,7 +2606,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-why {
     display: block;
     margin-top: 2px;
     font-size: var(--fs-12, 12px);
-    line-height: 1.4;
+    line-height: var(--lhr-12, 1.4);
     color: var(--ds-text-muted);
 }
 
@@ -2610,7 +2635,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step.active:hover {
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-mark {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-why {
@@ -2638,13 +2663,13 @@ html[data-ui-layout="rail"] .cloud-chat-journey-sub-action {
     margin: -1px 0 2px 32px;
     padding: 2px 0;
     font-size: var(--fs-12, 12px);
-    line-height: 1.45;
+    line-height: var(--lhr-12, 1.45);
     color: var(--ds-text-muted);
     text-decoration: none;
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-sub-action:hover {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
     text-decoration: underline;
 }
 
@@ -2671,6 +2696,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish {
     color: var(--ds-text-muted);
     font: inherit;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     cursor: pointer;
 }
 
@@ -2702,68 +2728,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         order: 2;
         flex: 0 0 26px;
         width: 26px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-bell {
-        order: 1;
-        position: relative;
-        flex: 0 0 26px;
-        width: 26px;
-        max-width: none;
-        height: 26px;
-        min-height: 26px;
-        padding: 0;
-        justify-content: center;
-        border-radius: var(--ds-radius-pill, 999px);
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell svg,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell svg {
-        width: 17px;
-        height: 17px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-label,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn {
-        position: absolute;
-        top: -5px;
-        right: -4px;
-        margin: 0;
-        min-width: 16px;
-        height: 16px;
-        padding: 0 4px;
-        font-size: var(--fs-10, 10px);
-        line-height: 16px;
-        box-shadow: 0 0 0 2px var(--ds-surface);
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn.is-wide,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn.is-wide {
-        right: 4px;
-        padding: 0 3px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-dot,
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-dot {
-        position: absolute;
-        bottom: -2px;
-        right: -2px;
-        width: 8px;
-        height: 8px;
-        border-radius: var(--ds-radius-pill);
-        background: var(--ds-primary);
-        box-shadow: 0 0 0 2px var(--ds-surface);
     }
 
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger {
@@ -2833,7 +2797,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) :is(.rail-toggle, .rail-help-trigger) {
         position: relative;
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger, .rail-bell):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         display: block;
         position: absolute;
         right: 0;
@@ -2846,14 +2810,14 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         box-shadow: var(--ds-shadow-md);
         font-size: var(--fs-12, 12px);
         font-weight: var(--fw-500, 500);
-        line-height: 1.25;
+        line-height: var(--lhr-12, 1.25);
         white-space: nowrap;
         pointer-events: none;
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-toggle:is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         top: calc(100% + 6px);
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger, .rail-bell):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         bottom: calc(100% + 6px);
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip[data-shortcut-text]::after {
@@ -3028,7 +2992,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         box-shadow: var(--ds-shadow-md);
         font-size: var(--fs-12, 12px);
         font-weight: var(--fw-500, 500);
-        line-height: 1.25;
+        line-height: var(--lhr-12, 1.25);
         pointer-events: none;
         opacity: 1;
         visibility: var(--rail-chip-visibility, hidden);
@@ -3092,7 +3056,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         min-width: 15px;
         padding: 0 4px;
         font-size: var(--fs-10, 10px);
-        line-height: 15px;
+        line-height: var(--lh-10, 15px);
         transition: right var(--ds-motion-fast) var(--ds-ease-standard),
                     font-size var(--ds-motion-fast) var(--ds-ease-standard);
     }
@@ -3149,7 +3113,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         align-items: stretch;
         gap: 2px;
     }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-bell { order: 1; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-help { order: 2; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-user-menu { order: 3; }
     /* The account menu flies out the same way, at the same left edge. */
@@ -3436,7 +3399,7 @@ html[data-ui-layout="rail"] .rail-i-dot {
     height: 8px;
     margin-left: 6px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 /* Collapsed to the 56px glyph strip the label is hidden and this is NOT — it
@@ -3458,7 +3421,7 @@ html[data-ui-layout="rail"] .rail-i-dot {
         height: 16px;
         padding: 0 4px;
         font-size: var(--fs-10, 10px);
-        line-height: 16px;
+        line-height: var(--lh-10, 16px);
         /* A ring in the rail's own surface so the badge reads as ON the glyph
            rather than beside it, whatever the icon underneath is doing. */
         box-shadow: 0 0 0 2px var(--ds-surface);
@@ -3754,7 +3717,6 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-chev {
         display: none;
     }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-help {
         order: -1;
         flex: 0 0 auto;
@@ -3860,12 +3822,13 @@ html[data-ui-layout="rail"] .rail-overflow {
            `max-width: 760px` escape hatch, leaving the docked toolbar inset
            240px from nothing across the whole 761–1024px band. */
         --rail-clearance: 0px;
-        --app-header-height: var(--rail-bar-bottom, 0px);
+        --app-header-height: var(--rail-bar-bottom, var(--rail-bar-rest-height));
     }
 
     html[data-ui-layout="rail"] .rail {
         position: static;
         width: auto;
+        min-height: var(--rail-bar-rest-height);
         flex-direction: row;
         flex-wrap: wrap;
         align-items: center;
@@ -4316,42 +4279,6 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         position: sticky;
         top: 0;
     }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
-        order: 1;
-        position: relative;
-        flex: 0 0 36px;
-        width: 36px;
-        max-width: none;
-        height: 36px;
-        min-height: 36px;
-        padding: 0;
-        justify-content: center;
-        border-radius: var(--ds-radius-pill, 999px);
-    }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-    }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn.is-wide {
-        right: 4px;
-        padding: 0 3px;
-    }
-    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn {
-        position: absolute;
-        top: 0;
-        right: -2px;
-        margin: 0;
-        min-width: 16px;
-        height: 16px;
-        padding: 0 4px;
-        font-size: var(--fs-10, 10px);
-        line-height: 16px;
-        box-shadow: 0 0 0 2px var(--ds-surface);
-    }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread {
         position: relative;
     }
@@ -4367,10 +4294,10 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
-        background: var(--ds-primary);
+        background: var(--ds-action);
     }
     html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread::after {
-        background: var(--ds-primary);
+        background: var(--ds-action);
     }
     html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread.is-quiet::after {
         background: var(--ds-text-muted);
@@ -4480,11 +4407,13 @@ html[data-ui-layout="rail"] .rail-setupchain-head {
 }
 html[data-ui-layout="rail"] .rail-setupchain-title {
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .rail-setupchain-sub {
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
@@ -4500,6 +4429,7 @@ html[data-ui-layout="rail"] .rail-setupchain-all {
     padding: 8px 9px 4px;
     border-top: 1px solid var(--ds-border);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
     text-decoration: none;
 }
@@ -4524,7 +4454,7 @@ html[data-ui-layout="rail"] .rail-setupchain-step a {
     color: var(--ds-text-primary);
     text-decoration: none;
     font-size: var(--fs-13, 13px);
-    line-height: 1.35;
+    line-height: var(--lhr-13, 1.35);
 }
 html[data-ui-layout="rail"] .rail-setupchain-step a:hover {
     background: var(--ds-state-hover);
@@ -4554,6 +4484,7 @@ html[data-ui-layout="rail"] .rail-setupchain-step.is-done .rail-setupchain-label
 html[data-ui-layout="rail"] .rail-setupchain-note {
     margin-left: auto;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-warn-ink);
     white-space: nowrap;
 }
@@ -4693,6 +4624,7 @@ html[data-ui-layout="rail"] .rail-topic-list {
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].rail-topic-row {
     min-height: 26px;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
 }
 
 html[data-ui-layout="rail"] .rail-topic-row > .cloud-chat-list-link {
@@ -4727,6 +4659,7 @@ html[data-ui-layout="rail"] .rail-topic-new-input {
     padding: 4px 8px;
     font: inherit;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     color: var(--ds-text-primary);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
@@ -4736,7 +4669,7 @@ html[data-ui-layout="rail"] .rail-topic-new-input {
 html[data-ui-layout="rail"] .rail-topic-new-error {
     margin: 2px var(--rail-row-pad-x) 4px 0;
     font-size: var(--fs-12, 12px);
-    line-height: 1.3;
+    line-height: var(--lhr-12, 1.3);
     color: var(--ds-text-secondary);
     list-style: none;
 }
@@ -4747,6 +4680,7 @@ html[data-ui-layout="rail"] .rail-topics-closed-toggle {
     padding: 0;
     font: inherit;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-text-muted);
     text-decoration: underline;
     cursor: pointer;
@@ -4764,6 +4698,7 @@ html[data-ui-layout="rail"] .rail-topic-reopen {
     padding: 2px 6px;
     font: inherit;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-text-muted);
     cursor: pointer;
     border-radius: 6px;
@@ -4782,6 +4717,7 @@ html[data-ui-layout="rail"] .rail-topics-closed {
 html[data-ui-layout="rail"] .rail-topics-note {
     padding: 3px 0 3px 4px;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-text-muted);
     list-style: none;
 }
@@ -4789,6 +4725,7 @@ html[data-ui-layout="rail"] .rail-topics-note {
 html[data-ui-layout="rail"] .rail-channels-empty {
     padding: 3px var(--rail-row-pad-x) 3px calc(var(--rail-content-x) + 4px);
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
     list-style: none;
 }
@@ -4799,7 +4736,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id] {
     padding: 0;
     border-radius: 8px;
     font-size: var(--fs-13, 13px);
-    line-height: 1.3;
+    line-height: var(--lhr-13, 1.3);
     color: var(--ds-text-secondary);
     border: 1px solid transparent;
 }
@@ -4849,6 +4786,7 @@ html[data-ui-layout="rail"] .rail-channel-agent {
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted);
 }
@@ -4856,6 +4794,7 @@ html[data-ui-layout="rail"] .rail-channel-agent {
 html[data-ui-layout="rail"] .rail-channel-state {
     flex: 0 0 auto;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-text-muted);
 }
 
@@ -4866,11 +4805,11 @@ html[data-ui-layout="rail"] .rail-channel-mention {
     padding: 0 4px;
     box-sizing: border-box;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
     color: var(--ds-text-inverse);
     font-size: var(--fs-11, 11px);
     font-weight: var(--fw-600, 600);
-    line-height: 16px;
+    line-height: var(--lh-11, 16px);
     text-align: center;
 }
 
@@ -4879,7 +4818,7 @@ html[data-ui-layout="rail"] .rail-agent-unread-dot {
     width: 8px;
     height: 8px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread {
@@ -4894,7 +4833,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread:not(.has-unre
     width: 8px;
     height: 8px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
     box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
@@ -4934,6 +4873,7 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
     align-items: center;
     gap: 3px;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
@@ -4962,9 +4902,25 @@ html[data-ui-layout="rail"] .rail-agent-channels-label {
     display: block;
     padding: 8px var(--rail-row-pad-x) 2px calc(var(--rail-content-x) + 4px);
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     color: var(--ds-text-muted);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover):not(:focus-within) {
     color: var(--ds-text-muted);
+}
+
+html[data-ui-layout="rail"] .rail .rail-nav-pinned {
+    margin-top: 12px;
+}
+html[data-ui-layout="rail"] .rail .rail-pinned-hd {
+    padding: 0 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ds-text-secondary, inherit);
+}
+html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-pinned-hd {
+    display: none;
 }

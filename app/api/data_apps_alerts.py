@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -115,16 +115,8 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value else None)
 
 
-def _gate() -> None:
-    from app.instance_config import get_data_app_owner_alerts_enabled
-
-    if not get_data_app_owner_alerts_enabled():
-        raise HTTPException(status_code=404, detail="data_app_owner_alerts_disabled")
-
-
 def _authorized(slug: str, user: dict) -> tuple[dict, Any]:
     _feature_gate()
-    _gate()
     row = _get_row_or_404(slug)
     if not _can_view(user, row):
         raise HTTPException(status_code=404, detail="data_app_not_found")
@@ -175,9 +167,9 @@ def _webhook_out(hook: dict, last: dict | None = None) -> dict:
 
 
 def _telegram_status(owner_id: str) -> str:
-    from src.artifacts.watches import surface_status
+    from src.artifacts.watches import telegram_status
 
-    return surface_status(owner_id)["telegram"]
+    return telegram_status(owner_id)
 
 
 def _settings_out(repo: Any, row: dict) -> dict:
@@ -371,9 +363,11 @@ async def send_test_alert(slug: str, user: dict = Depends(get_current_user)):
 
 
 @router.get("/{slug}/alerts/deliveries", response_model=DataAppDeliveriesOut)
-async def list_alert_deliveries(slug: str, user: dict = Depends(get_current_user)):
+async def list_alert_deliveries(
+    slug: str, limit: int = Query(50, ge=1, le=50), user: dict = Depends(get_current_user)
+):
     row, repo = await run_in_threadpool(_authorized, slug, user)
-    rows = await run_in_threadpool(repo.list_deliveries, row["id"])
+    rows = await run_in_threadpool(lambda: repo.list_deliveries(row["id"], limit=limit))
     return {
         "slug": slug,
         "has_more": False,

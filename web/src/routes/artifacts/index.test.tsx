@@ -6,6 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { artifactsFiltersApi } from '../../features/artifacts-filters/api'
+import {
+  prepareArtifactsFirstPage,
+  takePreparedArtifactsFirstPage,
+} from '../../features/artifacts-filters/firstPage'
+import { pagedListQuery } from '../../features/artifacts-filters/state'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -23,7 +29,9 @@ beforeEach(() => {
   handlers.clear()
   requests.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init)
+    const target =
+      typeof input === 'string' && input.startsWith('/') ? `http://localhost${input}` : input
+    const req = new Request(target, init)
     requests.push(req.clone())
     const url = new URL(req.url)
     const handler =
@@ -68,7 +76,12 @@ function artifact(id: string, title: string, status: 'final' | 'draft' | 'trashe
     my_tags: [],
     updated_at: '2026-10-03T10:00:00Z',
     url: `https://artifacts.example.com/p/${id}`,
-    capabilities: { edit: false, share: false, ask_agnes: false, public_links: true },
+    capabilities: {
+      edit: false,
+      share: false,
+      ask_agnes: false,
+      public_links: true,
+    },
     ...extra,
   }
 }
@@ -92,7 +105,12 @@ const ROWS = [
   }),
   artifact('f1', 'Quarterly review', 'final', {
     owner_user_id: 'u-me',
-    capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+    capabilities: {
+      edit: true,
+      share: true,
+      ask_agnes: false,
+      public_links: true,
+    },
   }),
 ]
 
@@ -100,7 +118,13 @@ function listHandler(rows = ROWS): Handler {
   return (req) => {
     const status = new URL(req.url).searchParams.get('status')
     const data = status ? rows.filter((r) => r.status === status) : rows
-    return json({ data, total: data.length, limit: 25, offset: 0, view: 'all' })
+    return json({
+      data,
+      total: data.length,
+      limit: 25,
+      offset: 0,
+      view: 'all',
+    })
   }
 }
 
@@ -110,6 +134,9 @@ function mount(
   isAdmin = false,
   appsMerged = true,
   webEditor = false,
+  viewer = false,
+  sheets = false,
+  settings: Record<string, unknown> = {},
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
@@ -120,7 +147,12 @@ function mount(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: isAdmin },
+    user: {
+      id: 'u-me',
+      email: 'ada@example.com',
+      name: 'Ada',
+      is_admin: isAdmin,
+    },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts',
@@ -130,7 +162,10 @@ function mount(
       default_visibility: 'instance',
       host: null,
       apps: appsMerged,
+      viewer,
       web_editor: webEditor,
+      sheets,
+      ...settings,
     },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
@@ -140,7 +175,7 @@ function mount(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { history, router, queryClient, api }
 }
 
 function listRequests() {
@@ -155,6 +190,109 @@ function rowOf(title: string) {
 }
 
 describe('ArtifactsFiltersPage', () => {
+  it.each(['same identity', 'changed identity', 'changed grouping'])(
+    'uses the pending Home list download under %s',
+    async (scenario) => {
+      document.cookie = 'agnes_ident=original; path=/'
+      const client = new QueryClient()
+      const api = createApiClient('csrf-test', 'http://localhost')
+      let deliver = () => {}
+      handlers.set(
+        'GET /api/artifacts',
+        (request) =>
+          new Promise((resolve) => {
+            deliver = () => {
+              const response = listHandler()(request) as Response
+              response.headers.set('X-Agnes-Ident', 'original')
+              resolve(response)
+            }
+          }),
+      )
+      try {
+        const prepared = prepareArtifactsFirstPage(client, api, 'original', false)
+        await waitFor(() => expect(listRequests()).toHaveLength(1))
+        if (scenario === 'changed grouping')
+          localStorage.setItem('agnes.artifacts-filters.display', JSON.stringify({ group: 'kind' }))
+        const adopted = takePreparedArtifactsFirstPage(
+          client,
+          artifactsFiltersApi(api),
+          pagedListQuery({}, false),
+        )
+        if (scenario === 'changed identity') document.cookie = 'agnes_ident=changed; path=/'
+        deliver()
+        const page = await adopted
+        await prepared
+        expect(listRequests()).toHaveLength(1)
+        if (scenario === 'same identity')
+          expect(page?.data.map((row) => row.id)).toEqual(['d1', 'd2', 'f1'])
+        else expect(page).toBeUndefined()
+      } finally {
+        client.clear()
+        document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+      }
+    },
+  )
+
+  it.each(['ready', 'pending', 'changed identity', 'failed'])(
+    'handles a %s first page started by the document',
+    async (state) => {
+      const originalUrl = window.location.href
+      window.history.replaceState(null, '', '/artifacts')
+      document.cookie = 'agnes_ident=original; path=/'
+      let finish = (_response: Response) => {}
+      const response = new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+      const early = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+      early.headers.set('X-Agnes-Ident', 'original')
+      window.__agnesArtifactsFirstPage = {
+        url: 'http://localhost/api/artifacts?view=all&include_trashed=false&limit=50&offset=0&sort=updated',
+        identity: 'original',
+        response,
+      }
+      try {
+        if (state === 'ready') finish(early)
+        mount()
+        if (state !== 'ready') {
+          await waitFor(() => expect(window.__agnesArtifactsFirstPage).toBeUndefined())
+          if (state === 'changed identity') document.cookie = 'agnes_ident=changed; path=/'
+          finish(state === 'failed' ? json({ detail: 'unavailable' }, 503) : early)
+        }
+        if (state === 'ready' || state === 'pending') {
+          expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+          expect(listRequests()).toHaveLength(0)
+        } else {
+          expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+          expect(listRequests()).toHaveLength(1)
+        }
+      } finally {
+        delete window.__agnesArtifactsFirstPage
+        document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+        window.history.replaceState(null, '', originalUrl)
+      }
+    },
+  )
+
+  it('the All link from Home uses the first page Home prepared', async () => {
+    document.cookie = 'agnes_ident=original; path=/'
+    try {
+      const { router, queryClient, api } = mount({}, '/artifacts?watching=true')
+      await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+      handlers.set('GET /api/artifacts', (request) => {
+        const response = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+        response.headers.set('X-Agnes-Ident', 'original')
+        return new URL(request.url).searchParams.get('watching') ? listHandler()(request) : response
+      })
+      await prepareArtifactsFirstPage(queryClient, api, 'original', false)
+      const before = listRequests().length
+      await router.navigate({ to: '/artifacts', search: { view: 'all' } as never })
+      expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+      expect(listRequests()).toHaveLength(before)
+    } finally {
+      document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+    }
+  })
+
   it('draws a long list in batches and the rest on Load more', async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       artifact(`m${i}`, `Note ${String(i).padStart(2, '0')}`, 'draft'),
@@ -167,11 +305,11 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   }, 20_000)
 
-  it('opens on All I can see as one list, sorted by last edited, with a status only where it says something', async () => {
+  it('opens on All as one list, sorted by last edited, with a status only where it says something', async () => {
     mount()
     await screen.findByText('Rough notes')
-    expect(activeView()).toHaveTextContent('All I can see')
-    const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '200')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '50')
     expect(query?.get('sort')).toBe('updated')
     expect(query?.get('status')).toBeNull()
     expect(within(rowOf('Quarterly review')).getByText('Final')).toBeInTheDocument()
@@ -236,7 +374,11 @@ describe('ArtifactsFiltersPage', () => {
     expect(history.location.search).toContain('agent=Research+agent')
     expect(screen.getByText('Pricing sketch')).toBeInTheDocument()
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Edit filter — Owner: You, Grace Hopper' }))
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Edit filter — Owner: You, Grace Hopper',
+      }),
+    )
     expect(await screen.findByRole('checkbox', { name: /^You/ })).toBeChecked()
     await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Clear Agent filter' }))
@@ -247,11 +389,13 @@ describe('ArtifactsFiltersPage', () => {
   it('restores the view and filters from the URL, including old live=1 and status links', async () => {
     const { history } = mount({}, '/artifacts?view=mine&agent=Research%20agent&live=1')
     await screen.findByText('Pricing sketch')
-    expect(activeView()).toHaveTextContent('My work')
-    expect(screen.getByRole('link', { name: /^My work/ })).toHaveAttribute('aria-current', 'page')
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(screen.getByRole('link', { name: /^Mine/ })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Edit filter — Agent: Research agent' }),
+      screen.getByRole('button', {
+        name: 'Edit filter — Agent: Research agent',
+      }),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Edit filter — Data: Live data' }),
@@ -264,7 +408,9 @@ describe('ArtifactsFiltersPage', () => {
     const user = userEvent.setup()
     const { history } = mount({}, '/artifacts?topic=pricing&owner=Nobody')
     await user.click(
-      await screen.findByRole('button', { name: 'Remove “Owner: Nobody” — shows 3' }),
+      await screen.findByRole('button', {
+        name: 'Remove “Owner: Nobody” — shows 3',
+      }),
     )
     await waitFor(() => expect(history.location.search).not.toContain('owner='))
     expect(history.location.search).toContain('topic=pricing')
@@ -297,15 +443,17 @@ describe('ArtifactsFiltersPage', () => {
     const user = userEvent.setup()
     mount({ 'GET /api/artifacts': listHandler([]) })
     await screen.findAllByRole('button', { name: /^Try it/ })
-    await user.click(screen.getByRole('button', { name: 'New page' }))
-    expect(await screen.findByRole('dialog', { name: /New page/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
   }, 20_000)
 
-  it('puts one New menu in the page header, with New page and New report', async () => {
+  it('puts one New menu in the page header, with New artifact and New report', async () => {
     const user = userEvent.setup()
     mount()
-    const search = await screen.findByRole('searchbox', { name: 'Search artifacts' })
+    const search = await screen.findByRole('searchbox', {
+      name: 'Search artifacts',
+    })
     const button = screen.getByRole('button', { name: 'New' })
     const title = screen.getByRole('heading', { level: 1 })
     expect(title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -313,11 +461,47 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('link', { name: 'New report' })).not.toBeInTheDocument()
     await user.click(button)
     expect(await screen.findByRole('menuitem', { name: 'New report' })).toBeInTheDocument()
-    await user.click(screen.getByRole('menuitem', { name: 'New page' }))
-    expect(await screen.findByRole('dialog', { name: /New page/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
   })
 
-  it('Sent to me keeps what was sent to you or your groups', async () => {
+  it('lists a new Sheet whose import report was dismissed without a reload', async () => {
+    const user = userEvent.setup()
+    let created = false
+    mount(
+      {
+        'GET /api/artifacts': (req) =>
+          listHandler(created ? [...ROWS, artifact('sh1', 'Budget', 'draft')] : ROWS)(req),
+        'POST /api/artifacts/sheets': () => {
+          created = true
+          return json(
+            {
+              artifact: { ...artifact('sh1', 'Budget', 'draft'), content_kind: 'sheet' },
+              import_report: { dropped: ['charts'], error_cell_count: 0, error_cells: [] },
+            },
+            201,
+          )
+        },
+      },
+      '/artifacts',
+      false,
+      true,
+      false,
+      false,
+      true,
+    )
+    await screen.findByRole('searchbox', { name: 'Search artifacts' })
+    expect(screen.queryByText('Budget')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'New' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'New sheet' }))
+    await user.type(await screen.findByLabelText('Title'), 'Budget')
+    await user.click(screen.getByRole('button', { name: 'Create sheet' }))
+    const report = await screen.findByRole('dialog', { name: /Sheet created/ })
+    await user.click(within(report).getByRole('button', { name: /close/i }))
+    expect(await screen.findByText('Budget')).toBeInTheDocument()
+  }, 20_000)
+
+  it('Shared with me keeps what was sent to you or your groups', async () => {
     const shared = [
       artifact('s1', 'Team plan', 'draft', {
         access_label: 'selected',
@@ -341,8 +525,8 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
     expect(screen.queryByText('Finance only')).not.toBeInTheDocument()
-    expect(activeView()).toHaveTextContent('Sent to me')
-    expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
+    expect(activeView()).toHaveTextContent('Shared with me')
+    expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '50')).toBe(
       true,
     )
   })
@@ -358,6 +542,65 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
+  it('opens on the place you used last, and All stays All once you pick it', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount()
+    await waitFor(() => expect(history.location.search).toContain('view=mine'))
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(listRequests().some((p) => p.get('view') === 'all')).toBe(false)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^All(?! on)/ }))
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('all')
+  })
+
+  it('keeps a link that already says what to show, and never restores a place you cannot open', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=shared')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Shared with me'))
+    expect(linked.history.location.search).toBe('?view=shared')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'instance')
+    const { history } = mount()
+    await screen.findByText('Rough notes')
+    expect(history.location.search).toBe('')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+  })
+
+  it('a plain Artifacts link from another view still opens the place you used last', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history, router } = mount({}, '/artifacts?watching=true')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    const all = within(views).getByRole('link', { name: /^All(?! on)/ })
+    expect(all.getAttribute('href')).toBe('/artifacts?view=all')
+    await user.click(all)
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    await router.navigate({ to: '/artifacts', search: { watching: true } })
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    expect(history.location.search).toBe('')
+  })
+
+  it('an All link opens All, and a create-only visit leaves your place alone', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=all')
+    await screen.findByText('Rough notes')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(linked.history.location.search).toBe('?view=all')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount({}, '/artifacts?new=1')
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+  })
+
   it('Back returns to the previous place', async () => {
     const user = userEvent.setup()
     const { history } = mount()
@@ -366,7 +609,14 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^Mine/ }))
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    history.back()
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
   })
 
   it('Design systems open inside the page, and a new one is created from a side panel', async () => {
@@ -407,10 +657,14 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() =>
       expect(decodeURIComponent(history.location.search)).toContain('sel=design:exec-report'),
     )
-    const details = await screen.findByRole('complementary', { name: 'Design system' })
+    const details = await screen.findByRole('complementary', {
+      name: 'Design system',
+    })
     expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
     expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
-    for (const link of within(details).getAllByRole('link', { name: /Open style guide/ }))
+    for (const link of within(details).getAllByRole('link', {
+      name: /Open style guide/,
+    }))
       expect(link).toHaveAttribute('href', 'https://artifacts.example.com/ds/exec-report')
     await user.click(within(details).getByRole('button', { name: 'Close details' }))
     await waitFor(() => expect(history.location.search).not.toContain('sel='))
@@ -429,7 +683,9 @@ describe('ArtifactsFiltersPage', () => {
     mount(
       {
         'GET /api/artifacts': listHandler([
-          artifact('g1', 'Board pack', 'draft', { my_tags: ['alpha', 'beta', 'board'] }),
+          artifact('g1', 'Board pack', 'draft', {
+            my_tags: ['alpha', 'beta', 'board'],
+          }),
         ]),
       },
       '/artifacts?tag=board',
@@ -462,9 +718,25 @@ describe('ArtifactsFiltersPage', () => {
         artifact('w2', 'Second to watch', 'draft'),
       ]),
       'POST /api/artifacts/w1/watches': () =>
-        json({ detail: { error: 'no_default_channel', message: 'No default channel' } }, 409),
+        json(
+          {
+            detail: {
+              error: 'no_default_channel',
+              message: 'No default channel',
+            },
+          },
+          409,
+        ),
       'POST /api/artifacts/w2/watches': () =>
-        json({ detail: { error: 'no_default_channel', message: 'No default channel' } }, 409),
+        json(
+          {
+            detail: {
+              error: 'no_default_channel',
+              message: 'No default channel',
+            },
+          },
+          409,
+        ),
     })
     await screen.findByText('First to watch')
     await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
@@ -479,10 +751,20 @@ describe('ArtifactsFiltersPage', () => {
     mount({
       'GET /api/artifacts': listHandler([
         artifact('e1', 'Mine one', 'draft', {
-          capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+          capabilities: {
+            edit: true,
+            share: true,
+            ask_agnes: false,
+            public_links: true,
+          },
         }),
         artifact('e2', 'Mine two', 'draft', {
-          capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+          capabilities: {
+            edit: true,
+            share: true,
+            ask_agnes: false,
+            public_links: true,
+          },
         }),
         artifact('r1', 'Read only', 'draft'),
       ]),
@@ -497,7 +779,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(bar).toHaveTextContent('3 selected')
     await user.click(within(bar).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patched.sort()).toEqual(['/api/artifacts/e1', '/api/artifacts/e2']))
-    expect(await screen.findByText(/1 page left as it was/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 artifact left as it was/)).toBeInTheDocument()
   })
 
   it('Enter on a partly typed tag applies the existing tag rather than creating a new one', async () => {
@@ -526,7 +808,12 @@ describe('ArtifactsFiltersPage', () => {
       {
         'GET /api/artifacts': listHandler([
           artifact('d9', 'Board pack', 'draft', {
-            capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+            capabilities: {
+              edit: true,
+              share: true,
+              ask_agnes: false,
+              public_links: true,
+            },
           }),
         ]),
       },
@@ -535,7 +822,9 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board pack')
     await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
     expect(screen.queryByRole('menuitem', { name: 'Show details' })).not.toBeInTheDocument()
-    const details = await screen.findByRole('menuitem', { name: 'Open settings' })
+    const details = await screen.findByRole('menuitem', {
+      name: 'Open settings',
+    })
     const href = details.getAttribute('href') ?? ''
     expect(href).toMatch(/^\/artifacts\/d9\?return=/)
     expect(decodeURIComponent(href)).not.toContain('sel=')
@@ -545,11 +834,11 @@ describe('ArtifactsFiltersPage', () => {
     )
     expect(screen.getByRole('menuitem', { name: 'Share…' })).toHaveAttribute(
       'href',
-      `${href}#pd-access`,
+      `${href}#share`,
     )
   })
 
-  it('lists only pages, with no Kind or Hosting filter, while apps are not merged into Artifacts', async () => {
+  it('lists only pages, with no Kind or Where it runs filter, while apps are not merged into Artifacts', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -566,7 +855,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
     expect(within(menu).queryByRole('button', { name: /^Kind/ })).not.toBeInTheDocument()
-    expect(within(menu).queryByRole('button', { name: /^Hosting/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: /^Where it runs/ })).not.toBeInTheDocument()
   })
 
   it('says the list could not be loaded when the apps behind it fail, and retries them', async () => {
@@ -609,7 +898,10 @@ describe('ArtifactsFiltersPage', () => {
       'GET /api/data-apps': () =>
         json([
           dataApp('planner', 'Shift planner'),
-          dataApp('napper', 'Night report', { state: 'sleeping', state_label: 'sleeping' }),
+          dataApp('napper', 'Night report', {
+            state: 'sleeping',
+            state_label: 'sleeping',
+          }),
           dataApp('crm', 'CRM board', {
             kind: 'linked',
             state: 'linked',
@@ -621,14 +913,14 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Shift planner')
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
-    await user.click(within(menu).getByRole('button', { name: /^Hosting/ }))
-    await user.click(within(menu).getByRole('checkbox', { name: /^Linked/ }))
+    await user.click(within(menu).getByRole('button', { name: /^Where it runs/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^External/ }))
     await user.click(within(menu).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(history.location.search).toContain('hosting=Linked'))
     expect(screen.getByText('CRM board')).toBeInTheDocument()
     expect(screen.queryByText('Shift planner')).not.toBeInTheDocument()
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Clear Hosting filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Where it runs filter' }))
     await user.keyboard('f')
     const again = await screen.findByRole('menu', { name: 'Filter artifacts' })
     await user.click(within(again).getByRole('button', { name: /^Status/ }))
@@ -682,9 +974,96 @@ describe('ArtifactsFiltersPage', () => {
     expect(window.localStorage.getItem('agnes.artifacts-filters.layout')).toBe('list')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: /^My work/ }))
+    await user.click(screen.getByRole('link', { name: /^Mine/ }))
     await waitFor(() => expect(history.location.search).toContain('view=mine'))
     expect(document.querySelectorAll('.index-card')).toHaveLength(0)
+  })
+
+  describe('with the artifact viewer on', () => {
+    it('opens Settings and Share from the row menu without leaving the list', async () => {
+      const user = userEvent.setup()
+      mount(
+        {
+          'GET /api/artifacts': listHandler([
+            artifact('d9', 'Board pack', 'draft', {
+              capabilities: {
+                edit: true,
+                share: true,
+                ask_agnes: false,
+                public_links: true,
+              },
+            }),
+          ]),
+        },
+        '/artifacts?q=board&sel=',
+        false,
+        true,
+        false,
+        true,
+      )
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      const details = await screen.findByRole('menuitem', {
+        name: 'Settings…',
+      })
+      const href = (details.getAttribute('href') ?? '').replace(/#pd-sheet$/, '')
+      expect(details).toHaveAttribute('href', `${href}#pd-sheet`)
+      expect(href).toMatch(/^\/artifacts\/d9\?return=/)
+      expect(screen.getByRole('menuitem', { name: 'Share…' })).not.toHaveAttribute('href')
+    })
+
+    it('opens a quick look with Space on a focused artifact and steps with the arrow keys', async () => {
+      const user = userEvent.setup()
+      mount(
+        {
+          'GET /api/artifacts': listHandler([
+            artifact('q1', 'First look', 'draft', { head_version: 1 }),
+            artifact('q2', 'Second look', 'final', { head_version: 2 }),
+          ]),
+          'POST /api/artifacts/q1/embed-codes': async () => json({ codes: { '1': 'c1' } }),
+          'POST /api/artifacts/q2/embed-codes': async () => json({ codes: { '2': 'c2' } }),
+        },
+        '/artifacts',
+        false,
+        true,
+        false,
+        true,
+      )
+      const title = await screen.findByRole('link', { name: /^First look/ })
+      title.focus()
+      await user.keyboard(' ')
+      const dialog = await screen.findByRole('dialog', { name: 'First look' })
+      expect(within(dialog).getByText('1 of 2')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe(
+          'https://artifacts.example.com/p/q1/v/1/embed?c=c1',
+        ),
+      )
+      await user.keyboard('{ArrowRight}')
+      expect(await screen.findByRole('dialog', { name: 'Second look' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toMatch(
+        /^\/artifacts\/q2\?return=/,
+      )
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    it('opens the artifact page in the same tab from a click on its grid card', async () => {
+      lookNext()
+      window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+      const assign = vi.fn()
+      vi.stubGlobal('location', { ...window.location, assign })
+      const user = userEvent.setup()
+      mount({}, '/artifacts', false, true, false, true)
+      const title = await screen.findByRole('link', { name: /^Rough notes/ })
+      expect(title.getAttribute('href')).toMatch(/^\/artifacts\/d1\?return=/)
+      expect(title).not.toHaveAttribute('target')
+      await user.click(
+        title.closest('.index-card')!.querySelector<HTMLElement>('.artifact-card__meta')!,
+      )
+      expect(assign).toHaveBeenCalledWith(expect.stringMatching(/^\/artifacts\/d1\?return=/))
+      vi.unstubAllGlobals()
+    })
   })
 
   it('shows a read-only preview of each artifact in the grid, through a one-time code', async () => {
@@ -706,12 +1085,94 @@ describe('ArtifactsFiltersPage', () => {
     )
     const frame = document.querySelector<HTMLIFrameElement>('[data-preview] iframe')!
     expect(frame.getAttribute('src')).toMatch(
-      /^https:\/\/artifacts\.example\.com\/p\/[^/]+\/v\/1\/embed\?c=one-time&inert=1$/,
+      /^https:\/\/artifacts\.example\.com\/p\/[^/]+\/v\/1\/embed\?c=one-time&inert=1&scheme=(light|dark)$/,
     )
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
     expect(frame.tabIndex).toBe(-1)
     expect(minted).toEqual(['/api/artifacts/g1/embed-codes'])
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
+  })
+
+  it('shows created, opens and access as icon and value on every grid card once turned on in Display', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({
+        group: 'none',
+        hidden: [],
+        cardShown: ['access'],
+        shown: ['created', 'opens'],
+      }),
+    )
+    const rows = [
+      artifact('d1', 'Rough notes', 'draft', {
+        created_at: '2026-10-01T10:00:00Z',
+        opens_total: 12,
+        opens_unique: 4,
+      }),
+      artifact('f1', 'Quarterly review', 'final', {
+        created_at: '2026-10-02T10:00:00Z',
+        access_label: 'only_owner',
+      }),
+    ]
+    mount({ 'GET /api/artifacts': listHandler(rows) })
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    const card = (title: string) =>
+      screen
+        .getByRole('link', { name: new RegExp(`^${title}`) })
+        .closest('.artifact-card') as HTMLElement
+    expect(within(card('Rough notes')).getByTitle(/^Created /)).toHaveTextContent(
+      /Created Oct 1, 2026/,
+    )
+    expect(within(card('Rough notes')).getByTitle(/12 opens in total/)).toHaveTextContent(
+      '12 opens',
+    )
+    expect(within(card('Rough notes')).getByText('Everyone')).toBeInTheDocument()
+    expect(within(card('Rough notes')).queryByText('Draft')).toBeNull()
+    expect(within(card('Quarterly review')).getByText('Final')).toBeInTheDocument()
+    expect(within(card('Quarterly review')).queryByTitle(/opens in total/)).toBeNull()
+    expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
+  })
+
+  it('lists spaces first as folders that open in the viewer, with Quick look only on artifacts', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const rows = [
+      artifact('d1', 'Rough notes', 'final', {
+        head_version: 1,
+        spaces: [{ id: 's1', title: 'Board packs' }],
+      }),
+      artifact('s1', 'Board packs', 'final', {
+        is_space: true,
+        head_version: 1,
+        space_member_count: 2,
+        space_preview: ['Rough notes', 'Pricing sketch'],
+      }),
+    ]
+    mount(
+      { 'GET /api/artifacts': listHandler(rows) },
+      '/artifacts',
+      false,
+      true,
+      false,
+      true,
+      false,
+      { space_reader_enabled: true, static_previews: true },
+    )
+    const links = await screen.findAllByRole('link', { name: /^Board packs$/ })
+    expect(links.some((link) => link.closest('[data-card-title]'))).toBe(true)
+    expect(links.some((link) => !link.closest('[data-card-title]'))).toBe(true)
+    const titles = Array.from(document.querySelectorAll('[data-card-title]')).map(
+      (el) => el.textContent,
+    )
+    expect(titles[0]).toContain('Board packs')
+    expect(screen.getByText('2 artifacts')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Quick look.*Board packs/ }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Quick look.*Rough notes/ })).toBeInTheDocument()
+    expect(links.every((link) => link.getAttribute('href')?.startsWith('/artifacts/s1'))).toBe(true)
   })
 
   it('shows public tags on grid cards by default with the web editor on, and remembers hiding them', async () => {
@@ -721,11 +1182,15 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
-    expect(tagButtons().length).toBeGreaterThan(0)
+    expect(
+      (await screen.findAllByRole('button', { name: 'Filter by tag pricing' })).length,
+    ).toBeGreaterThan(0)
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: /^Display/ }))
     const box = await screen.findByRole('checkbox', { name: 'Tags' })
     expect(box).toBeChecked()
     await user.click(box)
+    await user.keyboard('{Escape}')
     await waitFor(() => expect(tagButtons()).toHaveLength(0))
     cleanup()
     mount({}, '/artifacts', false, true, true)
@@ -760,11 +1225,22 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     await user.click(screen.getByRole('button', { name: /^Display/ }))
-    await user.click(await screen.findByRole('checkbox', { name: 'Summary' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Marks' }))
     cleanup()
     mount()
     await screen.findByRole('link', { name: /^Rough notes/ })
-    expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('pricing')).length).toBeGreaterThan(0)
+  })
+
+  it('leaves Summary out of the grid Display options because the card sheet shows it', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await screen.findByRole('checkbox', { name: 'Marks' })
+    expect(screen.queryByRole('checkbox', { name: 'Summary' })).toBeNull()
   })
 
   describe('editing from the overview', () => {
@@ -865,7 +1341,9 @@ describe('ArtifactsFiltersPage', () => {
       '_blank',
       'noopener,noreferrer',
     )
-    const checkbox = screen.getByRole('checkbox', { name: 'Select Rough notes' })
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Select Rough notes',
+    })
     await user.click(checkbox)
     expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
     await user.click(meta())
@@ -926,7 +1404,8 @@ describe('ArtifactsFiltersPage', () => {
         }),
     })
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('link', { name: /^Systems/ }))
+    await user.click(screen.getByRole('button', { name: 'More artifact places' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Systems' }))
     await waitFor(() => expect(history.location.search).toContain('view=systems'))
     const report = await screen.findByRole('link', { name: 'Data report' })
     expect(
@@ -939,11 +1418,13 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() =>
       expect(decodeURIComponent(history.location.search)).toContain('sel=content:data-report'),
     )
-    const details = await screen.findByRole('complementary', { name: 'Document type' })
+    const details = await screen.findByRole('complementary', {
+      name: 'Document type',
+    })
     expect(within(details).getByText('A report built on numbers.')).toBeInTheDocument()
     expect(await within(details).findByText('Proposing a system change.')).toBeInTheDocument()
     await user.click(within(details).getByRole('button', { name: 'Use in new artifact' }))
-    const dialog = await screen.findByRole('dialog', { name: 'New page' })
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' })
     expect(
       await within(dialog).findByRole('combobox', { name: 'Document type' }),
     ).toHaveTextContent('Data report')
@@ -1110,7 +1591,7 @@ describe('ArtifactsFiltersPage', () => {
   it('offers All on instance only to admins, and falls back for everyone else', async () => {
     mount({}, '/artifacts?view=instance')
     await screen.findByText('Rough notes')
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
     expect(screen.queryByRole('link', { name: /All on instance/ })).not.toBeInTheDocument()
     cleanup()
     mount({}, '/artifacts', true)
@@ -1124,7 +1605,12 @@ describe('ArtifactsFiltersPage', () => {
     mount({
       'GET /api/artifacts': listHandler([
         artifact('d9', 'Board pack', 'draft', {
-          capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+          capabilities: {
+            edit: true,
+            share: true,
+            ask_agnes: false,
+            public_links: true,
+          },
         }),
       ]),
       'PATCH /api/artifacts/*': async (req) => {
@@ -1149,7 +1635,9 @@ describe('ArtifactsFiltersPage', () => {
     const { history } = mount()
     await screen.findByText('Rough notes')
     await user.type(screen.getByRole('searchbox', { name: 'Search artifacts' }), 'notes')
-    await waitFor(() => expect(history.location.search).toContain('q=notes'), { timeout: 2000 })
+    await waitFor(() => expect(history.location.search).toContain('q=notes'), {
+      timeout: 2000,
+    })
   })
 
   it('keeps the space between words while the search applies', async () => {
@@ -1158,7 +1646,9 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Rough notes')
     const box = screen.getByRole('searchbox', { name: 'Search artifacts' })
     await user.type(box, 'sales ')
-    await waitFor(() => expect(history.location.search).toContain('q=sales'), { timeout: 2000 })
+    await waitFor(() => expect(history.location.search).toContain('q=sales'), {
+      timeout: 2000,
+    })
     await user.type(box, 'report')
     expect(box).toHaveValue('sales report')
     await waitFor(() => expect(history.location.search).toContain('sales+report'), {
@@ -1176,7 +1666,9 @@ describe('ArtifactsFiltersPage', () => {
     const { history } = mount({}, '/artifacts?view=mine&state=Draft&topic=pricing&data=Live%20data')
     await screen.findByText('Pricing sketch')
     await user.click(screen.getByRole('button', { name: 'Clear all' }))
-    await waitFor(() => expect(history.location.search).toBe('?view=mine'), { timeout: 1500 })
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'), {
+      timeout: 1500,
+    })
   })
 
   it('Data filters artifacts that load live data', async () => {
@@ -1197,7 +1689,7 @@ describe('ArtifactsFiltersPage', () => {
     const { history } = mount({}, '/artifacts?topic=pricing')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(tabs).getByRole('link', { name: /^All I can see/ })).toHaveAttribute(
+    expect(within(tabs).getByRole('link', { name: /^All(?! on)/ })).toHaveAttribute(
       'aria-current',
       'page',
     )
@@ -1258,7 +1750,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(
       within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
     ).toBeInTheDocument()
-    await user.click(within(tabs).getByRole('link', { name: /^My work/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^Mine/ }))
     await waitFor(() => expect(history.location.search).toBe('?view=mine'))
     expect(
       within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
@@ -1288,14 +1780,22 @@ describe('ArtifactsFiltersPage', () => {
     const tabs = screen.getByRole('navigation', { name: 'Views' })
     await user.click(within(tabs).getByRole('button', { name: 'Edit view Pricing' }))
     const card = screen.getByRole('region', { name: 'Edit view' })
-    await user.click(within(card).getAllByRole('button', { name: 'Delete view' })[0] as HTMLElement)
-    const dialog = await screen.findByRole('dialog', { name: 'Delete this view?' })
+    await user.click(
+      within(card).getAllByRole('button', {
+        name: 'Delete view',
+      })[0] as HTMLElement,
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Delete this view?',
+    })
     await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
     await user.click(within(dialog).getByRole('button', { name: 'Delete view' }))
     await waitFor(() => expect(within(tabs).queryByRole('link', { name: /Pricing/ })).toBeNull())
     const note = await screen.findByText('Deleted the view “Pricing”')
     await user.click(
-      within(note.closest('li') as HTMLElement).getByRole('button', { name: 'Undo' }),
+      within(note.closest('li') as HTMLElement).getByRole('button', {
+        name: 'Undo',
+      }),
     )
     expect(await within(tabs).findByRole('link', { name: /Pricing/ })).toBeInTheDocument()
     cleanup()
@@ -1325,7 +1825,10 @@ describe('ArtifactsFiltersPage', () => {
       window.localStorage.getItem('agnes.artifacts-filters.views.u-me') ?? '[]',
     ) as { name: string; search: Record<string, string> }[]
     expect(stored).toEqual([
-      expect.objectContaining({ name: 'Pricing work', search: { view: 'mine', topic: 'pricing' } }),
+      expect.objectContaining({
+        name: 'Pricing work',
+        search: { view: 'mine', topic: 'pricing' },
+      }),
     ])
     expect(screen.queryByRole('button', { name: 'Save view' })).not.toBeInTheDocument()
     await user.click(within(tabs).getByRole('button', { name: 'New view' }))
@@ -1341,7 +1844,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
-    await user.click(within(tabs).getByRole('link', { name: /^All I can see/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^All(?! on)/ }))
     await waitFor(() => expect(history.location.search).toBe(''))
     await user.click(within(tabs).getByRole('link', { name: 'Pricing work' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))

@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  ButtonInline,
   Checkbox,
   CopyField,
   FormGroup,
@@ -12,17 +13,22 @@ import {
   TooltipProvider,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { useDialogOpenerFocus } from '../../patterns/DialogShell'
+import { StateView } from '../../patterns/StateView'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
 import {
   channelItems,
+  DEFAULT_INSTRUCTION,
   describeChannel,
   initialChannel,
   NEW_CHANNEL,
+  QUICK_DIGEST,
+  quickPlan,
+  suggestName,
   WATCH_CHANNEL_KEYS,
   watchChannelApi,
   watchEventsFor,
@@ -40,6 +46,7 @@ export interface WatchChannelDialogProps {
   artifact: { id: string; title: string }
   agentProfiles: boolean
   canManage?: boolean
+  quick?: boolean
   onWatched: (
     channelId: string,
     isDefault: boolean,
@@ -58,6 +65,7 @@ export function WatchChannelDialog({
   artifact,
   agentProfiles,
   canManage = false,
+  quick = false,
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
@@ -91,14 +99,19 @@ export function WatchChannelDialog({
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
         <Modal.Content size="medium" data-agnes-spa-portal="" {...dialogFocus}>
-          <Modal.Header description={<>{artifact.title} — where should its changes go?</>}>
-            Watch this artifact
-          </Modal.Header>
+          {quick ? (
+            <Modal.Header description={artifact.title}>Tell me when this changes?</Modal.Header>
+          ) : (
+            <Modal.Header description={<>{artifact.title} — where should its changes go?</>}>
+              Watch this artifact
+            </Modal.Header>
+          )}
           {open && (
             <WatchForm
               api={api}
               artifactId={artifact.id}
               canManage={canManage}
+              quick={quick}
               channels={channels.data}
               channelsError={channels.error}
               taken={taken}
@@ -139,6 +152,7 @@ interface WatchFormProps {
   api: ReturnType<typeof watchChannelApi>
   artifactId: string
   canManage: boolean
+  quick: boolean
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   taken: ReadonlySet<string> | undefined
@@ -161,6 +175,7 @@ function WatchForm({
   api,
   artifactId,
   canManage,
+  quick,
   channels,
   channelsError,
   taken,
@@ -186,6 +201,8 @@ function WatchForm({
   const offered = watchEventsFor(canManage && channels?.manager_events === true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+  const quickMade = useRef<{ agent?: string; channel?: string }>({})
   const draft = useChannelDraft({
     api,
     channels: known,
@@ -216,6 +233,57 @@ function WatchForm({
     return { id: made.id, isDefault: made.is_default === true }
   }
 
+  const plan =
+    channels && taken && (agents !== undefined || agentsFailed)
+      ? quickPlan(known, channels.default_channel_id, agents ?? [], agentsFailed, taken)
+      : null
+  const showAdvanced = !quick || advanced || plan?.kind === 'none'
+  const alreadyWatching =
+    'You already watch this artifact. Use More options to add another channel.'
+
+  const quickSubmit = async () => {
+    if (!plan || plan.kind === 'none' || plan.kind === 'watching') return
+    setError(null)
+    setBusy(true)
+    const chosen: WatchEvent[] = ['version', 'comment']
+    try {
+      let channelId: string
+      let kind: ChannelKind = 'agent'
+      if (plan.kind === 'channel') {
+        channelId = plan.channelId
+        kind = known.find((c) => c.id === channelId)?.target_kind === 'url' ? 'url' : 'agent'
+      } else {
+        const agent =
+          plan.agentId ?? quickMade.current.agent ?? (await api.createAgent(DEFAULT_INSTRUCTION)).id
+        quickMade.current.agent = agent
+        const made = quickMade.current.channel
+          ? { id: quickMade.current.channel }
+          : await api.createChannel({
+              name: suggestName('agent', known),
+              target_kind: 'agent',
+              agent,
+              instruction: DEFAULT_INSTRUCTION,
+              deliver_to: 'agnes',
+              digest_minutes: QUICK_DIGEST,
+              is_default: false,
+            })
+        quickMade.current.channel = made.id
+        channelId = made.id
+        void refreshChannels()
+      }
+      await api.watch(artifactId, channelId, chosen)
+      const isDefault = await api.makeDefault(channelId).then(
+        () => true,
+        () => false,
+      )
+      onDone(channelId, isDefault, chosen, kind)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const submit = async () => {
     setError(null)
     const chosen = offered.filter((e) => events[e.value]).map((e) => e.value)
@@ -244,56 +312,91 @@ function WatchForm({
     <>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FormGroup>
-            <Label htmlFor={ids.channel}>Where changes go</Label>
-            <Select.Root value={picked ?? ''} disabled={!ready} onValueChange={setChannel}>
-              <Select.Trigger
-                id={ids.channel}
-                placeholder="Loading your channels…"
-                aria-describedby={target ? ids.target : undefined}
-              />
-              <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
-                {ready &&
-                  channelItems(known, channels.default_channel_id).map((item) => (
-                    <Select.Item
-                      key={item.value}
-                      value={item.value}
-                      title={item.label}
-                      disabled={taken.has(item.value)}
-                      hint={taken.has(item.value) ? TAKEN_HINT : undefined}
-                    >
-                      {item.label}
-                    </Select.Item>
-                  ))}
-              </Select.Content>
-            </Select.Root>
-            {target && (
-              <FormGroup.Help id={ids.target}>
-                <span className="tw:wrap-anywhere">{target}</span>
-              </FormGroup.Help>
-            )}
-          </FormGroup>
+          {quick && (
+            <>
+              {plan ? (
+                (!showAdvanced || plan.kind === 'none') && (
+                  <p className={NOTE} aria-live="polite">
+                    {plan.summary}
+                  </p>
+                )
+              ) : (
+                <StateView state="loading" message="Loading your channels…" />
+              )}
+              {plan?.kind !== 'none' && (
+                <div>
+                  <ButtonInline
+                    aria-expanded={showAdvanced}
+                    onClick={() => {
+                      if (advanced)
+                        setEvents({ version: true, comment: true, read: false, expiry: false })
+                      setAdvanced((v) => !v)
+                    }}
+                  >
+                    {showAdvanced ? 'Fewer options' : 'More options'}
+                  </ButtonInline>
+                </div>
+              )}
+            </>
+          )}
+          {showAdvanced && (
+            <>
+              <FormGroup>
+                <Label htmlFor={ids.channel}>Where changes go</Label>
+                <Select.Root value={picked ?? ''} disabled={!ready} onValueChange={setChannel}>
+                  <Select.Trigger
+                    id={ids.channel}
+                    placeholder="Loading your channels…"
+                    aria-describedby={target ? ids.target : undefined}
+                  />
+                  <Select.Content className="tw:max-w-[calc(100vw-1rem)]">
+                    {ready &&
+                      channelItems(known, channels.default_channel_id).map((item) => (
+                        <Select.Item
+                          key={item.value}
+                          value={item.value}
+                          title={item.label}
+                          disabled={taken.has(item.value)}
+                          hint={taken.has(item.value) ? TAKEN_HINT : undefined}
+                        >
+                          {item.label}
+                        </Select.Item>
+                      ))}
+                  </Select.Content>
+                </Select.Root>
+                {target && (
+                  <FormGroup.Help id={ids.target}>
+                    <span className="tw:wrap-anywhere">{target}</span>
+                  </FormGroup.Help>
+                )}
+              </FormGroup>
 
-          {isNew && <ChannelFields draft={draft} />}
+              {isNew && <ChannelFields draft={draft} />}
 
-          <div className="tw:flex tw:flex-col tw:gap-2" role="group" aria-labelledby={ids.events}>
-            <p id={ids.events} className={SECTION_TITLE}>
-              Tell me about
-            </p>
-            {offered.map((e) => (
-              <Checkbox
-                key={e.value}
-                variant="boxed"
-                description={e.description}
-                checked={events[e.value]}
-                onCheckedChange={(checked: boolean) =>
-                  setEvents((prev) => ({ ...prev, [e.value]: checked }))
-                }
+              <div
+                className="tw:flex tw:flex-col tw:gap-2"
+                role="group"
+                aria-labelledby={ids.events}
               >
-                {e.title}
-              </Checkbox>
-            ))}
-          </div>
+                <p id={ids.events} className={SECTION_TITLE}>
+                  Tell me about
+                </p>
+                {offered.map((e) => (
+                  <Checkbox
+                    key={e.value}
+                    variant="boxed"
+                    description={e.description}
+                    checked={events[e.value]}
+                    onCheckedChange={(checked: boolean) =>
+                      setEvents((prev) => ({ ...prev, [e.value]: checked }))
+                    }
+                  >
+                    {e.title}
+                  </Checkbox>
+                ))}
+              </div>
+            </>
+          )}
 
           {takenError ? (
             <Alert
@@ -319,11 +422,19 @@ function WatchForm({
           variant="primary"
           disabled={busy}
           disabledReason={
-            ready ? undefined : takenError ? TAKEN_FAILED : 'Waiting for your channels to load.'
+            !ready
+              ? takenError
+                ? TAKEN_FAILED
+                : 'Waiting for your channels to load.'
+              : !showAdvanced && !plan
+                ? 'Waiting for your channels to load.'
+                : !showAdvanced && plan?.kind === 'watching'
+                  ? alreadyWatching
+                  : undefined
           }
-          onClick={() => void submit()}
+          onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
-          Watch this artifact
+          {quick ? 'Watch' : 'Watch this artifact'}
         </Button>
       </Modal.Footer>
     </>

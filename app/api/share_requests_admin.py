@@ -137,6 +137,8 @@ def _kind_fields(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
+    from app.auth.group_sources import group_labels
+
     group = user_groups_repo().get(row["requested_group_id"])
     requester = users_repo().get_by_id(row["requested_by"])
     decider = users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None
@@ -147,7 +149,7 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
         "resource_name": _display_name(row["resource_type"], row["resource_id"]),
         **_kind_fields(row),
         "requested_group_id": row["requested_group_id"],
-        "requested_group_name": (group or {}).get("name") or row["requested_group_id"],
+        "requested_group_name": group_labels.group_label(group or {}) or row["requested_group_id"],
         "is_everyone": row["requested_group_id"] == carrier_group_id(),
         "requested_by": row["requested_by"],
         "requested_by_email": (requester or {}).get("email") or row["requested_by"],

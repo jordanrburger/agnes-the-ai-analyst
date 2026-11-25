@@ -29,6 +29,7 @@ SUMMARY_FIELDS = (
     "tables",
     "synonyms",
     "description_text",
+    "updated_at",
 )
 
 UNAVAILABLE_BLOCK = {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
@@ -86,13 +87,10 @@ def is_admin(user: Any) -> bool:
     return not isinstance(user, PRINCIPAL_TYPES) and is_admin_session(user)
 
 
-def capabilities_for(person: bool, user: Any, owner_user_id: str | None) -> dict[str, bool]:
-    from app.api.metric_approvals import can_manage_approval
-
-    owner = {"owner_user_id": owner_user_id} if owner_user_id else None
+def capabilities_for(person: bool, caller_id: str | None, admin: bool, owner_user_id: str | None) -> dict[str, bool]:
     return {
-        "can_manage": person and can_manage_approval(user, owner),
-        "can_assign_owner": person and is_admin(user),
+        "can_manage": person and (admin or (owner_user_id is not None and caller_id == owner_user_id)),
+        "can_assign_owner": person and admin,
     }
 
 
@@ -103,7 +101,12 @@ def detail_extras(metric: dict[str, Any], block: dict[str, Any], request: Reques
     return {
         "domain": "" if info else str(metric.get("category") or ""),
         "model": info,
-        "capabilities": capabilities_for(person_credential(request, user), user, owner["user_id"] if owner else None)
+        "capabilities": capabilities_for(
+            person_credential(request, user),
+            user.get("id") if isinstance(user, dict) else None,
+            is_admin(user),
+            owner["user_id"] if owner else None,
+        )
         if available
         else NO_CAPABILITIES,
     }
@@ -205,7 +208,9 @@ def build_catalog(
             blocks[row["id"]] = evaluate_approval(
                 row, active.get(row["id"], []), owner_row, emails, **policy_fields(policies.get(row["id"]))
             )
-            caps[row["id"]] = capabilities_for(person, user, owner_row["owner_user_id"] if owner_row else None)
+            caps[row["id"]] = capabilities_for(
+                person, caller_id, admin, owner_row["owner_user_id"] if owner_row else None
+            )
             attention[row["id"]] = attention_reasons(blocks[row["id"]], caller_id, admin)
 
     facets = {

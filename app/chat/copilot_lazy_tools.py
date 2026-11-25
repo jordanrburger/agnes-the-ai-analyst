@@ -293,7 +293,7 @@ class LazyCanonicalTools:
             or bridge.closing
             or bridge.terminal
             or bridge.stop_signal.stop_requested.is_set()
-            or invocation.agent_id is not None
+            or (invocation.agent_id is not None and (canonical == "ToolSearch" or not bridge.subagent_types))
             or invocation.session_id != bridge.native_session_id
             or bridge.tools.get(ident) != canonical
             or bridge.call_inputs.get(ident) != bridge.permission_key(canonical, invocation.arguments or {})
@@ -403,7 +403,7 @@ class LazyCanonicalTools:
         tools.append(
             Tool(
                 name=SEARCH_TOOL,
-                description="Discover currently accessible Agnes tools by capability or exact names and register concrete canonical tools. The tools already listed are only a starting subset: a capability missing from them is usually available here. Use for agent creation, skills, schedules, jobs, artifacts and every capability not already listed, and call it before telling the person a tool or capability is unavailable. It returns at most eight tools, so name the action rather than only the object, for example \"share artifact\" or \"artifact_settings\" rather than \"artifact\", and search again with narrower words when more_available is true and the tool you need is not among them. This reads metadata and performs no discovered action.",
+                description='Discover currently accessible Agnes tools by capability or exact names and register concrete canonical tools. The tools already listed are only a starting subset: a capability missing from them is usually available here. Use for agent creation, skills, schedules, jobs, artifacts and every capability not already listed, and call it before telling the person a tool or capability is unavailable. It returns at most eight tools, so name the action rather than only the object, for example "share artifact" or "artifact_settings" rather than "artifact", and search again with narrower words when more_available is true and the tool you need is not among them. This reads metadata and performs no discovered action.',
                 handler=self.discover,
                 skip_permission=True,
                 defer="never",

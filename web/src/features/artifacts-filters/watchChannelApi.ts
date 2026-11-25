@@ -7,8 +7,9 @@ export type WatchChannelsResponse = components['schemas']['WatchChannelsResponse
 export type WatchChannelCreate = components['schemas']['WatchChannelCreate']
 export type WatchEvent = 'version' | 'comment' | 'read' | 'expiry'
 export type ChannelKind = 'agent' | 'url'
-export type Surface = 'agnes' | 'telegram' | 'slack'
-export type SurfaceState = 'ready' | 'not_linked' | 'not_configured'
+export type Surface = 'agnes' | 'telegram' | 'slack' | 'google_chat'
+export type PushSurface = Exclude<Surface, 'agnes'>
+export type SurfaceState = 'ready' | 'not_linked' | 'not_reachable' | 'not_configured'
 
 export interface WatcherAgent {
   id: string
@@ -46,30 +47,48 @@ export function authHeaderFrom(
 export const DEFAULT_INSTRUCTION =
   'When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me.'
 
-export const WATCHER_ROLE = 'Watches the artifacts I follow and tells me what changed.'
+export const WATCHER_ROLE = 'Keeps an eye on the artifacts I watch and tells me what changed.'
 
 export const SURFACE_LABELS: Record<Surface, string> = {
   agnes: 'Agnes',
   telegram: 'Telegram',
   slack: 'Slack',
+  google_chat: 'Google Chat',
 }
 
-export const SURFACE_READY: Record<'telegram' | 'slack', string> = {
+export const SURFACE_READY: Record<PushSurface, string> = {
   telegram: 'A message from the Agnes bot.',
   slack: 'A direct message from the Agnes app.',
+  google_chat: 'A direct message from the Agnes Chat app.',
 }
 
-export const SURFACE_NOT_LINKED: Record<
-  'telegram' | 'slack',
-  { text: string; href: string | null }
-> = {
+export const SURFACE_NOT_LINKED: Record<PushSurface, { text: string; href: string | null }> = {
   telegram: { text: 'Connect Telegram in Settings', href: '/settings/notifications' },
   slack: { text: 'Connect Slack: run /agnes link in Slack', href: null },
+  google_chat: {
+    text: 'Turn on Google Chat messages in Settings',
+    href: '/settings/notifications',
+  },
 }
 
-export const SURFACE_NOT_CONFIGURED: Record<'telegram' | 'slack', string> = {
+export const GOOGLE_CHAT_OFF = 'Google Chat is turned off on this instance.'
+
+export const SURFACE_NOT_REACHABLE =
+  "Agnes can't reach you in Google Chat. Ask your admin to check the Google Chat setup."
+
+export const SURFACE_NOT_CONFIGURED: Record<PushSurface, string> = {
   telegram: "Telegram isn't set up on this instance.",
   slack: "Slack isn't set up on this instance.",
+  google_chat: "Google Chat isn't set up on this instance.",
+}
+
+export function pushSurfaces(
+  status: WatchChannelsResponse['surface_status'] | undefined,
+  current: Surface,
+): PushSurface[] {
+  return status?.google_chat || current === 'google_chat'
+    ? ['telegram', 'slack', 'google_chat']
+    : ['telegram', 'slack']
 }
 
 export const DIGEST_ITEMS = [
@@ -170,7 +189,7 @@ export function surfaceState(
   surface: Surface,
 ): SurfaceState {
   const state = status?.[surface]
-  if (state === 'ready' || state === 'not_linked') return state
+  if (state === 'ready' || state === 'not_linked' || state === 'not_reachable') return state
   return surface === 'agnes' ? 'ready' : 'not_configured'
 }
 
@@ -196,6 +215,7 @@ function isSlugTaken(error: unknown): boolean {
 }
 
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
+const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
 
 export function watchChannelApi(api: ApiClient) {
   return {
@@ -247,5 +267,64 @@ export function watchChannelApi(api: ApiClient) {
         })
       }
     },
+    makeDefault: async (channelId: string): Promise<void> => {
+      await unwrap(
+        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
+          ...channelPath(channelId),
+          body: { is_default: true },
+        }),
+      )
+    },
+  }
+}
+
+export const QUICK_DIGEST = 15
+
+const BECOMES_DEFAULT = 'It also becomes your default for future watches.'
+
+export type QuickPlan =
+  | { kind: 'channel'; channelId: string; summary: string }
+  | { kind: 'new'; agentId: string | null; summary: string }
+  | { kind: 'none'; summary: string }
+  | { kind: 'watching'; summary: string }
+
+function channelSentence(c: WatchChannel): string {
+  const name = `“${c.name ?? 'your channel'}”`
+  if (c.target_kind === 'url')
+    return `New versions and comments are sent to ${name}${c.url ? ` at ${c.url}` : ''}.`
+  const where = c.deliver_to === 'agnes' ? 'your Inbox' : surfaceLabel(c.deliver_to)
+  return `New versions and comments go to ${name}, which tells you in ${where}, ${digestLabel(c.digest_minutes)}.`
+}
+
+export function quickPlan(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+  agents: WatcherAgent[],
+  agentsFailed: boolean,
+  taken: ReadonlySet<string> = new Set(),
+): QuickPlan {
+  const watching = channels.find((c) => taken.has(c.id))
+  if (watching)
+    return {
+      kind: 'watching',
+      summary: `You already watch this through “${watching.name ?? 'your channel'}”. Use More options to add another channel.`,
+    }
+  const existing = channels.find((c) => c.id === initialChannel(channels, defaultId, taken))
+  if (existing)
+    return {
+      kind: 'channel',
+      channelId: existing.id,
+      summary: `${channelSentence(existing)}${existing.id === defaultId ? '' : ` ${BECOMES_DEFAULT}`}`,
+    }
+  if (agentsFailed)
+    return {
+      kind: 'none',
+      summary: 'Inbox notes aren’t available on this instance, so pick a URL under More options.',
+    }
+  const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
+  return {
+    kind: 'new',
+    agentId: agent?.id ?? null,
+    summary: `${agent ? `“${agent.name}”` : 'Agnes'} leaves you a short note in your Inbox when this changes, at most one every ${QUICK_DIGEST} minutes. ${agent ? BECOMES_DEFAULT : 'It’s set up for you and used for future notifications too.'}`,
   }
 }

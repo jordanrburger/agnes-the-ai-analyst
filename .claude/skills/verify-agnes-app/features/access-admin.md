@@ -40,22 +40,30 @@ Preconditions:
   `dev@localhost`.
 - **Page.** Navigate to `http://127.0.0.1:9100/admin/access`; `get_page_text`
   lists `verify-team` with `1 member · 1 granted`. Clicking
-  `generic "verify-team"` opens it (`?group=<id>`) with the plugin row
+  `generic "verify-team"` opens it (`?open=<id>`) with the plugin row
   `agnes-operator · Agnes Built-in` and its `Optional`, `Automatic` and
   `Revoke` buttons.
-- **Group from the page.** Click `generic "New group"`, click
-  `textbox "data-team"` (the name field, named by its placeholder), type
-  `verify-web`, click `button "Create group"`. `find "verify-web"` returns
-  `status "verify-web is ready — it is open below, with nothing granted yet."`;
-  `cli admin group list` and `curl http://127.0.0.1:9100/api/admin/groups`
-  list `verify-web`.
+- **Group from the page.** On `/admin/access`, in `By group`, click the
+  plus `button "New group"` beside `Groups`. In the `New group` dialog,
+  fill `textbox "Name"` with `teag-1586-smoke` and `textbox "Description"` with
+  `Synthetic local group persistence smoke test.`; capture the inputs.
+  No ownership fields are exposed. Click `button "Create group"` once.
+  The toast says `teag-1586-smoke created` and the group opens at `?open=<id>`
+  with its description, `0 members`, `0 grants` and
+  `Nobody yet. Add people above.` Leave members and grants empty for this
+  standalone creation check. Reload and reopen the same group, then capture
+  its persisted name and description. `GET /api/admin/groups` in the browser
+  (or `curl http://127.0.0.1:9100/api/admin/groups`) must return that same
+  `id`, name and description, `origin: custom`, `is_system: false`,
+  `created_by: dev@localhost`, zero member/grant counts and `owner_id: null`.
+  Retain the response; return to the group page for the final screenshot.
 
 ## Gotchas
 
 - `cli.sh` passes its arguments through; a loop that stores a whole command
   in one zsh string sends it as a single word (`No such command 'admin group
   create verify-team'`). Pass the words separately.
-- The page's `?group=` and `By person` views carry ids; the Browser pane shows
+- The page's `?open=` and `By person` views carry ids; the Browser pane shows
   them as `REDACTED` in the tab URL, so read ids from the CLI or REST.
 - The signed-in user is always `dev@localhost`, an Admin; whether a non-admin
   sees a granted resource cannot be signed in as that person locally. Read it

@@ -70,6 +70,11 @@ except ImportError:
     from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
     from dev.desktop_parity import ledger_problems
 
+try:
+    from scripts import css_unused
+except ImportError:
+    import css_unused  # type: ignore[no-redef,import-not-found]
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -223,15 +228,52 @@ NON_TYPE_BEARING_BOUND_KEYWORDS = {
     "string": frozenset({"minLength", "maxLength"}),
 }
 
+NON_TYPE_BEARING_TEXT_KEYWORDS = frozenset({"description", "summary", "title"})
 
-def _without_bounds(node: object) -> object:
-    if isinstance(node, dict):
-        node_type = node.get("type")
-        bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
-        return {key: _without_bounds(value) for key, value in node.items() if key not in bounds}
+VERBATIM_VALUE_KEYWORDS = frozenset({"mapping", "default", "example", "examples", "const", "enum"})
+
+NAME_MAP_KEYWORDS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+        "schemas",
+        "paths",
+        "responses",
+        "content",
+        "headers",
+        "parameters",
+        "requestBodies",
+        "securitySchemes",
+        "callbacks",
+        "links",
+        "webhooks",
+    }
+)
+
+
+def _without_bounds(node: object, *, names: bool = False) -> object:
     if isinstance(node, list):
         return [_without_bounds(item) for item in node]
-    return node
+    if not isinstance(node, dict):
+        return node
+    if names:
+        return {key: _without_bounds(value) for key, value in node.items()}
+    node_type = node.get("type")
+    bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
+    kept: dict[str, object] = {}
+    for key, value in node.items():
+        if key in bounds or (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str)):
+            continue
+        if key == "additionalProperties" and value is False and node_type == "object":
+            continue
+        if key in VERBATIM_VALUE_KEYWORDS:
+            kept[key] = value
+        else:
+            kept[key] = _without_bounds(value, names=key in NAME_MAP_KEYWORDS and isinstance(value, dict))
+    return kept
 
 
 def _type_bearing(snapshot: str) -> object | None:
@@ -891,7 +933,7 @@ _PYTHON_DIRECTIVE_RE = re.compile(
     r"^#(?:!|\s*(?:noqa|type:\s*ignore|pragma\b|nosec|fmt:|isort:|pyright:|mypy:|pylint:|-\*-\s*coding))"
 )
 _DIRECTIVE_RE = re.compile(
-    r"^\s*#!|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
+    r"^\s*#!|^#cloud-config\b|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
     r"shellcheck\s|#\s*syntax=|yaml-language-server:|tflint-ignore|SPDX-License-Identifier|^\s*///\s*<reference"
 )
 _HASH = re.compile(r"^\s*#")
@@ -1007,6 +1049,38 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
                     f"directives (`# noqa`, `# type: ignore[...]`) are not comments."
                 ),
                 mirror="CONTRIBUTING.md#no-comments-in-code",
+            )
+        )
+    return findings
+
+
+_RAW_HEADING_RE = re.compile(r"<h[12](?![\w-])|['\"]h[12]['\"]")
+_RAW_HEADING_ROOTS = ("web/src/routes/", "web/src/features/")
+
+
+def check_raw_page_headings(added: dict[str, list[tuple[int, str]]]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(_RAW_HEADING_ROOTS) or not path.endswith(".tsx"):
+            continue
+        if path.endswith((".test.tsx", ".stories.tsx")):
+            continue
+        hits = [n for n, text in lines if _RAW_HEADING_RE.search(text)]
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:15]) + (", …" if len(hits) > 15 else "")
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Page and record titles come from the shared heading patterns",
+                message=(
+                    f"Added raw h1/h2 on line(s) {shown}. Use PageHeader, ListPaneHeader, ActorHeader or "
+                    f"RecordTitle for a title and SectionTitle or IndexSection for a section under it: they "
+                    f"pick the level from the layout and take their look from a class."
+                ),
+                mirror="web/src/patterns/README.md#headings",
             )
         )
     return findings
@@ -1166,6 +1240,58 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
                             f"for the import only."
                         ),
                         mirror=MARKITDOWN_IMPORT_HELPER,
+                    )
+                )
+    return findings
+
+
+LATEST_MODELS_PATH = "connectors/llm/factory.py"
+LATEST_MODELS_NAME = "CURRENT_CLAUDE_MODELS"
+_MODEL_ID_PREFIXES = (*_ENV_READ_PREFIXES, "cli/")
+_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "src/llm_context_windows.py", "connectors/llm/routing.py"})
+_CLAUDE_MODEL_ID_RE = re.compile(r"claude-(?:opus|sonnet|haiku|fable|mythos|\d)[0-9a-z@._-]*")
+
+
+def latest_models(source: str) -> tuple[str, ...]:
+    tree = _parse(source)
+    if tree is None:
+        return ()
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == LATEST_MODELS_NAME
+            and isinstance(node.value, ast.Tuple)
+        ):
+            return tuple(
+                el.value for el in node.value.elts if isinstance(el, ast.Constant) and isinstance(el.value, str)
+            )
+    return ()
+
+
+def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple[str, ...]) -> list[Finding]:
+    if not latest:
+        return []
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or not path.startswith(_MODEL_ID_PREFIXES) or path in _MODEL_ID_EXEMPT:
+            continue
+        for lineno, text in lines:
+            for match in _CLAUDE_MODEL_ID_RE.finditer(text):
+                model_id = match.group(0)
+                if model_id.startswith(latest):
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="Claude model ids in code are the latest models",
+                        message=(
+                            f"`{model_id}` is not one of the latest models ({', '.join(latest)}). Everything runs on "
+                            f"the latest models; a default or an example names one of them."
+                        ),
+                        mirror=LATEST_MODELS_PATH,
                     )
                 )
     return findings
@@ -1558,6 +1684,29 @@ def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = R
     return findings
 
 
+def check_css_unused() -> list[Finding]:
+    added, gone = css_unused.compare(css_unused.census(), css_unused.read_snapshot())
+    snapshot = str(css_unused.SNAPSHOT_PATH.relative_to(REPO_ROOT))
+    fix = "python3 scripts/css_unused.py --write"
+    return [
+        *(
+            Finding(
+                snapshot,
+                1,
+                BLOCKING,
+                "css-unused",
+                f"{entry} is defined in app/web/static but nothing uses it: delete its rules, or keep its consumer",
+                fix,
+            )
+            for entry in added
+        ),
+        *(
+            Finding(snapshot, 1, BLOCKING, "css-unused", f"{entry} is no longer unused: drop it from the snapshot", fix)
+            for entry in gone
+        ),
+    ]
+
+
 def check_migration_head(name_status: str) -> list[Finding]:
     added: list[str] = []
     head_changed = False
@@ -1713,10 +1862,12 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     order = {BLOCKING: 0, WARN: 1}
     agent_rule_findings = [
         *check_code_comments(added, sources),
+        *check_raw_page_headings(added),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
         *check_markitdown_imports(added, sources),
+        *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
     ]
     if agent_rules_only:
@@ -1751,6 +1902,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
     findings += check_desktop_parity_ledger(changed_paths)
+    findings += check_css_unused()
     findings += check_label_exemptions(
         _git_or_empty("show", f"{base}:{LABELS_PATH}"),
         _read_or_empty(REPO_ROOT / LABELS_PATH),

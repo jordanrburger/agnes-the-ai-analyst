@@ -283,9 +283,10 @@ def test_upstream_close_without_a_stop_reason_is_labelled_upstream_ended(
     assert "upstream_error_type=None" in cut_logs[0].getMessage()
 
 
-def test_in_band_error_event_is_an_error_row_typed_by_the_provider(otel_broker, otel_exporter, ledger, caplog):  # noqa: F811
+def _cut_by_in_band_error(otel_broker, ledger, caplog, monkeypatch, *, content_export: bool, ticket: str):  # noqa: F811
     from app.api.broker_agent_policy import usage_accumulator
 
+    monkeypatch.setattr("src.observability.otel.capture_content_enabled", lambda workload=None: content_export)
     _FakeUpstream.content_type = "text/event-stream"
     _FakeUpstream.sse_chunks = _sse(
         _partial_stream_events()
@@ -294,12 +295,12 @@ def test_in_band_error_event_is_an_error_row_typed_by_the_provider(otel_broker, 
                 "error",
                 {
                     "type": "error",
-                    "error": {"type": "overloaded_error", "message": "SECRET-PROMPT-FRAGMENT upstream busy"},
+                    "error": {"type": "overloaded_error", "message": "upstream busy\nINJECTED " + "x" * 400},
                 },
             )
         ]
     )
-    tok = ticket_repo().mint("chat_ledger_inband_error", "main", ttl_seconds=60)
+    tok = ticket_repo().mint(ticket, "main", ttl_seconds=60)
     with caplog.at_level("WARNING", logger="app.api.broker"):
         r = _post(otel_broker, tok, "/api/broker/anthropic/v1/messages", _STREAM_BODY_REQUEST)
     assert r.status_code == 200
@@ -308,14 +309,33 @@ def test_in_band_error_event_is_an_error_row_typed_by_the_provider(otel_broker, 
     assert row["status"] == "error"
     assert row["error_type"] == "overloaded_error"
     assert row["http_status"] == 200
+    assert "upstream busy" not in json.dumps(row, default=str)
     cut_logs = [r for r in caplog.records if "streamed completion cut" in r.getMessage()]
     assert len(cut_logs) == 1
     assert "overloaded_error" in cut_logs[0].getMessage()
-    assert "SECRET-PROMPT-FRAGMENT" not in cut_logs[0].getMessage()
-    assert "SECRET-PROMPT-FRAGMENT" not in json.dumps(row, default=str)
+    return cut_logs[0].getMessage()
+
+
+def test_in_band_error_event_is_an_error_row_typed_by_the_provider(
+    otel_broker, otel_exporter, ledger, caplog, monkeypatch  # noqa: F811
+):
+    logged = _cut_by_in_band_error(
+        otel_broker, ledger, caplog, monkeypatch, content_export=False, ticket="chat_ledger_inband_error"
+    )
+    assert "upstream_error_message=None" in logged
+    assert "upstream busy" not in logged
     (span,) = otel_exporter.get_finished_spans()
     assert span.status.status_code.name == "ERROR"
     assert dict(span.attributes)["error.type"] == "overloaded_error"
+
+
+def test_cut_warning_carries_a_bounded_provider_message_only_under_content_export(
+    otel_broker, ledger, caplog, monkeypatch  # noqa: F811
+):
+    logged = _cut_by_in_band_error(
+        otel_broker, ledger, caplog, monkeypatch, content_export=True, ticket="chat_ledger_inband_error_msg"
+    )
+    assert f"upstream_error_message={('upstream busy INJECTED ' + 'x' * 277)!r}" in logged
 
 
 def test_a_malformed_block_before_an_in_band_error_still_files_the_error(otel_broker, otel_exporter, ledger):  # noqa: F811

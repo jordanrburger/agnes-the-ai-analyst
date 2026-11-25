@@ -58,7 +58,7 @@ def support_tracker_categorizes() -> bool:
     try:
         from app import support_config
 
-        if support_config.configured():
+        if support_config.configured() or support_config.pull_can_run():
             return True
     except Exception:
         pass
@@ -118,6 +118,8 @@ KNOWLEDGE_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "semantics": ("/knowledge/definitions", "Definitions"),
     "decision": ("/knowledge/decisions", "All decisions"),
     "memory_domain": ("/knowledge/memory", "Learned"),
+    "collection": ("/library?view=files", "Documents"),
+    "files": ("/library?view=files", "Documents"),
 }
 
 

@@ -1,15 +1,20 @@
-import { Button, DropdownMenu, TextInput, ToggleGroup } from '@keboola/design'
+import { Button, TextInput } from '@keboola/design'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
-  ArrowLeftIcon,
-  DownloadIcon,
-  EyeIcon,
+  FileTextIcon,
+  LayersIcon,
   MessageSquareIcon,
-  MoreHorizontalIcon,
-  SendIcon,
-  Trash2Icon,
+  Redo2Icon,
+  Undo2Icon,
 } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
-import { IconButton } from '../../patterns'
+import {
+  AgnesSparkle,
+  IconButton,
+  KindTile,
+  RecordBar,
+  useNarrow,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { pluralWord } from '../../patterns/pluralize'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
@@ -30,6 +35,21 @@ export function statusWord(status: SaveStatus): string {
   return STATUS_WORDS[status.state]
 }
 
+export interface TopBarHistory {
+  canUndo: boolean
+  canRedo: boolean
+  lockedReason?: string
+  onUndo: () => void
+  onRedo: () => void
+}
+
+export interface TopBarPanel {
+  kind: 'comments' | 'assistant' | 'pages' | 'space'
+  open: boolean
+  count?: number
+  onToggle: () => void
+}
+
 export function TopBar({
   title,
   onTitle,
@@ -38,15 +58,26 @@ export function TopBar({
   onMode,
   busy,
   locked = false,
-  panel,
-  pages = null,
-  actions,
+  panels,
+  backLabel,
+  editingVersion,
+  publishedAs,
   onBack,
   onPreview,
   onPublish,
   onDownload,
   onDiscard,
+  canDiscard = true,
   localBackup,
+  history,
+  pageSettings,
+  onPageSettings,
+  onShare,
+  onSettings,
+  share,
+  renameSignal = 0,
+  leading,
+  crumbs,
 }: {
   title: string
   onTitle: (title: string) => void
@@ -55,118 +86,223 @@ export function TopBar({
   onMode: (mode: EditorMode) => void
   busy: boolean
   locked?: boolean
-  panel: { label: string; open: boolean; onToggle: () => void } | null
-  pages?: { open: boolean; count: number; onToggle: () => void } | null
-  actions?: ReactNode
+  panels: TopBarPanel[]
+  backLabel: string
+  editingVersion: number | null
+  publishedAs: number | null
   onBack: () => void
   onPreview: () => void
   onPublish: () => void
   onDownload: () => void
   onDiscard: () => void
+  canDiscard?: boolean
   localBackup: boolean
+  history?: TopBarHistory
+  pageSettings?: ReactNode
+  onPageSettings?: () => void
+  onShare?: () => void
+  onSettings?: () => void
+  share?: ReactNode
+  renameSignal?: number
+  leading?: { open: boolean; onToggle: () => void; label: string }
+  crumbs?: { label: string; href: string }[]
 }) {
+  const narrow = useNarrow('(max-width: 767px)')
+  const [renaming, setRenaming] = useState(() => !title.trim())
+  useEffect(() => {
+    if (renameSignal > 0) setRenaming(true)
+  }, [renameSignal])
   const problem =
     status.state === 'failed' || status.state === 'conflict' || status.state === 'offline'
+  const other: EditorMode = mode === 'slides' ? 'document' : 'slides'
+  const undoReason = history?.lockedReason ?? (history?.canUndo ? undefined : 'Nothing to undo.')
+  const redoReason = history?.lockedReason ?? (history?.canRedo ? undefined : 'Nothing to redo.')
+  const menu: OverflowMenuItem[] = [
+    ...(narrow && history
+      ? [
+          {
+            label: 'Undo',
+            onSelect: history.onUndo,
+            disabled: !!undoReason,
+            disabledReason: undoReason,
+          },
+          {
+            label: 'Redo',
+            onSelect: history.onRedo,
+            disabled: !!redoReason,
+            disabledReason: redoReason,
+          },
+        ]
+      : []),
+    {
+      label: 'Rename',
+      onSelect: () => setRenaming(true),
+      disabled: locked,
+      disabledReason: locked ? 'This page is read-only.' : undefined,
+      separator: narrow && !!history,
+    },
+    ...(onShare ? [{ label: 'Share…', onSelect: onShare }] : []),
+    ...(onSettings ? [{ label: 'Settings…', onSelect: onSettings }] : []),
+    {
+      label: 'Preview',
+      onSelect: onPreview,
+      disabled: busy,
+      separator: Boolean(onShare || onSettings),
+    },
+    {
+      label: other === 'slides' ? 'Show as slides' : 'Show as a document',
+      onSelect: () => onMode(other),
+      disabled: locked,
+      disabledReason: locked ? 'This page is read-only.' : undefined,
+    },
+    ...(narrow && onPageSettings ? [{ label: 'Page style…', onSelect: onPageSettings }] : []),
+    { label: 'Download as Markdown', onSelect: onDownload, separator: true },
+    ...(canDiscard
+      ? [
+          {
+            label: 'Discard unpublished changes…',
+            onSelect: onDiscard,
+            disabled: busy,
+            danger: true,
+            separator: true,
+          },
+        ]
+      : []),
+  ]
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: 8,
-        padding: '8px 16px',
-        borderBottom: '1px solid var(--ds-border)',
-        background: 'var(--ds-surface)',
-      }}
-    >
-      <IconButton label="Back" variant="invisible" size="icon-sm" onClick={onBack}>
-        <ArrowLeftIcon aria-hidden size={16} />
-      </IconButton>
-      <div style={{ flex: '1 1 220px', minWidth: 160 }}>
-        <TextInput
-          aria-label="Title"
-          value={title}
-          placeholder="Untitled document"
-          autoComplete="off"
-          disabled={locked}
-          onValueChange={onTitle}
-        />
-      </div>
-      <span
-        role="status"
-        aria-live="polite"
-        style={{
-          fontSize: 13,
-          color: problem ? 'var(--ds-warn-ink)' : 'var(--ds-text-muted)',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {statusWord(status)}
-      </span>
-      {!localBackup && (
-        <span style={{ fontSize: 12, color: 'var(--ds-warn-ink)' }}>No backup on this device</span>
-      )}
-      <ToggleGroup
-        type="single"
-        size="small"
-        aria-label="Document type"
-        value={mode}
-        disabled={locked}
-        onValueChange={(next) => {
-          if (next === 'document' || next === 'slides') onMode(next)
-        }}
-      >
-        <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
-        <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
-      </ToggleGroup>
-      {actions}
-      {pages && (
+    <RecordBar
+      back={{ label: backLabel, onClick: onBack }}
+      leading={leading}
+      crumbs={crumbs && crumbs.length > 0 ? crumbs : undefined}
+      lead={<KindTile kind="page" size={20} />}
+      title={title || 'Untitled document'}
+      titleMenu
+      menuLabel="Document actions"
+      titleField={
+        renaming ? (
+          <TextInput
+            aria-label="Title"
+            value={title}
+            placeholder="Untitled document"
+            autoComplete="off"
+            autoFocus
+            onValueChange={onTitle}
+            onBlur={() => {
+              if (title.trim()) setRenaming(false)
+            }}
+            onKeyDown={(event) => {
+              if ((event.key === 'Enter' || event.key === 'Escape') && title.trim()) {
+                event.preventDefault()
+                setRenaming(false)
+              }
+            }}
+          />
+        ) : undefined
+      }
+      marks={
+        <>
+          <span
+            role="status"
+            aria-live="polite"
+            style={{
+              fontSize: 13,
+              color: problem ? 'var(--ds-warn-ink)' : 'var(--ds-text-muted)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {publishedAs !== null && status.state === 'saved'
+              ? `Published as v${publishedAs}`
+              : editingVersion !== null
+                ? `Editing v${editingVersion} · ${statusWord(status)}`
+                : statusWord(status)}
+          </span>
+          {!localBackup && (
+            <span style={{ fontSize: 12, color: 'var(--ds-warn-ink)', whiteSpace: 'nowrap' }}>
+              No backup on this device
+            </span>
+          )}
+        </>
+      }
+      tools={
+        history || pageSettings || share ? (
+          <>
+            {history && (
+              <>
+                <IconButton
+                  label="Undo"
+                  variant="invisible"
+                  size="icon-sm"
+                  disabledReason={undoReason}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={history.onUndo}
+                >
+                  <Undo2Icon aria-hidden size={16} />
+                </IconButton>
+                <IconButton
+                  label="Redo"
+                  variant="invisible"
+                  size="icon-sm"
+                  disabledReason={redoReason}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={history.onRedo}
+                >
+                  <Redo2Icon aria-hidden size={16} />
+                </IconButton>
+              </>
+            )}
+            {pageSettings}
+            {share}
+          </>
+        ) : undefined
+      }
+      primaryAction={
         <Button
           type="button"
-          variant={pages.open ? 'secondary' : 'invisible'}
-          aria-pressed={pages.open}
-          aria-label={
-            pages.count > 0
-              ? `Pages, ${pages.count} draft ${pluralWord(pages.count, 'page')}`
-              : 'Pages'
-          }
-          onClick={pages.onToggle}
+          size="small"
+          variant={publishedAs !== null && status.state === 'saved' ? 'secondary' : 'primary'}
+          disabled={busy}
+          onClick={onPublish}
         >
-          Pages{pages.count > 0 ? ` (${pages.count})` : ''}
+          Publish
         </Button>
+      }
+      menu={menu}
+      panel={panels.map((panel) =>
+        panel.kind === 'comments'
+          ? {
+              open: panel.open,
+              onToggle: panel.onToggle,
+              text: 'Comments',
+              icon: <MessageSquareIcon aria-hidden size={16} />,
+              count: panel.count || undefined,
+              iconOnly: true,
+            }
+          : panel.kind === 'pages'
+            ? {
+                open: panel.open,
+                onToggle: panel.onToggle,
+                text: panel.count
+                  ? `Pages, ${panel.count} draft ${pluralWord(panel.count, 'page')}`
+                  : 'Pages',
+                icon: <FileTextIcon aria-hidden size={16} />,
+                iconOnly: true,
+              }
+            : panel.kind === 'space'
+              ? {
+                  open: panel.open,
+                  onToggle: panel.onToggle,
+                  text: 'Space',
+                  icon: <LayersIcon aria-hidden size={16} />,
+                  iconOnly: true,
+                }
+              : {
+                  open: panel.open,
+                  onToggle: panel.onToggle,
+                  text: 'Agnes',
+                  icon: <AgnesSparkle size={14} />,
+                  ai: true,
+                },
       )}
-      {panel && (
-        <IconButton
-          label={`${panel.open ? 'Hide' : 'Show'} ${panel.label}`}
-          variant={panel.open ? 'secondary' : 'invisible'}
-          size="icon-sm"
-          aria-pressed={panel.open}
-          onClick={panel.onToggle}
-        >
-          <MessageSquareIcon aria-hidden size={16} />
-        </IconButton>
-      )}
-      <Button type="button" variant="secondary" disabled={busy} onClick={onPreview}>
-        <EyeIcon aria-hidden size={16} /> Preview
-      </Button>
-      <Button type="button" variant="primary" disabled={busy} onClick={onPublish}>
-        <SendIcon aria-hidden size={16} /> Publish
-      </Button>
-      <DropdownMenu>
-        <DropdownMenu.Trigger asChild>
-          <IconButton label="More" variant="invisible" size="icon-sm">
-            <MoreHorizontalIcon aria-hidden size={16} />
-          </IconButton>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end">
-          <DropdownMenu.Item onSelect={onDownload}>
-            <DownloadIcon aria-hidden size={14} /> Download as Markdown
-          </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={onDiscard}>
-            <Trash2Icon aria-hidden size={14} /> Discard this working copy
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu>
-    </div>
+    />
   )
 }

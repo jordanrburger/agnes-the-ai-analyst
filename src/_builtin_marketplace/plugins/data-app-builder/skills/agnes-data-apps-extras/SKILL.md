@@ -1,6 +1,6 @@
 ---
 name: agnes-data-apps-extras
-description: Agnes-specific cadence for AI-authored hosted data apps — scaffold-first, draft-branch discipline, in-chat preview, and promote flow. Use whenever a chat user asks you to build, edit, or ship a dashboard/web app, or to show, open or preview one that already exists; loads alongside the general dataapp-development skill, never instead of it.
+description: Agnes-specific cadence for AI-authored hosted data apps — scaffold-first, draft-branch discipline, in-chat preview, and promote flow. Use when a chat user asks you to build, edit, or ship a hosted app, or to show, open or preview one that already exists; loads alongside the general dataapp-development skill, never instead of it. For a dashboard or report, use an artifact (artifact-publisher skill) instead, unless the person asked for an app or needs what only an app can do.
 ---
 
 # Agnes data-apps extras
@@ -13,6 +13,15 @@ storage-access patterns, and troubleshooting; this skill never re-derives any
 of that. This skill only adds: which scaffold to start from, which git branch
 to touch, how to drive the in-chat preview, and how Agnes deploys/promotes
 differ from the other harnesses `dataapp-development` already knows about.
+
+**Artifact or app?** A dashboard or a report is an artifact by default
+(the `artifact-publisher` skill): an app runs its own container and costs
+many times more. Build an app only when the person asked for one, or the need
+is something an artifact cannot do: its own code or backend, a multi-step
+workflow, writing its own stored records, or input that must be saved. When
+unsure, build the artifact. "The dashboarding default" in
+`dataapp-development` picks an app type once an app is decided; it does not
+make an app the default for dashboards.
 
 If you haven't loaded `dataapp-development` yet, load it now. If you're
 unsure which deployment path applies, see `references/path-d.md` — Agnes is
@@ -98,7 +107,8 @@ Copy it into the app's managed
 repo **before** writing a single line of real code,
 then immediately call `data_app_deploy(draft_slug, mode="dev")`. This boots
 the container and warms `npm install` while you write the real
-`src/App.tsx` / `server/index.ts` — HMR picks up your edits from there. Do
+`src/App.tsx` / `server/index.ts`. From then on every push to the draft's
+branch restarts the draft by itself, so a code change needs no redeploy. Do
 not wait for "real" code before the first deploy; a cold first deploy racing
 `npm install` is exactly the failure mode this cadence avoids.
 
@@ -112,6 +122,15 @@ draft, set the clone's remote the way section 0b says for your sandbox: with
 credential (the relay port changes on every runner start, and a credential
 URL would put a push token into the conversation); with it empty, use the URL
 from `data_app_git_credential(slug)`.
+
+People edit the same draft from the app's Code tab while you work, and each of
+their saves is a commit on the draft's branch. So **pull before you edit**
+(`git -C app-repo pull --rebase`) at the start of every turn that changes code;
+a turn that opens with an Agnes note listing what someone saved to the draft
+means your clone is behind. When a push is rejected as non-fast-forward,
+someone saved in between: pull, rebase your commits onto theirs, and push
+again. Keep their change where your commit touches the same lines, and never
+force-push a draft.
 
 ## 3. Preview cadence
 
@@ -142,9 +161,11 @@ If the user asks for changes, keep iterating on the draft branch and re-open
 the live preview when ready. If they publish, follow
 `references/promote-flow.md`.
 
-Use `agnes_data_app_refresh(slug)` after a dependency change or a `mode=dev`
-redeploy (HMR does not pick those up); ordinary `src/**`/`server/**` edits
-don't need it. Call `agnes_data_app_close(slug)` before tearing down a draft
+A push to the draft's branch restarts the draft by itself within a few seconds,
+and the preview pane reloads when your turn ends, so never tell the person a
+code change needs a redeploy. Redeploy with `data_app_deploy(draft_slug,
+mode="dev")` only after a dependency change, then call
+`agnes_data_app_refresh(slug)`. Call `agnes_data_app_close(slug)` before tearing down a draft
 (`data_app_delete_draft`) so the pane never points at a deleted app.
 
 ## 3b. After Publish: who should see it
@@ -348,13 +369,25 @@ a `503 data_app_files_unavailable` is a message for the user, not a retry. See
 Credentials the app needs for another system arrive in the container as
 **environment variables**, never in the repo: read `process.env.NAME` (or
 `os.environ["NAME"]`) at request time, and never log or return it (section 8).
-You cannot set a secret's value yourself, by design. Tell the user to run
+You cannot set a secret's value yourself, by design, and you never ask the user
+to paste one into the chat. In the web chat, call
+`agent_secret_offer(kind="data_app_secret", ref="<slug>/NAME")` once per secret
+the app needs: its card opens a secure form in the user's browser that stores the
+value with the app, asks whether it is a service token (recommended) or a
+personal access token and who owns it, and then offers the redeploy. Say in one
+sentence what the card does. The app's page, `/apps/detail/<slug>`, section
+**Variables & secrets**, does the same outside the chat, for a draft too: the
+person adds the variable there with **Secret** switched on, and a draft's section
+also offers **Copy from live** for the names the live app has. Only in a terminal
+session, where that tool is missing, tell the user to run
 `agnes app secrets set <slug> NAME` (the CLI asks for the value with hidden
-input), and use `data_app_secrets_list(slug)` to see which names exist. A new or
+input). Use `data_app_secrets_list(slug)` to see which names exist. A new or
 changed secret reaches the running app only after a redeploy. Plain,
 non-sensitive configuration can be changed with `data_app_set_settings(slug,
 env={...})` (visible to the owner and admins, so never a credential); names
-starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
+starting `AGNES_` are reserved. Set only values the person gave you or you read
+from a source in this conversation; a value you inferred, such as an address
+derived from another address, waits until the person confirms it. `idle_timeout_s` and `sleep_mode` apply live,
 `env` needs a redeploy (`redeploy_required` in the answer).
 
 ## 12. Scheduled jobs
@@ -364,6 +397,13 @@ tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
 container from the deployed code with the app's secrets and its own token.
 Read `references/jobs.md` before writing one, and print a short last line:
 it becomes the run's summary.
+
+A run started from a draft gets `AGNES_RUN_MODE=draft` (a live run gets
+`live`), but it still writes to the real systems it opens, with whatever
+secrets the draft holds. When the variable is `draft`, skip every write
+outside the app (a webhook, a message, an export to another system) or
+redirect it to a test target, and say in the summary line that it was
+skipped.
 
 ## References
 

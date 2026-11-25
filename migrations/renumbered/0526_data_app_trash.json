@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0526_artifact_access_ends",
+    "0527_chat_session_model",
+    "0528_artifact_live_cursors"
+  ],
+  "stamp": "0529_data_app_trash"
+}

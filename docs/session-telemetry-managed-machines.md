@@ -1,8 +1,8 @@
 # Session telemetry on managed machines
 
 How an administrator points Claude Code and Codex on managed machines (MDM,
-configuration management) at an Agnes server so their sessions arrive as
-telemetry. Individuals do this with `agnes telemetry enable`
+configuration management), and Claude Cowork for a whole Claude organization,
+at an Agnes server so their sessions arrive as telemetry. Individuals do this with `agnes telemetry enable`
 ([user page](../app/user_docs/session-telemetry.md)); this page is for fleets.
 
 ## What gets sent
@@ -17,8 +17,11 @@ center and the admin Sessions pages). Tell people before you roll it out.
 |---|---|
 | Claude Code | `<server>/api/otlp` (the OTLP base; the client appends the signal paths) |
 | Codex | `<server>/api/otlp/v1/logs` (Codex needs the full logs path) |
+| Claude Cowork | `<server>/api/otlp` (the OTLP base; see [Claude Cowork](#claude-cowork-organization-monitoring)) |
 
-Both authenticate with `Authorization: Bearer <telemetry token>`.
+All of them authenticate with `Authorization: Bearer <telemetry token>`. The
+server accepts OTLP over HTTP in protobuf only; a JSON export is refused with
+`415`.
 
 ## Which token
 
@@ -30,7 +33,7 @@ default lifetime is 90 days.
 | Token | How it is minted | Attribution |
 |---|---|---|
 | Per person | `agnes telemetry enable` (or `POST /auth/tokens/telemetry` with the CLI login) | the owner is `verified`: the token identifies the account |
-| Shared, service account | an admin mints it on the Users page: service account → Mint token → kind Session telemetry (alternative: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry", "expires_in_days": null}` from an interactive admin session; `agnes admin service-account token` has no scope option, so it mints an ordinary expiring token) | see below |
+| Shared, service account | an admin mints it on the Users page: service account → Mint token → kind Session telemetry (alternative: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry", "expires_in_days": null}` from an interactive admin session; `agnes admin service-account token` signs in with a token and is refused) | see below |
 
 A per-person token cannot be baked into an MDM profile that is identical on
 every machine, which is why fleets use a shared service-account token or let
@@ -57,6 +60,12 @@ each person run `agnes telemetry enable`.
   ```
 
   Assigning moves the identity's existing sessions to that account.
+  With the `telemetry_identity_hints` switch on, `identities` prints a
+  `hint` under an identity whose sessions sent a `user.email` or
+  `agnes.user` that matched no account, and
+  `agnes admin telemetry claims <identity-id>` shows what the batches of its
+  latest 100 sessions from the last 7 days sent. `agnes admin sessions list --identity <identity-id>`
+  lists its sessions. A hint never attributes a session.
 - Only `agnes.user` and `user.email` are read for attribution. The one other
   resource attribute read is `os.type`, kept on the session as `os_type`
   (`darwin`, `linux`, `windows`) so a rollout that misbehaves on one platform
@@ -210,6 +219,78 @@ headers = { Authorization = "Bearer <telemetry token>" }
 The table header is `[otel.exporter.otlp-http]`. Codex keeps the token in the
 file, so give it owner-only permissions. Codex reads `OTEL_RESOURCE_ATTRIBUTES`
 from its environment for `agnes.user`.
+
+## Claude Cowork: organization monitoring
+
+Cowork exports its sessions as OpenTelemetry logs with `service.name` `cowork`.
+Agnes stores them as sessions of client `cowork` while the
+`cowork_telemetry_ingest` switch is on: in [Instance settings](/admin/server-config),
+**Session telemetry → Accept Cowork sessions over telemetry**. With the switch
+off, Cowork batches are answered and dropped. The setting is made once for the
+whole Claude organization, not per person, so tell people before you turn it on.
+
+**Who sets it.** An owner or admin of a Claude Team or Enterprise organization,
+in the Claude admin console: Organization settings → Data and privacy →
+Monitoring → *Cowork and Cowork in the cloud*. Anthropic documents the
+monitoring export for Claude desktop 1.1.4173 and later; assistant answers need
+1.17377 or later. Running Cowork sessions keep the old settings, so changes
+apply to sessions started after saving.
+
+| Console field | Value |
+|---|---|
+| OTLP endpoint | `https://<your-host>/api/otlp` (the base; the app appends `/v1/logs`) |
+| OTLP protocol | `http/protobuf` |
+| OTLP headers | `Authorization=Bearer <telemetry token>`: a shared service-account telemetry token, see [Which token](#which-token) |
+| Resource attributes | leave `agnes.user` out (see below) |
+
+**Open question, not tested.** Anthropic's Claude Desktop telemetry page says
+the console may refuse to keep a credential in the header field and points to
+the managed `otlpHeadersHelper` key (a script on each device that prints
+`{"Authorization": "Bearer <telemetry token>"}`). Whether the console accepts
+the bearer header for Cowork monitoring, and whether `otlpHeadersHelper` works
+for a first-party Claude organization, has not been checked against a real
+export yet.
+
+**Attribution.** The console's resource attributes apply to every person in the
+organization, so `agnes.user` set there would claim every session for one
+account. Leave it out: Cowork puts the e-mail of the person's Claude account on
+every event (`user.email`), and a shared token attributes the session to the
+active Agnes account with that e-mail as `claimed`, exactly as for Claude Code.
+Where Claude and Agnes e-mails differ, set `agnes.user=<company e-mail>` per
+device through the managed `otlpResourceAttributes` key, or assign the client
+identity with `agnes admin telemetry assign`.
+
+**Content.** What a session carries is chosen per device by the managed
+`otlpContentCapture` key, not in the console:
+
+| Value | What arrives |
+|---|---|
+| `[]` (current versions when the key is unset) | metadata only: token counts, models, timing, tool names and outcomes |
+| `userPrompts` | prompts, and on 1.17377 and later the answers |
+| `assistantResponses` | the answers |
+| `toolDetails` | tool inputs and parameters, and tool error text |
+
+A prompt or answer sent as `<REDACTED>` is treated as no text, the same as
+Claude Code with prompt logging off. Anthropic truncates answers and tool
+content at 61,440 characters by default (`otlpAttrMaxChars`).
+
+**What a Cowork session holds.** Prompts, answers, token usage per request,
+tool calls with their input (MCP tools appear as `mcp_tool`, with the server and
+tool names in their parameters), and calls the person or a policy rejected,
+stored as failed calls. Cowork sends no traces, so tool output text is not
+stored. Usage reports count Cowork turns under Claude Code. Cowork has no
+`/agnes-private` command, so a Cowork session cannot be marked private from
+inside Cowork; analysed Cowork sessions pass the same sensitivity rating as
+every other session before other people see them.
+
+**Network.** The export runs on each person's device, so `<your-host>` must be
+reachable from those devices. When a Cowork session restricts egress, Cowork
+adds the collector host to its allowlist itself. If Agnes refuses or cannot be
+reached, Cowork shows no error and drops the batch.
+
+**To stop.** Clear the Monitoring fields in the Claude admin console, or turn
+the switch off in Agnes, which drops further Cowork batches and keeps the
+sessions already stored.
 
 ## Rotating a shared token
 

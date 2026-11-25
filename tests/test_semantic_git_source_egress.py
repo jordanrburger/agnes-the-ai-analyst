@@ -200,3 +200,113 @@ class TestTheWriteEndpointsRefuseAtWriteTime:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 201, r.text
+
+
+class TestAVaultTokenBeatsTheEnvVar:
+    def _clone(self, monkeypatch, **kwargs):
+        from pathlib import Path
+
+        from src.semantic import transports
+
+        monkeypatch.setenv("GITHUB_TOKEN", "from-env")
+        seen = {}
+
+        def fake_run_git(args, cwd=None, *, url=None, token=None, username=None):
+            seen["token"] = token
+
+        monkeypatch.setattr(transports, "_run_git", fake_run_git)
+        transports._clone(repo_url="https://github.com/org/m.git", ref=None, dest=Path("/nonexistent/clone"), **kwargs)
+        return seen["token"]
+
+    def test_vault_token_wins(self, monkeypatch):
+        assert self._clone(monkeypatch, token_env="GITHUB_TOKEN", vault_token="from-vault") == "from-vault"
+
+    def test_env_var_is_the_fallback(self, monkeypatch):
+        assert self._clone(monkeypatch, token_env="GITHUB_TOKEN", vault_token=None) == "from-env"
+
+    def test_no_credential_when_neither_is_set(self, monkeypatch):
+        assert self._clone(monkeypatch, token_env=None, vault_token=None) == ""
+
+    def test_the_stored_token_is_read_only_while_the_switch_is_on(self, monkeypatch):
+        from src.semantic import git_token
+
+        monkeypatch.setattr(git_token, "system_secrets_repo", lambda: type("R", (), {"get": lambda s, n: "tok"})())
+        monkeypatch.setattr(git_token, "vault_token_enabled", lambda: False)
+        assert git_token.stored_token("ss_1") is None
+        monkeypatch.setattr(git_token, "vault_token_enabled", lambda: True)
+        assert git_token.stored_token("ss_1") == "tok"
+
+
+class TestTheSecretEndpoint:
+    def _create(self, client, token, repo_url="https://github.com/org/models.git"):
+        r = client.post(
+            "/api/admin/semantic-sources",
+            json={"kind": "git", "name": "Models", "adapter": "native", "config": {"repo_url": repo_url}},
+            headers=_auth(token),
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    @pytest.fixture
+    def vault(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
+
+    def test_off_by_default_is_a_409(self, seeded_app):
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        source_id = self._create(client, token)
+        r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "feature_disabled"
+
+    def test_stored_token_is_reported_by_presence_and_dropped_with_the_source(self, seeded_app, vault):
+        from src.repositories import system_secrets_repo
+        from src.semantic.git_token import secret_name
+
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        source_id = self._create(client, token)
+        r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
+        assert r.status_code == 204
+        listed = client.get("/api/admin/semantic-sources", headers=_auth(token))
+        assert [s["secret_stored"] for s in listed.json() if s["id"] == source_id] == [True]
+        assert "tok" not in listed.text
+        assert client.delete(f"/api/admin/semantic-sources/{source_id}", headers=_auth(token)).status_code == 204
+        assert system_secrets_repo().has(secret_name(source_id)) is False
+
+    def test_an_ssh_source_cannot_hold_a_token(self, seeded_app, vault):
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        source_id = self._create(client, token, repo_url="git@github.com:org/models.git")
+        r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
+        assert r.status_code == 400
+
+    def test_a_host_change_drops_the_token(self, seeded_app, vault):
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        source_id = self._create(client, token)
+        client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
+        r = client.put(
+            f"/api/admin/semantic-sources/{source_id}",
+            json={"config": {"repo_url": "https://other.example/models.git"}},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200
+        assert r.json()["secret_stored"] is False
+
+    def test_an_unpinned_host_is_refused_when_the_instance_pins_hosts(self, seeded_app, vault, monkeypatch):
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        source_id = self._create(client, token)
+        monkeypatch.setenv(HOST_ALLOWLIST_ENV, "gitlab.example")
+        r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
+        assert r.status_code == 400
+        assert HOST_ALLOWLIST_ENV in str(r.json()["detail"])
+
+    def test_a_non_admin_cannot_write_it(self, seeded_app, vault):
+        client = seeded_app["client"]
+        source_id = self._create(client, seeded_app["admin_token"])
+        r = client.put(
+            f"/api/admin/semantic-sources/{source_id}/secret",
+            json={"value": "tok"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert r.status_code == 403

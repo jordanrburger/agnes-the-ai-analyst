@@ -1,0 +1,12 @@
+minimumLimaVersion: 2.0.0
+base:
+  - template:_images/ubuntu-24.04
+vmType: vz
+nestedVirtualization: true
+cpus: 8
+memory: "14GiB"
+disk: "60GiB"
+mountType: virtiofs
+portForwards:
+  - guestPort: 8000
+    hostPort: 8000

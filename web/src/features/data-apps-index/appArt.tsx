@@ -76,7 +76,7 @@ function shadeOf(text: string): number {
   return hash
 }
 
-const BRAND = 'var(--ds-primary)'
+const BRAND = 'var(--ds-accent)'
 
 function tint(percent: number, base = 'white'): string {
   return `color-mix(in srgb, ${BRAND} ${percent}%, ${base})`
@@ -186,7 +186,7 @@ export function AppThumb({
       }}
     >
       {coverUrl ? (
-        <img src={coverUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img src={coverUrl} alt="" className="tw:w-full tw:h-full tw:object-cover" />
       ) : (
         <AppArt name={name} slug={slug} description={description} compact />
       )}

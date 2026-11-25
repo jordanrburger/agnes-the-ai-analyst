@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import type { AgentPanel, AgentPanelApi } from './api'
+import { agentPanelApi, type AgentPanel, type AgentPanelApi } from './api'
 import { agentSchedulesApi } from '../agent-schedules/api'
 import { handoffsApi } from '../agent-handoffs/api'
 import { standingApi } from '../personal-agent/standing'
@@ -34,7 +34,7 @@ function open(get: AgentPanelApi['get']) {
     <QueryClientProvider client={client}>
       <PanelBody
         api={{
-          panel: { get },
+          panel: { ...agentPanelApi(createApiClient('', 'http://localhost')), get },
           schedules: agentSchedulesApi(createApiClient('', 'http://localhost')),
           standing: standingApi(createApiClient('', 'http://localhost')),
           handoffs: handoffsApi(createApiClient('', 'http://localhost')),

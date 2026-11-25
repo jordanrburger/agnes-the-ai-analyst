@@ -14,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.helpers.read_scope import collection_scope
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,11 +25,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.corpus_files import CorpusFilesRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     # seed a parent corpus row (corpus_files.corpus_id is not FK-constrained
     # in DuckDB but we use a real id for realism)
     conn.execute("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_test', 'test', 'Test', 'u')")
@@ -128,6 +127,25 @@ def test_add_returns_unique_ids(repo):
         storage_path=None,
     )
     assert id1 != id2
+
+
+def test_list_ids_outside_sharepoint_leaves_out_sharepoint_files(repo):
+    plain = repo.add(
+        corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None
+    )
+    synced = repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    ids = repo.list_ids_outside_sharepoint(CORPUS_ID)
+    assert plain in ids
+    assert (synced in ids) == (type(repo).__name__ == "CorpusFilesRepository")
+    assert repo.list_ids_outside_sharepoint("col_nonexistent") == []
 
 
 def test_get_returns_none_when_missing(repo):
@@ -1367,3 +1385,80 @@ def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(r
     assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1, scope=collection_scope(None)) == 1
     assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100, scope=collection_scope(None)) == 0
     assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100, scope=collection_scope(None)) == 0
+
+
+def _seed_tree(repo):
+    paths = {
+        "root.md": None,
+        "loose.md": "loose.md",
+        "a1.md": "engagements/alpine/a1.md",
+        "a2.md": "/engagements/alpine/a2.md",
+        "deep.md": "engagements/alpine/notes/deep.md",
+        "b1.md": "engagements/Bluefin/b1.md",
+        "pct.md": "engagements/100%_done/pct.md",
+    }
+    for name, path in paths.items():
+        repo.add(
+            corpus_id=CORPUS_ID,
+            filename=name,
+            sha256=f"sha-{name}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=None,
+            path=path,
+        )
+
+
+def test_folder_filter_keeps_only_direct_children(repo):
+    _seed_tree(repo)
+
+    def names(folder: str) -> list[str]:
+        return sorted(r["filename"] for r in repo.list_for_corpus(CORPUS_ID, folder=folder))
+
+    assert names("") == ["loose.md", "root.md"]
+    assert names("engagements/alpine") == ["a1.md", "a2.md"]
+    assert names("/engagements/alpine/") == ["a1.md", "a2.md"]
+    assert names("engagements/alpine/notes") == ["deep.md"]
+    assert names("engagements") == []
+    assert names("engagements/100%_done") == ["pct.md"]
+    assert repo.count_for_corpus(CORPUS_ID, folder="engagements/alpine") == 2
+    assert repo.count_for_corpus(CORPUS_ID) == 7
+
+
+def test_subfolders_counts_nested_files_and_sorts_by_name(repo):
+    _seed_tree(repo)
+    assert [(f["name"], f["path"], f["files"]) for f in repo.subfolders(CORPUS_ID)] == [
+        ("engagements", "engagements", 5)
+    ]
+    inside = repo.subfolders(CORPUS_ID, "engagements")
+    assert [(f["name"], f["path"], f["files"]) for f in inside] == [
+        ("100%_done", "engagements/100%_done", 1),
+        ("alpine", "engagements/alpine", 3),
+        ("Bluefin", "engagements/Bluefin", 1),
+    ]
+    assert all(f["updated_at"] is not None for f in inside)
+    assert repo.subfolders(CORPUS_ID, "engagements/alpine")[0]["path"] == "engagements/alpine/notes"
+    assert repo.subfolders(CORPUS_ID, "engagements/alpine/notes") == []
+
+
+def test_subfolders_honor_the_scope(repo):
+    _seed_tree(repo)
+    assert repo.subfolders(CORPUS_ID, scope=collection_scope(["col_other"])) == []
+    assert len(repo.subfolders(CORPUS_ID, scope=collection_scope([CORPUS_ID]))) == 1
+
+
+def test_has_files_outside_sharepoint_ignores_sharepoint_files(repo):
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is False
+    repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is (type(repo).__name__ == "CorpusFilesRepository")
+    repo.add(corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None)
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is True
+    assert repo.has_files_outside_sharepoint("col_nonexistent") is False

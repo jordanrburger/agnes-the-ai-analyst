@@ -11,10 +11,23 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.chat.copilot_policy import CopilotModelPolicy
+from src.job_priority import PERSON_WAITING
 from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
-WORKER_POLICY = CopilotModelPolicy("claude-opus-5-5", "high")
 logger = logging.getLogger(__name__)
+PARENT_PROTOCOL_VERSIONS = (2, 3, 4)
+
+
+def worker_model_policy(limits: dict[str, Any]) -> CopilotModelPolicy:
+    from app.chat.copilot_background_policy import BACKGROUND_RUN_REASONING_EFFORT, validate_background_run_model
+
+    if limits.get("reasoning_effort") != BACKGROUND_RUN_REASONING_EFFORT:
+        raise BackgroundRunRefused("background_policy_invalid")
+    try:
+        model = validate_background_run_model(limits.get("model"))
+    except ValueError as exc:
+        raise BackgroundRunRefused("background_policy_invalid") from exc
+    return CopilotModelPolicy(model, BACKGROUND_RUN_REASONING_EFFORT)
 
 
 def enabled(config: Any = None) -> bool:
@@ -89,14 +102,25 @@ def _positive(value: Any) -> float:
 
 def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
     from app.agent_execution_policy import get_execution_policy, load_effective_profile
-    from app.chat.copilot_background_policy import background_run_budget_usd
+    from app.chat.copilot_background_policy import (
+        BACKGROUND_RUN_REASONING_EFFORT,
+        background_run_budget_usd,
+        background_run_model,
+        background_run_time_limit_seconds,
+    )
     from app.worker.kinds import _agent_response_job_timeout_seconds
+    from src.repositories import agents_repo
 
     profile = load_effective_profile(agent_id, strict=True) or {}
     try:
         fallback = background_run_budget_usd()
+        model = background_run_model()
+        time_limit = background_run_time_limit_seconds()
     except (ValueError, TypeError) as exc:
         raise BackgroundRunRefused("background_config_invalid") from exc
+    pinned = (agents_repo().get_by_id(agent_id, include_managed=True) or {}).get("model")
+    if pinned:
+        model = worker_model_policy({"model": pinned, "reasoning_effort": BACKGROUND_RUN_REASONING_EFFORT}).model
     caps = [_positive(fallback), _positive(get_execution_policy().run_budget_usd_ceiling)]
     root_budget = profile.get("run_budget_usd")
     if root_budget is not None:
@@ -105,17 +129,17 @@ def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
         if remaining <= 0:
             raise BackgroundRunRefused("run_budget_exhausted")
         caps.append(remaining)
-    seconds = min(600, _agent_response_job_timeout_seconds(agent_id))
+    seconds = min(time_limit, _agent_response_job_timeout_seconds(agent_id))
     return {
         "budget_usd": min(caps),
         "root_budget_usd": root_budget,
         "deadline_at": (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(),
-        **WORKER_POLICY.as_dict(),
+        **CopilotModelPolicy(model, BACKGROUND_RUN_REASONING_EFFORT).as_dict(),
     }
 
 
 def resolve_parent(ticket: dict[str, Any], expected_turn_id: str) -> tuple[dict[str, Any], Any]:
-    from app.chat.copilot_policy import fast_conversation_allowed
+    from app.chat.copilot_policy import background_parent_allowed
     from app.chat.session_status import read_executing_turn
     from app.chat.turn_context import read_turn
     from src.repositories import chat_session_repo, chat_turns_repo
@@ -123,12 +147,13 @@ def resolve_parent(ticket: dict[str, Any], expected_turn_id: str) -> tuple[dict[
     if not enabled() or ticket.get("scope") != "main":
         raise BackgroundRunRefused("background_unavailable")
     parent = chat_session_repo().get_session(ticket.get("session_id"))
-    if parent is None or parent.relay_protocol_version != 4 or not fast_conversation_allowed(parent):
+    if parent is None or parent.relay_protocol_version not in PARENT_PROTOCOL_VERSIONS:
         raise BackgroundRunRefused("background_parent_inactive")
     turn = read_turn(parent.id)
     owner = chat_turns_repo().get_owner(parent.id)
     if (
         turn is None
+        or not background_parent_allowed(parent, caller_user_id=turn.user_id)
         or not turn.is_open()
         or turn.turn_id != read_executing_turn(parent.id)
         or owner is None
@@ -229,26 +254,22 @@ def start(
     return _receipt(binding, replayed=False)
 
 
-def hold_worker_root(binding: dict[str, Any]) -> Any:
+def hold_worker_root(binding: dict[str, Any], idle_timeout_ms: int = 60000) -> Any:
     from app.agent_execution_policy import get_execution_policy, load_effective_profile
     from app.chat.copilot_background_policy import background_run_budget_usd
-    from app.chat.copilot_policy import fast_conversation_allowed
+    from app.chat.copilot_policy import background_parent_allowed
     from src.repositories import chat_session_repo
 
-    claim = repository().hold_root(binding)
+    claim = repository().hold_root(binding, idle_timeout_ms)
     try:
         current = claim.snapshot
         parent = chat_session_repo().get_session(current["parent_session_id"])
-        if not enabled() or not fast_conversation_allowed(parent):
+        if not enabled() or not background_parent_allowed(parent, caller_user_id=current["actor_user_id"]):
             raise BackgroundRunRefused("background_unavailable")
         limits = current["limits"]
         if datetime.now(UTC) >= datetime.fromisoformat(limits["deadline_at"]):
             raise BackgroundRunRefused("background_deadline_exhausted")
-        if (limits.get("model"), limits.get("reasoning_effort")) != (
-            WORKER_POLICY.model,
-            WORKER_POLICY.reasoning_effort,
-        ):
-            raise BackgroundRunRefused("background_policy_invalid")
+        worker_model_policy(limits)
         profile = load_effective_profile(current["agent_id"], strict=True) or {}
         try:
             live_cap = background_run_budget_usd()
@@ -274,11 +295,11 @@ def hold_worker_root(binding: dict[str, Any]) -> Any:
         raise
 
 
-def hold_parent_root(session_id: str) -> Any:
+def hold_parent_root(session_id: str, idle_timeout_ms: int = 60000) -> Any:
     from app.agent_execution_policy import load_effective_profile
     from src.repositories import chat_session_repo
 
-    claim = repository().hold_parent_root(session_id)
+    claim = repository().hold_parent_root(session_id, idle_timeout_ms)
     try:
         parent = chat_session_repo().get_session(session_id)
         if parent is None:
@@ -301,7 +322,7 @@ def worker_policy(session_id: str | None) -> dict[str, Any] | None:
         return None
     claim = hold_worker_root(binding)
     try:
-        return WORKER_POLICY.as_dict()
+        return worker_model_policy(claim.snapshot["limits"]).as_dict()
     finally:
         claim.release()
 
@@ -481,7 +502,9 @@ def wake_result_delivery(job_id: str) -> None:
         return
     job = jobs_repo().get(job_id)
     if job is not None and job["status"] in ("done", "failed"):
-        jobs_repo().enqueue("agent-job-deliveries", {}, idempotency_key="agent-job-deliveries:" + job_id)
+        jobs_repo().enqueue(
+            "agent-job-deliveries", {}, priority=PERSON_WAITING, idempotency_key="agent-job-deliveries:" + job_id
+        )
 
 
 def _publish_result(binding: dict[str, Any], result: dict[str, Any]) -> None:
@@ -512,6 +535,25 @@ def _publish_result(binding: dict[str, Any], result: dict[str, Any]) -> None:
     coordination().publish(status_channel(actor["email"]), json.dumps(frame.model_dump()))
 
 
+def _retry_here_possible(binding: dict[str, Any]) -> bool:
+    from app.agent_execution_policy import load_effective_profile
+
+    try:
+        profile = load_effective_profile(binding["agent_id"], strict=True) or {}
+        caps = [
+            _positive(v)
+            for v in ((binding.get("limits") or {}).get("root_budget_usd"), profile.get("run_budget_usd"))
+            if v is not None
+        ]
+        if not caps:
+            return True
+        spent = sum(session_spend(s) for s in repository().cost_sessions(binding["parent_session_id"]))
+        return spent < min(caps)
+    except Exception:
+        logger.warning("run budget for %s not readable", binding.get("parent_session_id"), exc_info=True)
+        return False
+
+
 def deliver_result(delivery: dict[str, Any]) -> str:
     from app.worker.kinds_agent_job_deliveries import DEFERRED, DELIVERED, PERMANENT
     from src.source_access.session_audience import may_read_repository
@@ -530,7 +572,7 @@ def deliver_result(delivery: dict[str, Any]) -> str:
     if not enabled():
         return DEFERRED
     try:
-        result = repository().append_bound_result(binding["job_id"])
+        result = repository().append_bound_result(binding["job_id"], retry_here=_retry_here_possible(binding))
     except BackgroundRunRefused:
         return PERMANENT
     if result is not None:

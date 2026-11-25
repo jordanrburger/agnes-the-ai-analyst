@@ -31,6 +31,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
@@ -40,6 +41,7 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
+from app.secrets_vault import VaultKeyNotConfiguredError
 from app.serialization import encode_datetime
 from app.services.semantic_layer_list import SemanticLayerList, build_semantic_layer_list
 from app.services.semantic_model_overview import (
@@ -259,10 +261,15 @@ class SemanticSourceSummary(BaseModel):
     owned_model_count: int | None = None
     owned_model_source_ref: str | None = None
     scan_scope: str | None = None
+    secret_stored: bool = False
 
     @field_serializer("last_sync_at", "created_at", "updated_at", when_used="json")
     def _isoformat(self, value: datetime | None) -> str | None:
         return encode_datetime(value) if value is not None else None
+
+
+class SemanticSourceSecretBody(BaseModel):
+    value: str
 
 
 class SemanticSourceProjectionReport(BaseModel):
@@ -276,6 +283,7 @@ class SemanticSourceProjectionReport(BaseModel):
     name_collisions: int = 0
     skipped: list[dict] = []
     warehouse_only: list[dict] = []
+    definition_only: list[dict] = []
 
 
 class SemanticSourceSyncReport(BaseModel):
@@ -836,6 +844,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     were left over after this tick's batch. ``unreadable`` counts uncovered
     tables the semantic-drafter identity cannot read: they are never drafted,
     since every ``schema``/``query`` call of such a session is refused.
+    On a process with no chat manager the sweep returns before selecting
+    any table, so every counter, ``remaining`` and ``unreadable`` included,
+    is 0.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -852,21 +863,23 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.audit_helpers import log_safe
     from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    drafter = ensure_semantic_drafter_user()
-    uncovered = draftable(tables_without_semantic_coverage())
-    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
-    unreadable = len(uncovered) - len(readable)
-    candidates = _sweep_candidates(readable)
+    def _log_sweep(result: dict) -> None:
+        log_safe(
+            user_id=user.get("id"),
+            client_kind=client_kind_from_user(user),
+            action="semantic_auto_draft_sweep",
+            resource="job:semantic-auto-draft-sweep",
+            params=result,
+        )
 
     manager = get_current_chat_manager()
     if manager is None:
-        # Chat disabled instance-wide — nothing this tick can do. Leave
-        # every candidate untouched (no pending stamp) for a later tick.
         result = {
             "triggered": 0,
             "applied": 0,
@@ -874,17 +887,19 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "timed_out": 0,
             "skipped_cap": 0,
             "errored": 0,
-            "remaining": len(candidates),
-            "unreadable": unreadable,
+            "remaining": 0,
+            "unreadable": 0,
         }
-        audit_repo().log(
-            user_id=user.get("id"),
-            client_kind=client_kind_from_user(user),
-            action="semantic_auto_draft_sweep",
-            resource="job:semantic-auto-draft-sweep",
-            params=result,
-        )
+        await run_in_threadpool(_log_sweep, result)
         return result
+
+    def _select_candidates() -> tuple[list[dict], int]:
+        drafter = ensure_semantic_drafter_user()
+        uncovered = draftable(tables_without_semantic_coverage())
+        readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+        return _sweep_candidates(readable), len(uncovered) - len(readable)
+
+    candidates, unreadable = await run_in_threadpool(_select_candidates)
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -902,6 +917,14 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             )
         )
 
+    async def _clear_pending(table_id: str) -> None:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(registry.clear_semantic_draft_pending, table_id)
+
+    def _stamp_and_count(table_id: str) -> int:
+        registry.mark_semantic_draft_pending(table_id)
+        return _pending_count()
+
     triggered = 0
     applied = 0
     no_apply_call = 0
@@ -910,8 +933,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     errored = 0
 
     for table in batch:
-        registry.mark_semantic_draft_pending(table["id"])
-        before = _pending_count()
+        before = await run_in_threadpool(_stamp_and_count, table["id"])
         try:
             outcome = await run_one_shot(
                 manager,
@@ -931,7 +953,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             # without an admin clearing the flag by hand. Clear it here so
             # the table simply falls back into the pool for a later tick
             # once the cap has room.
-            registry.clear_semantic_draft_pending(table["id"])
+            await _clear_pending(table["id"])
             skipped_cap += 1
             continue
         except Exception:
@@ -950,11 +972,11 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
                 "clearing its pending flag so a later tick can retry it",
                 table["id"],
             )
-            registry.clear_semantic_draft_pending(table["id"])
+            await _clear_pending(table["id"])
             errored += 1
             continue
         triggered += 1
-        if _pending_count() > before:
+        if await run_in_threadpool(_pending_count) > before:
             # Filing happens mid-turn, so this is checked before the timeout
             # branch: a session can land its suggestion and STILL have its
             # wait time out afterwards. Either way an admin resolution is
@@ -999,13 +1021,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "remaining": remaining,
         "unreadable": unreadable,
     }
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="semantic_auto_draft_sweep",
-        resource="job:semantic-auto-draft-sweep",
-        params=result,
-    )
+    await run_in_threadpool(_log_sweep, result)
     return result
 
 
@@ -1357,7 +1373,11 @@ def _annotated(sources: list[dict]) -> list[dict]:
     syncs `ok`, owns 0 models, and is otherwise indistinguishable from a
     healthy one.
     """
-    return with_scan_scope(with_owned_model_count(sources))
+    from src.semantic.git_token import stored_source_ids
+
+    rows = with_scan_scope(with_owned_model_count(sources))
+    stored = stored_source_ids([r["id"] for r in rows if r.get("kind") == "git"])
+    return [{**r, "secret_stored": r["id"] in stored} for r in rows]
 
 
 @router.get("/api/admin/semantic-sources", response_model=list[SemanticSourceSummary])
@@ -1434,13 +1454,118 @@ async def update_semantic_source(source_id: str, body: SemanticSourceUpdate, use
     _assert_no_provenance_override(fields.get("config"))
     if fields.get("config") is not None:
         _assert_git_config_is_safe(existing.get("kind") or "", fields["config"])
-    return _annotated([repo.update(source_id, **fields)])[0]
+    host_changed = (
+        fields.get("config") is not None
+        and existing.get("kind") == "git"
+        and _repo_host(existing.get("config")) != _repo_host(fields["config"])
+    )
+    updated = repo.update(source_id, **fields)
+    if host_changed:
+        from src.semantic.git_token import clear_token
+
+        clear_token(source_id)
+    return _annotated([updated])[0]
 
 
 @router.delete("/api/admin/semantic-sources/{source_id}", status_code=204)
 async def delete_semantic_source(source_id: str, user: dict = Depends(require_admin)):
     if not semantic_source_repo().delete(source_id):
         raise HTTPException(status_code=404, detail=f"Semantic source '{source_id}' not found")
+    from src.semantic.git_token import clear_token
+
+    clear_token(source_id)
+
+
+def _repo_host(config: dict | None) -> tuple[str, int | None]:
+    from urllib.parse import urlparse
+
+    try:
+        parts = urlparse(str((config or {}).get("repo_url") or "").strip())
+        return (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return "", None
+
+
+def _require_vault_token_switch() -> None:
+    from src.semantic.git_token import vault_token_enabled
+
+    if not vault_token_enabled():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "feature_disabled",
+                "message": "features.semantic_source_vault_token_enabled is false: turn it on in "
+                "/admin/server-config, or name an environment variable in config.token_env.",
+            },
+        )
+
+
+def _git_source_or_error(source_id: str) -> dict:
+    row = semantic_source_repo().get(source_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Semantic source '{source_id}' not found")
+    if row.get("kind") != "git":
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "not_a_git_source", "message": "Only a git source takes an access token."},
+        )
+    return row
+
+
+@router.put("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
+def set_semantic_source_secret(source_id: str, body: SemanticSourceSecretBody, user: dict = Depends(require_admin)):
+    """Store (or rotate) the vault-held git token of one ``git`` source.
+
+    Write-only: the value is encrypted at rest and never returned; the source
+    summary reports only ``secret_stored``. The clone prefers it over
+    ``config.token_env``. Refused with 400 when the repository host is not on
+    ``AGNES_SEMANTIC_GIT_HOST_ALLOWLIST``, and with 409 ``vault_key_not_configured``
+    when the server has no vault key.
+    """
+    _require_vault_token_switch()
+    from urllib.parse import urlparse
+
+    from src.semantic.git_token import clear_token, store_token, write_lock
+    from src.semantic.transports import validate_git_config
+
+    with write_lock(source_id):
+        row = _git_source_or_error(source_id)
+        value = (body.value or "").strip()
+        if not value or any(ch.isspace() for ch in value):
+            raise HTTPException(status_code=400, detail="secret value must be a single non-empty token")
+        if urlparse(str((row.get("config") or {}).get("repo_url") or "").strip()).scheme not in ("http", "https"):
+            raise HTTPException(status_code=400, detail="a stored token is used only for http(s) repository URLs")
+        try:
+            validate_git_config(row.get("config") or {}, vault_token=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        try:
+            store_token(source_id, value)
+        except VaultKeyNotConfiguredError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
+            ) from exc
+        current = semantic_source_repo().get(source_id)
+        if current is None or _repo_host(current.get("config")) != _repo_host(row.get("config")):
+            clear_token(source_id)
+            raise HTTPException(
+                status_code=409, detail="the repository changed while the token was being stored; set it again"
+            )
+    return Response(status_code=204)
+
+
+@router.delete("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
+def delete_semantic_source_secret(source_id: str, user: dict = Depends(require_admin)):
+    """Drop the vault-held git token of one source; the clone then falls back to
+    ``config.token_env``, or to no credential."""
+    _require_vault_token_switch()
+    from src.semantic.git_token import clear_token, write_lock
+
+    with write_lock(source_id):
+        _git_source_or_error(source_id)
+        clear_token(source_id)
+    return Response(status_code=204)
 
 
 @router.post("/api/admin/semantic-sources/{source_id}/sync", response_model=SemanticSourceSyncReport)
@@ -1467,10 +1592,13 @@ async def sync_semantic_source(source_id: str, user: dict = Depends(require_admi
 
     from dataclasses import asdict
 
+    from src.semantic.adapters import AdapterFeatureDisabled
     from src.semantic.transports import import_source
 
     try:
         report = import_source(source_id)
+    except AdapterFeatureDisabled as exc:
+        raise HTTPException(status_code=409, detail={"error": "feature_disabled", "hint": str(exc)}) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"sync failed: {exc}") from exc
     return asdict(report)
@@ -1646,8 +1774,17 @@ def _accessible_valid_documents(
     return [document for document, _ in _accessible_valid_document_entries(user, conn, model_refs)]
 
 
+def _table_reader(user: dict, conn: duckdb.DuckDBPyConnection):
+    from src.rbac import can_access_table
+
+    return lambda table_id: can_access_table(user, table_id, conn)
+
+
 def _accessible_valid_document_entries(
-    user: dict, conn: duckdb.DuckDBPyConnection, model_refs: set[str] | None = None
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    model_refs: set[str] | None = None,
+    with_links: bool = False,
 ) -> list[tuple[dict[str, Any], list[str]]]:
     documents: list[tuple[dict[str, Any], list[str]]] = []
     # Case-folded once, not per row (the match below is case-insensitive like
@@ -1658,7 +1795,7 @@ def _accessible_valid_document_entries(
         for row in semantic_model_repo().list_all()
         if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
     ]
-    for row in effective_rows(readable):
+    for row in effective_rows(readable, with_links=with_links, can_read_table=_table_reader(user, conn)):
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
@@ -1705,7 +1842,7 @@ def _accessible_valid_rows(user: dict, conn: duckdb.DuckDBPyConnection) -> list[
         if not _can_read_model(user, row, conn):
             continue
         rows.append(row)
-    return effective_rows(rows)
+    return effective_rows(rows, with_links=True, can_read_table=_table_reader(user, conn))
 
 
 # Object detection is best-effort text matching over declared names, not SQL
@@ -1891,7 +2028,9 @@ async def get_semantic_context_endpoint(
     if not isinstance(parsed_selections, list):
         raise HTTPException(status_code=400, detail="selections must be a JSON list of {semantic_type, ids?} objects")
 
-    entries = _accessible_valid_document_entries(user, conn, model_refs=set(model_ids) if model_ids else None)
+    entries = _accessible_valid_document_entries(
+        user, conn, model_refs=set(model_ids) if model_ids else None, with_links=True
+    )
     result = _get_semantic_context([d for d, _ in entries], parsed_selections, [ids for _, ids in entries])
     result["model_hashes"] = {
         row["slug"]: row.get("content_hash") for row in _accessible_valid_rows(user, conn) if row.get("slug")

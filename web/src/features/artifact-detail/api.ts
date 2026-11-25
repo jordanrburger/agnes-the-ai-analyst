@@ -1,7 +1,10 @@
+import type { CheckBody } from '../share-dialog/outcome'
+import { postShareCheck } from '../share-dialog/useShareCheck'
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { z } from 'zod'
+import { decideArtifactAccess } from '../artifact-access/api'
 
 const reminderAgentList = z.union([
   z.object({
@@ -13,6 +16,10 @@ const reminderAgentList = z.union([
 ])
 
 export type ArtifactDetail = components['schemas']['ArtifactDetail']
+export type SpaceListRow = components['schemas']['ArtifactListItem']
+export type SpacePlace = components['schemas']['SpaceMemberInput']
+const SPACES_PAGE = 200
+const SPACES_MAX = 2000
 export type PageContext = components['schemas']['ArtifactPageContext']
 export type ArtifactVersion = components['schemas']['ArtifactVersion']
 export type VersionsResponse = components['schemas']['ArtifactVersionsResponse']
@@ -36,11 +43,16 @@ export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
 export type AccessRequestItem = components['schemas']['AccessRequestItem']
+export type AccessRequestDetail = components['schemas']['AccessRequestDetail']
 export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
 export type VisitsResponse = components['schemas']['ArtifactVisitsResponse']
 export type Visit = components['schemas']['ArtifactVisit']
 export type Webhook = components['schemas']['ArtifactWebhook']
 export type WebhookCreate = components['schemas']['WebhookCreate']
+export type ArtifactGuest = components['schemas']['ArtifactGuest']
+export type ArtifactGuestsResponse = components['schemas']['ArtifactGuestsResponse']
+export type ArtifactGuestInvite = components['schemas']['ArtifactGuestInvite']
+export type ArtifactGuestUpdate = components['schemas']['ArtifactGuestUpdate']
 export type ArtifactWatch = components['schemas']['ArtifactWatch']
 export type DeliveryTestResult = components['schemas']['DeliveryTestResult']
 export type AuthHeader = components['schemas']['AuthHeaderIn']
@@ -49,6 +61,7 @@ export type DataSettings = components['schemas']['ArtifactDataSettings']
 export type DataSettingsUpdate = components['schemas']['DataSettingsUpdate']
 export type DataManifest = components['schemas']['ArtifactDataResponse']
 export type DataQuery = components['schemas']['ArtifactDataQuery']
+export type DataFetch = components['schemas']['ArtifactDataFetch']
 export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 export type ShareState = components['schemas']['ShareStateResponse']
@@ -82,9 +95,11 @@ export const KEYS = {
   graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
+  accessRequest: (requestId: string) => ['artifact-access-request', requestId] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
   visits: (id: string) => ['artifact-detail', id, 'visits'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
+  guests: (id: string) => ['artifact-detail', id, 'guests'] as const,
   data: (id: string) => ['artifact-detail', id, 'data'] as const,
   share: (id: string) => ['artifact-detail', id, 'share'] as const,
   shareGroups: ['artifact-detail', 'share-groups'] as const,
@@ -164,19 +179,43 @@ export const artifactDetailApi = (api: ApiClient) => ({
   spaces: (id: string) => unwrap(api.GET('/api/artifacts/{artifact_id}/spaces', path(id))),
   setSpace: (id: string, enabled: boolean) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/space', { ...path(id), body: { enabled } })),
-  addSpaceMember: (id: string, memberId: string) =>
+  addSpaceMember: (id: string, memberId: string, place: SpacePlace = {}) =>
     unwrap(
       api.PUT('/api/artifacts/{artifact_id}/space-members/{member_id}', {
         params: { path: { artifact_id: id, member_id: memberId } },
-        body: {},
+        body: place,
       }),
     ),
+  allSpaces: async (): Promise<SpaceListRow[]> => {
+    const spaces: SpaceListRow[] = []
+    while (spaces.length < SPACES_MAX) {
+      const page = await unwrap(
+        api.GET('/api/artifacts', {
+          params: {
+            query: {
+              is_space: true,
+              include_trashed: false,
+              limit: SPACES_PAGE,
+              offset: spaces.length,
+            },
+          },
+        }),
+      )
+      const rows = (page.data ?? []).filter(Boolean)
+      spaces.push(...rows)
+      if (rows.length < SPACES_PAGE || spaces.length >= (page.total ?? 0)) break
+    }
+    return spaces
+  },
   removeSpaceMember: (id: string, memberId: string) =>
     unwrap(
       api.DELETE('/api/artifacts/{artifact_id}/space-members/{member_id}', {
         params: { path: { artifact_id: id, member_id: memberId } },
       }),
     ),
+  opened: async (id: string): Promise<void> => {
+    await unwrap(api.POST('/api/artifacts/{artifact_id}/opened', path(id)))
+  },
   detail: (id: string): Promise<ArtifactDetail> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}', path(id))),
   context: (id: string, page?: string): Promise<PageContext> =>
@@ -214,6 +253,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
         id: item.id,
         kind: 'artifact',
         name: item.title ?? 'Untitled',
+        isSpace: item.is_space === true,
       })),
       total: result.total,
       nextOffset:
@@ -242,11 +282,21 @@ export const artifactDetailApi = (api: ApiClient) => ({
       if (page.length < ACCESS_REQUEST_PAGE) return all
     }
   },
-  decideAccessRequest: (requestId: string, decision: 'approve' | 'decline') =>
+  pendingAccessRequest: async (requestId: string): Promise<AccessRequestItem[]> =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts/access-requests', {
+          params: { query: { request_id: requestId } },
+        }),
+      )
+    ).items,
+  checkSharing: (id: string, body: CheckBody) => postShareCheck(api, id, body),
+  decideAccessRequest: (requestId: string, decision: 'approve' | 'decline', level?: string) =>
+    decideArtifactAccess(api, requestId, decision, { level }),
+  accessRequest: (requestId: string) =>
     unwrap(
-      api.POST('/api/artifacts/access-requests/{request_id}/decision', {
+      api.GET('/api/artifacts/access-requests/{request_id}', {
         params: { path: { request_id: requestId } },
-        body: { decision },
       }),
     ),
   reads: (id: string): Promise<ReadsResponse> =>
@@ -262,6 +312,23 @@ export const artifactDetailApi = (api: ApiClient) => ({
       api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
         ...path(id),
         body: { new_owner_user_id: newOwner },
+      }),
+    ),
+  guests: (id: string): Promise<ArtifactGuestsResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/guests', path(id))),
+  inviteGuest: (id: string, body: ArtifactGuestInvite): Promise<ArtifactGuest> =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/guests', { ...path(id), body })),
+  updateGuest: (id: string, guestId: string, body: ArtifactGuestUpdate): Promise<ArtifactGuest> =>
+    unwrap(
+      api.PATCH('/api/artifacts/{artifact_id}/guests/{guest_id}', {
+        params: { path: { artifact_id: id, guest_id: guestId } },
+        body,
+      }),
+    ),
+  removeGuest: (id: string, guestId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/guests/{guest_id}', {
+        params: { path: { artifact_id: id, guest_id: guestId } },
       }),
     ),
   webhooks: async (id: string): Promise<Webhook[]> =>
@@ -336,11 +403,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   searchPeople: async (q: string): Promise<PersonMatch[]> =>
     (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 10 } } }))).data,
-  setVisibility: (id: string, visibility: 'instance' | 'public', password?: string) =>
+  setVisibility: (
+    id: string,
+    visibility: 'instance' | 'public',
+    password?: string,
+    endsAt?: string | null,
+  ) =>
     unwrap(
       api.PUT('/api/artifacts/{artifact_id}/visibility', {
         ...path(id),
-        body: password ? { visibility, password } : { visibility },
+        body: {
+          visibility,
+          ...(password ? { password } : {}),
+          ...(endsAt !== undefined ? { ends_at: endsAt } : {}),
+        },
       }),
     ),
   updateSettings: (id: string, body: SettingsUpdate) =>

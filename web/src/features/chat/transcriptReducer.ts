@@ -84,6 +84,9 @@ type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
+const SENDER_LIMIT_NACK =
+  /^(message_(too_long|empty)|daily_budget_exhausted|max_session_tokens_exhausted|rate_limit_exceeded)$/
+
 const INTERRUPTED_TOOL_RESULT =
   'Tool interrupted before a completion result was received; effects may have occurred.'
 
@@ -143,6 +146,7 @@ const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
   'timeout',
   'cancelled',
   'unattended',
+  'superseded',
 ]
 
 const asApproval = (value: string | null | undefined): ApprovalDecision | undefined =>
@@ -159,6 +163,7 @@ const fromStoredPart = (part: StoredPart | FramePart): MessagePart =>
         args: part.args ?? {},
         result: part.result,
         approval: asApproval(part.approval),
+        ...(part.approval_action ? { approvalAction: part.approval_action } : {}),
       }
 
 const fromStoredCall = (call: StoredToolCall, key: string): ToolPart => ({
@@ -432,6 +437,48 @@ const dropOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =
       !(i.kind === 'message' && i.message.role === 'assistant' && i.message.streaming === true),
   )
 
+const waitingIn = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
+  m.waiting === true && m.turnId !== undefined && turnIds.has(m.turnId)
+
+const takeWaiting = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
+  mapMessages(items, waitingIn(turnIds), (m) => ({ ...m, waiting: false }))
+
+const withoutText = (m: ChatMessage): ChatMessage | null => {
+  const parts = m.parts.filter((part) => part.type !== 'text')
+  return parts.length > 0 ? { ...m, parts } : null
+}
+
+const restartsFor = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
+  m.role === 'assistant' &&
+  m.streaming === true &&
+  !(m.turnId !== undefined && turnIds.has(m.turnId))
+
+const restartOpenAnswer = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
+  mapMessages(items, restartsFor(turnIds), withoutText)
+
+const openAnswerLast = (
+  items: readonly TranscriptItem[],
+  turnIds: ReadonlySet<string>,
+): TranscriptItem[] => {
+  const index = items
+    .map((item) => item.kind === 'message' && restartsFor(turnIds)(item.message))
+    .lastIndexOf(true)
+  const open = items[index]
+  if (index === -1 || index === items.length - 1 || !open) return [...items]
+  return [...items.slice(0, index), ...items.slice(index + 1), open]
+}
+
+const onFollowUpTaken = (state: TranscriptState, turnIds: readonly string[]): TranscriptState => {
+  const taken = new Set(turnIds)
+  const items = openAnswerLast(takeWaiting(restartOpenAnswer(state.items, taken), taken), taken)
+  const changed =
+    items.length !== state.items.length || items.some((item, i) => item !== state.items[i])
+  return changed ? { ...state, items } : state
+}
+
+const hasOpenDecision = (state: TranscriptState) =>
+  Object.values(state.decisions).some((c) => c.decision === null)
+
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
     items,
@@ -542,7 +589,7 @@ const decisionHost = (state: TranscriptState, toolUseId: string | undefined) =>
 const addDecision = (
   state: TranscriptState,
   card: DecisionCard,
-  frame: { id?: string | null; turn_id?: string | null },
+  frame: { id?: string | null; turn_id?: string | null; parked?: boolean | null },
   now: number,
 ): TranscriptState => {
   if (state.decisions[card.requestId]) return state
@@ -564,7 +611,7 @@ const addDecision = (
         )
   return {
     ...state,
-    turnInFlight: true,
+    turnInFlight: frame.parked === true && host !== -1 ? state.turnInFlight : true,
     activity: null,
     decisions: { ...state.decisions, [card.requestId]: card },
     activeTurnId: frame.turn_id ?? state.activeTurnId,
@@ -577,12 +624,14 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   requestId: frame.request_id,
   tool: frame.tool === 'tool' ? '' : frame.tool,
   command: frame.command,
+  commandCut: frame.command_cut === true,
   plan: frame.plan ?? '',
   preview: frame.preview ?? undefined,
-  toolUseId: frame.tool_use_id ?? undefined,
+  toolUseId: frame.tool_use_id ?? frame.request_id,
   decision: null,
   sending: false,
   sessionAllowed: frame.allow_session !== false && !frame.plan,
+  durable: frame.durable === true,
 })
 
 export const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
@@ -619,7 +668,9 @@ const settleDecision = (
 }
 
 const cancelOpenDecisions = (state: TranscriptState): TranscriptState => {
-  const open = Object.values(state.decisions).filter((c) => c.decision === null)
+  const open = Object.values(state.decisions).filter(
+    (c) => c.decision === null && !(c.kind === 'approval' && c.durable),
+  )
   if (open.length === 0) return state
   const decisions = { ...state.decisions }
   let items = state.items
@@ -914,6 +965,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
     },
   )
   return {
@@ -934,6 +986,27 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
         })
       : it,
   )
+
+const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
+  'runner_ready',
+  'token',
+  'activity',
+  'tool_call',
+  'assistant_message',
+  'done',
+  'cancelled',
+  'error',
+])
+
+const withComputerStart = (state: TranscriptState, frame: ServerFrame): TranscriptState => {
+  const starting =
+    frame.type === 'ready'
+      ? frame.computer_starting === true && typeof frame.steering_supported !== 'boolean'
+      : state.computerStarting === true && !ENDS_COMPUTER_START.has(frame.type)
+  return starting === (state.computerStarting === true)
+    ? state
+    : { ...state, computerStarting: starting }
+}
 
 const onFrame = (
   state: TranscriptState,
@@ -1025,7 +1098,10 @@ const onFrame = (
             }
           : settled
       const closed = cancelOpenDecisions(advanced)
-      return endTurn(closed, closeOpenAssistant(closed.items))
+      const items = frame.turn_id
+        ? takeWaiting(closed.items, new Set([frame.turn_id]))
+        : closed.items
+      return endTurn(closed, closeOpenAssistant(items))
     }
     case 'approval_request':
       return addDecision(state, approvalCard(frame), frame, now)
@@ -1094,6 +1170,8 @@ const onFrame = (
           }),
         ],
       }
+    case 'approval_decision_refused':
+      return settleDecision(state, frame.request_id, (card) => ({ ...card, sending: false }))
     case 'question_answer_refused': {
       const reopened = settleDecision(state, frame.request_id, (card) => ({
         ...card,
@@ -1113,6 +1191,8 @@ const onFrame = (
     }
     case 'turn_merged':
       return { ...state, activity: null, items: dropOpenAssistant(state.items) }
+    case 'follow_up_taken':
+      return onFollowUpTaken(state, frame.turn_ids)
     case 'cancelled':
       return endTurn(
         cancelOpenDecisions(state),
@@ -1273,14 +1353,35 @@ const onFrame = (
     }
     case 'user_message_nack': {
       if (frame.reason === 'context_clear_refused') return state
-      const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const explained = SENDER_LIMIT_NACK.test(frame.reason)
+      const nacked = explained
+        ? mapMessages(
+            state.items,
+            (m) =>
+              m.role === 'user' && !!frame.client_msg_id && m.clientMsgId === frame.client_msg_id,
+            () => null,
+          )
+        : setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
           ? notice(
               { ...state, items: nacked },
               { id: `nack-${frame.client_msg_id ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
             )
-          : nacked
+          : explained
+            ? notice(
+                { ...state, items: nacked },
+                {
+                  id: `nack-${frame.client_msg_id ?? now}`,
+                  tone: 'warn',
+                  text:
+                    frame.reason === 'message_empty'
+                      ? chatErrorCopy(brand, frame.message ?? '', frame.reason)
+                      : `${chatErrorCopy(brand, frame.message ?? '', frame.reason)} Your message is back in the box.`,
+                  retry: false,
+                },
+              )
+            : nacked
       const answering = openAssistantIndex(items) !== -1
       return answering || hasSending({ ...state, items })
         ? { ...state, items }
@@ -1321,6 +1422,9 @@ const onFrame = (
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
 
+export const answerStarted = (state: TranscriptState) =>
+  state.turnInFlight && state.computerStarting !== true && !hasSending(state)
+
 const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
   items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))
 
@@ -1338,12 +1442,16 @@ const keepUnsent = (
   const known = new Set(
     [...loaded, ...cleared].flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])),
   )
+  const answered = new Set(
+    loaded.flatMap((m) => (m.role === 'assistant' && m.turnId ? [m.turnId] : [])),
+  )
   return items.filter(
     (i) =>
       i.kind === 'message' &&
       (i.message.status !== undefined ||
         (!i.message.persistedId && i.message.steering?.status === 'unconfirmed')) &&
-      !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
+      !(i.message.clientMsgId && known.has(i.message.clientMsgId)) &&
+      !(i.message.role === 'assistant' && i.message.turnId && answered.has(i.message.turnId)),
   )
 }
 
@@ -1707,6 +1815,7 @@ export const transcriptReducer = (
             clientMsgId: action.clientMsgId,
             createdAt: action.at,
             status: 'sending',
+            ...(state.turnInFlight && !hasOpenDecision(state) ? { waiting: true } : {}),
             ...(action.artifacts && action.artifacts.length > 0
               ? { attachedArtifacts: action.artifacts }
               : {}),
@@ -1777,7 +1886,10 @@ export const transcriptReducer = (
       )
     }
     case 'frame': {
-      const next = onFrame(state, action.frame, action.now, action.brand)
+      const next = withComputerStart(
+        onFrame(state, action.frame, action.now, action.brand),
+        action.frame,
+      )
       if (action.frame.type === 'turn_state')
         return projectConfirmedStops(rememberStopProof(next, action.frame.turn_id, action.frame))
       return action.frame.type === 'assistant_message' ? projectConfirmedStops(next) : next

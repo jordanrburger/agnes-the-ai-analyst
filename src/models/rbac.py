@@ -40,6 +40,8 @@ class User(Base):
     setup_token_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reset_token: Mapped[str | None] = mapped_column(String, nullable=True)
     reset_token_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_reset_token: Mapped[str | None] = mapped_column(String, nullable=True)
+    admin_reset_token_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deactivated_by: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -98,6 +100,8 @@ class User(Base):
     )
     job_scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
 
+    __table_args__ = (Index("ix_users_lower_email", text("lower(email)")),)
+
 
 class UserGroup(Base):
     __tablename__ = "user_groups"
@@ -112,6 +116,9 @@ class UserGroup(Base):
         server_default=text("CURRENT_TIMESTAMP"),
     )
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", name="fk_user_groups_owner_id"), nullable=True, index=True
+    )
 
 
 class UserGroupMember(Base):
@@ -164,9 +171,8 @@ class ResourceGrant(Base):
     Why ``marketplace_plugin`` (and future/unknown types) stay application-validated:
 
     ``marketplace_plugin`` ``resource_id`` is a composite ``"<slug>/<plugin_name>"``
-    path. The ``marketplace_plugins`` table's PK is ``(marketplace_id, name)``
-    where ``marketplace_id`` is the registry UUID, not the slug.  There
-    is no single surrogate column to FK against without denormalising
+    path. The ``marketplace_plugins`` table's PK is ``(marketplace_id, name)``.
+    There is no single surrogate column to FK against without denormalising
     one of the two tables, so this type remains polymorphic: all five
     per-type columns are NULL for ``marketplace_plugin`` rows.  Any
     resource_type not in the 5 typed set also falls through to the

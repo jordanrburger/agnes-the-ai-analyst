@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence
 
 from src.data_apps import keboola_adapter as adapter
+from src.data_apps.slug_check import slug_conflict
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ class ProjectionResult:
     # problem — the columns are there, under names nothing recognised.
     skipped: int = 0
     columns: tuple[str, ...] = ()
+    slug_conflicts: int = 0
 
 
 def project(
@@ -71,6 +73,7 @@ def project(
 
     created = 0
     updated = 0
+    slug_conflicts = 0
     # Seed the keep-list with the present-but-unlinkable ids (see the
     # `keep_external_ids` docstring) so a metadata gap never reads as a delete.
     keep: List[str] = [adapter.source_ref(connection_id, app_id) for app_id in keep_external_ids]
@@ -78,8 +81,13 @@ def project(
         ref = adapter.source_ref(connection_id, rec.external_app_id)
         keep.append(ref)
         existed = repo.get_by_source_ref(ref) is not None
+        slug = adapter.slug_for(connection_id, rec.external_app_id)
+        if not existed and slug_conflict(slug, repo=repo):
+            slug_conflicts += 1
+            logger.warning("linked projection [%s]: slug %s is taken, app %s not linked", connection_id, slug, ref)
+            continue
         repo.upsert_linked(
-            slug=adapter.slug_for(connection_id, rec.external_app_id),
+            slug=slug,
             source_ref=ref,
             name=rec.name,
             description=rec.description,
@@ -102,7 +110,7 @@ def project(
             updated,
             hidden,
         )
-    return ProjectionResult(created=created, updated=updated, hidden=hidden)
+    return ProjectionResult(created=created, updated=updated, hidden=hidden, slug_conflicts=slug_conflicts)
 
 
 def project_from_extract(

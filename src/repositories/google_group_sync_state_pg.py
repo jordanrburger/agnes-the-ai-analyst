@@ -17,6 +17,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+PER_USER_OUTCOMES = ("unavailable:user_not_found",)
+_PER_USER_SQL = ", ".join(f"'{outcome}'" for outcome in PER_USER_OUTCOMES)
+
 
 class GoogleGroupSyncStatePgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -71,14 +74,17 @@ class GoogleGroupSyncStatePgRepository:
             if current is not None and current > fetch_started_at:
                 return False
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = 'google_sync'"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = 'google_sync' "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id},
             )
             for group_id in group_ids:
                 conn.execute(
                     sa.text(
                         """INSERT INTO user_group_members (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, 'google_sync', :b)
+                           SELECT :u, id, 'google_sync', :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "b": added_by},
@@ -164,7 +170,8 @@ class GoogleGroupSyncStatePgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT attempted_at, last_outcome FROM google_group_sync_state "
-                        "WHERE last_outcome = 'soft_failed' AND attempted_at IS NOT NULL "
+                        f"WHERE last_outcome LIKE 'unavailable:%' AND last_outcome NOT IN ({_PER_USER_SQL}) "
+                        "AND attempted_at IS NOT NULL "
                         "ORDER BY attempted_at DESC LIMIT 1"
                     )
                 )

@@ -132,7 +132,7 @@ class DataAppsRepository:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE id = ?", [app_id]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
-    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
+    def get_by_slug(self, slug: str, *, include_trashed: bool = False) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE slug = ?", [slug]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
@@ -140,11 +140,17 @@ class DataAppsRepository:
         self,
         *,
         owner_user_id: str | None = None,
+        owner_user_ids: builtins.list[str] | None = None,
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
+        include_trashed: bool = False,
+        trashed_only: bool = False,
         limit: int = 1000,
+        offset: int = 0,
     ) -> builtins.list[dict[str, Any]]:
+        if trashed_only:
+            return []
         clauses: list[str] = []
         params: list[Any] = []
         if ids is not None:
@@ -155,15 +161,20 @@ class DataAppsRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = ?")
             params.append(owner_user_id)
+        if owner_user_ids is not None:
+            if not owner_user_ids:
+                return []
+            clauses.append(f"owner_user_id IN ({', '.join('?' for _ in owner_user_ids)})")
+            params.extend(owner_user_ids)
         if state is not None:
             clauses.append("state = ?")
             params.append(state)
         if not include_drafts:
             clauses.append("is_draft = FALSE")
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+        params.extend([limit, offset])
         rows = self.conn.execute(
-            f"SELECT {self._SELECT} FROM data_apps {where} ORDER BY created_at DESC LIMIT ?", params
+            f"SELECT {self._SELECT} FROM data_apps {where} ORDER BY created_at DESC, id LIMIT ? OFFSET ?", params
         ).fetchall()
         return [dict(zip(self._COLS, r)) for r in rows]
 
@@ -236,6 +247,16 @@ class DataAppsRepository:
     def set_state(self, app_id: str, state: str, detail: str = "") -> None:
         self.conn.execute(
             "UPDATE data_apps SET state = ?, state_detail = ?, updated_at = now() WHERE id = ?", [state, detail, app_id]
+        )
+
+    def clear_error(self, app_id: str, detail: str) -> bool:
+        return (
+            self.conn.execute(
+                "UPDATE data_apps SET state = 'running', state_detail = '', updated_at = now() "
+                "WHERE id = ? AND state = 'error' AND state_detail = ? RETURNING id",
+                [app_id, detail],
+            ).fetchone()
+            is not None
         )
 
     def record_deploy(self, app_id: str, sha: str) -> None:
@@ -343,6 +364,7 @@ class DataAppsRepository:
         *,
         source_ref_prefix: str | None = None,
         include_hidden: bool = False,
+        include_trashed: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]

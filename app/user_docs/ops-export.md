@@ -7,8 +7,7 @@ requires: ops_export
 ---
 
 The ops export is turned on for this instance. Once a day {{ brand }} computes
-the same operating numbers the operator can read through maintainer access and
-writes them to one Keboola Storage bucket that the operator chose, so the people
+operating numbers about the instance and writes them to one Keboola Storage bucket that the operator chose, so the people
 who run the instance can see how it is doing: LLM spend and errors, sessions,
 tool and action counts, extraction runs, issue counts, counts of people, and the
 health of the company-memory loop. The daily run starts between 00:10 and
@@ -20,25 +19,52 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **Totals per day** for the last days (a week on a normal run and on the first
   run, up to 90 days after a gap), for example calls, tokens, cost, sessions,
   tool calls and errors. An administrator sends older days on purpose with
-  `agnes admin ops-export run --days`.
+  `agnes admin ops-export run --days`. Among them, while Brain definitions are measured,
+  how many analysed conversations got a Brain definition that applied and how
+  many of those used it and were accepted, by kind of definition; never which
+  definition or whose conversation.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
   checks. Also the newest 2,000 chat turns (start, end, duration, how each ended,
-  call counts and cost) and, for the newest 200 failed calls, the turn and session
+  call counts, cost, the model and the token counts) and, for the newest 200 failed calls, the turn and session
   each ran in, how many calls of the same purpose that turn made and how many
   later succeeded. Turns of private conversations are left out; a failed call in
   one keeps its id and time but loses its link to the turn. Calls for a person's own
   memory and for standing-instruction capture are left out. They cover the same last days as the totals, so the first run sends a
   week of rows too, not the whole retention. An administrator can turn the lists
   off with `include_recent` and send totals only.
+- **Spend per person**, one row per day, account, workload and model: calls, the four token
+  counts and cost, in the table `llm_user_daily`; the newest 2,000 recent LLM calls also
+  carry the account id of the person who made the call. Both cover human accounts only, never
+  service accounts or calls made by the system.
+- **Daily spend cap refusals**: each time a person's message is refused because their daily
+  spend cap was reached, one row with the time, the account id, the cap, the amount spent
+  that day, the surface (web, Slack, Teams, ...) and the chat engine, in the table
+  `cap_refusals_recent` (the newest 2,000 rows).
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
+- **The chat settings**, one row per day: the chat engine and provider, the daily spend
+  cap per person, the hourly message limit and whether the Copilot engine is on. These
+  are the values configured on the instance; a setting changed since the gateway last
+  started can show here before it applies.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
   format-check failures and of successful calls on the current cascade model.
-- **Product events**, only while `ops_export.include_product_events` is on (it is off
-  unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
+- **The size of the knowledge graph**, one row per day: the totals of nodes, edges and
+  claims, the number of documents that gave a claim, and whether the graph is on (the
+  counts are zero while it is off), and whether the instance has an ontology: the number
+  of ontology models, of entity types and of relationship types, and a 16-character
+  fingerprint of the rendered ontology with the extraction prompt, which changes when
+  either changes. No name, type name or description.
+- **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
+  how many found nothing, the median and the 95th percentile of the number of results,
+  and the number of people who searched, as a count. It covers searches made through the
+  web app, the CLI, the REST API and an AI client over MCP, and only those that recorded
+  their result count (since about 2 November 2026 for the first three, since the release
+  that added MCP recording for the last). No query text and no filter.
+- **Product events**, unless `ops_export.include_product_events` is turned off (it is on
+  by default), only while product events are on and no receiver endpoint is
   set: one row per event, with its time, name, client, tool name, outcome and the
   kind of actor, to the table `agnes_event`. A person appears only as a one-way
   hash of their e-mail address plus the e-mail domain, and `product_events.include_person`
@@ -49,15 +75,17 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 ## What never leaves the instance
 
 - No prompt, answer, message, title, comment, query, file name or document.
-- No e-mail address, no account id and no person's name. Counts of people are
-  counts, never a list. The one exception is the hashed person id of product
-  events described above; it cannot be read back, but it can be matched by anyone
+- No e-mail address and no person's name. The account id (the instance's internal id
+  of a person, which is not their e-mail address) leaves only in the spend and cap
+  refusal tables above; it can be matched by anyone who holds the instance's list of
+  accounts. Elsewhere counts of people are counts, never a list. The hashed person id of
+  product events described above cannot be read back, but it can be matched by anyone
   who holds the instance's list of e-mail addresses.
 - No credential. The Storage token is stored encrypted and is never shown,
   logged or sent anywhere except to the Storage service as its own sign-in.
 
 Opaque ids in the recent lists can be matched against logs the operator holds, so
-"no account id" does not mean "cannot be linked". On an instance with one active
+"no e-mail address" does not mean "cannot be linked". On an instance with one active
 person, a day's totals are that person's numbers.
 
 ## Where it goes

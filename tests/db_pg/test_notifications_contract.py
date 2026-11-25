@@ -2,17 +2,15 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(params=["duckdb", "pg"])
 def notif(request, tmp_path):
     if request.param == "duckdb":
-        from src.db import _ensure_schema
-        from src.duckdb_conn import _open_duckdb
         from src.repositories.notifications import PendingCodeRepository, TelegramRepository
 
-        conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-        _ensure_schema(conn)
+        conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
 
         def add_user(user_id: str, active: bool = True) -> None:
             conn.execute(

@@ -29,6 +29,10 @@ function returnTo(): string | null {
 }
 
 export const Route = createFileRoute('/apps/detail/$slug')({
+  validateSearch: (search: Record<string, unknown>): { file?: string; return?: string } => ({
+    ...(typeof search.file === 'string' && search.file ? { file: search.file } : {}),
+    ...(typeof search.return === 'string' ? { return: search.return } : {}),
+  }),
   component: DataAppDetailRoute,
 })
 
@@ -71,13 +75,23 @@ function DataAppDetailRoute() {
     query.data !== undefined &&
     (query.data.can_edit ??
       (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
-  const canDiscuss =
-    bootstrap.switches?.data_app_discuss_chat === true && bootstrap.user.can_chat !== false
+  const canDiscuss = bootstrap.user.can_chat !== false && query.data?.can_author !== false
 
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
-  const actions = useDataAppHeaderActions(api, slug, query.data, canManage, canDiscuss)
+  const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
+  const trashEnabled = bootstrap.switches?.data_app_trash === true
+  const actions = useDataAppHeaderActions(
+    api,
+    slug,
+    query.data,
+    canManage,
+    canDiscuss,
+    trashEnabled,
+    bootstrap.artifacts?.viewer === true,
+    bootstrap.switches?.data_app_viewer === true,
+  )
   const fromList = returnTo()
   const back = fromList
     ? { href: fromList, label: 'Artifacts' }
@@ -110,28 +124,45 @@ function DataAppDetailRoute() {
         secondaryAction: actions?.secondaryAction,
         menu: actions?.menu,
       })}
-      notes={(app) => (app.state_detail ? <Note tone="warn">{app.state_detail}</Note> : null)}
+      notes={(app) =>
+        app.trashed_at ? (
+          <Note tone="warn" heading="This app is in trash">
+            {app.kind === 'linked'
+              ? 'Nobody can open or change it here. Its listing and who it was shared with are kept. Restore it to bring it back as it was, or delete it permanently.'
+              : 'Nobody can open or change it, and it is not running. Its code, files, secrets and the data it collected are kept. Restore it to bring it back as it was, or delete it permanently.'}
+          </Note>
+        ) : app.state_detail ? (
+          <Note tone="warn">{app.state_detail}</Note>
+        ) : null
+      }
       sections={(app) =>
-        mainSections(app, {
-          api,
-          canManage,
-          isAdmin: bootstrap.user.is_admin,
-          canBindServiceAccount:
-            bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true,
-          form,
-          canChat: bootstrap.user.can_chat === true,
-          openShare: actions?.openShare,
-        })
+        app.trashed_at
+          ? []
+          : mainSections(app, {
+              api,
+              canManage,
+              isAdmin: bootstrap.user.is_admin,
+              canBindServiceAccount:
+                bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true,
+              form,
+              canChat: bootstrap.user.can_chat === true,
+              agentAccess: bootstrap.switches?.agent_data_app_access === true,
+              openShare: actions?.openShare,
+              codeOpen,
+              onCodeOpenChange: setCodeOpen,
+            })
       }
       aside={(app) =>
-        asideSections(app, {
-          api,
-          canManage,
-          isAdmin: bootstrap.user.is_admin,
-          isOwner: app.owner_user_id === bootstrap.user.id,
-          instanceName: bootstrap.instance.name,
-          openShare: actions?.openShare,
-        })
+        app.trashed_at
+          ? []
+          : asideSections(app, {
+              api,
+              canManage,
+              isAdmin: bootstrap.user.is_admin,
+              isOwner: app.owner_user_id === bootstrap.user.id,
+              instanceName: bootstrap.instance.name,
+              openShare: actions?.openShare,
+            })
       }
       stickyAside
       sectionsBar

@@ -71,6 +71,7 @@ RIGHT_REFUSAL_COPY: dict[str, str] = {
 }
 
 _ADMIN_PACKAGE_PATH = re.compile(r"^/admin/data-packages/([\w\-]+)$")
+_ARTIFACT_PATH = re.compile(r"^/artifacts/([A-Za-z0-9_-]{1,128})/?$")
 
 
 def _readable_package(user: dict, package_id: str) -> dict | None:
@@ -99,12 +100,31 @@ def _package_bridge(path: str, user: dict) -> dict[str, str] | None:
     return {"href": f"/catalog/p/{package['slug']}", "name": package.get("name") or package["slug"]}
 
 
-def _reason(path: str, user: dict | None, code: int, detail: str) -> dict[str, str] | None:
+def _request_destination(user: dict | None, slug: str) -> dict:
+    from app.services.package_access_requests import OFF, destination, latest_package_request
+
+    mode = destination()
+    if mode == OFF:
+        return {}
+    try:
+        request = latest_package_request(user, slug)
+    except Exception:  # noqa: BLE001
+        request = None
+    return {"request_destination": mode, "request": request}
+
+
+def _reason(path: str, user: dict | None, code: int, detail: str) -> dict | None:
     from app.auth.view_as import active_ticket
 
     if detail.startswith("not_shared:") and len(detail.split(":", 2)) == 3:
         _, kind, name = detail.split(":", 2)
-        return {"kind": "not_shared", "object_kind": kind, "name": name}
+        reason = {"kind": "not_shared", "object_kind": kind, "name": name}
+        if kind == "data package":
+            reason.update(_request_destination(user, name))
+        return reason
+    artifact = _ARTIFACT_PATH.match(path) if code == 404 and detail == "artifact_not_found" else None
+    if artifact and user:
+        return {"kind": "artifact_unavailable", "share": artifact.group(1)}
     if detail.startswith("package_not_shared:"):
         return {"kind": "not_shared", "object_kind": "data package", "name": detail.split(":", 1)[1]}
     bridge = _package_bridge(path, user) if code == 403 and user else None

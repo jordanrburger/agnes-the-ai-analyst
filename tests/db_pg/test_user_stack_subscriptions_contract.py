@@ -18,8 +18,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,13 +30,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.user_stack_subscriptions import (
         UserStackSubscriptionsRepository,
     )
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return UserStackSubscriptionsRepository(conn), conn
 
 

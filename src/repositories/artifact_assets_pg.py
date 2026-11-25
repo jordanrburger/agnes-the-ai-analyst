@@ -659,23 +659,102 @@ class ArtifactAssetsPgRepository:
         with self.engine.connect() as conn:
             holders = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT r.artifact_id, r.holder_id FROM artifact_asset_refs r "
-                    "WHERE r.holder_kind = 'working_copy' AND NOT EXISTS "
-                    "(SELECT 1 FROM artifact_working_copies w WHERE w.id = r.holder_id) LIMIT :n"
+                    "SELECT DISTINCT r.artifact_id, r.holder_kind, r.holder_id FROM artifact_asset_refs r "
+                    "WHERE (r.holder_kind = 'working_copy' AND NOT EXISTS "
+                    "(SELECT 1 FROM artifact_working_copies w WHERE w.id = r.holder_id)) "
+                    "OR (r.holder_kind = 'comment_thread' AND NOT EXISTS "
+                    "(SELECT 1 FROM artifact_comment_threads t WHERE t.id = r.holder_id)) "
+                    "OR (r.holder_kind = 'comment_reply' AND NOT EXISTS "
+                    "(SELECT 1 FROM artifact_comment_replies c WHERE c.id = r.holder_id)) LIMIT :n"
                 ),
                 {"n": max(1, int(limit))},
             ).all()
+        tables = {
+            "working_copy": "artifact_working_copies",
+            "comment_thread": "artifact_comment_threads",
+            "comment_reply": "artifact_comment_replies",
+        }
         released = 0
-        for artifact_id, holder_id in holders:
+        for artifact_id, holder_kind, holder_id in holders:
             with self.engine.begin() as conn:
                 exists = conn.execute(
-                    sa.text("SELECT 1 FROM artifact_working_copies WHERE id = :h"), {"h": holder_id}
+                    sa.text(f"SELECT 1 FROM {tables[str(holder_kind)]} WHERE id = :h"), {"h": holder_id}
                 ).first()
                 if exists is None:
                     released += self.release_holder(
-                        conn, str(artifact_id), "working_copy", str(holder_id), None, now=now
+                        conn, str(artifact_id), str(holder_kind), str(holder_id), None, now=now
                     )
         return released
+
+    def link_comment(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        holder_kind: str,
+        holder_id: str,
+        hashes: list[str],
+        *,
+        lease_holder: str,
+        now: datetime | None = None,
+    ) -> list[str]:
+        now = _now(now)
+        wanted = sorted(set(hashes))
+        if not wanted:
+            return []
+        owned = [
+            str(r)
+            for r in conn.execute(
+                sa.text(
+                    "SELECT l.sha256 FROM artifact_asset_leases l JOIN artifact_assets a "
+                    "ON a.artifact_id = l.artifact_id AND a.sha256 = l.sha256 "
+                    "WHERE l.artifact_id = :a AND l.holder = :h AND l.sha256 = ANY(:l) "
+                    "AND l.expires_at > :now AND a.state = 'ready' AND a.media_class = 'image'"
+                ),
+                {"a": artifact_id, "h": lease_holder, "l": wanted, "now": now},
+            ).scalars()
+        ]
+        if not owned:
+            return []
+        return self.sync_holder(conn, artifact_id, holder_kind, holder_id, 0, owned, strict=False, now=now)
+
+    def release_comment_thread(
+        self, conn: Connection, artifact_id: str, thread_id: str, *, now: datetime | None = None
+    ) -> int:
+        replies = [
+            str(r)
+            for r in conn.execute(
+                sa.text(
+                    "SELECT DISTINCT r.holder_id FROM artifact_asset_refs r JOIN artifact_comment_replies c "
+                    "ON c.id = r.holder_id WHERE r.artifact_id = :a AND r.holder_kind = 'comment_reply' "
+                    "AND c.thread_id = :t"
+                ),
+                {"a": artifact_id, "t": thread_id},
+            ).scalars()
+        ]
+        released = self.release_holder(conn, artifact_id, "comment_thread", thread_id, None, now=now)
+        for reply_id in replies:
+            released += self.release_holder(conn, artifact_id, "comment_reply", reply_id, None, now=now)
+        return released
+
+    def comment_image(self, artifact_id: str, thread_id: str, sha256: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {', '.join(f'a.{c.strip()}' for c in COLUMNS.split(','))} FROM artifact_assets a "
+                        "WHERE a.artifact_id = :a AND a.sha256 = :s AND a.state = 'ready' "
+                        "AND a.media_class = 'image' AND EXISTS (SELECT 1 FROM artifact_asset_refs r "
+                        "WHERE r.artifact_id = a.artifact_id AND r.sha256 = a.sha256 AND ("
+                        "(r.holder_kind = 'comment_thread' AND r.holder_id = :t) OR "
+                        "(r.holder_kind = 'comment_reply' AND r.holder_id IN "
+                        "(SELECT c.id FROM artifact_comment_replies c WHERE c.thread_id = :t))))"
+                    ),
+                    {"a": artifact_id, "s": sha256, "t": thread_id},
+                )
+                .mappings()
+                .first()
+            )
+        return None if row is None else dict(row)
 
     def ref_hashes(self, artifact_id: str, holder_id: str, revision: int) -> list[str]:
         with self.engine.connect() as conn:

@@ -1193,7 +1193,12 @@ describe('Assigned to my teams', () => {
   }
   const queue = (responderQueue: boolean): Record<string, Handler> => ({
     'GET /api/issues/mine': () => json({ data: [], count: 0, responder_queue: responderQueue }),
-    'GET /api/issues/assigned': () => json({ data: [OPEN_ONE], count: 1, responder_queue: true }),
+    'GET /api/issues/assigned': () =>
+      json({
+        data: [{ ...OPEN_ONE, responder: TRIAGE.responder }],
+        count: 1,
+        responder_queue: true,
+      }),
   })
 
   it('offers the scope only to a member of a responder group', async () => {
@@ -1207,6 +1212,8 @@ describe('Assigned to my teams', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'Assigned to my teams' }))
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('columnheader', { name: 'Reporter' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Team' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'Data team' })).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/api/issues/assigned')).toBe(true)
   })
 
@@ -1224,7 +1231,7 @@ describe('Assigned to my teams', () => {
       PILOT + '?scope=assigned&report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await within(panel).findByText('With Data team')
+    await within(panel).findByText('Team: Data team')
     expect(within(panel).getByText('about numbers')).toBeInTheDocument()
     const button = within(panel).getByRole('button', { name: 'Reassign' })
     expect(button).toHaveAttribute('aria-disabled', 'true')
@@ -1434,8 +1441,8 @@ describe('Shared with me', () => {
   it('lists the reports someone added you to under their own tab', async () => {
     mount(
       {
-        'GET /api/issues/mine': () => json({ data: [], count: 0, shared_with_me: true }),
-        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1, shared_with_me: true }),
+        'GET /api/issues/mine': () => json({ data: [], count: 0 }),
+        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1 }),
       },
       PILOT + '?scope=shared',
     )

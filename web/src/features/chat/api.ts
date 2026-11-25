@@ -11,6 +11,7 @@ import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
+export type ModelChoices = components['schemas']['ChatModelChoices']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
@@ -51,12 +52,18 @@ const PickerAgentSchema = z.object({
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
   voice_enabled: z.boolean().nullish(),
+  model: z.string().nullish(),
   owner_name: z.string().nullish(),
   ownership: OwnershipSchema,
   card: z.object({ ownership: OwnershipSchema }).nullish(),
 })
 
 const AgentToolsSchema = z.object({ tools_unavailable: z.array(z.unknown()).nullish() })
+
+export const unavailableToolCount = (agent: unknown): number => {
+  const parsed = AgentToolsSchema.safeParse(agent)
+  return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
+}
 
 const PickerSchema = z.union([
   z.object({ data: z.array(PickerAgentSchema) }),
@@ -194,6 +201,25 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDataAppAsk: (
+      slug: string,
+      tab: string | null,
+      question?: string,
+    ): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-ask',
+            profile_context: {
+              data_app_slug: slug,
+              ...(tab ? { tab_id: tab } : {}),
+              ...(question ? { question: question.slice(0, 2000) } : {}),
+            },
+          },
+        }),
+      ),
     createWorkflowDesigner: (artifact: string): Promise<CreatedSession> =>
       call(
         api.POST('/api/chat/sessions', {
@@ -273,6 +299,12 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    followUp: async (chatId: string): Promise<string | null> =>
+      (
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/follow-up', { params: { path: path(chatId) } }),
+        )
+      ).suggestion ?? null,
     prepare: async (chatId: string): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/prepare', { params: { path: path(chatId) } }),
@@ -299,6 +331,15 @@ export const chatApi = (api: ApiClient) => {
     },
     reportWrongAnswer: async (question: string, comment: string): Promise<void> => {
       await call(api.POST('/api/semantic-feedback', { body: { question, comment } }))
+    },
+    models: (): Promise<ModelChoices> => call(api.GET('/api/chat/models')),
+    setModel: async (chatId: string, model: string | null): Promise<void> => {
+      await call(
+        api.PUT('/api/chat/sessions/{chat_id}/model', {
+          params: { path: path(chatId) },
+          body: { model },
+        }),
+      )
     },
     rename: async (chatId: string, title: string): Promise<void> => {
       await call(
@@ -478,6 +519,41 @@ export const chatApi = (api: ApiClient) => {
       if (!response.ok && response.status !== 404)
         throw new ApiError(`${response.status} ${response.statusText}`, response.status)
     },
+    questionOffer: async (chatId: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.GET('/api/chat/{chat_id}/question-offer', { params: { path: { chat_id: chatId } } }),
+        )
+      ).offer ?? null,
+    askQuestionOffer: async (chatId: string, turnId: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.POST('/api/chat/{chat_id}/question-offer', {
+            params: { path: { chat_id: chatId } },
+            body: { turn_id: turnId },
+          }),
+        )
+      ).offer ?? null,
+    answerQuestionOffer: async (askId: string, answer: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.POST('/api/question-offers/{ask_id}/answer', {
+            params: { path: { ask_id: askId } },
+            body: { answer },
+          }),
+        )
+      ).offer ?? null,
+    declineQuestionOffer: async (askId: string): Promise<QuestionOffer | null> =>
+      (
+        await call(
+          api.POST('/api/question-offers/{ask_id}/not-me', { params: { path: { ask_id: askId } } }),
+        )
+      ).offer ?? null,
+    stopQuestionOffers: async (): Promise<void> => {
+      await call(
+        api.PUT('/api/me/preferences/question-offers', { body: { question_offers: false } }),
+      )
+    },
     agents: async (): Promise<PickerAgent[]> => {
       const body: unknown = await call(
         api.GET('/api/v1/agents', { params: { query: { runnable: true, view: 'picker' } } }),
@@ -485,13 +561,6 @@ export const chatApi = (api: ApiClient) => {
       const parsed = PickerSchema.safeParse(body)
       if (!parsed.success) return []
       return Array.isArray(parsed.data) ? parsed.data : parsed.data.data
-    },
-    unavailableToolCount: async (agentId: string): Promise<number> => {
-      const body: unknown = await call(
-        api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } }),
-      )
-      const parsed = AgentToolsSchema.safeParse(body)
-      return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
     journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
       const { response } = await api.POST('/api/telemetry/web-journeys', {
@@ -502,6 +571,8 @@ export const chatApi = (api: ApiClient) => {
     },
   }
 }
+
+export type QuestionOffer = components['schemas']['QuestionOfferOut']
 
 export type ChatApi = ReturnType<typeof chatApi>
 

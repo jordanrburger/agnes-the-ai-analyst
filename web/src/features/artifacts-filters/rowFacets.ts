@@ -1,6 +1,17 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
-import { APP, APP_STATES, HOSTING, PAGE, appStateWord, hostingOf, kindOf } from './appRows'
+import {
+  APP,
+  APP_STATES,
+  APP_TYPES,
+  HOSTING,
+  PAGE,
+  SPACE,
+  appStateWord,
+  hostingOf,
+  kindOf,
+} from './appRows'
+import { appType, HOSTING_LABEL, hostingWord } from '../data-apps-index/state'
 import { accessShort, ownerName } from './columns'
 import {
   DRAFT,
@@ -35,7 +46,7 @@ export function editedBuckets(iso: string | null | undefined, now: Date): string
   return out
 }
 
-const ACCESS = ['Private', 'Selected', 'Everyone', 'Public link'] as const
+const ACCESS = ['Private', 'People and groups', 'Everyone', 'Public link'] as const
 const COMMENTS = ['Has open comments', 'No open comments'] as const
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
@@ -48,7 +59,7 @@ export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
   'comments',
 ])
 
-export const APP_ONLY_FACETS: ReadonlySet<FacetKey> = new Set(['hosting'])
+export const APP_ONLY_FACETS: ReadonlySet<FacetKey> = new Set(['hosting', 'type'])
 
 function appStatusValues(app: NonNullable<ArtifactRowData['app']>): string[] {
   const label = appStateWord(app)
@@ -61,6 +72,8 @@ export interface TagMatch {
   topicMatch?: FacetMatch
   onTopicMatchChange?: (match: FacetMatch) => void
 }
+
+const spaceTitles = new Map<string, string>()
 
 export function rowFacets(
   me: string | null,
@@ -75,14 +88,21 @@ export function rowFacets(
       label: 'Kind',
       values: (row) =>
         !row.app && (row.verifiable_numbers ?? 0) > 0 ? [kindOf(row), REPORT] : [kindOf(row)],
-      order: [PAGE, REPORT, APP],
-      options: [PAGE, REPORT, APP],
+      order: [PAGE, SPACE, REPORT, APP],
+      options: [PAGE, SPACE, REPORT, APP],
     },
     {
       key: 'hosting',
-      label: 'Hosting',
+      label: HOSTING_LABEL,
       values: (row) => (row.app ? [hostingOf(row.app)] : []),
+      display: hostingWord,
       order: HOSTING,
+    },
+    {
+      key: 'type',
+      label: 'Type',
+      values: (row) => (row.app ? [appType(row.app)] : []),
+      order: APP_TYPES,
     },
     {
       key: 'tags',
@@ -131,6 +151,19 @@ export function rowFacets(
       label: 'Origin',
       values: (row) => [row.origin ?? 'person'],
       display: originLabel,
+      single: true,
+    },
+    {
+      key: 'space',
+      label: 'In space',
+      values: (row) => {
+        if (row.is_space && row.title) spaceTitles.set(row.id, row.title)
+        return (row.spaces ?? []).map((space) => {
+          spaceTitles.set(space.id, space.title)
+          return space.id
+        })
+      },
+      display: (id) => spaceTitles.get(id) ?? id,
       single: true,
     },
     {

@@ -18,7 +18,7 @@ When sources disagree, agents follow decisions first, then definitions, then wha
 
 ## Needs review
 
-**Needs review** lists what only you can settle: items that disagree, decisions recorded in your name, open questions you can answer, definitions you own that need a look, and learned items to approve.
+**Needs review** lists what only you can settle: items that disagree, decisions recorded in your name, open questions you can answer, definitions you own that need a look, and learned items to approve. Package usage is shown on definition views; it is not needed to open Needs review.
 
 ## Proposals and their checks
 
@@ -32,4 +32,4 @@ Each learned item says who it applies to: the whole company or one group. With *
 
 ## The map
 
-**Map** shows topics, data packages and the people, clients and projects found in documents on one map. Click a type in the legend to hide it, or double-click it to show only that type.
+**Map** shows the people, clients, projects and other things found in your documents, and how they connect: the same map as in the Library. Click a dot to open it right on the map, with its connections and the documents that mention it, and move from one dot to the next without leaving the map. Click a type in the legend to hide it, or double-click it to show only that type.

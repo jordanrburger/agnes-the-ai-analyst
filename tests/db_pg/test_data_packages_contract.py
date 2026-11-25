@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,20 +44,15 @@ def _seed_table_registry_pg(engine) -> None:
     with engine.begin() as conn:
         for tid, name, conn_id in _SEED_TABLES:
             conn.execute(
-                sa.text(
-                    "INSERT INTO table_registry (id, name, connection_id) "
-                    "VALUES (:id, :name, :connection_id)"
-                ),
+                sa.text("INSERT INTO table_registry (id, name, connection_id) VALUES (:id, :name, :connection_id)"),
                 {"id": tid, "name": name, "connection_id": conn_id},
             )
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.data_packages import DataPackagesRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     _seed_table_registry_duckdb(conn)
     return DataPackagesRepository(conn), conn
 
@@ -243,6 +238,21 @@ def test_list_member_ids_bulk_returns_per_package_lists(repo):
     repo.add_table(a, "t1", added_by="u")
     bulk = repo.list_member_ids_bulk()
     assert bulk[a] == ["t1"]
+
+
+def test_list_tables_for_packages_keeps_requested_packages_and_name_order(repo):
+    first = repo.create(name="First", slug="first", description=None, icon=None, color=None, created_by="u")
+    second = repo.create(name="Second", slug="second", description=None, icon=None, color=None, created_by="u")
+    other = repo.create(name="Other", slug="other", description=None, icon=None, color=None, created_by="u")
+    repo.add_table(first, "t1", added_by="u")
+    repo.add_table(first, "t2", added_by="u")
+    repo.add_table(other, "t3", added_by="u")
+
+    assert repo.list_tables_for_packages([first, second, first]) == {
+        first: [{"id": "t2", "name": "customers"}, {"id": "t1", "name": "orders"}],
+        second: [],
+    }
+    assert repo.list_tables_for_packages([]) == {}
 
 
 def test_list_connection_ids_bulk_skips_unpinned_tables(repo):

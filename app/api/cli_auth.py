@@ -372,7 +372,7 @@ async def rescope_surface(
     token instead. Requirements, both re-checked server-side per request:
 
     - Admin-group membership NOW — ``Depends(require_admin)`` (which also
-      hard-denies agent/co-session principals before any admin lookup). A
+      hard-denies agent principals before any admin lookup). A
       later demotion doesn't matter: enforcement in ``src/rbac.py``
       requires admin AND surface=all at every read, so a demoted owner's
       'all' PAT reads as stack anyway.

@@ -23,7 +23,9 @@ import { jobRunMark } from '../data-app-detail/present'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
+  DIRECTORY_IMPORT_SCOPE_PREFIX,
   READ_DATA_SCOPE,
+  SHAREPOINT_SITES_SCOPE,
   type AccountAppJob,
   type AccountBoundApp,
   type AccountGroup,
@@ -41,7 +43,11 @@ export function boundAppHref(slug: string): string {
 }
 
 export function scopeWords(scope: string): string {
-  return scope === READ_DATA_SCOPE ? 'Read data' : scope
+  if (scope === READ_DATA_SCOPE) return 'Read data'
+  if (scope.startsWith(SHAREPOINT_SITES_SCOPE)) return 'Register SharePoint sites'
+  if (scope.startsWith(DIRECTORY_IMPORT_SCOPE_PREFIX))
+    return `Refresh the directory source ${scope.slice(DIRECTORY_IMPORT_SCOPE_PREFIX.length)}`
+  return scope
 }
 
 function tokenStatus(token: AccountToken, now: number): TokenStatus {
@@ -63,8 +69,10 @@ function GroupChip({ id, name }: { id: string; name?: string | null }) {
 }
 
 export const JOB_RIGHT_WORDS = {
-  'write:sync-groups': 'Manage its own groups',
+  'write:own-groups': 'Manage its own groups',
+  'read:user-lookup': 'Find users',
   'write:service-problems': 'Report service problems',
+  'write:access-policies': 'Write access policies',
 } as const
 
 export function jobRightsWords(scopes: string[]): string {

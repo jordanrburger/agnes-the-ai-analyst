@@ -49,6 +49,8 @@ from pathlib import Path, PurePosixPath
 from fastapi import APIRouter, Body, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
+from services.apps_runner import step_network
+
 router = APIRouter(prefix="/sandboxes", tags=["sandboxes"])
 
 #: Container-name prefix every chat sandbox carries. Mirrors the `/apps/*`
@@ -353,7 +355,7 @@ def _guard_exit_detail(status: int) -> str:
 
 
 def _remove_stale_guards(client, guard_name: str) -> None:
-    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}):
+    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}, ignore_removed=True):
         with contextlib.suppress(Exception):
             container.reload()
             stale = container.status in _STALE_GUARD_STATES and _age_seconds(container) > 2 * _GUARD_WAIT_SECONDS
@@ -406,6 +408,8 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     Replaces any container of the same name — the gateway's names are
     deterministic per chat, so this doubles as leftover cleanup.
     """
+    import docker.errors
+
     client = _guard(name, x_runner_token)
     spec = payload["spec"]
     if str(spec.get("name") or "") != name:
@@ -419,7 +423,16 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     network = str(spec.get("network") or "")
     owner_network = str(spec.get("owner_network") or network)
     owned_networks = {owner_network, f"{owner_network}-internal"} if owner_network else set()
-    if network and network not in owned_networks:
+    step = None
+    if spec.get("step_network") is not None:
+        try:
+            step = step_network.check_spec(spec["step_network"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="bad_step_network") from exc
+        if not owner_network or network != step_network.network_name(name):
+            raise HTTPException(status_code=400, detail="sandbox_network_conflict")
+        owned_networks = owned_networks | {network}
+    elif network and network not in owned_networks:
         raise HTTPException(status_code=400, detail="sandbox_network_conflict")
     limit = spec.get("max_total_sandboxes", 0)
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
@@ -433,18 +446,27 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
 
     requested = spec.get("mem_limit")
     with contextlib.suppress(ValueError, TypeError):
-        requested = str(memory_bytes(requested) + memory_bytes(_GUARD_MEM_LIMIT))
+        extra = memory_bytes(step_network.PROXY_MEM_LIMIT) if step is not None else 0
+        requested = str(memory_bytes(requested) + memory_bytes(_GUARD_MEM_LIMIT) + extra)
     with admission(client, requested, replace_name=name, serialize=True) as old:
         if limit > 0:
             residents = 0
-            for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
-                container.reload()
+            for container in client.containers.list(
+                all=True, filters={"label": f"{OWNER_LABEL}=1"}, ignore_removed=True
+            ):
+                try:
+                    container.reload()
+                except docker.errors.NotFound:
+                    continue
                 networks = ((container.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
-                if container.name != name and owned_networks.intersection(networks) and _state(container) != "stopped":
+                resident = (
+                    owned_networks.intersection(networks) or step_network.network_name(container.name) in networks
+                )
+                if container.name != name and resident and _state(container) != "stopped":
                     residents += 1
             if residents >= limit:
                 raise HTTPException(status_code=503, detail="sandbox_capacity_exceeded")
-        if network:
+        if network and step is None:
             existing_nets = [n for n in client.networks.list(names=[network]) if getattr(n, "name", n) == network]
             if not existing_nets:
                 client.networks.create(network, driver="bridge", internal=bool(spec.get("internal_network")))
@@ -455,30 +477,53 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             if not owned_networks.intersection(old_networks):
                 raise HTTPException(status_code=409, detail="sandbox_network_conflict")
             old.remove(force=True)
+        if step is not None:
+            marks = {k: v for k, v in (spec.get("labels") or {}).items() if k != OWNER_LABEL}
+            instance = str(marks.get(INSTANCE_LABEL) or "")
+            try:
+                step_network.create(
+                    client,
+                    sandbox=name,
+                    image=image,
+                    owner_network=owner_network,
+                    spec=step,
+                    marks=marks,
+                    scope=f"{INSTANCE_LABEL}={instance}" if instance else "",
+                )
+            except Exception as exc:  # noqa: BLE001
+                with contextlib.suppress(Exception):
+                    step_network.remove(client, name)
+                raise HTTPException(status_code=503, detail="step_network_failed") from exc
         pids_limit = int(spec.get("pids_limit") or 0)
-        created = client.containers.run(
-            image,
-            name=name,
-            detach=True,
-            init=True,
-            stdin_open=True,
-            tty=False,
-            entrypoint=["python3", "-I", "-S", "-c", _GUARD_SOURCE, "gate"],
-            command=cmd,
-            healthcheck=_NO_HEALTHCHECK,
-            working_dir=str(spec.get("working_dir") or "") or None,
-            environment=spec.get("env") or {},
-            labels=spec.get("labels") or {},
-            network=network or None,
-            volumes=volumes,
-            mem_limit=spec.get("mem_limit") or None,
-            nano_cpus=int(float(spec.get("cpus") or 1.0) * 1e9),
-            pids_limit=pids_limit or None,
-            user=str(spec.get("user") or "") or None,
-            cap_drop=["ALL"],
-            security_opt=["no-new-privileges:true"],
-            extra_hosts={"host.docker.internal": "host-gateway"},
-        )
+        try:
+            created = client.containers.run(
+                image,
+                name=name,
+                detach=True,
+                init=True,
+                stdin_open=True,
+                tty=False,
+                entrypoint=["python3", "-I", "-S", "-c", _GUARD_SOURCE, "gate"],
+                command=cmd,
+                healthcheck=_NO_HEALTHCHECK,
+                working_dir=str(spec.get("working_dir") or "") or None,
+                environment=spec.get("env") or {},
+                labels=spec.get("labels") or {},
+                network=network or None,
+                volumes=volumes,
+                mem_limit=spec.get("mem_limit") or None,
+                nano_cpus=int(float(spec.get("cpus") or 1.0) * 1e9),
+                pids_limit=pids_limit or None,
+                user=str(spec.get("user") or "") or None,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                extra_hosts={"host.docker.internal": "host-gateway"},
+            )
+        except Exception:
+            if step is not None:
+                with contextlib.suppress(Exception):
+                    step_network.remove(client, name)
+            raise
         refusal = _block_metadata(client, image, name, str(created.id))
         if not refusal:
             try:
@@ -489,6 +534,9 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
         if refusal:
             with contextlib.suppress(Exception):
                 created.remove(force=True)
+            if step is not None:
+                with contextlib.suppress(Exception):
+                    step_network.remove(client, name)
             raise HTTPException(status_code=503, detail=refusal)
     return {"status": "started", "container_id": str(created.id)}
 
@@ -536,6 +584,8 @@ def sandbox_rm(
     _guard(confined_name, x_runner_token)
     c = _api()._container(expected if expected is not None else name)
     if c is None:
+        with contextlib.suppress(Exception):
+            step_network.remove(_api()._docker(), confined_name)
         return {"status": "absent"}
     if expected is not None and (str(c.id) != expected or c.name != confined_name):
         raise HTTPException(status_code=409, detail="sandbox_identity_mismatch")
@@ -547,6 +597,8 @@ def sandbox_rm(
             pass
     c.remove(force=True)
     _forget_guarded(confined_name, str(c.id))
+    with contextlib.suppress(Exception):
+        step_network.remove(_api()._docker(), confined_name)
     return {"status": "removed"}
 
 
@@ -558,7 +610,13 @@ def sandbox_status(name: str, x_runner_token: str | None = Header(default=None))
     _guard(name, x_runner_token)
     c = _api()._container(name)
     if c is None:
-        return {"container": "absent", "exit_code": None, "container_id": None, "metadata_guarded": False}
+        return {
+            "container": "absent",
+            "exit_code": None,
+            "container_id": None,
+            "metadata_guarded": False,
+            "step_network": True,
+        }
     state = _state(c)
     exit_code = None
     if state == "stopped":
@@ -569,6 +627,7 @@ def sandbox_status(name: str, x_runner_token: str | None = Header(default=None))
         "exit_code": exit_code,
         "container_id": str(c.id),
         "metadata_guarded": _metadata_guarded(c),
+        "step_network": True,
     }
 
 
@@ -579,7 +638,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
     gateway's orphan reconciliation sweep."""
     _api()._check_token(x_runner_token)
     rows = []
-    for c in _api()._docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
+    for c in _api()._docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}, ignore_removed=True):
         labels = c.labels or {}
         rows.append(
             {

@@ -50,6 +50,10 @@ class CoordinationBackend(ABC):
         """Return the current value of ``key``, or ``None`` if absent or expired."""
 
     @abstractmethod
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        raise NotImplementedError
+
+    @abstractmethod
     def kv_delete(self, key: str) -> Optional[str]:
         """Atomically get-and-delete ``key`` — single-use ticket semantics.
 
@@ -99,6 +103,9 @@ class CoordinationBackend(ABC):
         """Atomically use one permit under ``key``: decrement a positive count
         (deleting the key at zero) and return ``True``, or return ``False``
         without writing anything when the key is absent, expired or empty."""
+
+    @abstractmethod
+    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float: ...
 
     # -- Leases (leader election, singleton sweeps) --------------------------
 

@@ -10,13 +10,6 @@
  * still exists so Agnes-owned chrome pages on the host can '<link>' the same
  * look, and so the rules are reviewable as CSS rather than as a JS string.
  *
- * Every background is written 'var(--token, #hex)': the reader menu lands in a
- * document that has none of Agnes's design tokens (a self-contained
- * artifact, possibly with its own '--*' names), so a working fallback is
- * mandatory — and the fallback form is also what keeps the raw-hex design
- * guard satisfied. Dark values live under 'prefers-color-scheme', which is the
- * only theme signal available inside somebody else's document.
- *
  * Class prefix 'pubmenu-' and a z-index just under the 32-bit ceiling: the
  * document this is injected into is author-controlled and may itself stack
  * things high.
@@ -31,6 +24,22 @@
  * 'max-height' + 'overflow: auto' below stay only as a safety net.
  */
 
+:where(:root) {
+  --pubmenu-accent: #1442e0;
+  --pubmenu-on-accent: #ffffff;
+  --pubmenu-danger: #c62828;
+  --pubmenu-on-danger: #ffffff;
+  --pubmenu-accent-ink: #1442e0;
+  --pubmenu-ink: #0d1622;
+  --pubmenu-ink-2: #38455a;
+  --pubmenu-muted: #697687;
+  --pubmenu-line: #d8e0ea;
+  --pubmenu-grid: #e6ecf3;
+  --pubmenu-panel: #ffffff;
+  --pubmenu-paper: #f6f8fb;
+  --pubmenu-lift: rgba(13, 22, 34, .22);
+  --pubmenu-lift-panel: rgba(13, 22, 34, .22);
+}
 .pubmenu-btn {
   position: fixed;
   right: 1rem;
@@ -40,25 +49,25 @@
   height: 44px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--pubmenu-accent, #1442e0);
-  background: var(--pubmenu-accent, #1442e0);
-  color: var(--pubmenu-on-accent, #ffffff);
+  border: 1px solid var(--pubmenu-accent);
+  background: var(--pubmenu-accent);
+  color: var(--pubmenu-on-accent);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+  box-shadow: 0 6px 22px var(--pubmenu-lift);
 }
 .pubmenu-btn:hover { opacity: .9; }
-.pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+.pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 2px; }
 .pubmenu-bar {
   display: block;
   width: 18px;
   height: 2px;
   border-radius: 1px;
-  background: var(--pubmenu-on-accent, #ffffff);
+  background: var(--pubmenu-on-accent);
 }
 
 /* Presenting (spec §3): the presenter toolbar's own controls (including its
@@ -79,11 +88,11 @@ html.agnes-presenting .pubmenu { display: none; }
   width: min(23rem, calc(100vw - 2rem));
   max-height: min(34rem, calc(100dvh - 6rem));
   overflow: auto;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border: 1px solid var(--pubmenu-line);
   border-radius: 10px;
-  background: var(--pubmenu-panel, #ffffff);
-  color: var(--pubmenu-ink, #0d1622);
-  box-shadow: 0 10px 34px rgba(13, 22, 34, .22);
+  background: var(--pubmenu-panel);
+  color: var(--pubmenu-ink);
+  box-shadow: 0 10px 34px var(--pubmenu-lift-panel);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .82rem;
   line-height: 1.45;
@@ -102,7 +111,7 @@ html.agnes-presenting .pubmenu { display: none; }
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: var(--pubmenu-ink, #0d1622);
+  color: var(--pubmenu-ink);
 }
 .pubmenu-close {
   flex: none;
@@ -113,14 +122,14 @@ html.agnes-presenting .pubmenu { display: none; }
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--pubmenu-muted, #697687);
+  color: var(--pubmenu-muted);
   cursor: pointer;
 }
-.pubmenu-close:hover { color: var(--pubmenu-ink, #0d1622); }
-.pubmenu-close:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 1px; }
+.pubmenu-close:hover { color: var(--pubmenu-ink); }
+.pubmenu-close:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 1px; }
 
-.pubmenu-status { padding-bottom: .6rem; border-bottom: 1px solid var(--pubmenu-grid, #e6ecf3); }
-.pubmenu-status p { margin: .18rem 0; color: var(--pubmenu-ink-2, #38455a); }
+.pubmenu-status { padding-bottom: .6rem; border-bottom: 1px solid var(--pubmenu-grid); }
+.pubmenu-status p { margin: .18rem 0; color: var(--pubmenu-ink-2); }
 .pubmenu-status p[hidden] { display: none; }
 
 .pubmenu-actions { display: flex; gap: .5rem; margin: .7rem 0; }
@@ -136,21 +145,21 @@ html.agnes-presenting .pubmenu { display: none; }
   cursor: pointer;
   padding: .45rem .55rem;
   border-radius: 6px;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink, #0d1622);
+  border: 1px solid var(--pubmenu-line);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
   text-decoration: none;
 }
-.pubmenu-action:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-action:hover { border-color: var(--pubmenu-accent); }
 
-.pubmenu-group { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid, #e6ecf3); }
+.pubmenu-group { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid); }
 .pubmenu-group-label {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .66rem;
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
-  color: var(--pubmenu-muted, #697687);
+  color: var(--pubmenu-muted);
   margin-bottom: .3rem;
 }
 .pubmenu-row { padding: .3rem 0; }
@@ -162,12 +171,12 @@ html.agnes-presenting .pubmenu { display: none; }
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--pubmenu-accent-ink, #1442e0);
+  color: var(--pubmenu-accent-ink);
   text-decoration: none;
   cursor: pointer;
 }
 .pubmenu-row-title:hover { text-decoration: underline; }
-.pubmenu-row-note { margin: .1rem 0 0; color: var(--pubmenu-ink-2, #38455a); font-size: .74rem; }
+.pubmenu-row-note { margin: .1rem 0 0; color: var(--pubmenu-ink-2); font-size: .74rem; }
 
 .pubmenu-copy {
   font: inherit;
@@ -176,22 +185,25 @@ html.agnes-presenting .pubmenu { display: none; }
   margin-top: .3rem;
   padding: .25rem .55rem;
   border-radius: 6px;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink, #0d1622);
+  border: 1px solid var(--pubmenu-line);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
 }
-.pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-copy:hover { border-color: var(--pubmenu-accent); }
 .pubmenu-copy[hidden] { display: none; }
 .pubmenu-copy[aria-disabled="true"] { cursor: not-allowed; opacity: .6; }
+.pubmenu-copy:disabled { cursor: progress; opacity: .6; }
+a.pubmenu-copy { display: inline-block; text-decoration: none; }
+a.pubmenu-copy[hidden] { display: none; }
 .pubmenu-url {
   display: block;
   width: 100%;
   margin-top: .35rem;
   padding: .3rem .4rem;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border: 1px solid var(--pubmenu-line);
   border-radius: 6px;
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink-2, #38455a);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink-2);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .72rem;
   box-sizing: border-box;
@@ -200,13 +212,13 @@ html.agnes-presenting .pubmenu { display: none; }
 .pubmenu-foot {
   margin: .3rem -.95rem 0;
   padding: .55rem .95rem;
-  border-top: 1px solid var(--pubmenu-grid, #e6ecf3);
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-muted, #697687);
+  border-top: 1px solid var(--pubmenu-grid);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-muted);
   font-size: .72rem;
   border-radius: 0 0 9px 9px;
 }
-.pubmenu-foot a { color: var(--pubmenu-muted, #697687); text-decoration: underline; }
+.pubmenu-foot a { color: var(--pubmenu-muted); text-decoration: underline; }
 
 /* Mobile (spec §8.5 v2): a bottom sheet rather than a floating card, full
    width, anchored to the viewport's bottom edge, with 44px minimum touch
@@ -231,37 +243,20 @@ html.agnes-presenting .pubmenu { display: none; }
 }
 
 @media (prefers-color-scheme: dark) {
-  .pubmenu-btn {
-    border-color: #7aa2ff;
-    background: #7aa2ff;
-    color: #0b1119;
-    box-shadow: 0 6px 22px rgba(0, 0, 0, .55);
+  :where(:root) {
+    --pubmenu-accent: #7aa2ff;
+    --pubmenu-on-accent: #0b1119;
+    --pubmenu-accent-ink: #9dbaff;
+    --pubmenu-ink: #e7edf5;
+    --pubmenu-ink-2: #b3c0d1;
+    --pubmenu-muted: #8e9cae;
+    --pubmenu-line: #22303f;
+    --pubmenu-grid: #141e2b;
+    --pubmenu-panel: #111a25;
+    --pubmenu-paper: #0b1119;
+    --pubmenu-lift: rgba(0, 0, 0, .55);
+    --pubmenu-lift-panel: rgba(0, 0, 0, .6);
   }
-  .pubmenu-btn:focus-visible { outline-color: #e7edf5; }
-  .pubmenu-bar { background: #0b1119; }
-  .pubmenu {
-    border-color: #22303f;
-    background: #111a25;
-    color: #e7edf5;
-    box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
-  }
-  .pubmenu-head h2 { color: #e7edf5; }
-  .pubmenu-close { color: #8e9cae; }
-  .pubmenu-close:hover { color: #e7edf5; }
-  .pubmenu-close:focus-visible { outline-color: #e7edf5; }
-  .pubmenu-status { border-top-color: #141e2b; border-bottom-color: #141e2b; }
-  .pubmenu-status p { color: #b3c0d1; }
-  .pubmenu-action { border-color: #22303f; background: #0b1119; color: #e7edf5; }
-  .pubmenu-action:hover { border-color: #7aa2ff; }
-  .pubmenu-group { border-top-color: #141e2b; }
-  .pubmenu-group-label { color: #8e9cae; }
-  .pubmenu-row-title { color: #9dbaff; }
-  .pubmenu-row-note { color: #b3c0d1; }
-  .pubmenu-copy { border-color: #22303f; background: #0b1119; color: #e7edf5; }
-  .pubmenu-copy:hover { border-color: #7aa2ff; }
-  .pubmenu-url { border-color: #22303f; background: #0b1119; color: #b3c0d1; }
-  .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
-  .pubmenu-foot a { color: #8e9cae; }
 }
 
 .pubspace-return .pubmenu-btn {
@@ -287,9 +282,9 @@ html.agnes-presenting .pubspace-return { display: none; }
   min-height: 36px;
   padding: .35rem .85rem;
   border-radius: 999px;
-  border: 1px solid var(--pubmenu-accent, #1442e0);
-  background: var(--pubmenu-accent, #1442e0);
-  color: var(--pubmenu-on-accent, #ffffff);
+  border: 1px solid var(--pubmenu-accent);
+  background: var(--pubmenu-accent);
+  color: var(--pubmenu-on-accent);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .82rem;
   font-weight: 600;
@@ -302,12 +297,82 @@ html.agnes-presenting .pubspace-return { display: none; }
 }
 .pubchip[hidden] { display: none; }
 .pubchip:hover { opacity: .9; }
-.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 2px; }
 html.agnes-presenting .pubchip { display: none; }
+.pubchips {
+  position: fixed;
+  z-index: 2147483101;
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 1rem);
+  gap: .4rem;
+}
+.pubchips[hidden] { display: none; }
+.pubchips .pubchip { position: static; }
+html.agnes-presenting .pubchips { display: none; }
 @media (max-width: 600px) {
   .pubchip { min-height: 44px; padding: .5rem 1rem; }
 }
 @media (prefers-color-scheme: dark) {
   .pubchip { border-color: #7aa2ff; background: #7aa2ff; color: #0b1119; }
   .pubchip:focus-visible { outline-color: #e7edf5; }
+}
+
+.pubmenu-presence[hidden] { display: none; }
+.pubmenu-presence p[hidden] { display: none; }
+.pubmenu-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.pubmenu-faces { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .1rem 0 .15rem; }
+.pubmenu-faces:empty { display: none; }
+.pubmenu-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 .3rem;
+  border-radius: 999px;
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
+  font-size: .66rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.pubmenu-face-more { color: var(--pubmenu-ink-2); }
+
+.pubmenu-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  z-index: 2147483098;
+  box-sizing: border-box;
+  width: min(24rem, calc(100vw - 2rem));
+  transform: translateX(-50%);
+  padding: .65rem .8rem;
+  border: 1px solid var(--pubmenu-line);
+  border-radius: 10px;
+  background: var(--pubmenu-panel);
+  color: var(--pubmenu-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .78rem;
+  line-height: 1.4;
+  box-shadow: 0 6px 22px var(--pubmenu-lift-panel);
+}
+.pubmenu-notice p { margin: 0; }
+.pubmenu-notice p[hidden] { display: none; }
+.pubmenu-notice .pubmenu-actions { margin: .5rem 0 0; }
+.pubmenu-notice .pubmenu-action:disabled { cursor: progress; opacity: .6; }
+html.agnes-presenting .pubmenu-notice { display: none; }
+@media (max-width: 600px) {
+  .pubmenu-notice { bottom: 4.2rem; }
 }

@@ -19,6 +19,24 @@ def validate_chat_session_id(value: object) -> str:
 
 RELAY_PROTOCOL_VERSION = 2
 COPILOT_ROUTING_PROTOCOL_VERSION = 3
+COPILOT_TOOL_DENIAL_REASONS = frozenset(
+    {
+        "approval_denied",
+        "approval_gate_unavailable",
+        "bound_conversation_required",
+        "not_authorized",
+        "plan_mode",
+        "plugin_hook",
+        "root_session_required",
+        "routing_unavailable",
+        "subagent_disallowed",
+        "subagent_refused",
+        "tool_call_budget",
+        "tool_discovery_unavailable",
+        "unpaired",
+    }
+)
+COPILOT_TOOL_DENIAL_FRAMES_PER_TURN = 100
 
 
 class Surface(str, Enum):
@@ -51,7 +69,6 @@ class ChatSession:
     last_message_at: Optional[datetime]
     message_count: int
     archived: bool
-    is_co_session: bool = False
     ephemeral: bool = False
     # Sandbox lifecycle refs (pause/resume). Nullable; cleared on real kill.
     # NOTE: never index these columns — DuckDB 1.5.3 FK+index bug (src/db.py).
@@ -97,6 +114,7 @@ class ChatSession:
     origin: Optional[str] = None
     private_since: datetime | None = None
     knowledge_repository_touched_at: datetime | None = None
+    model: str | None = None
     delegated_from: str | None = None
     agent_thread: str | None = None
     thread_agent_post_seq: int = 0
@@ -164,17 +182,6 @@ class ConversationHead:
     first_question: str
     questions: int
     last_speaker: str | None
-
-
-@dataclass
-class SessionParticipant:
-    id: str
-    session_id: str
-    user_email: str
-    user_id: str
-    role: str  # 'owner' | 'collaborator'
-    joined_at: Optional[datetime]
-    left_at: Optional[datetime]  # None = active
 
 
 @dataclass

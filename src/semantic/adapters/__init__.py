@@ -30,6 +30,17 @@ class UnknownAdapter(LookupError):
     pass
 
 
+class AdapterFeatureDisabled(ValueError):
+    pass
+
+
+class PowerBiImportDisabled(AdapterFeatureDisabled):
+    def __init__(self) -> None:
+        super().__init__(
+            "Power BI import is switched off: it is part of Ossie 0.3.0 support (semantic_layer.ossie_0_3_enabled)"
+        )
+
+
 @runtime_checkable
 class SemanticAdapter(Protocol):
     def extract(self, config: dict) -> List[str]:
@@ -82,6 +93,8 @@ _BUILTIN_ADAPTERS: Dict[str, tuple[str, str]] = {
     "keboola_metastore": ("connectors.keboola.semantic_ossie", "KeboolaMetastoreAdapter"),
     "snowflake_semantic": ("connectors.snowflake.semantic_ossie", "SnowflakeSemanticAdapter"),
     "databricks_metric_views": ("connectors.databricks.semantic_ossie", "DatabricksMetricViewAdapter"),
+    "powerbi_tmsl": ("src.semantic.adapters.powerbi_tmsl", "PowerBiTmslAdapter"),
+    "powerbi_tmdl": ("src.semantic.adapters.powerbi_tmdl", "PowerBiTmdlAdapter"),
 }
 
 

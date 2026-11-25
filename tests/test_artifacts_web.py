@@ -390,7 +390,7 @@ def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo)
 
     rows = artifact_shared_with(fake_repo, "pub-1")
 
-    assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False}]
+    assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False, "ended": False}]
 
 
 @pytest.mark.parametrize(

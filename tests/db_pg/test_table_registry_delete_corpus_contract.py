@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,11 +38,7 @@ class _Ctx:
 def ctx(request, tmp_path, monkeypatch):
     backend = request.param
     if backend == "duckdb":
-        import duckdb as _duckdb
-        from src.db import _ensure_schema
-
-        conn = _duckdb.connect(str(tmp_path / "duck.duckdb"))
-        _ensure_schema(conn)
+        conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
         yield _Ctx("duckdb", conn=conn)
         conn.close()
     else:

@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { readOnlyCopy } from './errorCopy'
+import { chatErrorCopy, readOnlyCopy } from './errorCopy'
 import {
   emptyTranscript,
   type ChatMessage,
   type HistoryMessage,
   type TranscriptState,
 } from './model'
-import { stopProofCandidates, transcriptReducer, type TranscriptAction } from './transcriptReducer'
+import {
+  answerStarted,
+  stopProofCandidates,
+  transcriptReducer,
+  type TranscriptAction,
+} from './transcriptReducer'
 
 const run = (actions: TranscriptAction[], from: TranscriptState = emptyTranscript) =>
   actions.reduce(transcriptReducer, from)
@@ -26,6 +31,68 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('says the computer is starting only while the server says so, and why it could not', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(starting.computerStarting).toBe(true)
+    expect(
+      run([frame({ type: 'ready', steering_supported: true })], starting).computerStarting,
+    ).toBe(false)
+    const reason =
+      'Your computer could not start: the host that runs computers is not reachable right now.'
+    const failed = run(
+      [frame({ type: 'error', kind: 'computer_start_failed', message: reason })],
+      starting,
+    )
+    expect(failed.computerStarting).toBe(false)
+    expect(notices(failed)).toEqual([expect.objectContaining({ text: reason })])
+  })
+
+  it('says a saved message hit the conversation limit, offers to ask again and never counts it as started', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(answerStarted(starting)).toBe(false)
+    const refused = run(
+      [
+        frame({
+          type: 'error',
+          kind: 'concurrency_cap',
+          persisted: true,
+          client_msg_id: 'c1',
+          message_id: 'm1',
+          message: 'server copy',
+        }),
+      ],
+      starting,
+    )
+    expect(refused.turnInFlight).toBe(false)
+    expect(answerStarted(refused)).toBe(false)
+    expect(messages(refused)).toEqual([
+      expect.objectContaining({ clientMsgId: 'c1', status: undefined }),
+    ])
+    expect(notices(refused)).toEqual([
+      expect.objectContaining({
+        tone: 'warn',
+        retry: true,
+        resendId: undefined,
+        askAgainId: 'c1',
+        text: chatErrorCopy('Agnes', 'server copy', 'concurrency_cap', { persisted: true }),
+      }),
+    ])
+    const answering = run(
+      [
+        frame({ type: 'user_message_ack', client_msg_id: 'c1', message_id: 'm1' }),
+        frame({ type: 'ready', steering_supported: true }),
+      ],
+      starting,
+    )
+    expect(answerStarted(answering)).toBe(true)
+  })
+
   it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
     const state = run([
       { type: 'send', clientMsgId: 'q1', text: 'First question', at: 'now' },
@@ -462,7 +529,7 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
-  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+  it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
     'goes read-only on %s without a second notice from the close',
     (kind) => {
       const state = run([
@@ -621,6 +688,47 @@ describe('transcript reducer', () => {
         .filter((m) => m.role === 'assistant')
         .map((m) => m.parts),
     ).toEqual([[{ type: 'text', text: 'both answered' }]])
+  })
+
+  it('shows a message sent mid-answer as waiting until the agent takes it, then answers below it', () => {
+    const waiting = (state: TranscriptState) =>
+      messages(state)
+        .filter((m) => m.waiting)
+        .map((m) => m.turnId)
+    const sent = run([
+      { type: 'send', clientMsgId: 'm1', text: 'revenue 2024?', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'p1', turn_id: 'a' }),
+      frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),
+      frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
+      { type: 'send', clientMsgId: 'm2', text: 'and 2025?', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'm2', message_id: 'p2', turn_id: 'b' }),
+    ])
+    expect(waiting(sent)).toEqual(['b'])
+    expect(run([frame({ type: 'follow_up_taken', turn_ids: ['a'] })], sent)).toBe(sent)
+    const taken = run(
+      [
+        frame({ type: 'follow_up_taken', turn_ids: ['b'] }),
+        frame({ type: 'token', text: '2024: 10, 2025: 12', turn_id: 'a' }),
+      ],
+      sent,
+    )
+    expect(waiting(taken)).toEqual([])
+    expect(messages(taken).map((m) => [m.role, m.parts.map((part) => part.type)])).toEqual([
+      ['user', ['text']],
+      ['user', ['text']],
+      ['assistant', ['tool', 'text']],
+    ])
+    expect(messages(taken).at(-1)?.parts.at(-1)).toEqual({
+      type: 'text',
+      text: '2024: 10, 2025: 12',
+    })
+    expect(waiting(run([frame({ type: 'done', turn_id: 'b' })], sent))).toEqual([])
+    const otherViewer = run([
+      frame({ type: 'tool_call', tool_use_id: 't1', tool: 'query', args: {}, turn_id: 'a' }),
+      frame({ type: 'token', text: 'Revenue in 2024 ', turn_id: 'a' }),
+      frame({ type: 'follow_up_taken', turn_ids: ['b'] }),
+    ])
+    expect(messages(otherViewer).map((m) => m.parts.map((part) => part.type))).toEqual([['tool']])
   })
 
   it('keeps undelivered submits across a history reload unless the server has them', () => {

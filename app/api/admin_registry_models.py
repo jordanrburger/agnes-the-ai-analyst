@@ -75,7 +75,6 @@ class TableRegistryRow(BaseModel):
     access_policy_note: str | None = None
     access_policy_updated_at: RegistryStamp | None = None
     access_policy_updated_by: str | None = None
-    access_policy_required_identity: str | None = None
     policy_mapping: bool | None = None
     enforcement_mode: Literal["service", "passthrough"] | None = None
     inherited_enforcement_mode: Literal["service", "passthrough"] | None = None
@@ -88,6 +87,7 @@ class TableRegistryRow(BaseModel):
 
     last_sync_status: str
     last_sync_error: str | None = None
+    last_sync_wait_until: str | None = None
     precision_notice: list[str] | None = None
     last_sync: str | None = None
     last_sync_display: str | None = None
@@ -104,6 +104,7 @@ class TableRegistryRow(BaseModel):
     packaged: bool
 
     policy_mapping_status: list[RegistryPolicyMappingStatus] | None = None
+    policy_unknown_groups: list[str] | None = None
 
 
 class RegistryListResponse(BaseModel):

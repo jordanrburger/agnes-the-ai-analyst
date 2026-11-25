@@ -15,20 +15,18 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (not bare `duckdb.connect`) so the session
     # timezone is pinned to UTC — matches the production helper and the
     # `tests/test_duckdb_session_tz.py` regression guard.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.session_processor_state import (
         SessionProcessorStateRepository,
     )
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "repo": SessionProcessorStateRepository(conn),
         "conn": conn,

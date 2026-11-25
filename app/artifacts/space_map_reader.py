@@ -13,12 +13,13 @@ from app.artifacts.reader_auth import ReaderContext, resolve_space_context, reso
 from src.artifacts.space_map import MapAccess
 from src.artifacts.errors import InvalidContent
 
-ENTRY = "src/islands/space-map/main.tsx"
+ENTRY = "src/reader/space-map/main.tsx"
+PAGE_MAP_ENTRY = "src/reader/page-map/main.tsx"
 STATIC = Path(__file__).resolve().parents[1] / "web" / "static"
 SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|woff|ttf|svg|png)$")
 
 
-def bundle() -> tuple[str, set[str]]:
+def bundle(entry: str = ENTRY) -> tuple[str, set[str]]:
     try:
         manifest = json.loads((STATIC / "spa" / ".vite" / "manifest.json").read_text())
         visited: set[str] = set()
@@ -38,11 +39,13 @@ def bundle() -> tuple[str, set[str]]:
             for child in [*row.get("imports", []), *row.get("dynamicImports", [])]:
                 visit(child)
 
-        visit(ENTRY)
+        visit(entry)
         tags = "".join(f'<link rel="stylesheet" href="/static/spa/{name}">' for name in sorted(styles))
-        tags += f'<script type="module" src="/static/spa/{manifest[ENTRY]["file"]}"></script>'
+        tags += f'<script type="module" src="/static/spa/{manifest[entry]["file"]}"></script>'
         return tags, assets
     except (OSError, ValueError, KeyError, TypeError):
+        if entry != ENTRY:
+            return "", set()
         return '<p role="alert">The space map is unavailable. Please try again after the next update.</p>', set()
 
 
@@ -64,7 +67,7 @@ def _number(request: Request, name: str, default: int, maximum: int) -> int:
 
 
 def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict]], dict[str, MapAccess]]:
-    from app.artifacts.access import effective_levels, human_id, role_name
+    from app.artifacts.access import effective_levels, human_id, public_link_active, role_name
     from app.artifacts.reader_auth import _without_admin
     from app.instance_config import artifacts_config
     from src.artifacts.secrets import password_active
@@ -85,7 +88,7 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
                 output[key] = MapAccess(True, "Owner" if owner else role_name(member.level) or "Reader")
             else:
                 level = levels.get(key)
-                public = artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny"
+                public = public_link_active(artifact) and artifacts_config().get("external_access") != "deny"
                 reason = (
                     "password"
                     if password_active(artifact) and (level or public)
@@ -177,7 +180,7 @@ def project(
     from src.artifacts.space_map import map_enabled, snapshot
     from src.repositories import artifact_spaces_repo, artifacts_repo
 
-    if not map_enabled():
+    if ctx.guest is not None or not map_enabled():
         return None
     repo = artifacts_repo()
     spaces = artifact_spaces_repo()
@@ -238,8 +241,7 @@ def project(
         limit=limit,
         include_links=native and request.query_params.get("include_links") in {"1", "true"},
     )
-    from app.artifacts.headers import main_origin
-    from src.artifacts import access_requests
+    from src.artifacts.space_map import offer_access_request
 
     if ctx.read_only:
         value["root"]["settings_url"] = None
@@ -253,13 +255,7 @@ def project(
             node["access_url"] = node["url"]
             node["action_label"] = "Unlock" if reason == "password" else "Sign in"
         elif ctx.user is not None and not ctx.read_only and ctx.binding and ctx.binding.get("sb") == "cookie":
-            artifact = repo.get_by_share_id(node["share_id"])
-            if artifact is not None and access_requests.request_eligible(artifact, ctx.user):
-                node["request_access_url"] = (
-                    f"{main_origin()}/artifacts-access?share={quote(node['share_id'], safe='')}"
-                )
-                node["access_url"] = node["request_access_url"]
-                node["action_label"] = "Request access"
+            offer_access_request(node, ctx.user, repo)
     if rebased:
         value["root_rebased"] = True
     hint = request.query_params.get("space_map")
@@ -285,4 +281,18 @@ def native_html(value: dict) -> str:
         + '</head><body><div class="container container--full"><main id="agnes-spa"></main></div><script id="space-map-data" type="application/json">'
         + payload
         + "</script></body></html>"
+    )
+
+
+def page_map_html(value: dict) -> str:
+    tags, _ = bundle(PAGE_MAP_ENTRY)
+    if not tags:
+        return ""
+    payload = json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
+    return (
+        '<section aria-labelledby="page-map-title"><h2 id="page-map-title">Map of pages</h2>'
+        '<p><a href="#pages-list">Skip to the list of pages</a></p><div id="page-map"></div></section><script id="page-map-data" type="application/json">'
+        + payload
+        + "</script>"
+        + tags
     )

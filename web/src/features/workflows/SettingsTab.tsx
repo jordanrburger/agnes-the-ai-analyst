@@ -5,9 +5,10 @@ import { ConsentsSection } from './ConsentsSection'
 import { DeputiesSection } from './DeputiesSection'
 import { EventWebhookSection } from './EventWebhookSection'
 import { HandoverSection } from './HandoverSection'
+import { JobGrantSection } from './JobGrantSection'
 import { WebhookTriggerSection } from './WebhookTriggerSection'
 import { personLabel, type WorkflowState } from './present'
-import type { Role } from './useControls'
+import { mayOperate, type Role } from './useControls'
 import type { Viewer, WorkflowShow } from './types'
 
 export function SettingsTab({
@@ -46,14 +47,26 @@ export function SettingsTab({
         id="workflow-activation"
         title="Owner and state"
         description={
-          isOwner
-            ? 'Only you activate a version, with your own session. Every new version is activated again.'
-            : 'Only the owner activates a version.'
+          show.instance
+            ? 'It runs as Agnes. Admins activate a version, and every new version is activated again.'
+            : isOwner
+              ? 'Only you activate a version, with your own session. Every new version is activated again.'
+              : 'Only the owner activates a version.'
         }
       >
         <FactList facts={facts} layout="properties" label="Owner and state" />
       </SectionCard>
-      <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      {show.instance ? (
+        <JobGrantSection
+          api={api}
+          show={show}
+          viewer={viewer}
+          canGrant={mayOperate(show, role, 'grant_job')}
+        />
+      ) : null}
+      {show.instance ? null : (
+        <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      )}
       <DeputiesSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
       {isOwner && <WebhookTriggerSection api={api} show={show} />}
       {isOwner && <EventWebhookSection api={api} show={show} />}

@@ -13,6 +13,7 @@ import {
   type SessionRecency,
 } from './agentChoices'
 import type { PickerAgent } from './api'
+import { RecordTitle } from '../../patterns/RecordTitle'
 
 const Row = ({
   choice,
@@ -73,7 +74,7 @@ export const AgentPicker = ({
   return (
     <div className="tw:flex tw:flex-col tw:items-center tw:gap-2">
       {hasChoice(everything) ? (
-        <h1 className="tw:m-0">
+        <RecordTitle className="chat-landing__agent tw:m-0">
           <Popover
             open={open}
             onOpenChange={(next) => {
@@ -159,9 +160,11 @@ export const AgentPicker = ({
               </Command>
             </Popover.Content>
           </Popover>
-        </h1>
+        </RecordTitle>
       ) : (
-        <h1 className="tw:m-0 tw:text-2xl tw:font-semibold">{identity}</h1>
+        <RecordTitle className="chat-landing__agent tw:m-0 tw:text-2xl tw:font-semibold">
+          {identity}
+        </RecordTitle>
       )}
       {refused && <ChatNotice tone="info">{AGENT_REFUSAL_COPY}</ChatNotice>}
     </div>

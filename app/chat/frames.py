@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from src.workflows.dsl import NAME_PATTERN
+
 
 class _Frame(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -24,7 +26,7 @@ class _TurnStamped(_Stamped):
 
 
 ApprovalDecision = Literal["allow", "allow_session", "deny"]
-ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended", "superseded"]
 QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
 ToolPartState = Literal["input-available", "output-available", "output-error"]
 
@@ -36,6 +38,7 @@ class ReadyFrame(_Stamped):
     turn_in_flight: bool | None = None
     heartbeat: bool | None = None
     steering_supported: bool | None = None
+    computer_starting: bool | None = None
 
 
 class AdmissionReadyFrame(_Frame):
@@ -62,15 +65,6 @@ class SessionRenamedFrame(_Stamped):
     type: Literal["session_renamed"]
     chat_id: str
     title: str
-
-
-class SessionParticipant(_Frame):
-    email: str
-
-
-class SessionParticipantsFrame(_Stamped):
-    type: Literal["session_participants"]
-    participants: list[SessionParticipant]
 
 
 class HistoryMessageFrame(_Stamped):
@@ -100,6 +94,7 @@ class UserMessageNackFrame(_Frame):
     type: Literal["user_message_nack"]
     reason: str
     client_msg_id: str | None = None
+    message: str | None = None
 
 
 class SteerResultFrame(_TurnStamped):
@@ -154,6 +149,7 @@ class ToolCallFrame(_TurnStamped):
     args: dict[str, JsonValue]
     emitted_at: float | None = None
     approval: ApprovalResolution | None = None
+    approval_action: str | None = None
 
 
 class ToolResultFrame(_TurnStamped):
@@ -181,6 +177,7 @@ class ToolPart(_Open):
     result: JsonValue = None
     is_error: bool | None = None
     approval: str | None = None
+    approval_action: str | None = None
 
 
 MessagePart = Annotated[TextPart | ToolPart, Field(discriminator="type")]
@@ -283,6 +280,13 @@ class TurnMergedFrame(_TurnStamped):
     type: Literal["turn_merged"]
 
 
+class FollowUpTakenFrame(_TurnStamped):
+    """The agent took these waiting messages into the answer it is writing; an unfinished answer restarts."""
+
+    type: Literal["follow_up_taken"]
+    turn_ids: list[str]
+
+
 class CancelResultFrame(_Frame):
     """What a ``cancel`` reached: the running turn, a turn that already changed, or nothing."""
 
@@ -304,8 +308,11 @@ class ApprovalRequestFrame(_TurnStamped):
     request_id: str
     tool: str
     command: str
+    command_cut: bool | None = None
     reason: str
-    timeout_seconds: int
+    timeout_seconds: int | None = None
+    durable: bool | None = None
+    parked: bool | None = None
     plan: str | None = None
     tool_use_id: str | None = None
     attended: bool | None = None
@@ -352,6 +359,12 @@ class QuestionResolvedFrame(_TurnStamped):
 
 class QuestionAnswerRefusedFrame(_Frame):
     type: Literal["question_answer_refused"]
+    request_id: str
+    reason: str
+
+
+class ApprovalDecisionRefusedFrame(_Frame):
+    type: Literal["approval_decision_refused"]
     request_id: str
     reason: str
 
@@ -405,7 +418,6 @@ ServerFrame = Annotated[
     | PongFrame
     | FullRefreshFrame
     | SessionRenamedFrame
-    | SessionParticipantsFrame
     | HistoryMessageFrame
     | UserMessageAckFrame
     | UserMessageNackFrame
@@ -419,6 +431,7 @@ ServerFrame = Annotated[
     | DoneFrame
     | CancelledFrame
     | TurnMergedFrame
+    | FollowUpTakenFrame
     | CancelResultFrame
     | ConfirmationRequiredFrame
     | ApprovalRequestFrame
@@ -426,6 +439,7 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
+    | ApprovalDecisionRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
@@ -438,6 +452,13 @@ class ArtifactAttachment(_Frame):
     ref: str
 
 
+class WorkingCopy(_Frame):
+    artifact_id: str = Field(min_length=1, max_length=64)
+    base_version: int = Field(ge=1)
+    yaml: str = Field(min_length=1, max_length=262144)
+    selected_step: str | SkipJsonSchema[None] = Field(default=None, pattern=NAME_PATTERN)
+
+
 class UserMsgFrame(_Frame):
     """A prompt; ``selection`` is the artifact passage it is about, owner socket only."""
 
@@ -447,6 +468,8 @@ class UserMsgFrame(_Frame):
     artifacts: list[ArtifactAttachment] | None = None
     selection: dict[str, JsonValue] | None = None
     about: dict[str, JsonValue] | None = None
+    working_copy: WorkingCopy | None = None
+    timezone: str | None = Field(default=None, max_length=64)
     admission_protocol: Literal[1] | SkipJsonSchema[None] = None
 
     @field_validator("admission_protocol", mode="before")
@@ -500,6 +523,7 @@ class SessionStatusFrame(_Frame):
     state: Literal["idle", "running", "awaiting_approval", "awaiting_answer"]
     outcome: Literal["completed", "error", "budget", "cancelled"] | None = None
     turn_id: str | None = None
+    parked: bool | None = None
     at: str
 
 

@@ -16,6 +16,7 @@ from src.repositories import (
     agent_run_shadows_repo,
     agent_runs_repo,
     agents_repo,
+    chat_card_facts_repo,
     client_sessions_repo,
     improvement_proposals_repo,
     llm_calls_repo,
@@ -320,6 +321,9 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
         _seed_run(f"run-{chat_id}", session_id=chat_id)
         _seed_llm_usage(f"lu-{chat_id}", session_id=chat_id)
         _seed_shadow(chat_id)
+        chat_card_facts_repo().record_parked(
+            session_id=chat_id, request_id=f"req-{chat_id}", frame={"command": "agnes admin user list"}
+        )
         agents_repo().record_scope_snapshot(
             id=f"snap-{chat_id}",
             session_id=chat_id,
@@ -353,6 +357,9 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
     assert agent_run_shadows_repo().list_for_turn("turn-c1") == []
     assert len(agent_run_shadows_repo().list_for_turn("turn-c2")) == 1
     assert report.agent_run_shadows == 1
+    assert chat_card_facts_repo().parked_cards("c1") == []
+    assert chat_card_facts_repo().parked_cards("c2") == [{"command": "agnes admin user list"}]
+    assert report.card_frames == 1
     assert report.transcript_files == 2
     assert report.usage_events == 1
 
@@ -534,6 +541,15 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         ]
     )
 
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_cap_refusals (id, user_id, cap_usd, spent_usd) "
+                "VALUES ('r-owner', :owner, 5, 5.2), ('r-other', :other, 5, 5.2)"
+            ),
+            {"owner": OWNER, "other": OTHER},
+        )
+
     from src.repositories.client_sessions_pg import Owner
     from src.session_telemetry.events import make_event
 
@@ -546,10 +562,17 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         )
 
     from src.session_telemetry.ownership import ClientIdentity
+    from src.repositories.client_sessions_pg import IdentityHint
 
     with client_sessions_repo().engine.begin() as conn:
         alice_identity, _ = client_sessions_repo().upsert_identity_in(
             conn, ClientIdentity("email", "alice@example.com"), NOW
+        )
+        hinted_identity, _ = client_sessions_repo().upsert_identity_in(
+            conn,
+            ClientIdentity("account", "acct-a"),
+            NOW,
+            hint=IdentityHint("alice@example.com", "alice@example.com", NOW),
         )
 
     agents_repo().record_scope_snapshot(
@@ -613,6 +636,8 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
     assert client_sessions_repo().find("claude_code", "cc-tel-1") is None
     assert client_sessions_repo().find("claude_code", "cc-tel-9") is not None
     assert client_sessions_repo().get_identity(alice_identity) is None
+    hinted = client_sessions_repo().get_identity(hinted_identity)
+    assert (hinted["hint_user_email"], hinted["hint_agnes_user"], hinted["hint_seen_at"]) == (None, None, None)
     assert not (store / OWNER).exists()
     assert not legacy.exists()
     assert others.exists()
@@ -627,6 +652,9 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
     assert agent_runs_repo().get("own") is None
     assert _count(pg_engine_with_schema, "llm_usage", "user_id IS NULL AND input_tokens = 100") == 1
     assert _count(pg_engine_with_schema, "llm_calls", "user_id IS NULL AND input_tokens = 7") == 1
+    assert report.cap_refusals == 1
+    assert _count(pg_engine_with_schema, "chat_cap_refusals", "user_id = :u", u=OTHER) == 1
+    assert _count(pg_engine_with_schema, "chat_cap_refusals") == 1
 
 
 def test_a_legacy_directory_another_account_still_resolves_to_is_left_alone(store):

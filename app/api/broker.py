@@ -64,7 +64,7 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt, require_admin
 from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
@@ -129,7 +129,7 @@ def _broker_admin_reads_enabled() -> bool:
     operator can turn the surface off without a restart. Default on: the
     replay still runs under the ticket's resolved identity and the route's
     own ``require_admin`` decides — non-admin users and restricted principals
-    (AgentPrincipal/SessionPrincipal) get the route's own 403, so the switch
+    (AgentPrincipal) get the route's own 403, so the switch
     only widens what an *actual admin's* interactive session may read.
     """
     from app.instance_config import feature_enabled
@@ -575,7 +575,13 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     refusal = channel_turns.gate_broker_ticket(row)
     if refusal is not None:
         raise HTTPException(status_code=401, detail=refusal)
-    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, agent_is_paused, session_run_is_yielded
+    from app.auth.run_identity import (
+        AGENT_PAUSED,
+        RUN_REFUSAL_HEADER,
+        TASK_YIELDED,
+        agent_is_paused,
+        session_run_is_yielded,
+    )
     from src.workflows.agent_claims import ticket_refusal, ticket_session
 
     session = ticket_session(row)
@@ -597,7 +603,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
         note_step_refusal(row.get("session_id"), TASK_YIELDED)
-        raise HTTPException(status_code=403, detail=TASK_YIELDED)
+        raise HTTPException(status_code=403, detail=TASK_YIELDED, headers={RUN_REFUSAL_HEADER: TASK_YIELDED})
     step_refusal = ticket_refusal(row)
     if step_refusal is not None:
         log_safe(
@@ -675,20 +681,12 @@ _ACTION_MODE_PATH = re.compile(
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
-    - **Co-session**: mint a ``co_session`` JWT (``mint_co_session_jwt``). It
-      carries a synthetic ``sub`` and NO baked-in identity; the downstream
-      auth path recomputes the participant grant-intersection **live, per
-      request** (``compute_grant_intersection`` over ``chat_session_participants``
-      with ``left_at IS NULL``). Resolving a co-session to its single stored
-      owner (the previous behaviour) both over-authorized guests and went
-      stale when the owner left — see §11.
     - **Solo session with an agent** (V1d): a deleted/missing agent fails
       CLOSED (401 ``ticket_agent_not_found`` — it must not regain the
       owner's full authority via the fall-through). A live agent that is
       not explicitly all-``'all'`` (``agent_is_passthrough``) — including a
       misconfigured/unknown mode value — mints an ``agent_session`` JWT
-      (``mint_agent_session_jwt``). Same no-baked-in-authority contract as
-      the co-session branch: the resolver rebuilds owner-grants ∩
+      (``mint_agent_session_jwt``). No-baked-in-authority contract: the resolver rebuilds owner-grants ∩
       agent-scope live, per request. Only an explicit all-``'all'`` agent
       (every user's lazily-seeded default) — and only on a session whose
       user IS the agent's owner — falls through to the plain owner-identity
@@ -701,7 +699,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
       dual-backend chat-session + users lookup and mint an ordinary
       identity JWT.
 
-    All three carry ``chat_session_id`` so ``execute_query``'s per-session
+    Both carry ``chat_session_id`` so ``execute_query``'s per-session
     BigQuery budget accounting works identically to a direct call.
     """
     session = chat_session_repo().get_session(session_id)
@@ -714,8 +712,6 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
         if seat_token is None:
             raise HTTPException(status_code=401, detail="channel_turn_not_running")
         return seat_token
-    if getattr(session, "is_co_session", False):
-        return mint_co_session_jwt(session_id)
     agent_id = getattr(session, "agent_id", None)
     agent = None
     if agent_id:
@@ -990,6 +986,10 @@ def _agent_and_caller_for_ticket(
         return None, None
     agent_id = getattr(session, "agent_id", None)
     agent_row = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+    if agent_row is not None:
+        from app.chat.copilot_choice import effective_agent
+
+        agent_row = effective_agent(agent_row, session)
     if agent_row is None:
         # No bound agent → both halves of the result are unused downstream
         # (every `caller_user_id` consumer sits behind `agent_row is not
@@ -1132,24 +1132,16 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
     """The user a brokered git request runs as — solo sessions only.
 
     Deliberately narrower than `_mint_identity_jwt`. Pushing to an app's repo
-    is a write with no notion of a partial identity, and the two narrowed
-    session kinds have exactly that:
+    is a write with no notion of a partial identity, and an **agent session**
+    runs under owner-grants ∩ agent-scope, and nothing in that intersection
+    describes repository access.
 
-    - a **co-session** has no single owner (its authority is the live
-      participant intersection), so there is nobody to attribute a commit to;
-    - an **agent session** runs under owner-grants ∩ agent-scope, and nothing
-      in that intersection describes repository access.
-
-    Both fail closed with 403 rather than falling through to the owner, which
-    is the mistake `_mint_identity_jwt` documents for its own co-session
-    branch. Solo sessions — what web chat actually uses — resolve to their
+    It fails closed with 403 rather than falling through to the owner. Solo sessions — what web chat actually uses — resolve to their
     owner.
     """
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
         agent = agents_repo().get_by_id(agent_id, include_managed=True)
@@ -1255,13 +1247,14 @@ async def data_apps_git_broker(
         target = f"/data-apps.git/{repo_slug}/{path}"
         if request.url.query:
             target = f"{target}?{request.url.query}"
+        body = await request.body()
         transport = httpx.ASGITransport(app=request.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
             upstream = await client.request(
                 request.method,
                 target,
                 headers=headers,
-                content=await request.body(),
+                content=body,
                 timeout=120.0,
             )
     finally:
@@ -1276,6 +1269,17 @@ async def data_apps_git_broker(
             access_token_repo().delete(token_id)
         except Exception:
             logger.warning("could not delete per-request git token %s", token_id, exc_info=True)
+
+    if request.method == "POST" and upstream.status_code == 200:
+        try:
+            from app.chat import data_app_edit_notes
+            from app.marketplace_server.git_router import is_push_request
+
+            if is_push_request(request, path):
+                pushed = await asyncio.to_thread(data_app_edit_notes.landed_branches, repo_slug, body)
+                await asyncio.to_thread(data_app_edit_notes.record_agent_push, row["session_id"], repo_slug, pushed)
+        except Exception:
+            logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 
     return Response(
         content=upstream.content,
@@ -1406,7 +1410,7 @@ def _turn_for_row(row: Dict[str, Any], *, started_at: datetime) -> Optional[Turn
     when the coordination backend cannot say, and when the record IS there
     but its own turn started AFTER ``started_at`` — a completion whose turn
     is unknown, or whose only candidate record cannot possibly be the turn
-    that caused it (a co-driver's next turn landing mid-completion, see the
+    that caused it (another turn landing mid-completion, see the
     module notes on overlap), is a root span with a null ``turn_id``, never
     a failed forward, and never a wrong attribution (spec 3.2, finding A).
     """
@@ -1590,12 +1594,13 @@ def _record_completion(
         if stream_error_type is not None or incomplete:
             logger.warning(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
-                "classification=%s, upstream_error_type=%s)",
+                "classification=%s, upstream_error_type=%s, upstream_error_message=%r)",
                 provider,
                 _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
                 stream_error_type,
+                summary.stream_error_message if _otel.capture_content_enabled("chat") else None,
             )
         if status_code == 200 and not usage:
             # A 200 from the Messages API always carries usage, so "none
@@ -1993,10 +1998,13 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     except ClientDisconnect:
         return Response(status_code=499)
     mark_broker("body_received")
+    from src.llm_vertex_labels import is_label_header
+
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower()
+        if not is_label_header(k)
+        and k.lower()
         not in (
             "host",
             "authorization",
@@ -2067,7 +2075,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     routing_reason = request.headers.get(REASON_HEADER)
     if fast_conversation and (not is_messages_post or routing_tier is not None or routing_reason is not None):
         raise HTTPException(status_code=403, detail={"code": "copilot_fast_request_invalid"})
-    chat_cfg = getattr(request.app.state, "chat_config", None)
+    from app.chat.llm_main import live_config
+
+    chat_cfg = await asyncio.to_thread(live_config, getattr(request.app.state, "chat_config", None))
     # Vertex mode (chat.llm.provider: vertex): the sandbox CLI runs in native
     # Vertex gateway mode and sends Vertex-shaped model paths; Messages-format
     # clients (the kai-agent engine) keep sending /v1/messages and get
@@ -2077,6 +2087,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     vertex_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "vertex"
     gateway_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "gateway"
     vertex_target = parse_vertex_path(normalized_upstream_path) if vertex_mode else None
+    if not vertex_mode and parse_vertex_path(normalized_upstream_path) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "chat_provider_changed",
+                "message": "Chat's AI provider changed after this conversation started. Start a new conversation.",
+            },
+        )
     if gateway_mode and not (is_messages_post or is_count_tokens_post):
         log_safe(
             action="broker_path_rejected",
@@ -2199,7 +2217,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     dispatcher_url = os.environ.get("LLM_DISPATCHER_URL", "").strip().rstrip("/")
     # Never in vertex mode: the dispatcher speaks the first-party Messages
     # API. The boot gate refuses the combination; this guard is belt-and-braces.
-    use_dispatcher = bool(dispatcher_url) and is_messages_post and not vertex_mode and not gateway_mode
+    follows_main = bool(getattr(chat_cfg, "follows_main", False))
+    use_dispatcher = (
+        bool(dispatcher_url) and is_messages_post and not vertex_mode and not gateway_mode and not follows_main
+    )
     if dispatcher_url and vertex_mode:
         logger.warning("LLM_DISPATCHER_URL is set but chat.llm.provider=vertex — dispatcher ignored")
 
@@ -2212,8 +2233,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     #   workload_identity      → Authorization: Bearer <short-lived federated
     #                            token> + the oauth beta header OAuth-style
     #                            tokens require; NO static key exists.
-    llm_auth = getattr(getattr(request.app.state, "chat_config", None), "llm_auth", "api_key")
-    wif_mode = llm_auth == "workload_identity" and not use_dispatcher and not vertex_mode and not gateway_mode
+    llm_auth = getattr(chat_cfg, "llm_auth", "api_key")
+    wif_mode = (
+        llm_auth == "workload_identity"
+        and not use_dispatcher
+        and not vertex_mode
+        and not gateway_mode
+        and not follows_main
+    )
     gateway = None
     if vertex_mode:
         from app.auth.vertex_gcp import VertexAuthError, get_vertex_access_token
@@ -2282,7 +2309,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         headers["x-api-key"] = dispatcher_key
     elif wif_mode:
         from app.auth.wif import WIFAuthError, get_federated_access_token
+        from app.chat.llm_main import federation_env_missing
 
+        if federation_env_missing():
+            await asyncio.to_thread(_refuse_without_claude, chat_cfg)
         try:
             # Offload the (synchronous, network-bound, ~10s-timeout) token
             # exchange so a refresh can't stall the single-worker chat event
@@ -2311,8 +2341,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             ) from exc
         headers["Authorization"] = f"Bearer {token}"
         _add_anthropic_beta(headers, "oauth-2025-04-20")
+    elif follows_main:
+        headers["x-api-key"] = await _main_provider_key(chat_cfg)
     else:
         headers["x-api-key"] = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not headers["x-api-key"]:
+            await asyncio.to_thread(_refuse_without_claude, chat_cfg)
 
     # Outbound path/body: identical to the inbound pair everywhere except
     # vertex mode. A native Vertex path is REBUILT from its parsed, validated
@@ -2562,6 +2596,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             yield body
 
         guarded_native_body = native_copilot and is_completion and routed_body is None
+        if vertex_mode:
+            from src.llm_vertex_labels import label_headers
+
+            headers = {k: v for k, v in headers.items() if not is_label_header(k)} | label_headers(
+                completion_context.workload if completion_context is not None else "chat"
+            )
         try:
             upstream_req = client.build_request(
                 request.method,
@@ -2973,6 +3013,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                         summary.stream_complete = bool(usage.get("stop_reason"))
                     if state["overflow"]:
                         summary.stream_error_type = _otel.sse_error_type(b"".join(tail))
+                        summary.stream_error_message = _otel.sse_error_message(b"".join(tail))
                     record = _record_completion(
                         call_id=active_call_id,
                         context=completion_context,
@@ -3227,6 +3268,29 @@ def _record_completion_timing(
         ttfb_ms=int((first_byte_at - started) * 1000),
         turn_id=turn_id,
     )
+
+
+def _refuse_without_claude(chat_cfg: Any) -> None:
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import NO_CLAUDE, refusal_message, switch_on
+
+    if not switch_on() or chat_needs_claude(chat_cfg):
+        return
+    logger.warning("broker: a Claude call reached the broker, but chat has no Claude credential")
+    raise HTTPException(status_code=503, detail={"code": NO_CLAUDE, "message": refusal_message(NO_CLAUDE, "")})
+
+
+async def _main_provider_key(chat_cfg: Any) -> str:
+    from app.chat.llm_main import NO_KEY, NOT_CLAUDE, main_anthropic_key, refusal_message
+
+    kind = getattr(chat_cfg, "main_kind", "")
+    if getattr(chat_cfg, "llm_provider", "") != "anthropic":
+        raise HTTPException(status_code=503, detail={"code": NOT_CLAUDE, "message": refusal_message(NOT_CLAUDE, kind)})
+    key = await asyncio.to_thread(main_anthropic_key)
+    if not key:
+        logger.warning("broker: chat follows the main AI provider, which has no key")
+        raise HTTPException(status_code=503, detail={"code": NO_KEY, "message": refusal_message(NO_KEY, kind)})
+    return key
 
 
 def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:

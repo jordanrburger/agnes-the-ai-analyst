@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.chat.chart_image import chart_alt_text, chart_png
-from app.chat.reply_cards import Chart, Code, Divider, Element, Fields, Heading, ReplyCard, Table, Text
+from app.chat.reply_cards import Chart, Code, Divider, Element, Fields, Heading, Metric, Note, ReplyCard, Table, Text
 from app.chat.reply_text import chart_text, plain_cell
 from app.chat.table_columns import delta_columns, numeric_columns
 
@@ -31,6 +31,21 @@ CHART_IMAGE_ZOOM = 1.0
 CHART_IMAGE_COLORS = 32
 CHART_IMAGE_MAX_BYTES = 18_000
 CHART_ALT_MAX_CHARS = 300
+CHART_TITLE_MAX_CHARS = 200
+CHART_LABEL_MAX_CHARS = 80
+METRIC_LABEL_MAX_CHARS = 200
+METRIC_VALUE_MAX_CHARS = 60
+CHART_COLORS = (
+    "categoricalBlue",
+    "categoricalTeal",
+    "categoricalMarigold",
+    "categoricalPurple",
+    "categoricalLightBlue",
+    "categoricalGreen",
+    "categoricalLavender",
+    "categoricalLime",
+    "categoricalRed",
+)
 SUMMARY_MAX_CHARS = 200
 TOO_LARGE_NOTE = "This part of the answer is too large for Teams. Open the answer in the web chat."
 
@@ -74,7 +89,7 @@ class CardMessage:
 
 
 def wants_card(card: ReplyCard) -> bool:
-    return bool(card.prompts) or any(isinstance(e, (Table, Chart)) for e in card.elements)
+    return bool(card.prompts) or any(isinstance(e, (Table, Chart, Metric)) for e in card.elements)
 
 
 def _inline(markdown: str) -> str:
@@ -153,6 +168,22 @@ def _note(text: str) -> dict[str, Any]:
     return _text_block(text, isSubtle=True, size="Small")
 
 
+def _metric(metric: Metric) -> dict[str, Any]:
+    first, *more = metric.changes or ("",)
+    caption = " · ".join(p for p in (metric.label, metric.period) if p)
+    items = [
+        _text_block(plain_cell(caption, METRIC_LABEL_MAX_CHARS), isSubtle=True, size="Small"),
+        _text_block(
+            plain_cell(metric.value, METRIC_VALUE_MAX_CHARS), size="ExtraLarge", weight="Bolder", spacing="None"
+        ),
+    ]
+    if first:
+        items.append(_text_block(plain_cell(first, METRIC_LABEL_MAX_CHARS), size="Small", spacing="Small"))
+    if more:
+        items.append(_note(plain_cell(" · ".join(more), METRIC_LABEL_MAX_CHARS)))
+    return {"type": "Container", "style": "emphasis", "bleed": False, "items": items}
+
+
 def _table(table: Table, max_rows: int) -> dict[str, Any]:
     cols = min(len(table.headers), TABLE_MAX_COLUMNS)
     numeric = numeric_columns(table, cols)
@@ -214,6 +245,66 @@ def _chart_text_items(chart: Chart) -> list[dict[str, Any]]:
     return [*head, *_preformatted(chart_text(chart))]
 
 
+def _chart_color(index: int) -> str:
+    return CHART_COLORS[index % len(CHART_COLORS)]
+
+
+def _chart_points(chart: Chart, values: tuple[float, ...]) -> list[dict[str, Any]]:
+    return [
+        {"x": plain_cell(category, CHART_LABEL_MAX_CHARS), "y": value}
+        for category, value in zip(chart.categories, values)
+    ]
+
+
+def _chart_series(chart: Chart) -> list[dict[str, Any]]:
+    return [
+        {"legend": plain_cell(s.name, CHART_LABEL_MAX_CHARS), "color": _chart_color(i), "values": points}
+        for i, s in enumerate(chart.series)
+        if (points := _chart_points(chart, s.values))
+    ]
+
+
+def _chart_data(chart: Chart) -> tuple[str, dict[str, Any]] | None:
+    if chart.kind == "pie" and chart.series:
+        slices = [
+            {"legend": plain_cell(category, CHART_LABEL_MAX_CHARS), "value": value}
+            for category, value in zip(chart.categories, chart.series[0].values)
+            if value > 0
+        ]
+        colored = [{**piece, "color": _chart_color(i)} for i, piece in enumerate(slices)]
+        return ("Chart.Pie", {"data": colored}) if colored else None
+    if chart.kind == "bar" and len(chart.series) == 1:
+        points = _chart_points(chart, chart.series[0].values)
+        return ("Chart.VerticalBar", {"color": _chart_color(0), "data": points}) if points else None
+    series = _chart_series(chart)
+    if not series:
+        return None
+    if chart.kind == "bar":
+        return "Chart.VerticalBar.Grouped", {"data": series}
+    if chart.kind == "line":
+        return "Chart.Line", {"data": series}
+    return None
+
+
+def native_chart(chart: Chart) -> dict[str, Any] | None:
+    shape = _chart_data(chart)
+    if shape is None:
+        return None
+    kind, data = shape
+    title = {"title": plain_cell(chart.title, CHART_TITLE_MAX_CHARS)} if chart.title else {}
+    fallback = {"type": "Container", "items": _chart_text_items(chart)}
+    return {"type": kind, **title, **data, "fallback": fallback}
+
+
+def _chart_items(chart: Chart, image: str | None) -> list[dict[str, Any]]:
+    native = native_chart(chart)
+    if native is not None:
+        return [native, _note(chart.subtitle)] if chart.subtitle else [native]
+    if image is not None:
+        return [{"type": "Image", "url": image, "altText": chart_alt_text(chart, CHART_ALT_MAX_CHARS)}]
+    return _chart_text_items(chart)
+
+
 def chart_image_url(chart: Chart) -> str | None:
     try:
         png = chart_png(chart, zoom=CHART_IMAGE_ZOOM, colors=CHART_IMAGE_COLORS)
@@ -227,9 +318,9 @@ def chart_image_url(chart: Chart) -> str | None:
 
 
 def chart_images(card: ReplyCard) -> dict[int, str]:
-    charts = [(i, e) for i, e in enumerate(card.elements) if isinstance(e, Chart)][:CHART_IMAGES_MAX]
+    charts = [(i, e) for i, e in enumerate(card.elements) if isinstance(e, Chart) and _chart_data(e) is None]
     images: dict[int, str] = {}
-    for index, chart in charts:
+    for index, chart in charts[:CHART_IMAGES_MAX]:
         url = chart_image_url(chart)
         if url is not None:
             images[index] = url
@@ -281,13 +372,15 @@ def _piece(element: Element, image: str | None) -> list[dict[str, Any]]:
             return _preformatted("  ".join(element.headers))
         return _table_items(element, TABLE_MAX_ROWS)
     if isinstance(element, Chart):
-        if image is not None:
-            return [{"type": "Image", "url": image, "altText": chart_alt_text(element, CHART_ALT_MAX_CHARS)}]
-        return _chart_text_items(element)
+        return _chart_items(element, image)
     if isinstance(element, Code):
         return _preformatted(element.text, element.language)
     if isinstance(element, Divider):
         return [_text_block(" ", separator=True, spacing="Medium")]
+    if isinstance(element, Metric):
+        return [_metric(element)]
+    if isinstance(element, Note):
+        return [_note(teams_markdown(element.text))]
     return []
 
 

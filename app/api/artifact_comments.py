@@ -31,9 +31,11 @@ so a DuckDB-backed instance answers the typed ``501``.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
@@ -44,7 +46,8 @@ from app.api.artifacts_models import (
     ArtifactCommentThread,
     ArtifactMentionablePeopleResponse,
 )
-from app.artifacts.access import effective_level, human_id, require_artifact_level, require_artifacts_enabled
+from app.artifacts import access
+from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
@@ -93,6 +96,15 @@ class ReplyCreate(BaseModel):
     )
 
 
+class CommentImage(BaseModel):
+    sha256: str
+    marker: str = Field(
+        description="`agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`."
+    )
+    media_type: str
+    size: int
+
+
 class CommentStatusUpdate(BaseModel):
     status: Literal["open", "addressed", "dismissed"]
     addressed_in_version: int | None = None
@@ -114,12 +126,32 @@ def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
     return out
 
 
+def _stale_anchors(svc: Any, pub: dict, threads: list[dict]) -> dict[str, bool]:
+    groups: dict[str | None, list[dict]] = {}
+    for row in threads:
+        if row.get("selector"):
+            page = row.get("page_id")
+            groups.setdefault(None if page in (None, "home") else page, []).append(row)
+    stale: dict[str, bool] = {}
+    for page_id, rows in groups.items():
+        revision = (svc.repo.get(pub["id"]) or pub).get("head_version") if page_id is None else None
+        try:
+            found = svc.anchor_resolutions(pub["id"], page_id, revision, rows)
+        except ArtifactError:
+            continue
+        for row in rows:
+            seen = (found or {}).get(str(row["id"]))
+            if seen is not None:
+                stale[row["id"]] = seen["state"] != "found"
+    return stale
+
+
 @router.get("/by-share/{share_id}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
 def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """``{id, share_id, title, status, head_version, url}`` for the artifact
     a reader link points at — only when the caller may read it."""
     pub = svc.repo.get_by_share_id(share_id)
-    if pub is None or effective_level(user, pub) is None:
+    if pub is None or access.effective_level(user, pub) is None:
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return {
         "id": pub["id"],
@@ -128,6 +160,99 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
         "status": pub.get("status"),
         "head_version": pub.get("head_version"),
         "url": svc.reader_urls(pub).get("url"),
+        "share_url": svc.reader_urls(pub).get("share_url"),
+    }
+
+
+@router.get("/by-code/{words}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
+async def resolve_link_words(
+    request: Request,
+    words: str,
+    origin: str | None = None,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> Any:
+    """``{id, share_id, title, status, head_version, url, share_url}`` for the
+    artifact a readable link (``https://<main host>/a/<words>``) points at,
+    only when the caller may read it. Draws from the same slowdown as the
+    link itself; a slowed-down caller gets ``429`` with ``Retry-After``.
+
+    ``origin`` is the link's own ``scheme://host``. A link of another
+    instance answers ``404`` with ``other_instance_link`` rather than
+    resolving the same four words here; the caller cannot always tell,
+    because a chat sandbox reaches this server through a loopback relay."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.artifacts import link_throttle
+
+    own = await run_in_threadpool(_own_origin) if origin is not None else ""
+    if origin is not None and (not own or _safe_origin(origin) != own):
+        return JSONResponse(
+            {
+                "detail": {
+                    "error": "other_instance_link",
+                    "message": f"{origin} is not a readable link of this Agnes instance ({own or 'no public URL set'})",
+                }
+            },
+            status_code=404,
+        )
+    if not await link_throttle.admit(request, user):
+        return JSONResponse(
+            {"detail": {"error": "too_many_requests"}},
+            status_code=429,
+            headers={"Retry-After": str(link_throttle.RETRY_AFTER_S)},
+        )
+    body = await run_in_threadpool(_resolve_link_words, words, user, svc)
+    if origin is not None:
+        body["origin_checked"] = True
+    return body
+
+
+def _own_origin() -> str:
+    from app.auth.public_url import shareable_origin
+
+    return _safe_origin(shareable_origin() or "")
+
+
+def _safe_origin(value: str) -> str:
+    from src.artifacts.refs import link_origin
+
+    try:
+        return link_origin(value)
+    except ValueError:
+        return ""
+
+
+def _link_words_level(user: Any, pub: dict) -> str | None:
+    level = access.effective_level(user, pub)
+    if level is not None or pub.get("head_version") is None:
+        return level
+    return access.agent_read_level(user, pub, str(pub["share_id"]))
+
+
+def _resolve_link_words(words: str, user: Any, svc: Any) -> dict:
+    from src.artifacts.link_words import normalize
+
+    canonical = normalize(words)
+    pub = svc.repo.get_by_link_words(canonical) if canonical else None
+    readable = pub is not None and pub.get("status") != "trashed" and _link_words_level(user, pub) is not None
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.read",
+        resource=str(pub["id"]) if pub is not None and readable else "artifact_link",
+        params={"via": "readable_link_api", "found": readable},
+    )
+    if pub is None or not readable:
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    urls = svc.reader_urls(pub)
+    return {
+        "id": pub["id"],
+        "share_id": pub["share_id"],
+        "title": pub.get("title"),
+        "status": pub.get("status"),
+        "head_version": pub.get("head_version"),
+        "url": urls.get("url"),
+        "share_url": urls.get("share_url"),
     }
 
 
@@ -160,8 +285,22 @@ def list_comments(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    from app.artifacts.knowledge import enabled as knowledge_enabled
+    from app.artifacts.reader_auth import space_reader_enabled
+
     uid = human_id(user)
-    out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
+    stale = _stale_anchors(svc, pub, out["data"])
+    out["data"] = [
+        {
+            **_with_urls(_with_mine(row, uid), pub, svc),
+            **({"anchor_stale": stale[row["id"]]} if row["id"] in stale else {}),
+        }
+        for row in out["data"]
+    ]
+    out["page_passages"] = bool(knowledge_enabled() and space_reader_enabled())
+    from src.artifacts.guests import guest_visibility
+
+    out["guest_visibility"] = guest_visibility(pub)
     return out
 
 
@@ -310,6 +449,93 @@ def set_comment_status(
         },
     )
     return _with_mine(thread, human_id(user))
+
+
+_IMAGE_BINARY = {
+    f"image/{kind}": {"schema": {"type": "string", "format": "binary"}} for kind in ("png", "jpeg", "gif", "webp")
+}
+
+
+@router.post(
+    "/{artifact_id}/comment-images",
+    status_code=201,
+    response_model=CommentImage,
+    responses={200: {"model": CommentImage, "description": "You already uploaded the same image."}},
+)
+async def upload_comment_image(
+    request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> JSONResponse:
+    """Upload one image to attach to a comment or reply on this artifact.
+
+    The body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is
+    what stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else
+    answers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers
+    `413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous
+    caller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once
+    the comment or reply is posted by the same person within a day, and only to people who can see that comment.
+    `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+    """
+    from app.artifacts import comment_image_upload
+
+    user, pub, level = ctx
+    try:
+        row, created, user_id = await comment_image_upload.receive(
+            request, svc=svc, actor=_actor(user, level=level), artifact=pub
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    await asyncio.to_thread(
+        log_safe,
+        user_id=user_id,
+        action="artifact.comment.image_upload",
+        resource=pub["id"],
+        params={"sha256": row["sha256"], "size": int(row["size"]), "deduplicated": not created},
+    )
+    return JSONResponse(comment_image_upload.body(row), status_code=201 if created else 200)
+
+
+def _comment_image_row(svc: Any, user: Any, level: str, pub: dict, thread_id: str, sha256: str) -> dict | None:
+    from src.artifacts import assets as asset_service
+    from src.artifacts.asset_refs import assets_repo
+
+    repo = assets_repo()
+    if repo is None or not asset_service.switch_on():
+        return None
+    try:
+        svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
+    except ArtifactError:
+        return None
+    row: dict | None = repo.comment_image(pub["id"], thread_id, sha256)
+    return row
+
+
+@router.get(
+    "/{artifact_id}/comments/{thread_id}/images/{sha256}",
+    response_model=None,
+    response_class=Response,
+    responses={
+        200: {"description": "The image.", "content": _IMAGE_BINARY},
+        206: {"description": "The requested byte range.", "content": _IMAGE_BINARY},
+        404: {"description": "No such image in this thread, or the caller cannot see the thread."},
+    },
+)
+async def comment_image(
+    request: Request,
+    thread_id: str,
+    sha256: str = Path(pattern=r"^[0-9a-f]{64}$"),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Stream an image attached to a comment thread to someone who can see that thread.
+
+    Same visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its
+    replies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.
+    """
+    from app.artifacts import comment_image_upload
+
+    user, pub, level = ctx
+    row = await asyncio.to_thread(_comment_image_row, svc, user, level, pub, thread_id, sha256)
+    return await comment_image_upload.respond(request, row)
 
 
 @router.delete("/{artifact_id}/comments/{thread_id}", status_code=204)

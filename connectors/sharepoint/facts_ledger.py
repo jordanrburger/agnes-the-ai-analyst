@@ -18,6 +18,8 @@ def is_up_to_date(
     document_date: Any = _UNCHECKED,
     compare_version: bool = False,
 ) -> bool:
+    if isinstance(entry, dict) and entry.get("status") == "empty_reply":
+        return entry.get("extracted_sha") == sha256 and is_current_version(entry, model=model, fingerprint=fingerprint)
     if not isinstance(entry, dict) or entry.get("status") != "done":
         return False
     if document_date is not _UNCHECKED and "document_date" in entry and entry["document_date"] != document_date:

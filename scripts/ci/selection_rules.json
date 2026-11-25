@@ -1,17 +1,24 @@
 {
   "full_triggers": [
     "uv.lock",
-    "pyproject.toml",
     "pytest.ini",
     "conftest.py",
     "tests/conftest.py",
-    ".github/workflows/ci.yml",
-    "scripts/ci/**",
+    "scripts/ci/__init__.py",
+    "scripts/ci/quarantine.py",
+    "scripts/ci/shard_files.py",
+    "scripts/ci/rerun_report.py",
+    "scripts/ci/queue_test_record.py",
+    "scripts/ci/queue_test_files.py",
     "Dockerfile",
     "Dockerfile.*",
     "docker-compose*.yml",
     "docker-compose*.yaml"
   ],
+  "full_trigger_sections": {
+    "pyproject.toml": ["project", "build-system", "tool.hatch", "tool.uv", "tool.agnes"]
+  },
+  "inert_files": [".test_durations"],
   "rules": [
     {
       "name": "database schema",
@@ -39,6 +46,11 @@
         "tests/test_repository_registry.py",
         "tests/test_system_db_template.py"
       ]
+    },
+    {
+      "name": "migration chain",
+      "paths": ["migrations/**"],
+      "tests": ["tests/db_pg/test_alembic_roundtrip.py"]
     },
     {
       "name": "postgres test tree",
@@ -152,7 +164,7 @@
     {
       "name": "recorded durations",
       "paths": [".test_durations"],
-      "tests": ["tests/test_test_lanes.py", "tests/test_ci_scope.py"]
+      "tests": ["tests/test_test_lanes.py"]
     },
     {
       "name": "other workflows",
@@ -236,10 +248,12 @@
     "tests": "tests/db_pg/",
     "magnets": [
       "src/db.py",
-      "src/db_pg.py",
-      "src/repositories/__init__.py",
-      "app/main.py"
+      "src/db_pg.py"
     ]
+  },
+  "migration_only_tests": {
+    "tests": ["tests/db_pg/test_alembic_roundtrip.py::test_pairwise_roundtrip"],
+    "triggers": ["migrations/**", "tests/db_pg/test_alembic_roundtrip.py"]
   },
   "pure_calls": [
     "all", "any", "bool", "bytes", "cast", "defaultdict", "dict", "enumerate", "field", "filter", "float",
@@ -263,13 +277,42 @@
     "ignore": ["alembic_version"],
     "skip_sources": ["src/repositories/__init__.py"]
   },
-  "source_scanners": {
-    "pattern": "rglob\\(|ast\\.parse\\(|os\\.walk\\(|glob\\(\"\\*\\*",
-    "globs": [
-      "tests/*.py",
-      "connectors/*.py"
-    ]
-  },
+  "whole_tree_guards": [
+    "tests/auth/test_jwt_secret_single_source.py",
+    "tests/source_access/test_no_service_bq_transport_guard.py",
+    "tests/test_access_policy_surface_ratchet.py",
+    "tests/test_admin_server_config_connection_guard.py",
+    "tests/test_analytics_rw_singleton_guard.py",
+    "tests/test_artifacts_config_editable.py",
+    "tests/test_artifacts_invariants.py",
+    "tests/test_backend_split_guard.py",
+    "tests/test_bundled_assets_outside_config_mount.py",
+    "tests/test_cli_text_encoding_guard.py",
+    "tests/test_client_adapter_boundary.py",
+    "tests/test_data_apps_surface_parity.py",
+    "tests/test_databricks_scan_and_policies.py",
+    "tests/test_file_removal_event_guard.py",
+    "tests/test_file_response_disconnect.py",
+    "tests/test_instance_leaf_escaping.py",
+    "tests/test_jira_atomic_parquet_writes.py",
+    "tests/test_jira_webhook_transform_paths.py",
+    "tests/test_llm_routing_call_sites.py",
+    "tests/test_mcp_output_schema_bound.py",
+    "tests/test_shared_app_contract.py",
+    "tests/test_test_value_ratchet.py",
+    "tests/test_super_admin_surface_guard.py",
+    "tests/test_vertex_model_regions.py",
+    "tests/test_no_safety_evasion_copy.py",
+    "tests/test_audit_catalog.py",
+    "tests/test_config_key_env_var_agreement.py",
+    "tests/test_runtime_docs_ship.py",
+    "tests/test_semantic_effective_reads.py",
+    "tests/test_single_bigquery_project_resolver_guard.py",
+    "tests/test_sql_limit_interpolation_guard.py",
+    "tests/test_admin_elevation.py::test_no_new_read_path_asks_is_user_admin_instead_of_admin_reach",
+    "tests/test_cli_auth_status.py::test_the_server_and_cli_literal_cannot_silently_drift",
+    "tests/test_connection_specs_fields.py::TestResolverUsesDefaultOnlyMatchesTheCode::test_the_flag_matches_what_the_connectors_do"
+  ],
   "test_tree_data": {
     "harness_roots": ["tests"],
     "quarantine_file": "tests/quarantine.json"
@@ -353,6 +396,13 @@
     "min_runtime_share": 0.03,
     "close_footprint": 40,
     "sample_share": 0.1
+  },
+  "map_filter": {
+    "drop_phases": [
+      "setup",
+      "teardown"
+    ],
+    "hub_test_file_share": 0.10
   },
   "frontend_trees": [
     "web/"

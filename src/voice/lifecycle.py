@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.audit_helpers import log_safe
+from src.job_priority import PERSON_WAITING
 from src.source_access import session_audience
 from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config, voice_credentials
 from src.voice.instructions import (
@@ -32,7 +33,6 @@ ADMISSION_CODES = (
     "instructions_too_long",
     "chat_session_not_found",
     "chat_session_agent_mismatch",
-    "chat_session_not_attachable",
     "line_busy",
 )
 TERMINAL_STATES = ("ended", "failed")
@@ -205,7 +205,7 @@ def caller_may_run_agent(user: dict, agent: dict) -> bool:
 
 def _attach_session_refusal(user: dict, agent: dict, session_id: str) -> str | None:
     from app.chat.types import validate_chat_session_id
-    from src.repositories import chat_session_participants_repo, chat_session_repo
+    from src.repositories import chat_session_repo
 
     try:
         validate_chat_session_id(session_id)
@@ -216,8 +216,6 @@ def _attach_session_refusal(user: dict, agent: dict, session_id: str) -> str | N
         return "chat_session_not_found"
     if session_audience.hidden_under_view_as(session, user):
         return "chat_session_not_found"
-    if session.is_co_session or chat_session_participants_repo().get_session_participants(session_id):
-        return "chat_session_not_attachable"
     if session.agent_id is None or str(session.agent_id) != str(agent["id"]):
         return "chat_session_agent_mismatch"
     return None
@@ -614,6 +612,7 @@ def complete_post_end(call_id: str) -> None:
     jobs_repo().enqueue(
         POST_JOB_KIND,
         {"call_id": call_id},
+        priority=PERSON_WAITING,
         idempotency_key=f"{POST_JOB_KIND}:{call_id}",
         max_attempts=POST_JOB_MAX_ATTEMPTS,
     )

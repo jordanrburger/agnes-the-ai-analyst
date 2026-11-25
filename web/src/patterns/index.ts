@@ -1,6 +1,7 @@
 import './patterns.css'
 import './agents.css'
 import './knowledge.css'
+import './askDock.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -11,10 +12,12 @@ export const ARCHETYPES = [
   'SettingsArea',
   'BuilderShell',
   'LandingPage',
+  'ViewerPage',
   'ListPanePage',
+  'SignInPage',
 ] as const
 
-export { BranchItem, BranchList } from './BranchList'
+export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
 export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,
@@ -50,6 +53,12 @@ export {
 } from './moment'
 export { isStoredFileName, readableFileName } from './fileName'
 export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
+export {
+  RecordTitle,
+  SectionTitle,
+  type RecordTitleProps,
+  type SectionTitleProps,
+} from './RecordTitle'
 export { AppLink, type AppLinkProps } from './AppLink'
 export {
   BuilderLink,
@@ -71,8 +80,15 @@ export {
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
-export { CopyValue, type CopyValueProps } from './CopyValue'
-export { copyObtained, copyText, readClipboardText, useCopy, type CopyMessages } from './useCopy'
+export { CopyValue, obtainCancelled, type CopyValueProps } from './CopyValue'
+export {
+  copyObtained,
+  copyText,
+  copyTitledLink,
+  readClipboardText,
+  useCopy,
+  type CopyMessages,
+} from './useCopy'
 export {
   ResourcePicker,
   pickerKey,
@@ -96,6 +112,8 @@ export {
 } from './DetailPage'
 export {
   EditableRows,
+  multiPicker,
+  multiValues,
   type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,
@@ -134,6 +152,7 @@ export {
   type DisplayField,
   type DisplayLayout,
   type DisplayMenuProps,
+  type DisplaySection,
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
@@ -225,8 +244,20 @@ export {
   type KpiTilesProps,
 } from './KpiCharts'
 export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
+export {
+  ScoreBadge,
+  ScoreBar,
+  ScoreRing,
+  type ScoreBadgeProps,
+  type ScoreBarProps,
+  type ScoreGrade,
+  type ScoreRingProps,
+  type ScoreTone,
+  type ScoreValue,
+} from './ScoreBadge'
 export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
+export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
 export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export {
@@ -296,6 +327,7 @@ export {
   type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchDrawn,
   type IndexSearchLocal,
   type IndexSearchServer,
   type QueryLike,
@@ -303,7 +335,14 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
-export { stepKind, StepKindIcon, type StepKind } from './stepKind'
+export {
+  knownStepKind,
+  STEP_KINDS,
+  STEP_KIND_LABEL,
+  stepKind,
+  StepKindIcon,
+  type StepKind,
+} from './stepKind'
 export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export {
@@ -312,9 +351,63 @@ export {
   type ArtifactCoverKind,
   type ArtifactCoverProps,
 } from './ArtifactCover'
+export { ArtifactFrame, type ArtifactFrameProps, type ArtifactFrameState } from './ArtifactFrame'
+export { QuickLook, type QuickLookProps } from './QuickLook'
+export {
+  ViewerLeadPanel,
+  ViewerPage,
+  type ViewerBar,
+  type ViewerLeading,
+  type ViewerPageProps,
+  type ViewerPanel,
+} from './ViewerPage'
+export { ContentsTree, type ContentsItem, type ContentsTreeProps } from './ContentsTree'
+export { ReorderList, type ReorderItem, type ReorderListProps } from './ReorderList'
+export {
+  CommandMenu,
+  nextCommand,
+  type CommandMenuAnchor,
+  type CommandMenuItem,
+  type CommandMenuProps,
+} from './CommandMenu'
+export {
+  SpaceOverview,
+  type SpaceOverviewGroup,
+  type SpaceOverviewItem,
+  type SpaceOverviewProps,
+} from './SpaceOverview'
+export { RecordBar, type RecordBarPanelToggle, type RecordBarProps } from './RecordBar'
+export { SettingGroup, SettingRow, type SettingRowProps } from './SettingRow'
+export { PanelFilter, type PanelFilterProps } from './PanelFilter'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export {
+  PersonAvatar,
+  personColor,
+  personInitials,
+  type PersonAvatarProps,
+  type PersonAvatarUser,
+} from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
+export { AgentHandoffRoute, AgentTrail, type AgentHandoffRouteAgent } from './AgentHandoffRoute'
+export {
+  AgentSteps,
+  ChangedWords,
+  ChangeRow,
+  ChatCard,
+  ChatCardActions,
+  ChatCardHead,
+  ChatCardStage,
+  ChatOption,
+  MarginNote,
+  MarkBadge,
+  PairNode,
+  PairStage,
+  WeekStrip,
+  type AgentStep,
+  type AgentStepState,
+  type WeekStripRow,
+} from './ChatCards'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
   byUrgency,
@@ -325,6 +418,12 @@ export {
   type NoteProps,
 } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
+export {
+  CommentThread,
+  type CommentPerson,
+  type CommentReplyItem,
+  type CommentThreadProps,
+} from './CommentThread'
 export {
   PageHeader,
   type PageHeaderFact,
@@ -412,6 +511,22 @@ export {
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { Segmented } from './Segmented'
+export {
+  SetupCard,
+  SetupCopyChip,
+  SetupHint,
+  SetupLayout,
+  SetupMockRows,
+  SetupMockTerminal,
+  SetupPreview,
+  SetupPrompts,
+  SetupSteps,
+  type SetupMockLine,
+  type SetupMockRow,
+  type SetupStep,
+  type SetupStepStatus,
+  type SetupStepsProps,
+} from './SetupSteps'
 export { useLookNext } from './look'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export { SignInStatus } from './SignInStatus'
@@ -471,10 +586,10 @@ export {
   ChatCardEyebrow,
   ChatAnswerActions,
   ChatAnswerFrame,
+  ChatDataTable,
   ChatFootPanel,
   ChatFootToggle,
   ChatDock,
-  ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
@@ -485,9 +600,46 @@ export {
   ChatThinking,
   ChatThreadHeader,
   chatColumn,
-  type ChatFileCardItem,
+  type ChatDataColumn,
   type ChatStarterChip,
   type ChatSourceGroup,
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export {
+  ChatCaption,
+  ChatChecklist,
+  ChatCompare,
+  ChatFigure,
+  ChatFlowSteps,
+  ChatKeyNumber,
+  ChatMetrics,
+  ChatProgressList,
+  ChatSchedule,
+  ChatThingList,
+  ChatTimeline,
+  ChatView,
+  ChatViewBar,
+  ChatViewControl,
+  ChatViewEmpty,
+  ChatViewFrame,
+  ChatViewNote,
+  ChatViewTable,
+  type ChatChecklistItem,
+  type ChatViewColumn,
+  type ChatViewSort,
+  type ChatCompareOption,
+  type ChatMetricItem,
+  type ChatProgressItem,
+  type ChatProgressTone,
+  type ChatScheduleDay,
+  type ChatScheduleEntry,
+  type ChatThingItem,
+  type ChatThingTone,
+  type ChatTimelineItem,
+  type ChatTimelineState,
+} from './ChatBlocks'
+export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
+export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
+export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'
+export { KindSketch, type KindSketchProps, type SketchKind } from './KindSketch'

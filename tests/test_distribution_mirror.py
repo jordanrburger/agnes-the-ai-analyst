@@ -478,7 +478,8 @@ class TestChainedEnqueueAfterDataRefresh:
 
         register_all_kinds()
         monkeypatch.setattr(
-            "app.api.sync._run_sync", lambda tables=None, source_type_filter=None, result_sink=None: True
+            "app.api.sync._run_sync",
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: True,
         )
         monkeypatch.setattr("src.object_store.object_store", lambda: FakeObjectStore())
 
@@ -494,7 +495,8 @@ class TestChainedEnqueueAfterDataRefresh:
 
         register_all_kinds()
         monkeypatch.setattr(
-            "app.api.sync._run_sync", lambda tables=None, source_type_filter=None, result_sink=None: True
+            "app.api.sync._run_sync",
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: True,
         )
         monkeypatch.setattr("src.object_store.object_store", lambda: None)
 
@@ -514,7 +516,8 @@ class TestChainedEnqueueAfterDataRefresh:
 
         register_all_kinds()
         monkeypatch.setattr(
-            "app.api.sync._run_sync", lambda tables=None, source_type_filter=None, result_sink=None: None
+            "app.api.sync._run_sync",
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: None,
         )
         monkeypatch.setattr("src.object_store.object_store", lambda: FakeObjectStore())
 
@@ -530,7 +533,8 @@ class TestChainedEnqueueAfterDataRefresh:
 
         register_all_kinds()
         monkeypatch.setattr(
-            "app.api.sync._run_sync", lambda tables=None, source_type_filter=None, result_sink=None: False
+            "app.api.sync._run_sync",
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: False,
         )
         monkeypatch.setattr("src.object_store.object_store", lambda: FakeObjectStore())
 

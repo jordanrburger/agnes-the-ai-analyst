@@ -18,12 +18,16 @@ only fails at the first sandbox spawn, deep inside a user's chat.
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import UTC, datetime
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 # Env-var names chat reads — the single source of truth for what it needs.
 ENV_ANTHROPIC = "ANTHROPIC_API_KEY"
+PROVIDER_KEYS = "chat_provider_keys"
 ENV_JWT = "JWT_SECRET_KEY"
 ENV_APPS_RUNNER_TOKEN = "APPS_RUNNER_TOKEN"
 
@@ -59,9 +63,19 @@ def secret_status(chat_config: Any) -> dict:
     # no Anthropic credential exists at all (Google ADC signs upstream calls).
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
+    follows_main = bool(getattr(chat_config, "follows_main", False))
     vertex_needed = enabled and llm_provider == "vertex"
     gateway_needed = enabled and llm_provider == "gateway"
-    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed and not gateway_needed
+    runs_without_claude = enabled and not _claude_needed(chat_config)
+    claude_needed = enabled and not runs_without_claude
+    main_key_needed = claude_needed and follows_main and not vertex_needed
+    anthropic_key_needed = (
+        claude_needed
+        and llm_auth != "workload_identity"
+        and not vertex_needed
+        and not gateway_needed
+        and not follows_main
+    )
 
     jwt_val = os.environ.get(ENV_JWT, "")
     jwt_ok = len(jwt_val.encode()) >= _JWT_MIN_BYTES
@@ -101,6 +115,8 @@ def secret_status(chat_config: Any) -> dict:
         },
         "google_credentials": {"set": google_creds_ok, "required": vertex_needed},
         **_gateway_secrets(llm_provider, enabled),
+        **({"main_ai_key": {"set": _main_key_set(), "required": main_key_needed}} if follows_main else {}),
+        **({PROVIDER_KEYS: {"set": _provider_keys_set(), "required": True}} if runs_without_claude else {}),
     }
     missing = sorted(k for k, v in secrets.items() if v["required"] and not v["set"])
 
@@ -118,6 +134,9 @@ def secret_status(chat_config: Any) -> dict:
         "enabled": enabled,
         "provider": provider,
         "llm_provider": llm_provider,
+        "follows_main": follows_main,
+        "gateway_provider": _gateway_provider(llm_provider),
+        "runs_without_claude": runs_without_claude,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
@@ -125,14 +144,44 @@ def secret_status(chat_config: Any) -> dict:
     }
 
 
+def _gateway_provider(llm_provider: str) -> str | None:
+    from app.chat.llm_gateway import PROVIDER, configured_provider, saved_provider
+
+    if llm_provider != PROVIDER and saved_provider() != PROVIDER:
+        return None
+    return configured_provider() or None
+
+
+def _provider_keys_set() -> bool:
+    from app.chat.copilot_providers import unkeyed_default_providers
+
+    try:
+        return not unkeyed_default_providers()
+    except Exception:
+        logger.warning("could not check the keys of the providers chat's models come from", exc_info=True)
+        return True
+
+
+def _claude_needed(chat_config: Any) -> bool:
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential
+
+    return claude_credential(chat_config) or chat_needs_claude(chat_config)
+
+
+def _main_key_set() -> bool:
+    from app.chat.llm_main import main_anthropic_key
+
+    return bool(main_anthropic_key())
+
+
 def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
     from app.chat.llm_gateway import PROVIDER, readiness, saved_provider
 
     needed = enabled and llm_provider == PROVIDER
     shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
-    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
+    state = readiness() if shown else {"base_url": False, "key": False}
     return {
-        "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
         "chat_gateway_base_url": {"set": state["base_url"], "required": needed},
         "chat_gateway_api_key": {"set": state["key"], "required": needed},
     }
@@ -398,20 +447,17 @@ def _test_vertex_sync(project_id: str, region: str, timeout: float) -> dict:
         get_vertex_access_token()
     except VertexAuthError as exc:
         return {"ok": False, "detail": f"google credential resolution failed: {exc}"}
-    try:
-        import anthropic
-
-        vertex_client_cls = anthropic.AnthropicVertex
-    except (ImportError, AttributeError):  # pragma: no cover — SDK is a hard dep for chat
-        return {"ok": True, "detail": "google token minted (anthropic SDK unavailable for full probe)"}
     from app.chat.auto_title import _TITLE_MODEL
-    from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+    from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
     from src.observability import llm_context, trace_generation
     from src.observability.llm_tracing import provider_label
 
     try:
-        client = vertex_client_cls(
-            project_id=project_id, region=vertex_region_for_model(_TITLE_MODEL, region), timeout=timeout
+        client = create_vertex_client(
+            project_id=project_id,
+            region=vertex_region_for_model(_TITLE_MODEL, region),
+            timeout=timeout,
+            pin_multi_region=False,
         )
         model = to_vertex_model_id(_TITLE_MODEL)
         with (

@@ -18,8 +18,8 @@
 }
 
 .conv-row .list-row__title {
-  font-size: 14.5px;
-  line-height: 20px;
+  font-size: var(--fs-14-5, 14.5px);
+  line-height: var(--lh-14-5, 20px);
 }
 
 .conv-row[data-checked] .list-row,

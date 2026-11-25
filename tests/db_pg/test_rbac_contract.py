@@ -9,8 +9,8 @@ Follows the pattern established in test_audit_contract.py.
 
 from __future__ import annotations
 
-import duckdb
 import pytest
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -19,15 +19,13 @@ import pytest
 
 
 def _make_duckdb_repos(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.memory_domains import MemoryDomainsRepository
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "groups": UserGroupsRepository(conn),
         "members": UserGroupMembersRepository(conn),

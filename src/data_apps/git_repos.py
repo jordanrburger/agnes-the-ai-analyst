@@ -212,10 +212,18 @@ def ensure_branch(slug: str, branch: str, base: str = "main") -> None:
     subprocess.run(["git", "-C", str(p), "update-ref", f"refs/heads/{branch}", target], check=True, capture_output=True)
 
 
-def delete_branch(slug: str, branch: str) -> None:
+def delete_branch(slug: str, branch: str, expected: str | None = None) -> bool:
     if branch in ("main", "agnes-live"):
         raise ValueError(f"refusing to delete protected branch {branch!r}")
     p = repo_path(slug)  # validates slug
     if resolve_ref(slug, branch) is None:
-        return
-    subprocess.run(["git", "-C", str(p), "update-ref", "-d", f"refs/heads/{branch}"], check=True, capture_output=True)
+        return True
+    cmd = ["git", "-C", str(p), "update-ref", "-d", f"refs/heads/{branch}"]
+    if expected:
+        cmd.append(expected)
+    done = subprocess.run(cmd, capture_output=True)
+    if done.returncode == 0:
+        return True
+    if expected and resolve_ref(slug, branch) not in (None, expected):
+        return False
+    raise subprocess.CalledProcessError(done.returncode, cmd, done.stdout, done.stderr)

@@ -1,18 +1,21 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
 import type { MouseEvent, ReactNode } from 'react'
-import { ListRow, StateView, matchesAllTerms } from '../../patterns'
-import { ListPaneHeader } from '../../patterns/ListPaneHeader'
+import { ListRow, StateView } from '../../patterns'
+import { ListPaneHeader, type ListPaneHeaderProps } from '../../patterns/ListPaneHeader'
 import type { OverviewGroup } from './api'
-import { membersText, orderedGroups, originLabel } from './groups'
+import { listOriginLabel, membersText } from './groups'
+import { OriginBadge } from './OriginBadge'
 import { groupHref, groupName } from './model'
 import { pluralize } from '../../patterns/pluralize'
 
 export interface GroupListProps {
-  groups: OverviewGroup[] | undefined
+  groups: OverviewGroup[]
+  groupCount: number
+  tabs?: ListPaneHeaderProps['tabs']
+  emptyMessage: string
   accountTotal: number
   grants: (group: OverviewGroup) => number
-  withMember: ReadonlySet<string>
   waiting: (groupId: string) => number
   openId: string | null
   term: string
@@ -27,9 +30,11 @@ export interface GroupListProps {
 
 export function GroupList({
   groups,
+  groupCount,
+  tabs,
+  emptyMessage,
   accountTotal,
   grants,
-  withMember,
   waiting,
   openId,
   term,
@@ -41,26 +46,19 @@ export function GroupList({
   failed,
   notice,
 }: GroupListProps) {
-  const ordered = orderedGroups(groups ?? [])
-  const shown = term.trim()
-    ? ordered.filter(
-        (g) =>
-          withMember.has(g.id) ||
-          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
-      )
-    : ordered
   return (
     <div className="split-view__list">
       <ListPaneHeader
         title="Groups"
         phone={phone}
+        tabs={tabs}
         actions={
           <Button variant="invisible" aria-label="New group" onClick={onNew}>
             <Plus aria-hidden size={16} />
           </Button>
         }
         search={
-          ordered.length > 6 || term !== ''
+          groupCount > 6 || term !== ''
             ? {
                 label: 'Search groups',
                 placeholder: 'Search groups…',
@@ -76,12 +74,24 @@ export function GroupList({
           <StateView state="loading" message="Loading groups" />
         ) : failed ? (
           <StateView state="failed" message={failed} />
-        ) : shown.length === 0 ? (
-          <StateView state="nothing_found" message="No group matches your search." />
+        ) : groups.length === 0 ? (
+          term.trim() ? (
+            <StateView
+              state="nothing_found"
+              message="No group matches your search."
+              action={
+                <Button variant="secondary" onClick={() => onTerm('')}>
+                  Clear search
+                </Button>
+              }
+            />
+          ) : (
+            <StateView state="empty" message={emptyMessage} />
+          )
         ) : (
-          shown.map((group) => {
+          groups.map((group) => {
             const n = waiting(group.id)
-            const origin = originLabel(group)
+            const origin = listOriginLabel(group)
             return (
               <ListRow
                 key={group.id}
@@ -95,7 +105,7 @@ export function GroupList({
                 title={groupName(group)}
                 sub={`${membersText(group, accountTotal)} · ${pluralize(grants(group), 'grant')}`}
                 note={n > 0 ? `${n} waiting for approval` : undefined}
-                trailing={origin ? <Badge color="gray-inverse">{origin}</Badge> : undefined}
+                trailing={origin ? <OriginBadge group={group} /> : undefined}
               />
             )
           })

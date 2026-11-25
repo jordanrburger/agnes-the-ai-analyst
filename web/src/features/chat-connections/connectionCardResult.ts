@@ -39,6 +39,7 @@ export const connectionCardOf = (part: ToolPart): ConnectionCard | null => {
     agent_id: text(card.agent_id),
     agent_name: text(card.agent_name),
     href: text(card.href),
+    logo: text(card.logo),
     attach: card.attach === true,
     redirect: card.redirect === true,
     admin: card.admin === true,

@@ -2,7 +2,8 @@ import { ActivityList, dateTime, FactList, Note, type Fact, type StatusTone } fr
 import type { ActivityRowItem } from '../../patterns/ActivityList'
 import { SectionCard } from '../../patterns/SectionCard'
 import { STATUS_WORDS } from '../../patterns/statusWords'
-import { budgetText, milestoneText, progressText, runElapsed, runMark, stepMark } from './runs'
+import type { StepTitles } from './present'
+import { costFact, milestoneText, progressText, runElapsed, runMark, stepMark } from './runs'
 import type { RunActivity, RunConsole as RunConsoleData, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -33,12 +34,20 @@ function countsByWord(counts: Record<string, number>): [string, number][] {
   return [...out]
 }
 
-export function RunConsoleView({ data, run }: { data: RunConsoleData; run: WorkflowRun }) {
+export function RunConsoleView({
+  data,
+  run,
+  titles,
+}: {
+  data: RunConsoleData
+  run: WorkflowRun
+  titles?: StepTitles
+}) {
   const now = useNow()
   const elapsed = runElapsed(run, now)
   const facts: Fact[] = [
     { label: 'Time', value: elapsed },
-    { label: 'Budget', value: budgetText(data.budget) },
+    { label: 'Cost', value: costFact(data.cost) },
     ...countsByWord(data.progress.counts).map(([label, count]) => ({
       label,
       value: String(count),
@@ -47,7 +56,7 @@ export function RunConsoleView({ data, run }: { data: RunConsoleData; run: Workf
   const items: ActivityRowItem[] = data.activity.map((entry, index) => ({
     id: `${index}-${entry.kind}-${entry.at}`,
     tone: toneOf(entry),
-    title: milestoneText(entry),
+    title: milestoneText(entry, titles),
     when: dateTime(entry.at, now),
   }))
   return (

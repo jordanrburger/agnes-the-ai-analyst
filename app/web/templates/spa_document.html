@@ -1,10 +1,15 @@
 {% set embed = embedded_view(request) %}
+{% set standalone = not embed and request.query_params.get('standalone') == '1' and request.url.path.startswith('/artifacts/') %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}{% if standalone %} data-standalone{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if spa_artifacts_first_page %}{% include "_artifacts_first_page.html" %}{% endif %}
+    {% if spa_artifact_frame %}<link rel="preconnect" href="{{ spa_artifact_frame.origin }}">{% endif %}
+    {% if spa_artifact_open %}{% include "_artifact_open.html" %}{% endif %}
     {% include "_theme_resolve.html" %}
+    {% if spa_artifact_frame %}{% include "_artifact_open_frame.html" %}{% endif %}
     {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
     {{ s.html | safe }}
     {% endfor %}
@@ -21,10 +26,10 @@
     <link rel="stylesheet" href="{{ static_url('css/rail.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/shell.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/look-next.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/color-scales.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/color-roles.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/detail_menu.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/trustmark.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/tour.css') }}">
     {% include "_conversation_list_styles.html" %}
     <link rel="stylesheet" href="{{ static_url('css/view_as.css') }}">
@@ -34,6 +39,7 @@
     {% endif %}
     {% include "_shared_globals.html" %}
     {% if embed %}{% include "_embedded_pane.html" %}{% endif %}
+    {% if standalone %}<style>html[data-standalone][data-ui-layout] { --app-header-height: 0px; --split-view-height: 100dvh; }</style>{% endif %}
     {% if spa_admin_styles %}<link rel="stylesheet" href="{{ static_url('css/admin-nav.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
     {% endif %}{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
@@ -47,8 +53,8 @@
     {% if not embed %}{% include '_skip_link.html' %}{% endif %}
     {% include '_view_as_banner.html' %}
     {% include '_identity_watch.html' %}
-    {% if not embed %}{% include '_app_rail_react.html' %}{% endif %}
-    {% if not embed %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
+    {% if not embed and not standalone %}{% include '_app_rail_react.html' %}{% endif %}
+    {% if not embed and not standalone %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
     {% set _agent_looks = agent_avatar_looks_json() %}{% if _agent_looks %}<script id="agent-avatar-looks" type="application/json">{{ _agent_looks|safe }}</script>{% endif %}
     {% if can_report_issue and not embed %}{% include '_issue_dialog.html' %}{% endif %}
     <div class="container{% if spa_full_width %} container--full{% endif %}{% if spa_app_screen %} container--app-screen{% endif %}">
@@ -64,10 +70,11 @@
         <main id="main-content" tabindex="-1">
             <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
             {{ spa_asset_tags }}
+            {% if spa_artifact_frame %}<div class="artifact-open"></div><script>window.__agnesArtifactFrame?.place(document.currentScript.previousElementSibling);</script>{% endif %}
             <div id="agnes-spa">{{ spa_skeleton }}</div>
             <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
         </main>
-        {% if not embed %}{% include '_footer.html' %}{% endif %}
+        {% if not embed and not standalone %}{% include '_footer.html' %}{% endif %}
     </div>
     {% include "_app_scripts.html" %}
     {% if not embed %}

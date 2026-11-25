@@ -180,11 +180,12 @@ def take_slot(user_email: str, session_id: str, config: Any) -> Callable[[], Non
 def admit(user_email: str, chat_id: str, prompt: str) -> Callable[[], None]:
     from app.chat.manager import enforce_sender_limits
     from app.chat.persistence import ChatRepository
+    from app.chat.tool_runtime_turn import ENGINE
     from connectors.llm.runtime import run_coroutine
 
     config = chat_config()
     repo = ChatRepository(None)
-    run_coroutine(lambda: enforce_sender_limits(repo, config, user_email, chat_id, text=prompt))
+    run_coroutine(lambda: enforce_sender_limits(repo, config, user_email, chat_id, text=prompt, harness=ENGINE))
     return take_slot(user_email, chat_id, config)
 
 
@@ -219,17 +220,18 @@ def tool_turn(
 
 def record_prompt(turn: ToolTurn) -> None:
     from app.chat.audit import write_audit
-    from app.chat.manager import _record_message_sent, emit_chat_message_event
+    from app.chat.manager import _fenced_by_agent, _record_message_sent, emit_chat_message_event
     from app.chat.types import Surface
     from src.repositories import chat_message_repo
 
-    message = chat_message_repo().append_message(
-        session_id=turn.session_id,
-        role="user",
-        content=turn.prompt,
-        sender_email=turn.caller_email,
-        turn_id=turn.turn_id,
-    )
+    with _fenced_by_agent(turn.agent.get("id")):
+        message = chat_message_repo().append_message(
+            session_id=turn.session_id,
+            role="user",
+            content=turn.prompt,
+            sender_email=turn.caller_email,
+            turn_id=turn.turn_id,
+        )
     chars = len(turn.prompt)
     write_audit(
         user_email=turn.caller_email,
@@ -314,6 +316,7 @@ def message_fields(outcome: TurnOutcome) -> dict[str, Any]:
         "llm_calls": outcome.llm_calls,
         "llm_duration_ms": outcome.llm_duration_ms,
         "model": outcome.model,
+        "spend_usd": outcome.spend_usd,
     }
 
 
@@ -498,6 +501,7 @@ async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -
 
 def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: str | None = None) -> bool:
     from app.chat import agent_job_turns, agent_jobs, routing
+    from app.chat.agent_use import AgentUnavailable
     from app.chat.manager import ConcurrencyCapHit
     from app.worker.kinds import CONCURRENCY_CAP_ERROR_PREFIX, _agent_response_origin
     from app.worker.kinds_agent_run import _fail_unsent
@@ -548,6 +552,10 @@ def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: st
             background=True,
         )
         record_prompt(turn)
+    except AgentUnavailable as exc:
+        release()
+        _fail_unsent(repo, claim, session.id, turn_id, generation, exc.code, str(exc))
+        return False
     except Exception as exc:
         logger.warning("agent_run %s: the prompt could not be recorded", claim.job_id, exc_info=True)
         release()

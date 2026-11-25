@@ -168,6 +168,7 @@ def decide(
     *,
     block_private: bool = True,
     resolver: Resolver = _default_resolver,
+    allow_ports: Iterable[int] | None = None,
 ) -> Decision:
     """Authorize one egress connection. See module docstring for the
     sequence; ``addresses`` on an allowed decision are the vetted
@@ -181,6 +182,9 @@ def decide(
 
     if not _host_allowlisted(h, allow_hosts):
         return Decision(False, f"host {h!r} is not in the egress allowlist")
+
+    if allow_ports is not None and int(port) not in {int(p) for p in allow_ports}:
+        return Decision(False, f"port {port} is not in the egress allowlist")
 
     try:
         infos = resolver(h, port)

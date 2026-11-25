@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 #: load for no reduction in the time a reporter actually waits.
 DEFAULT_RETRY_INTERVAL_SECONDS = 900
 
+DEFAULT_PULL_INTERVAL_SECONDS = 300
+
 #: The scheduler's resolution: ``services/scheduler/__main__.py::
 #: _seconds_to_schedule`` rounds a retry interval UP to whole minutes, so only
 #: a multiple of this is honored as set. Also the editor's floor and step.
@@ -132,6 +134,10 @@ def _setting(env_name: str, key: str) -> str:
     env = env_override(env_name)
     if env is not None:
         return env
+    return _file_setting(key)
+
+
+def _file_setting(key: str) -> str:
     return str(_get_value("support", key, default="") or "").strip()
 
 
@@ -336,6 +342,10 @@ def configured() -> bool:
     return bool(push_secret())
 
 
+def pull_can_run() -> bool:
+    return inbound_pulls() and outbound_can_reach_tracker()
+
+
 def cutover_at() -> datetime | None:
     """The instant before which reports are never mirrored. ``None`` = never mirror.
 
@@ -418,34 +428,71 @@ def retry_interval_seconds() -> int:
     Zero and negatives are refused rather than clamped: they are not a
     configuration anyone means, and honoring one would busy-loop the worker.
     """
-    raw = _setting(_ENV_RETRY_INTERVAL, "retry_interval")
+    return _interval_seconds(
+        "retry_interval", _setting(_ENV_RETRY_INTERVAL, "retry_interval"), DEFAULT_RETRY_INTERVAL_SECONDS
+    )
+
+
+def _interval_seconds(key: str, raw: str, default: int) -> int:
     if not raw:
-        return DEFAULT_RETRY_INTERVAL_SECONDS
+        return default
     try:
         value = int(raw)
     except (TypeError, ValueError):
         value = 0
     if value <= 0:
         _warn_once(
-            "retry_interval",
-            "support.retry_interval is not a positive number of seconds (%r); using %d",
+            key,
+            "support.%s is not a positive number of seconds (%r); using %d",
+            key,
             raw,
-            DEFAULT_RETRY_INTERVAL_SECONDS,
+            default,
         )
-        return DEFAULT_RETRY_INTERVAL_SECONDS
+        return default
     if value % RETRY_INTERVAL_STEP_SECONDS:
         # The editor refuses one, but an env value or a hand edit can still
         # carry it. The scheduler runs on whole minutes, so return the
         # cadence that actually runs rather than one nothing honors.
         rounded = -(-value // RETRY_INTERVAL_STEP_SECONDS) * RETRY_INTERVAL_STEP_SECONDS
         _warn_once(
-            "retry_interval_minutes",
-            "support.retry_interval %d is not a whole number of minutes; using %d",
+            f"{key}_minutes",
+            "support.%s %d is not a whole number of minutes; using %d",
+            key,
             value,
             rounded,
         )
         return rounded
     return value
+
+
+def pull_interval_seconds() -> int:
+    return _interval_seconds(
+        "pull_interval",
+        _file_setting("pull_interval"),
+        DEFAULT_PULL_INTERVAL_SECONDS,
+    )
+
+
+def inbound_status() -> dict[str, Any]:
+    mode = "pull" if inbound_pulls() else "push"
+    state: dict[str, Any] = {}
+    if mode == "pull":
+        try:
+            from src.repositories import support_pull_state_repo
+
+            state = support_pull_state_repo().get()
+        except Exception:
+            state = {}
+    return {"mode": mode, **{key: state.get(key) for key in ("last_success_at", "last_error", "last_error_at")}}
+
+
+def inbound_pulls() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return switch_value("support_inbound") == "pull"
+    except Exception:
+        return False
 
 
 #: The three settings the OUTBOUND mirror needs, in the order an operator

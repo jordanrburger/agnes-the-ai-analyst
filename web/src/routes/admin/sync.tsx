@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, IndexSection, SectionTabs } from '../../patterns'
 import { SYNC_COLUMNS, searchText, syncRowActions } from '../../features/sync/columns'
+import { CancelSyncAction } from '../../features/sync/CancelSyncAction'
 import { SyncNotice } from '../../features/sync/SyncNotice'
 import { TriggerSyncButton } from '../../features/sync/TriggerSyncButton'
 import { useSyncPage } from '../../features/sync/useSyncPage'
@@ -29,6 +30,9 @@ function AdminSyncRoute() {
     triggering,
     downloadingIds,
     trigger,
+    liveJob,
+    cancelling,
+    cancel,
   } = useSyncPage(api)
 
   return (
@@ -40,6 +44,17 @@ function AdminSyncRoute() {
             {SUBTITLE_PREFIX}
             Registration lives at <AppLink href="/admin/tables">Tables</AppLink>.
           </>
+        ),
+        secondaryAction: liveJob ? (
+          <CancelSyncAction job={liveJob} cancelling={cancelling} onCancel={cancel} />
+        ) : undefined,
+        primaryAction: (
+          <TriggerSyncButton
+            triggering={triggering}
+            onTrigger={() => {
+              if (!triggering) void trigger()
+            }}
+          />
         ),
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/sync')} />}
@@ -55,14 +70,6 @@ function AdminSyncRoute() {
       sections={
         <IndexSection
           title="Tables"
-          actions={
-            <TriggerSyncButton
-              triggering={triggering}
-              onTrigger={() => {
-                if (!triggering) void trigger()
-              }}
-            />
-          }
           query={{ data: rows, isPending, isError, error }}
           toolbarLabel="Search tables"
           search={{

@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -72,6 +73,7 @@ from app.api.data_apps import (
     release_op_lease,
     rotation_eligible,
     same_origin_serving_allowed,
+    settle_readiness,
     try_acquire_op_lease,
 )
 from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
@@ -501,23 +503,55 @@ async def _trigger_wake(app_row: dict) -> None:
         raise
     if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
-        def _resume_and_release() -> None:
+        def _resume_and_release() -> bool:
+            gone = False
             try:
                 try:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
+                    if isinstance(exc, RunnerError) and exc.status_code == 404 and exc.detail == "absent":
+                        fresh = repo.get(app_row["id"])
+                        gone = fresh is not None and fresh["state"] == app_row["state"]
+                        return gone
                     detail = getattr(exc, "detail", None) or str(exc)
                     app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
-                    return
+                    return False
                 repo.set_state(app_row["id"], "running")
+                return False
             finally:
-                release_op_lease(slug, holder)
+                if not gone:
+                    release_op_lease(slug, holder)
 
-        await run_in_threadpool(_resume_and_release)
-        return
+        if not await run_in_threadpool(_resume_and_release):
+            return
 
     repo.set_state(app_row["id"], "deploying", "waking")
     await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _claim_gone(app_id: str) -> dict | None:
+    repo = data_apps_repo()
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "running":
+        return None
+    repo.set_state(app_id, "deploying", "waking")
+    return fresh
+
+
+async def _restart_gone(app_row: dict) -> None:
+    slug = app_row["slug"]
+    acquired, holder = await run_in_threadpool(try_acquire_op_lease, slug)
+    if not acquired:
+        return
+    try:
+        fresh = await run_in_threadpool(_claim_gone, app_row["id"])
+    except Exception:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        raise
+    if fresh is None:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        return
+    await _spawn_wake(redeploy_current, fresh, slug, holder)
 
 
 def _renew_or_resume(row: dict) -> None:
@@ -771,6 +805,48 @@ def _error_response(row: dict) -> Response:
     )
 
 
+_NOT_LISTENING_DETAIL = "container not listening"
+_RECHECK_INTERVAL_SECONDS = 5.0
+_last_recheck: dict[str, float] = {}
+
+
+def _recheck_due(app_id: str) -> bool:
+    now = time.monotonic()
+    if now - _last_recheck.get(app_id, float("-inf")) < _RECHECK_INTERVAL_SECONDS:
+        return False
+    if len(_last_recheck) > 1024:
+        _last_recheck.clear()
+    _last_recheck[app_id] = now
+    return True
+
+
+async def _serve_if_listening_again(
+    request: Request, slug: str, path: str, row: dict, user: dict, via_preview: bool, credential_claims: Any
+) -> Response | None:
+    viewer_headers = await run_in_threadpool(
+        build_viewer_headers,
+        row,
+        user,
+        viewer_via(user, via_preview),
+        request_chat_session_id(request, user),
+        credential_claims,
+    )
+    try:
+        response = await _proxy(request, slug, path, viewer_headers)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return None
+    cleared = False
+    try:
+        cleared = await run_in_threadpool(data_apps_repo().clear_error, row["id"], _NOT_LISTENING_DETAIL)
+    finally:
+        if not cleared and response.background is not None:
+            await response.background()
+    if not cleared:
+        return None
+    _record_open_if_tracked(request, row, user, via_preview, response, path)
+    return response
+
+
 async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
@@ -1020,6 +1096,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     _touch(row)
 
     state = row["state"]
+    if state == "deploying" and _recheck_due(row["id"]):
+        state, _ready = await run_in_threadpool(settle_readiness, row)
+        row = {**row, "state": state}
 
     if state == "running":
         # Minted HERE and nowhere earlier: after RBAC, after the same-origin
@@ -1082,8 +1161,11 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+            if container == "absent":
+                await _restart_gone(row)
+                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
             if container is not None:
-                detail = "container not listening" if container == "running" else f"container {container}"
+                detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(
                     lambda: app_alerts.mark_error(
                         data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
@@ -1105,6 +1187,12 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
+        if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
+            recovered = await _serve_if_listening_again(
+                request, slug, path, row, user, via_preview, credential_claims
+            )
+            if recovered is not None:
+                return recovered
         return _error_response(row)
 
     # Defensive fallback for any future/unknown state value — fail closed
@@ -1133,6 +1221,9 @@ def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bo
     conn_cm = contextmanager(_get_db)
     with conn_cm() as conn:
         return _resolve_proxy_caller(websocket, slug, conn)
+
+
+_WS_MAX_MESSAGE_BYTES = 200 * 1024 * 1024
 
 
 @router.websocket("/apps/{slug}/{path:path}")
@@ -1190,21 +1281,20 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4403, reason=refusal.reason)
         return
 
-    await websocket.accept()
-
     query = f"?{websocket.url.query}" if websocket.url.query else ""
     upstream_url = f"ws://agnes-dataapp-{slug}:8888/{path}{query}"
 
     import websockets
 
-    # No CALLER headers (incl. `Authorization`/`Cookie`) are forwarded to the
-    # upstream handshake at all — same credential-hygiene guarantee as the
-    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, trivially satisfied here since
-    # this bridge never builds a header dict from `websocket.headers`. The
-    # ONLY headers added are the proxy's own viewer identity headers
-    # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
-        async with websockets.connect(upstream_url, additional_headers=viewer_headers) as upstream:
+        async with websockets.connect(
+            upstream_url,
+            additional_headers=viewer_headers,
+            subprotocols=list(websocket.scope.get("subprotocols") or []) or None,
+            max_size=_WS_MAX_MESSAGE_BYTES,
+            max_queue=1,
+        ) as upstream:
+            await websocket.accept(subprotocol=upstream.subprotocol)
 
             async def client_to_upstream() -> None:
                 try:

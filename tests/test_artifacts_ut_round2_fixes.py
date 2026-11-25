@@ -250,3 +250,14 @@ def test_a_planted_return_cookie_cannot_leave_the_artifact(shared_app, seeded_ap
 )
 def test_the_return_path_is_refused_unless_it_stays_in_this_artifact(value):
     assert safe_return_path(value, SHARE) is None
+
+
+def test_sign_in_returns_to_the_linked_passage(shared_app, seeded_app, reader, reader_state):
+    from urllib.parse import quote
+
+    reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
+    assert reader.get(f"/p/{SHARE}/v/1", headers=HTML).status_code == 401
+    fragment = "agnes-passage=" + quote('{"exact":"Revenue grew","prefix":"","suffix":""}', safe="")
+    reader.cookies.set("__Host-pub_hs_passage", quote(f"{SHARE}|{fragment}", safe=""), domain=HOST)
+    assert _mint_and_redeem(shared_app, seeded_app, reader) == f"/p/{SHARE}/v/1#{fragment}"
+    assert "__Host-pub_hs_passage" not in reader.cookies

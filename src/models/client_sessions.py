@@ -56,6 +56,7 @@ class ClientSession(Base):
         UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),
         Index("ix_client_sessions_owner_last", "owner_user_id", "last_received_at"),
         Index("ix_client_sessions_identity", "identity_id"),
+        Index("ix_client_sessions_last_received", "last_received_at"),
     )
 
 
@@ -118,6 +119,10 @@ class ClientIdentity(Base):
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    hint_user_email: Mapped[str | None] = mapped_column(String, nullable=True)
+    hint_agnes_user: Mapped[str | None] = mapped_column(String, nullable=True)
+    hint_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("kind", "value", name="uq_client_identities_kind_value"),)
 

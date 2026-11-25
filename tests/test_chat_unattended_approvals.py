@@ -463,9 +463,12 @@ def test_the_kai_engine_refuses_an_unapproved_tool(manager, approvals):
 def levels(monkeypatch):
     from app.chat import approval_level
 
-    state = {"level": "ask", "human": True, "owner": True}
+    state = {"level": "ask", "human": True, "owner": True, "limit": "everything"}
     monkeypatch.setattr(approval_level, "enabled", lambda: True)
-    monkeypatch.setattr(approval_level, "effective_level", lambda email, agent_id: state["level"])
+    monkeypatch.setattr(approval_level, "instance_limit", lambda: state["limit"])
+    monkeypatch.setattr(
+        approval_level, "effective_level", lambda email, agent_id: approval_level.capped(state["level"])
+    )
     monkeypatch.setattr(approval_level, "is_human_turn", lambda email, session_id, agent_id: state["human"])
     monkeypatch.setattr(approval_level, "owns_agent", lambda email, agent_id: state["owner"])
     monkeypatch.setattr(approval_level, "_everyone_names", lambda: {"everyone", "g_everyone"})
@@ -487,23 +490,28 @@ _SHARE_EVERYONE = {"arguments": {"slug": "sales", "everyone": True}}
 
 _SHARE_CALL = {"tool": "mcp__agnes__data_app_share", **_SHARE_EVERYONE}
 _DELETE_AGENT_CALL = {"tool": "Bash", "command": "agnes agent delete pipeline-watch --yes"}
+_CLEAR_PASSWORD_CALL = {"tool": "mcp__agnes__artifact_password", "arguments": {"artifact_id": "a1", "clear": True}}
 
 
 @pytest.mark.parametrize(
-    "call,by_person,decision,permits,delivered",
+    "call,by_person,by_agent,decision,permits,delivered",
     [
-        (_SHARE_CALL, False, "allow", None, "allow"),
-        (_SHARE_CALL, True, "allow_session", "1", "allow"),
-        (_DELETE_AGENT_CALL, True, "allow", None, "allow"),
+        (_SHARE_CALL, False, True, "allow", None, []),
+        (_DELETE_AGENT_CALL, False, True, "deny", None, []),
+        (_SHARE_CALL, False, False, "allow", None, ["allow"]),
+        (_SHARE_CALL, True, False, "allow_session", "1", ["allow"]),
+        (_DELETE_AGENT_CALL, True, False, "allow", None, ["allow"]),
     ],
     ids=[
-        "an-agent-credential-cannot-approve-its-own-critical-card",
+        "an-agent-credential-cannot-answer-its-own-critical-card",
+        "an-agent-credential-cannot-answer-any-card",
+        "a-non-person-allow-opens-no-share-with-everyone",
         "a-person-allows-one-critical-call-only",
         "an-approved-card-that-shares-nothing-opens-no-share-with-everyone",
     ],
 )
 def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
-    manager, approvals, levels, call, by_person, decision, permits, delivered
+    manager, approvals, levels, call, by_person, by_agent, decision, permits, delivered
 ):
     from app.coordination.factory import coordination
 
@@ -514,9 +522,13 @@ def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
         frame = _mcp_approval_frame(**call)
         await _pump_one_frame(manager, live, frame, expect_decision=False)
         assert live.pending_approvals["appr-1"]["allow_session"] is False
-        await manager.deliver_approval_decision(live.chat_id, "appr-1", decision, by_person=by_person)
+        result = await manager.deliver_approval_decision(
+            live.chat_id, "appr-1", decision, by_person=by_person, by_agent=by_agent
+        )
+        assert (result.reason == "person_required") is by_agent
         assert coordination().kv_get(f"chat:critical_ok:{live.chat_id}:{live.turn_id}") == permits
-        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == [delivered]
+        assert [d["decision"] for d in _approval_decisions_written(live.handle)] == delivered
+        assert "appr-1" in live.pending_approvals
 
     asyncio.run(_run())
 
@@ -555,6 +567,9 @@ def test_approval_levels_never_offer_or_honour_allow_for_this_chat(manager, appr
         ("everything", True, True, {"tool": "mcp__agnes__data_app_share", **_SHARE_EVERYONE}, False),
         ("ask", True, True, {}, True),
         ("ask", True, False, {}, False),
+        ("everything", True, True, _CLEAR_PASSWORD_CALL, False),
+        ("everything", True, True, {"tool": "Bash", "command": "agnes artifact password a1 --clear"}, False),
+        ("everything", True, True, {**_CLEAR_PASSWORD_CALL, "arguments": {"artifact_id": "a1", "password": "x"}}, True),
     ],
     ids=[
         "except-critical-on-a-human-turn",
@@ -563,6 +578,9 @@ def test_approval_levels_never_offer_or_honour_allow_for_this_chat(manager, appr
         "sharing-with-everyone-always-asks",
         "the-owners-pre-approval-skips-the-card-in-their-own-chat",
         "on-a-shared-agent-the-owners-pre-approval-does-not-count",
+        "clearing-a-public-links-password-always-asks",
+        "clearing-it-from-the-shell-always-asks",
+        "setting-a-password-follows-the-level",
     ],
 )
 def test_the_approval_level_decides_whether_a_live_chat_card_asks(
@@ -579,20 +597,27 @@ def test_the_approval_level_decides_whether_a_live_chat_card_asks(
 
 
 @pytest.mark.parametrize(
-    "level,owner,keys,decision",
+    "level,limit,owner,keys,decision",
     [
-        ("everything", False, set(), "allow"),
-        ("except_critical", True, set(), "unattended"),
-        ("ask", False, {"tool:t_gh_pr"}, "unattended"),
-        ("ask", True, {"tool:t_gh_pr"}, "allow"),
+        ("everything", "everything", False, set(), "allow"),
+        ("everything", "except_critical", False, set(), "unattended"),
+        ("except_critical", "everything", True, set(), "unattended"),
+        ("ask", "everything", False, {"tool:t_gh_pr"}, "unattended"),
+        ("ask", "everything", True, {"tool:t_gh_pr"}, "allow"),
     ],
-    ids=["everything", "except-critical-asks", "shared-agent-ignores-owner-pre-approval", "owner-pre-approval"],
+    ids=[
+        "everything",
+        "everything-held-by-the-instance-limit-asks",
+        "except-critical-asks",
+        "shared-agent-ignores-owner-pre-approval",
+        "owner-pre-approval",
+    ],
 )
 def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
-    manager, approvals, levels, level, owner, keys, decision
+    manager, approvals, levels, level, limit, owner, keys, decision
 ):
     approvals["keys"] = keys
-    levels.update(level=level, owner=owner, human=False)
+    levels.update(level=level, limit=limit, owner=owner, human=False)
 
     async def _run():
         live = await _api_live(manager)

@@ -6,18 +6,21 @@ from urllib.parse import urlsplit
 
 import duckdb
 from argon2 import PasswordHasher
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.group_sources import group_labels
 from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member, list_super_admin_members
 from src.db import SYSTEM_ADMIN_GROUP
+from src.llm_provision import LlmProvisionBody, LlmProvisionResult
 from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
 from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
@@ -213,6 +216,8 @@ async def bootstrap(
             ),
         )
 
+    if body.password and password_too_short(body.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
     password_hash = PasswordHasher().hash(body.password) if body.password else None
 
     # If a matching user already exists (e.g. seed), update it; else create fresh.
@@ -390,7 +395,7 @@ async def refresh_groups(
         }
 
     def _all_names() -> list[str]:
-        return sorted(row["name"] for row in members_repo.list_groups_with_meta_for_user(user["id"]))
+        return sorted(group_labels.group_label(row) for row in members_repo.list_groups_with_meta_for_user(user["id"]))
 
     before = _synced_names()
     result = apply_user_groups(user["id"], user["email"], conn)
@@ -457,3 +462,58 @@ def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depen
         client_kind="api",
     )
     return {**result, "status": status.build()}
+
+
+@router.post("/llm/provision", response_model=LlmProvisionResult)
+@_rate_limiter.limit("3/minute")
+def llm_provision(
+    request: Request,
+    body: LlmProvisionBody,
+    background: BackgroundTasks,
+):
+    """Point chat and the main AI provider at a Vertex project, authenticated
+    by the instance's `X-Bootstrap-Token`. Creates no account and no session.
+    Writes only `chat.llm` and `ai` provider, Vertex project and region,
+    `chat.enabled = true` when `chat_enabled` is sent and the overlay holds no
+    admin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and
+    `chat.vertex_background_model` only while unset, and,
+    when `request_labels` is sent, `ai.vertex.request_labels`, and, when
+    `instance_slug` is sent, `instance.slug`, through the
+    server-config save path. An
+    identical repeat changes nothing; only the keys whose effective value
+    differs are saved."""
+    from app.api.admin import ServerConfigUpdateRequest, update_server_config
+    from src.audit_helpers import log_safe
+    from src.llm_provision import LabelsRefused, plan
+    from src.ops_export.provision import bootstrap_token_matches
+
+    if not bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
+        raise HTTPException(status_code=403, detail={"error": "forbidden"})
+    try:
+        sections, outcomes = plan(body)
+    except LabelsRefused as exc:
+        raise HTTPException(status_code=422, detail={"error": exc.code, "message": str(exc)}) from exc
+    if not sections:
+        result = LlmProvisionResult(changed=False, restart_required=False)
+    else:
+        saved = update_server_config(
+            ServerConfigUpdateRequest(sections=sections), background, user={"id": None}, conn=None
+        )
+        result = LlmProvisionResult(changed=True, restart_required=saved["restart_required"])
+    log_safe(
+        user_id=None,
+        action="llm.provisioned",
+        resource="instance.yaml",
+        params={
+            "provider": body.provider,
+            "vertex_project_id": body.vertex.project_id,
+            "vertex_region": body.vertex.region,
+            "request_label_keys": sorted(body.request_labels or {}),
+            "instance_slug": body.instance_slug,
+            **outcomes,
+            "changed": result.changed,
+            "restart_required": result.restart_required,
+        },
+        client_kind="api",
+    )
+    return result

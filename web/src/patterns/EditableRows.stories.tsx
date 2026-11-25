@@ -6,6 +6,7 @@ import {
   DetailPage,
   EditableRows,
   StateView,
+  type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,
   type QueryLike,
@@ -372,6 +373,45 @@ export const IndependentRowActions: Story = {
         label: (row) => `Actions for ${row.name}`,
         menu: (row) => [{ label: 'Manage', href: `/sources/${encodeURIComponent(row.name)}` }],
       }}
+    />
+  ),
+}
+
+const AUDIENCE_GROUPS: EditableChoice[] = [
+  { value: 'okta:00g1abcd', label: 'Finance', detail: 'team_finance' },
+  { value: 'okta:00g2efgh', label: 'Sales', detail: 'team_sales' },
+  { value: 'support', label: 'Support' },
+]
+
+interface ColumnMask {
+  key: string
+  column: string
+  groups: string
+}
+
+const MASK_COLUMNS: EditableColumn[] = [
+  { id: 'column', header: 'Column', kind: 'text' },
+  {
+    id: 'groups',
+    header: 'Reveal to groups',
+    kind: 'multi',
+    options: AUDIENCE_GROUPS,
+    placeholder: 'Add a group',
+    allowCreate: true,
+  },
+]
+
+export const MultiValueColumn: Story = {
+  render: () => (
+    <EditableRows<ColumnMask>
+      label="Column masks"
+      rows={[{ key: 'email', column: 'email', groups: 'okta:00g1abcd\nsupport' }]}
+      rowKey={(row) => row.key}
+      rowLabel={(row) => row.column}
+      columns={MASK_COLUMNS}
+      initial={(row) => ({ column: row.column, groups: row.groups })}
+      onSubmit={async () => undefined}
+      submitLabel="Save masks"
     />
   ),
 }

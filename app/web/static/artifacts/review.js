@@ -40,6 +40,14 @@
   var PAGE_MODE = /^[A-Za-z0-9_-]{1,128}$/.test(PAGE) && REVISION > 0;
   var REVIEW_PATH = PAGE_MODE ? PATH + "/pages/" + encodeURIComponent(PAGE) : PATH;
 
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    var reader = form && form.getAttribute ? String(form.getAttribute("data-draft-reader") || "") : "";
+    if (!reader || !form.hasAttribute("data-guest-signout") || !window.AgnesDrafts) { return; }
+    if (!window.AgnesDrafts.confirmSignOut(reader, null)) { event.preventDefault(); return; }
+    window.AgnesDrafts.wipe(reader);
+  });
+
   var FLOW = script ? script.getAttribute("data-comment-flow") === "1" : false;
   var MAX_QUOTE = 2000;
   var MAX_COPY = 100000;
@@ -55,10 +63,12 @@
   var threads = [];
   var drafts = {};
   var anchored = {};
+  var anchoredKey = null;
   var selection = null;
   var activeId = null;
   var headVersion = null;
   var canComment = false;
+  var canAttachImages = false;
   var canModerate = false;
   var docScrollY = null;
   var docLoadedAt = Date.now();
@@ -130,12 +140,318 @@
     });
   }
 
-  function markdownBody(text) {
+  var COMMENT_IMAGE = /(!\[[^\]\n]{0,300}\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g;
+  var IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+  function insideRanges(ranges, at) {
+    var low = 0;
+    var high = ranges.length - 1;
+    while (low <= high) {
+      var middle = (low + high) >> 1;
+      if (at < ranges[middle][0]) { high = middle - 1; }
+      else if (at >= ranges[middle][1]) { low = middle + 1; }
+      else { return true; }
+    }
+    return false;
+  }
+
+  function pairTicks(text, runs, spans) {
+    var following = [];
+    var latest = {};
+    for (var back = runs.length - 1; back >= 0; back -= 1) {
+      var size = runs[back][1] - runs[back][0];
+      following[back] = Object.prototype.hasOwnProperty.call(latest, size) ? latest[size] : -1;
+      latest[size] = back;
+    }
+    var byLength = null;
+    var index = 0;
+    while (index < runs.length) {
+      var start = runs[index][0];
+      var end = runs[index][1];
+      var width = end - start;
+      var closing = following[index];
+      if (start > 0 && text.charAt(start - 1) === "\\") {
+        var slashes = 1;
+        while (start - slashes > 0 && text.charAt(start - slashes - 1) === "\\") { slashes += 1; }
+        if (slashes % 2) {
+          width -= 1;
+          if (byLength === null) {
+            byLength = {};
+            runs.forEach(function (other, position) {
+              var key = other[1] - other[0];
+              (byLength[key] = byLength[key] || []).push(position);
+            });
+          }
+          var candidates = byLength[width] || [];
+          var low = 0;
+          var high = candidates.length;
+          while (low < high) {
+            var middle = (low + high) >> 1;
+            if (candidates[middle] <= index) { low = middle + 1; } else { high = middle; }
+          }
+          closing = low < candidates.length ? candidates[low] : -1;
+        }
+      }
+      if (width === 0 || closing === -1) { index += 1; continue; }
+      spans.push([end - width, runs[closing][1]]);
+      index = closing + 1;
+    }
+  }
+
+  function codeRanges(text) {
+    var fences = [];
+    var fence = null;
+    var opened = 0;
+    var offset = 0;
+    text.split(/(?<=\n)/).forEach(function (line) {
+      var found = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      var run = found ? found[1] : "";
+      if (fence === null) {
+        if (run) { fence = run; opened = offset; }
+      } else if (run && run.charAt(0) === fence.charAt(0) && run.length >= fence.length &&
+        line.slice(found[0].length).trim() === "") {
+        fences.push([opened, offset + line.length]);
+        fence = null;
+      }
+      offset += line.length;
+    });
+    if (fence !== null) { fences.push([opened, text.length]); }
+    var spans = [];
+    var ticks = /`+/g;
+    var blanks = /\n[ \t]*(?=\n)/g;
+    var blank = null;
+    var blankSearched = false;
+    function nextBlank(from) {
+      if (!blankSearched || (blank !== null && blank.index < from)) {
+        blanks.lastIndex = from;
+        blank = blanks.exec(text);
+        blankSearched = true;
+      }
+      return blank;
+    }
+    var pending = ticks.exec(text);
+    fences.concat([[text.length, text.length]]).forEach(function (region) {
+      var segment = [];
+      var segmentEnd = -1;
+      while (pending && pending.index < region[0]) {
+        if (pending.index >= segmentEnd) {
+          pairTicks(text, segment, spans);
+          segment = [];
+          var found = nextBlank(pending.index);
+          segmentEnd = found && found.index < region[0] ? found.index : region[0];
+        }
+        segment.push([pending.index, pending.index + pending[0].length]);
+        pending = ticks.exec(text);
+      }
+      pairTicks(text, segment, spans);
+      if (pending && pending.index < region[1]) {
+        ticks.lastIndex = region[1];
+        pending = ticks.exec(text);
+      }
+    });
+    return fences.concat(spans).sort(function (left, right) { return left[0] - right[0]; });
+  }
+
+  function resolveImages(source, threadId) {
+    if (!threadId) { return source; }
+    var base = PATH + "/comments/" + encodeURIComponent(threadId) + "/images/";
+    var code = codeRanges(source);
+    return source.replace(COMMENT_IMAGE, function (match, lead, sha, at) {
+      var slashes = 0;
+      while (at - slashes > 0 && source.charAt(at - slashes - 1) === "\\") { slashes += 1; }
+      return insideRanges(code, at) || slashes % 2 === 1 ? match : lead + base + sha;
+    });
+  }
+
+  function markdownBody(text, threadId) {
     var source = text || "";
     if (!window.AgnesMarkdown) { return el("p", "rv-text", source); }
     var node = el("div", "rv-text rv-md");
-    node.innerHTML = window.AgnesMarkdown.render(source, openLinksOutside, { breaks: true });
+    node.innerHTML = window.AgnesMarkdown.render(resolveImages(source, threadId), openLinksOutside, { breaks: true });
     return node;
+  }
+
+  function imageAlt(file) {
+    var name = String(file && file.name || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+    name = name.replace(/[\[\]()<>\n\r]/g, "").trim();
+    return name || "image";
+  }
+
+  function imageError(status, data, text) {
+    var code = data && typeof data.error === "string" ? data.error : "";
+    if (code === "image_too_large") { return "That image is too big for a comment. Add a smaller one."; }
+    if (code === "not_an_image") { return "Only PNG, JPEG, GIF and WebP images can be added to a comment."; }
+    return "Could not add the image: " + message(status, data, text) + ". Try again.";
+  }
+
+  function uploadImage(file) {
+    return fetch(PATH + "/comment-images", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file
+    }).then(function (resp) {
+      return resp.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (err) { data = null; }
+        if (data && data.detail && typeof data.detail === "object") { data = data.detail; }
+        if (!resp.ok || !data || typeof data.marker !== "string") {
+          throw new Error(imageError(resp.status, data, text));
+        }
+        return data;
+      });
+    }, function () {
+      throw new Error("Could not reach Agnes to add the image. Try again.");
+    });
+  }
+
+  function changed(box) {
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function insertAtCursor(box, text) {
+    var start = typeof box.selectionStart === "number" ? box.selectionStart : box.value.length;
+    var end = typeof box.selectionEnd === "number" ? box.selectionEnd : start;
+    var before = box.value.slice(0, start);
+    var after = box.value.slice(end);
+    var lead = !before || before.slice(-2) === "\n\n" ? "" : before.slice(-1) === "\n" ? "\n" : "\n\n";
+    var trail = !after || after.slice(0, 2) === "\n\n" ? "" : after.charAt(0) === "\n" ? "\n" : "\n\n";
+    box.value = before + lead + text + trail + after;
+    var caret = (before + lead + text).length;
+    try { box.setSelectionRange(caret, caret); } catch (err) {}
+    changed(box);
+  }
+
+  function dropText(box, text) {
+    var at = box.value.indexOf(text);
+    if (at === -1) { return; }
+    var before = box.value.slice(0, at).replace(/\n{1,2}$/, "");
+    var after = box.value.slice(at + text.length).replace(/^\n{1,2}/, "");
+    box.value = before && after ? before + "\n\n" + after : before + after;
+    changed(box);
+  }
+
+  function swapText(box, from, to) {
+    var at = box.value.indexOf(from);
+    if (at === -1) { return; }
+    box.value = box.value.slice(0, at) + to + box.value.slice(at + from.length);
+    changed(box);
+  }
+
+  var uploadCount = 0;
+  var uploadsRunning = 0;
+  var uploadsActive = 0;
+  var uploadQueue = [];
+  var UPLOADS_AT_ONCE = 2;
+  var UPLOAD_WAIT = "Wait for the image to finish uploading.";
+
+  function addImages(getBox, errBox, files, isBusy) {
+    if (isBusy && isBusy()) {
+      setError(errBox, "Wait until it is posted, then add the image.");
+      return;
+    }
+    var images = files.filter(function (file) { return IMAGE_TYPES.indexOf(file.type) !== -1; });
+    if (images.length < files.length) {
+      setError(errBox, "Only PNG, JPEG, GIF and WebP images can be added to a comment.");
+    } else {
+      setError(errBox, "");
+    }
+    if (!images.length) { return; }
+    var batch = images.map(function (file) {
+      uploadCount += 1;
+      var alt = imageAlt(file);
+      return { file: file, alt: alt, placeholder: "![Uploading " + alt + " " + uploadCount + "…]()" };
+    });
+    insertAtCursor(getBox(), batch.map(function (item) { return item.placeholder; }).join("\n\n"));
+    batch.forEach(function (item) {
+      item.getBox = getBox;
+      item.errBox = errBox;
+      uploadQueue.push(item);
+    });
+    uploadsRunning += batch.length;
+    pumpUploads();
+  }
+
+  function pumpUploads() {
+    while (uploadsActive < UPLOADS_AT_ONCE && uploadQueue.length) {
+      startUpload(uploadQueue.shift());
+    }
+  }
+
+  function startUpload(item) {
+    uploadsActive += 1;
+    function finished() {
+      uploadsActive -= 1;
+      uploadsRunning -= 1;
+      pumpUploads();
+    }
+    uploadImage(item.file).then(function (data) {
+      swapText(item.getBox(), item.placeholder, "![" + item.alt + "](" + data.marker + ")");
+      finished();
+    }, function (err) {
+      dropText(item.getBox(), item.placeholder);
+      setError(item.errBox, err.message);
+      finished();
+    });
+  }
+
+  function carriesFiles(data) {
+    return !!data && Array.prototype.indexOf.call(data.types || [], "Files") !== -1;
+  }
+
+  function attachImages(box, errBox, getBox, isBusy) {
+    var target = getBox || function () { return box; };
+    box.addEventListener("paste", function (event) {
+      var data = event.clipboardData;
+      if (!canAttachImages || !data || !data.files || !data.files.length) { return; }
+      if (data.getData("text/plain").trim() !== "") { return; }
+      event.preventDefault();
+      addImages(target, errBox, Array.prototype.slice.call(data.files), isBusy);
+    });
+    box.addEventListener("dragover", function (event) {
+      if (!canAttachImages || !carriesFiles(event.dataTransfer)) { return; }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+    box.addEventListener("drop", function (event) {
+      if (!canAttachImages || !carriesFiles(event.dataTransfer)) { return; }
+      event.preventDefault();
+      addImages(target, errBox, Array.prototype.slice.call(event.dataTransfer.files || []), isBusy);
+    });
+    var pick = el("button", "btn btn-sm", "Add image");
+    pick.type = "button";
+    pick.title = "Add an image (you can also paste or drop one into the box)";
+    pick.addEventListener("click", function (event) {
+      event.stopPropagation();
+      var picker = document.createElement("input");
+      picker.type = "file";
+      picker.accept = IMAGE_TYPES.join(",");
+      picker.multiple = true;
+      picker.addEventListener("change", function () {
+        var files = Array.prototype.slice.call(picker.files || []);
+        if (files.length) { addImages(target, errBox, files, isBusy); }
+      });
+      picker.click();
+    });
+    pick.hidden = !canAttachImages;
+    return pick;
+  }
+
+  var staticAttach = [];
+
+  function setupStaticAttach() {
+    if (staticAttach.length) { return; }
+    [
+      ["rv-comment", "rv-composer-error", "rv-cancel", function () { return composerSend !== null; }],
+      ["rv-doc-comment", "rv-doc-error", "rv-doc-post", function () { return $("rv-doc-post").disabled; }]
+    ].forEach(function (ids) {
+      var box = $(ids[0]);
+      var anchor = $(ids[2]);
+      if (!box || !anchor || !anchor.parentNode) { return; }
+      var pick = attachImages(box, $(ids[1]), null, ids[3]);
+      anchor.parentNode.appendChild(pick);
+      staticAttach.push(pick);
+    });
   }
 
   function badge(text, kind) {
@@ -948,7 +1264,7 @@
       if (note) { item.appendChild(el("div", note.cls, note.text)); }
     }
     if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
-    item.appendChild(markdownBody(thread.body));
+    item.appendChild(markdownBody(thread.body, thread.id));
 
     var replies = thread.replies || [];
     if (replies.length) {
@@ -966,7 +1282,7 @@
         }
         head.appendChild(copyButton(function () { return replyLink(reply.id); }));
         row.appendChild(head);
-        row.appendChild(markdownBody(reply.body));
+        row.appendChild(markdownBody(reply.body, thread.id));
         replyList.appendChild(row);
       });
       item.appendChild(replyList);
@@ -1041,6 +1357,14 @@
     var actions = el("div", "rv-actions");
     var base = "/comments/" + encodeURIComponent(thread.id);
     var replyMentions = canComment ? attachMentions(box, "reply:" + thread.id, thread.id) : null;
+    var replyAttach = null;
+    if (canComment && canAttachImages) {
+      box.setAttribute("data-rv-reply", thread.id);
+      replyAttach = attachImages(box, errBox, function () {
+        return document.querySelector('textarea[data-rv-reply="' + thread.id + '"]') || box;
+      }, function () { return !!busy[thread.id]; });
+      replyAttach.hidden = box.hidden;
+    }
 
     function button(label, cls, onClick) {
       var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
@@ -1062,9 +1386,22 @@
 
     if (canComment) {
       var postButton = button(box.hidden ? "Reply" : "Post", "", function (node) {
-        if (box.hidden) { box.hidden = false; node.textContent = "Post"; box.focus(); return; }
+        if (box.hidden) {
+          box.hidden = false;
+          if (replyAttach) { replyAttach.hidden = false; }
+          node.textContent = "Post";
+          box.focus();
+          return;
+        }
         var text = box.value.trim();
-        if (!text) { box.hidden = true; node.textContent = "Reply"; delete drafts[thread.id]; return; }
+        if (!text) {
+          box.hidden = true;
+          if (replyAttach) { replyAttach.hidden = true; }
+          node.textContent = "Reply";
+          delete drafts[thread.id];
+          return;
+        }
+        if (uploadsRunning) { setError(errBox, UPLOAD_WAIT); return; }
         var replyBody = text.slice(0, MAX_BODY);
         var repliesBefore = countReplies(threads, thread.id, replyBody);
         run(node, function () {
@@ -1083,6 +1420,7 @@
         });
       });
       if (FLOW) { bindSend(box, postButton); }
+      if (replyAttach) { actions.appendChild(replyAttach); }
     }
     actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
@@ -1200,6 +1538,7 @@
     }
     var text = $("rv-comment").value.trim();
     if (!text) { setError($("rv-composer-error"), "Write something first."); return; }
+    if (uploadsRunning) { setError($("rv-composer-error"), UPLOAD_WAIT); return; }
     var token = {};
     function current() { return composerSend === token; }
     var body = text.slice(0, MAX_BODY);
@@ -1239,6 +1578,7 @@
     var errBox = $("rv-doc-error");
     var text = box.value.trim();
     if (!text) { setError(errBox, "Write something first."); return; }
+    if (uploadsRunning) { setError(errBox, UPLOAD_WAIT); return; }
     if (text.length > MAX_DOCUMENT_BODY) { setError(errBox, "That is over 200 KB."); return; }
     var button = $("rv-doc-post");
     button.disabled = true;
@@ -1268,6 +1608,9 @@
       threads = (data && data.threads) || [];
       canComment = !!(data && data.may_comment);
       canModerate = !!(data && data.may_moderate);
+      canAttachImages = canComment && !!(data && data.may_attach_images);
+      if (canAttachImages) { setupStaticAttach(); }
+      staticAttach.forEach(function (pick) { pick.hidden = !canAttachImages; });
       show($("rv-doc-composer"), canComment);
       show($("rv-hint"), canComment);
       if (!canComment) { closeComposer(); }
@@ -1361,11 +1704,22 @@
     return true;
   }
 
+  function frameLanguage(src) {
+    var found = [];
+    try { found = new URL(String(src || ""), location.origin).searchParams.getAll("lang"); } catch (err) { return ""; }
+    var value = found.length === 1 ? found[0] : "";
+    return /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/.test(value) ? value : "";
+  }
+
   function reloadFrame() {
     var frame = $("rv-frame");
     frameDirty = false;
     if (frame) {
-      frame.src = REVIEW_PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
+      var lang = frameLanguage(frame.src);
+      var query = [];
+      if (headVersion) { query.push("v=" + headVersion); }
+      if (lang) { query.push("lang=" + encodeURIComponent(lang)); }
+      frame.src = REVIEW_PATH + "/review/frame" + (query.length ? "?" + query.join("&") : "");
       docScrollY = null;
       docLoadedAt = Date.now();
     }
@@ -1421,7 +1775,16 @@
       return;
     }
     if (data.type === "pub-dirty") { frameDirty = data.dirty === true; return; }
-    if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
+    if (data.type === "pub-anchored") {
+      var next = readAnchored(data);
+      var key = Object.keys(next).sort().join(",") + "|" + headVersion;
+      anchored = next;
+      if (key !== anchoredKey) {
+        anchoredKey = key;
+        renderThreads();
+      }
+      return;
+    }
     if (data.type === "pub-select-clear") {
       if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
       copyable = "";

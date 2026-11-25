@@ -31,6 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -265,10 +266,10 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
-def _cant_answer_reports_enabled() -> bool:
-    from app.switches import switch_value
+def _cant_answer_reports_available() -> bool:
+    from src.repositories import use_pg
 
-    return bool(switch_value("cant_answer_reports"))
+    return bool(use_pg())
 
 
 def _metric_governance_enabled() -> bool:
@@ -281,6 +282,18 @@ def _answer_card_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("answer_card"))
+
+
+def _texting_style_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("texting_style"))
+
+
+def _data_app_agent_access_enabled() -> bool:
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    return get_agent_data_app_access_enabled()
 
 
 def _short_answers_enabled() -> bool:
@@ -327,9 +340,9 @@ def _graph_enabled() -> bool:
     tools; the tools themselves (`graph_repo()`) enforce per-caller
     visibility on every call regardless of what this file says.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: Any) -> list[dict[str, Any]]:
@@ -541,9 +554,11 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
-        "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
+        "texting_style": {"enabled": _texting_style_enabled()},
+        "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
@@ -683,6 +698,52 @@ def _with_period_bound_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
 
 
+CHECKED_FACTS_MARKER = "<!-- agnes:checked-facts -->"
+
+CHECKED_FACTS_PHRASE = "Never save a value you inferred or guessed"
+
+CHECKED_FACTS_RULE = f"""
+---
+
+## Say what you checked, and never save a guess {CHECKED_FACTS_MARKER}
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- {CHECKED_FACTS_PHRASE}: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
+def _with_checked_facts_rule(rendered: str) -> str:
+    if CHECKED_FACTS_MARKER in rendered and CHECKED_FACTS_PHRASE in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + CHECKED_FACTS_RULE
+
+
+PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
+
+PERSONAL_INSTRUCTIONS_RULE = f"""
+---
+
+## Personal instructions
+
+Your own instructions for this workspace, from `.claude/CLAUDE.local.md` when that file exists:
+
+{PERSONAL_INSTRUCTIONS_IMPORT}
+"""
+
+
+def _with_personal_instructions(rendered: str) -> str:
+    from src.memory_imports import import_targets, strip_comments
+
+    wanted = posixpath.normpath(PERSONAL_INSTRUCTIONS_IMPORT[1:])
+    if any(posixpath.normpath(target) == wanted for target in import_targets(strip_comments(rendered))):
+        return rendered
+    return rendered.rstrip("\n") + "\n" + PERSONAL_INSTRUCTIONS_RULE
+
+
 def render_claude_md(
     # Optional because Postgres instances pass ``None``: the function routes
     # its own state reads through the repository factory, so on PG there is no
@@ -751,4 +812,4 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_period_bound_rule(_with_locale_rule(rendered))
+    return _with_personal_instructions(_with_checked_facts_rule(_with_period_bound_rule(_with_locale_rule(rendered))))

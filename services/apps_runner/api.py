@@ -30,15 +30,20 @@ async def _lifespan(_app: FastAPI):
     Imported lazily: the gateway module is mounted at the bottom of this file
     and reaches back into it for the Docker seam."""
     from services.apps_runner import kai_sandbox_gateway as _gw
+    from services.apps_runner import preview_api as _preview
+    from services.apps_runner import render_api as _render
 
     task = asyncio.create_task(_gw.background_loop()) if _gw.enabled() else None
+    render_task = asyncio.create_task(_render.reconcile_loop())
+    preview_task = asyncio.create_task(_preview.reconcile_loop())
     try:
         yield
     finally:
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        for running in (task, render_task, preview_task):
+            if running is not None:
+                running.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await running
 
 
 app = FastAPI(title="agnes-apps-runner", docs_url=None, redoc_url=None, lifespan=_lifespan)
@@ -606,6 +611,7 @@ def stats(slug: str, x_runner_token: str | None = Header(default=None)):
 
 
 _JOB_RUN_LABEL = "agnes.data-app-job-run"
+_JOB_PARAMS_MAX_BYTES = 64 * 1024
 _JOB_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]")
 _JOB_RUN_ID = re.compile(r"[0-9a-f]{32}")
 _JOB_MAX_ENTRYPOINT_PARTS = 16
@@ -671,6 +677,18 @@ def _job_strings(raw: object, detail: str) -> dict[str, str]:
     return dict(raw)
 
 
+def _job_params_json(raw: object) -> str:
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) > _JOB_PARAMS_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="bad_job_params")
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="bad_job_params") from None
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="bad_job_params")
+    return raw
+
+
 def _job_resources(spec: dict) -> tuple[str, int, int]:
     try:
         memory_bytes(spec.get("mem_limit"))
@@ -700,6 +718,7 @@ def job_up(slug: str, run_id: str, payload: dict = Body(...), x_runner_token: st
     _check_token(x_runner_token)
     name = _job_name(slug, run_id)
     spec, config_json = payload["spec"], payload["config_json"]
+    params_json = _job_params_json(payload.get("params_json", "{}"))
     prefix = os.environ.get("APPS_RUNNER_IMAGE_PREFIX", "")
     image = str(spec.get("image") or "")
     if not prefix or not image.startswith(prefix + ":"):
@@ -714,6 +733,7 @@ def job_up(slug: str, run_id: str, payload: dict = Body(...), x_runner_token: st
     labels.update({"agnes.data-app-slug": slug, _JOB_RUN_LABEL: run_id})
     cfg_dir.mkdir(parents=True, exist_ok=True)
     (cfg_dir / "config.json").write_text(json.dumps(config_json, indent=2))
+    (cfg_dir / "params.json").write_text(params_json)
     client = _docker()
     network = _job_network(client)
     volume_spec = {"cache_volume": cache_volume, "image": image, "labels": labels}
@@ -831,6 +851,14 @@ def job_rm(
 from services.apps_runner.sandbox_api import router as _sandbox_router
 
 app.include_router(_sandbox_router)
+
+from services.apps_runner.render_api import router as _render_router
+
+app.include_router(_render_router)
+
+from services.apps_runner.preview_api import router as _preview_router
+
+app.include_router(_preview_router)
 
 # The E2B-wire-compatible gateway the kai-agent turn engine's `keboola` sandbox
 # backend talks to (`/e2b/*`): the engine's e2b SDK creates, connects to and

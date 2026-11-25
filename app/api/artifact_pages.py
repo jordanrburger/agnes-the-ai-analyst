@@ -22,7 +22,7 @@ router = APIRouter(
 
 class PageItem(BaseModel):
     reader_url: str | None = None
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     id: str
     canonical_id: str | None = None
     kind: Literal["home", "page"] | None = None
@@ -92,7 +92,7 @@ class PagePublished(PageItem):
 
 
 class PageContent(BaseModel):
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     reader_url: str | None = None
     artifact_id: str
     page_id: str
@@ -142,7 +142,7 @@ def create_page(
 ) -> dict:
     try:
         created = svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
-        return {**created, "notices": publish_notices(body.html, user[1])}
+        return {**created, "notices": publish_notices(created, user[1])}
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -208,7 +208,7 @@ def publish_page(
         return {
             **item,
             "published_version": published.get("number"),
-            "notices": publish_notices(body.html, user[1]),
+            "notices": publish_notices(published, user[1]),
         }
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -254,7 +254,7 @@ def restore_page(
 
 class PageVersion(BaseModel):
     reader_url: str | None = None
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     number: int
     title: str
     note: str | None = None
@@ -349,6 +349,7 @@ class SectionFrame(BaseModel):
     status: Literal["ok", "no_source", "too_many"]
     source_sha256: str | None = None
     parser_version: int
+    source_kind: Literal["markdown", "html_companion", "composed_reading"] | None = None
 
 
 class PageOutline(SectionFrame):

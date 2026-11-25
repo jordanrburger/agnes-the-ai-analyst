@@ -563,6 +563,7 @@ class TestStackArtefactAddRemoveParity:
         conn = get_system_db()
         _purge_user_state(conn)
         corpus_id = self._seed_collection(conn)
+        self._seed_collection(conn, name="Parity Artifact Not Added")
         conn.close()
 
         r = parity_env["client"].post(
@@ -591,6 +592,10 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         assert delta_api == delta_cli == [("analyst1", "collection", corpus_id)]
+
+        with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
+            listed = parity_env["run_cli"](["stack", "list", "--type", "collection", "--json"])
+        assert [i["id"] for i in json.loads(listed.output)] == [corpus_id]
 
     def test_remove_parity(self, parity_env):
         conn = get_system_db()

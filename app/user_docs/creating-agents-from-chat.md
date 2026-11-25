@@ -17,6 +17,11 @@ name, such as "Report Ranger". You can rename it later. The answer names the new
 with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.
 
+Changed your mind? **Undo** on the card, or asking the agent to take it back in
+the same chat, deletes the new agent. That works for 24 hours, and only while
+nobody has written to the new agent, it is in no channel, it has no computer and it has not run;
+after that, delete it on the agent's page.
+
 ## The new agent sets itself up
 
 A new agent's conversation opens with its own questions: what it should do,
@@ -24,6 +29,16 @@ unless you already said, and what it should check with you before acting.
 Answer the second with a click or the keys 1 to 4; S skips it and keeps the
 default, "before any write, send or delete". The agent saves your answers to its
 settings and asks about data or a schedule only when the job needs them.
+
+The questions never hold up work. Ask a question or give the agent something to
+do instead, and it does it right away, checking with you before any write, send
+or delete until you answer; it does not save the request as its job and does not
+ask the questions again. Asking it to create a new agent creates a separate one.
+You can answer the questions in the opening message whenever you want.
+
+When you already said what the agent is for and what it should check with you
+before acting, it asks nothing: its conversation opens with its greeting, one
+sentence on what its job is and what it works with.
 
 ## Changing an agent in chat
 
@@ -36,6 +51,32 @@ you ask from a chat with an agent someone else shared with you, or when a
 change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
+
+When the agent adds or changes one of its schedules, the time zone it names
+applies only to that schedule: every schedule it does not change keeps its own
+time and time zone.
+
+Where your admin turned it on, a schedule you ask for in the web chat with only a
+clock time ("every Monday at 9:00") uses your own time zone from your settings. If you
+never chose one, it uses the time zone of the browser you are chatting from, for that
+schedule only; your settings stay as they are. Name a place ("9:00 New York time") to
+use another zone. The card names the zone, for example *Mondays at 09:00 Europe/Prague*,
+and the schedule keeps that local time when the clocks change.
+
+Where your admin turned it on, a change you ask for in chat follows how much you let that agent
+do without asking (see [How much agents may do without asking](/documentation/agent-approvals)):
+
+- **Always ask:** every change waits for **Apply change** on its card.
+- **Everything except critical:** a change is made at once with **Undo**; a change that lets the
+  agent do more waits for the card. Adding or changing a routine and changing what the agent
+  checks with you before acting count as that.
+- **Everything:** every change is made at once with **Undo**, routines too.
+
+Whatever you choose, deleting the agent, letting it do more without asking you (a looser approval
+level or more tools in unattended runs), sharing it with everyone and removing every limit on its
+allowed actions always wait for the card. A card that changes routines is applied in your browser,
+not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
+also shows a card first.
 
 Everything you can set in the agent builder you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
@@ -62,6 +103,11 @@ limited the service to other groups, "Ask an admin for access" sends your reques
 the admins' Inbox; you get a notice when they decide, and can connect it then. A
 service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
 
+You don't have to wait for the agent to offer it. On an agent you own, choose
+**+ → Connection** in the chat box, or **Add** on the **Works with** card in the
+agent's panel, and pick the service. Type a name to find one, or to ask for one
+that isn't listed. The same card then shows in the chat.
+
 ## From Claude and the command line
 
 You can also create and change agents from Claude through your Agnes connector:
@@ -72,3 +118,20 @@ once, yours, and gets no data, plugin or connection you cannot use yourself.
 You can copy an agent the same way (`agnes agent duplicate`). The budget, model,
 review, sign-in and action settings stay in the web app or need a full-surface
 token. An agent cannot create or change agents this way.
+
+Where your admin turned it on, the rest of what the chat cards do works from the
+command line too:
+
+- `agnes agent settings-change list --status pending` lists the changes your
+  agents proposed, `show <id>` shows one, and `confirm <id>`, `decline <id>` or
+  `undo <id>` decide it. Confirming and undoing need your own full-surface
+  personal token, and only for a change that does not widen what an agent may
+  do; a critical change, or an undo that would widen it, is confirmed in
+  {{ brand }}. Declining works with the token `agnes auth login` stores and
+  from Claude.
+- `agnes agent connection list <agent>` shows every service with whether you can
+  use it and whether the agent does, `attach <agent> <service id>` and
+  `detach <agent> <service id>` change that, and `request-access <service id>`
+  asks the admins. Claude cannot attach a service to an agent.
+- Admins decide access requests with `agnes admin connection-access decide <id>
+  approve` (or `decline`).

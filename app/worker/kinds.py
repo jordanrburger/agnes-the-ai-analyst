@@ -282,6 +282,8 @@ from app.worker.registry import (
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
+from src.issue_answer_hold import ROUTE_JOB_KIND as ANSWER_ROUTE_JOB_KIND
+from src.issue_answer_hold import TIMEOUT_JOB_KIND as ANSWER_TIMEOUT_JOB_KIND
 from src.models.issue_triage import TRIAGE_JOB_KIND, TRIAGE_RETRY_IN_SECONDS
 from src.ops_export.settings import RUN_LEASE_S
 
@@ -312,6 +314,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_DIRECTORY_SWEEP_LEASE_S = 1800
 _PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
@@ -425,9 +428,12 @@ def _run_data_refresh(payload: dict) -> dict | None:
     before this change.
     """
     from app.api.sync import _run_sync
+    from app.worker.claim_cancel import current_claim_lost_event
 
     result: dict = {}
-    ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result)
+    ok = _run_sync(
+        payload.get("tables"), payload.get("source"), result_sink=result, cancel_event=current_claim_lost_event()
+    )
     if ok is False:
         # A failed job keeps no `result`, so carry the run's tally in the
         # error text — it is what /admin/sync shows in the failure banner.
@@ -514,15 +520,44 @@ def _run_collections_purge(payload: dict) -> None:
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
+    content = payload.get("purge_content")
     if file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
-    else:
+    elif not content:
         _purge_derived_tabular_rows(corpus_id)
+
+    if content:
+        _purge_released_content(payload, content)
 
     if payload.get("reingest_after_purge") and file_id:
         from src.ingest.runner import ingest_file
 
         ingest_file(file_id)
+
+
+def _purge_released_content(payload: dict[str, Any], content: str) -> None:
+    from connectors.sharepoint.site_registration import _drop_drive_state, purge_collection_files
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    corpus_id = payload["corpus_id"]
+    sharepoint_only = content == "sharepoint"
+
+    def wanted() -> bool:
+        if file_corpora_repo().get(corpus_id) is not None and not sharepoint_only:
+            return False
+        return not (
+            sharepoint_only
+            and collection_routed(corpus_id, excluding_connection_id=payload.get("exclude_connection_id"))
+        )
+
+    if not wanted():
+        return
+    purged = purge_collection_files(
+        corpus_id, trigger="collection_purge", sharepoint_only=sharepoint_only, proceed=wanted
+    )
+    if purged and payload.get("connection_id") and payload.get("state_keys"):
+        _drop_drive_state(payload["connection_id"], payload["state_keys"])
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -1420,7 +1455,7 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
-def _run_artifact_webhook_deliver(payload: dict) -> None:
+def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
     Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
@@ -1454,6 +1489,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    if "certification" in ((payload.get("body") or {}).get("kinds") or []):
+        from app.worker.kinds_certified_query_notices import delivery_held
+
+        if held := delivery_held():
+            return held
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")
@@ -1589,6 +1629,18 @@ def _run_knowledge_repository_relabel_sweep(payload: dict) -> dict:
     return run_relabel_sweep(payload)
 
 
+def _run_knowledge_repository_share_writeback(payload: dict) -> dict:
+    from datetime import UTC, datetime
+
+    from app.worker.registry import Deferred
+    from src.knowledge_repository.owner_shares import WRITE_BACK_RETRY, run_write_back
+
+    result = run_write_back(payload)
+    if result.get("retry"):
+        return Deferred(run_after=datetime.now(UTC) + WRITE_BACK_RETRY)  # type: ignore[return-value]
+    return result
+
+
 def _run_artifacts_index(payload: dict) -> dict:
     """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
     from src.artifacts.links import run_index_job
@@ -1680,6 +1732,12 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     return run_maintenance_job(payload)
 
 
+def _run_artifact_thumbs_fill(payload: dict) -> dict:
+    from src.artifacts.thumbs import run_fill_job
+
+    return run_fill_job(payload)
+
+
 def _run_artifact_visits_close(payload: dict) -> dict:
     """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
     from app.artifacts.access import artifacts_enabled
@@ -1690,6 +1748,12 @@ def _run_artifact_visits_close(payload: dict) -> dict:
     from src.artifacts.service import service
 
     return run_close_tick(service())
+
+
+def _run_issue_connector_maintenance(payload: dict) -> dict:
+    from src.issue_connector_feed import run_maintenance_job
+
+    return run_maintenance_job(payload)
 
 
 def _run_artifact_event_sequence(payload: dict) -> dict:
@@ -1776,6 +1840,28 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
     except Exception:
         logger.warning("artifacts-reserved-expire: asset cleanup failed; retrying on the next run", exc_info=True)
         result["assets_error"] = True
+    try:
+        from src.artifacts.reader_drafts import prune as prune_reader_drafts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_reader_drafts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: kept form answer cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["reader_drafts_error"] = True
+    try:
+        from src.artifacts.response_receipts import prune as prune_response_receipts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_response_receipts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["response_receipts_error"] = True
     try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
@@ -2353,7 +2439,7 @@ def _run_corporate_memory_improve(payload: dict) -> dict:
     return run_corporate_memory_improve(payload)
 
 
-def _run_corporate_memory_checks(payload: dict) -> dict:
+def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     from app.worker.kinds_memory_checks import run_corporate_memory_checks
 
     return run_corporate_memory_checks(payload)
@@ -2414,6 +2500,12 @@ def _run_session_failure_issues(payload: dict) -> dict:
     return run()
 
 
+def _run_session_data_requests(payload: dict) -> dict:
+    from app.worker.kinds_session_data_requests import run
+
+    return run()
+
+
 def _run_session_failure_signatures_backfill(payload: dict) -> dict:
     from app.worker.kinds_session_failure_signatures import run
 
@@ -2432,6 +2524,18 @@ def _run_issue_triage_sweep(payload: dict) -> dict:
     return sweep(payload)
 
 
+def _run_issue_answer_route(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import route
+
+    return route(payload)
+
+
+def _run_issue_answer_timeout(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import time_out
+
+    return time_out(payload)
+
+
 def _run_session_topic_findings(payload: dict) -> dict:
     from app.worker.kinds_session_topic_findings import run
 
@@ -2448,6 +2552,12 @@ def _run_route_compare(payload: dict) -> dict:
     from app.worker.kinds_route_compare import run_route_compare
 
     return run_route_compare(payload)
+
+
+def _run_memory_use_judge(payload: dict) -> dict:
+    from app.worker.kinds_memory_use_judge import run_memory_use_judge
+
+    return run_memory_use_judge(payload)
 
 
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
@@ -2565,6 +2675,31 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_capability_evidence(payload: dict) -> dict:
+    from app.worker.kinds_capability_evidence import run_capability_evidence
+
+    return run_capability_evidence(payload)
+
+
+def _run_directory_sweep(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_sweep
+
+    return run_directory_sweep(payload)
+
+
+def _run_computers_idle_sweep(payload: dict) -> dict:
+    from app.worker.kinds_computers_sweep import run_computers_idle_sweep
+
+    return run_computers_idle_sweep(payload)
+
+
+def _run_render_sweep(payload: dict) -> dict:
+    from app.render import previews
+    from app.render.service import sweep
+
+    return {**sweep(), "previews": previews.sweep()}
+
+
 def _run_sharepoint_origin_classify(payload: dict):
     from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
 
@@ -2637,6 +2772,12 @@ def _run_certified_queries_check(payload: dict) -> dict:
     return run_certified_queries_check(payload)
 
 
+def _run_certified_query_recertified(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_notices import run_certified_query_recertified
+
+    return run_certified_query_recertified(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -2647,6 +2788,12 @@ def _run_push_maintenance(payload: dict) -> dict:
     from src.push.maintenance import run_push_maintenance
 
     return run_push_maintenance(payload)
+
+
+def _run_push_inbox_drain(payload: dict) -> dict:
+    from src.push.inbox import run_inbox_drain
+
+    return run_inbox_drain(payload)
 
 
 def _run_push_deliver(payload: dict):
@@ -2661,10 +2808,29 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     return run_admin_queue_notifications(payload)
 
 
+def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.owner_digest import run_owner_digest
+    from src.corporate_memory.question_inbox import run_asks
+
+    return {**run_asks(), "digest": run_owner_digest()}
+
+
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
     return run_sharepoint_crawl_watch(payload)
+
+
+def _run_telemetry_identity_watch(payload: dict) -> dict:
+    from app.services.telemetry_identity_watch import run_telemetry_identity_watch
+
+    return run_telemetry_identity_watch(payload)
+
+
+def _run_artifacts_access_ends(payload: dict) -> dict:
+    from app.worker.kinds_artifact_access_ends import run_access_ends
+
+    return run_access_ends(payload)
 
 
 def _run_service_account_token_expiry(payload: dict) -> dict:
@@ -2683,6 +2849,12 @@ def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
     return run_agent_job_deliveries(payload)
+
+
+def _run_service_problem_posts(payload: dict) -> dict:
+    from app.worker.kinds_service_problem_posts import run_service_problem_posts
+
+    return run_service_problem_posts(payload)
 
 
 def _run_agent_schedule_result_post(payload: dict) -> Any:
@@ -2761,6 +2933,18 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
+def _run_jobs_prune(payload: dict) -> dict:
+    from app.worker.kinds_jobs_prune import run_jobs_prune
+
+    return run_jobs_prune(payload)
+
+
+def _run_session_sensitivity(payload: dict) -> Any:
+    from app.worker.kinds_session_sensitivity import run_session_sensitivity
+
+    return run_session_sensitivity(payload)
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
@@ -2801,7 +2985,7 @@ def _run_product_events_backfill(payload: dict) -> dict:
                 pass
 
 
-def _run_support_sync(payload: dict) -> dict | None:
+def _run_support_sync(payload: dict) -> dict | Deferred | None:
     """Retry half of the outbound support mirror.
 
     No-ops when no tracker is configured; the scheduler omits the row
@@ -2812,10 +2996,28 @@ def _run_support_sync(payload: dict) -> dict | None:
     return run_support_sync(payload)
 
 
+def _run_support_pull(payload: dict) -> dict | None:
+    from app.worker.kinds_support_pull import run_support_pull
+
+    return run_support_pull(payload)
+
+
 def _run_report_action_start(payload: dict) -> dict:
     from src.artifacts.action_runs import retire_queued_start
 
     return {"outcome": retire_queued_start(payload["run_id"]) or "skipped"}
+
+
+def _run_monitoring(payload: dict, claim: Any) -> dict:
+    from app.worker.kinds_monitoring import run_monitoring
+
+    return run_monitoring(payload, claim)
+
+
+def _run_monitoring_sweep(payload: dict) -> dict:
+    from src.monitoring.runtime import sweep_due
+
+    return sweep_due()
 
 
 def register_all_kinds() -> None:
@@ -2873,6 +3075,15 @@ def register_all_kinds() -> None:
             # deadline.
             name="support-sync",
             handler=_run_support_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="support-pull",
+            handler=_run_support_pull,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
@@ -3145,6 +3356,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="knowledge-repository-share-writeback",
+            handler=_run_knowledge_repository_share_writeback,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
             name="knowledge-repository-relabel-sweep",
             handler=_run_knowledge_repository_relabel_sweep,
             lane=LIGHT_LANE,
@@ -3191,8 +3411,26 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-thumbs-fill",
+            handler=_run_artifact_thumbs_fill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-visits-close",
             handler=_run_artifact_visits_close,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="issue-connector-maintenance",
+            handler=_run_issue_connector_maintenance,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3317,6 +3555,51 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="capability-evidence",
+            handler=_run_capability_evidence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-sweep",
+            handler=_run_directory_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="computers-idle-sweep",
+            handler=_run_computers_idle_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="render-sweep",
+            handler=_run_render_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-access-ends",
+            handler=_run_artifacts_access_ends,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-expiry-reminders",
             handler=_run_artifacts_expiry_reminders,
             lane=LIGHT_LANE,
@@ -3339,6 +3622,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="certified-query-recertified",
+            handler=_run_certified_query_recertified,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-reconcile",
             handler=_run_wallet_reconcile,
             lane=LIGHT_LANE,
@@ -3357,6 +3649,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="push-inbox-drain",
+            handler=_run_push_inbox_drain,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="push-deliver",
             handler=_run_push_deliver,
             lane=LIGHT_LANE,
@@ -3368,6 +3669,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="memory-question-asks",
+            handler=_run_memory_question_asks,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3474,6 +3784,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="telemetry-identity-watch",
+            handler=_run_telemetry_identity_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="service-account-token-expiry",
             handler=_run_service_account_token_expiry,
             lane=LIGHT_LANE,
@@ -3494,6 +3813,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="service-problem-posts",
+            handler=_run_service_problem_posts,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3591,6 +3919,26 @@ def register_all_kinds() -> None:
             handler=_run_ops_export,
             lane=LIGHT_LANE,
             lease_seconds=RUN_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="jobs-prune",
+            handler=_run_jobs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    from app.worker.kinds_session_sensitivity import LEASE_SECONDS as SESSION_SENSITIVITY_LEASE_S
+
+    register_kind(
+        JobKind(
+            name="session-sensitivity-rate",
+            handler=_run_session_sensitivity,
+            lane=LIGHT_LANE,
+            lease_seconds=SESSION_SENSITIVITY_LEASE_S,
             retry_in_seconds=None,
         )
     )
@@ -3917,6 +4265,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="session-data-requests",
+            handler=_run_session_data_requests,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
             name="session-failure-signatures-backfill",
             handler=_run_session_failure_signatures_backfill,
             lane=LIGHT_LANE,
@@ -3940,6 +4297,24 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name=ANSWER_ROUTE_JOB_KIND,
+            handler=_run_issue_answer_route,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=TRIAGE_RETRY_IN_SECONDS,
+        )
+    )
+    register_kind(
+        JobKind(
+            name=ANSWER_TIMEOUT_JOB_KIND,
+            handler=_run_issue_answer_timeout,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=TRIAGE_RETRY_IN_SECONDS,
         )
     )
     register_kind(
@@ -3971,9 +4346,37 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="memory-use-judge",
+            handler=_run_memory_use_judge,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="report-action-start",
             handler=_run_report_action_start,
             lane=AGENT_LANE,
+            lease_seconds=60,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="monitoring-evaluate",
+            handler=_run_monitoring,
+            lane=AGENT_LANE,
+            lease_seconds=360,
+            retry_in_seconds=None,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="monitoring-sweep",
+            handler=_run_monitoring_sweep,
+            lane=LIGHT_LANE,
             lease_seconds=60,
             retry_in_seconds=None,
         )

@@ -1,13 +1,15 @@
-import { Button } from '@keboola/design'
+import { Button, Popover } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ListRow, ListSearch } from '../../patterns'
+import { ListRow, ListSearch, StatusMark } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import { discardBody, pagesNoun } from './documentPages'
+import { workingCopyApi, workingCopyKey } from '../agnes-panel/workingCopy'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
 
 const VISIBLE = 5
@@ -42,7 +44,13 @@ export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll =
   return list
 }
 
+export const copyHref = (copy: WorkingCopySummary) =>
+  copy.kind === 'html' && copy.artifact_id
+    ? `/artifacts/${encodeURIComponent(copy.artifact_id)}`
+    : editorPath(copy.id)
+
 export function copyStatus(copy: WorkingCopySummary): string {
+  if (copy.kind === 'html') return 'Unpublished changes'
   if (!copy.artifact_id) return 'New artifact, never published'
   return copy.page_id && copy.artifact_title
     ? `Page of ${copy.artifact_title} · Unpublished changes`
@@ -64,6 +72,17 @@ export function copyDetail(copy: WorkingCopySummary): string {
     .join(' · ')
 }
 
+const ONLY_YOU = 'Only you see them until you publish.'
+
+export function collapsedSummary(rows: WorkingCopySummary[], more = false): string {
+  const names = rows
+    .map((row) =>
+      row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document',
+    )
+    .join(', ')
+  return `${formatNumber(rows.length)}${more ? '+' : ''} with unpublished changes: ${names}`
+}
+
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
   if (copy.access_lost) return false
   if (copy.pending_pages > 0) return true
@@ -80,18 +99,30 @@ export function unpublishedArtifactIds(
   return ids
 }
 
-export function WorkingCopiesSection({ client }: { client: ApiClient }) {
+export function WorkingCopiesSection({
+  client,
+  compact = false,
+}: {
+  client: ApiClient
+  compact?: boolean
+}) {
   const api = useMemo(() => editorApi(client), [client])
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [term, setTerm] = useState('')
   const list = useMyWorkingCopies(client)
   const remove = useMutation({
-    mutationFn: (id: string) => api.remove(id),
-    onSuccess: () => {
+    mutationFn: (row: WorkingCopySummary) =>
+      row.kind === 'html' && row.artifact_id
+        ? workingCopyApi(client, row.artifact_id).discard()
+        : api.remove(row.id),
+    onSuccess: (_result, row) => {
       setAsking(null)
       void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      if (row.artifact_id)
+        void queryClient.invalidateQueries({ queryKey: workingCopyKey(row.artifact_id) })
     },
     meta: { errorShownInline: true },
   })
@@ -104,24 +135,10 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
     ? all.filter((row) => matchesAllTerms(row.title || 'Untitled document', term))
     : all
   const shown = showAll || filtering ? rows : rows.slice(0, VISIBLE)
-  return (
-    <section
-      aria-labelledby="working-copies-heading"
-      style={{
-        margin: '0 0 16px',
-        padding: '12px 16px',
-        borderRadius: 'var(--ds-radius-md)',
-        background: 'var(--ds-surface-sunken)',
-      }}
-    >
-      <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
-        Open in the editor, not published
-      </h2>
-      <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-        Changes you made in the editor. Nobody else sees them until you publish.
-      </p>
+  const listBody = (
+    <div id="working-copies-list" hidden={!expanded && !compact} style={{ padding: '4px 0 6px' }}>
       {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
-        <div style={{ margin: '0 0 8px' }}>
+        <div className="tw:m-0 tw:mb-2">
           <ListSearch
             count={all.length}
             noun={{ one: 'working copy', other: 'working copies' }}
@@ -135,7 +152,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           No working copy matches. Clear the search to see them all.
         </p>
       )}
-      <div style={{ display: 'grid', gap: 4 }}>
+      <div className="tw:grid tw:gap-1">
         {shown.map((row) => (
           <ListRow
             key={row.id}
@@ -147,13 +164,13 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
             }
             sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
             action={
-              <span style={{ display: 'flex', gap: 8 }}>
+              <span className="tw:flex tw:gap-2">
                 {!row.access_lost && (
                   <Button
                     type="button"
                     variant="secondary"
                     size="small"
-                    onClick={() => window.location.assign(editorPath(row.id))}
+                    onClick={() => window.location.assign(copyHref(row))}
                   >
                     Open
                   </Button>
@@ -196,17 +213,90 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           {showAll ? 'Show fewer' : `Show all ${rows.length}`}
         </Button>
       )}
-      <ConfirmAction
-        open={asking !== null}
-        title="Discard this working copy?"
-        body={discardBody(asking?.pending_pages ?? 0)}
-        confirmLabel="Discard"
-        busyLabel="Discarding…"
-        busy={remove.isPending}
-        error={remove.isError ? readableError(remove.error, 'Could not discard it') : undefined}
-        onCancel={() => setAsking(null)}
-        onConfirm={() => asking && remove.mutate(asking.id)}
-      />
+    </div>
+  )
+  const confirmDiscard = (
+    <ConfirmAction
+      open={asking !== null}
+      title="Discard your unpublished changes?"
+      body={discardBody(asking?.pending_pages ?? 0)}
+      confirmLabel="Discard"
+      busyLabel="Discarding…"
+      busy={remove.isPending}
+      error={remove.isError ? readableError(remove.error, 'Could not discard it') : undefined}
+      onCancel={() => setAsking(null)}
+      onConfirm={() => asking && remove.mutate(asking)}
+    />
+  )
+  if (compact)
+    return (
+      <>
+        <Popover>
+          <Popover.Trigger asChild>
+            <Button type="button" variant="secondary" size="small">
+              <StatusMark
+                tone="unpublished"
+                label={`${formatNumber(all.length)}${list.hasNextPage ? '+' : ''} unpublished`}
+              />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Content align="end" collisionPadding={16} className="tw:w-96">
+            <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+              Unpublished changes
+            </h2>
+            <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              {ONLY_YOU}
+            </p>
+            {listBody}
+          </Popover.Content>
+        </Popover>
+        {confirmDiscard}
+      </>
+    )
+  return (
+    <section
+      aria-labelledby="working-copies-heading"
+      style={{
+        margin: '0 0 16px',
+        padding: '6px 8px 6px 16px',
+        borderRadius: 'var(--ds-radius-md)',
+        background: 'var(--ds-surface-sunken)',
+      }}
+    >
+      <div className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
+        <h2
+          id="working-copies-heading"
+          style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap' }}
+        >
+          Unpublished changes
+        </h2>
+        <span
+          style={{
+            flex: '1 1 auto',
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: 13,
+            color: 'var(--ds-text-muted)',
+          }}
+        >
+          {expanded ? ONLY_YOU : collapsedSummary(all, list.hasNextPage)}
+        </span>
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          aria-expanded={expanded}
+          aria-controls="working-copies-list"
+          aria-label={expanded ? 'Hide unpublished changes' : 'Show unpublished changes'}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? 'Hide' : 'Show'}
+        </Button>
+      </div>
+      {listBody}
+      {confirmDiscard}
     </section>
   )
 }

@@ -1,21 +1,61 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { chatPreparation } from '../features/chat/preparedChat'
 import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
 import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
+import { MonitoringHome } from '../features/dashboard/MonitoringHome'
+import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
+import { usePrepareArtifacts } from '../features/dashboard/prepareArtifacts'
+import { routeEntryFor } from '../bootstrap'
+import { featureGate } from '../routeGate'
+import { leavesShell } from '../routePattern'
 import { LandingPage } from '../patterns/LandingPage'
 import { toast } from '../patterns/toast'
 
 export const Route = createFileRoute('/dashboard')({
+  validateSearch: (search: Record<string, unknown>) => ({
+    monitoring_numbers:
+      typeof search.monitoring_numbers === 'string' ? search.monitoring_numbers : undefined,
+    monitoring_set: typeof search.monitoring_set === 'string' ? search.monitoring_set : undefined,
+    monitoring_finding:
+      typeof search.monitoring_finding === 'string' ? search.monitoring_finding : undefined,
+    monitoring_number:
+      typeof search.monitoring_number === 'string' ? search.monitoring_number : undefined,
+    monitoring_cursor:
+      typeof search.monitoring_cursor === 'string' ? search.monitoring_cursor : undefined,
+  }),
   component: DashboardRoute,
 })
 
 function DashboardRoute() {
-  const { api, bootstrap } = Route.useRouteContext()
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const { api, bootstrap, embedded } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
+  const artifacts = routeEntryFor(bootstrap, '/artifacts')
+  const opensElsewhere =
+    returnPlace(readRememberedPlace(bootstrap.user.id ? String(bootstrap.user.id) : null), {
+      isAdmin: bootstrap.user.is_admin,
+      recentlyOpened: bootstrap.switches?.artifact_recently_opened === true,
+    }) !== null
+  usePrepareArtifacts(
+    api,
+    Boolean(
+      bootstrap.user.id &&
+      !embedded &&
+      !bootstrap.framed &&
+      features.artifacts &&
+      !opensElsewhere &&
+      artifacts?.spa &&
+      !leavesShell(bootstrap.routes, bootstrap.route, '/artifacts', false) &&
+      featureGate(bootstrap, artifacts, '/artifacts').state === 'open',
+    ),
+    bootstrap.switches?.artifact_space_reader,
+  )
   const guidedAdd = !!bootstrap.home?.guided_add
   const client = useMemo(
     () =>
@@ -27,6 +67,8 @@ function DashboardRoute() {
     [api, features.artifacts, features.agents, guidedAdd],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
+  const prewarm = bootstrap.switches?.copilot_conversation_prewarm === true
+  const preparation = useMemo(() => (prewarm ? chatPreparation(api) : null), [api, prewarm])
   const remote = useMemo(
     () => ({ load: client.layout, save: client.saveLayout, clear: client.resetLayout }),
     [client],
@@ -84,9 +126,7 @@ function DashboardRoute() {
           <CustomizeLink onClick={() => setArranging(true)} />
         )
       }
-      lead={
-        <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
-      }
+      lead={<DayLead client={client} home={home} layout={layout} />}
       hero={
         bootstrap.user.can_chat !== false ? (
           <Composer
@@ -95,28 +135,56 @@ function DashboardRoute() {
             summary={home.summary}
             day={daySignals(home, layout)}
             draft={draft}
+            preparation={preparation}
           />
         ) : undefined
       }
     >
-      <HomeBlocks
-        client={client}
-        home={home}
-        isAdmin={!!bootstrap.user.is_admin}
-        layout={layout}
-        onCustomize={() => setArranging(true)}
-        askHref={askHref}
-        editing={arranging}
-        onLayout={change}
-        userId={bootstrap.user.id ?? ''}
+      <MonitoringHome
+        api={api}
+        enabled={!!bootstrap.home?.monitored_indicators}
+        onAsk={onTrack}
         brand={brand}
-        onTrack={onTrack}
-        onAsk={
-          bootstrap.user.can_chat !== false
-            ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
-            : undefined
+        viewerId={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
+        query={{
+          numbers: search.monitoring_numbers,
+          finding: search.monitoring_finding,
+          set: search.monitoring_set,
+          number: search.monitoring_number,
+          cursor: search.monitoring_cursor,
+        }}
+        onQuery={(patch) =>
+          void navigate({
+            search: (previous) => ({
+              ...previous,
+              ...(Object.hasOwn(patch, 'numbers') ? { monitoring_numbers: patch.numbers } : {}),
+              ...(Object.hasOwn(patch, 'set') ? { monitoring_set: patch.set } : {}),
+              ...(Object.hasOwn(patch, 'finding') ? { monitoring_finding: patch.finding } : {}),
+              ...(Object.hasOwn(patch, 'number') ? { monitoring_number: patch.number } : {}),
+              ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
+            }),
+            replace: true,
+          })
         }
-      />
+      >
+        <HomeBlocks
+          client={client}
+          home={home}
+          isAdmin={!!bootstrap.user.is_admin}
+          layout={layout}
+          onCustomize={() => setArranging(true)}
+          askHref={askHref}
+          editing={arranging}
+          onLayout={change}
+          brand={brand}
+          onTrack={onTrack}
+          onAsk={
+            bootstrap.user.can_chat !== false
+              ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
+              : undefined
+          }
+        />
+      </MonitoringHome>
       {arranging && (
         <HomeArrangeBar
           layout={layout}

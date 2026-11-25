@@ -2,6 +2,18 @@
 
 # Deployment Guide
 
+**Runtime shape.** Every deployment path below runs Agnes as **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. The shipped configurations add Redis
+in two opt-in shapes only: the extraction worker lane, which adds
+`extraction-worker` containers that run jobs while the web stays one
+process, and the `mtier` role-split profile, the only shipped shape with
+more than one web process behind the proxy. The
+table and the design rule that follows from it are in
+[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape);
+[*Multi-process*](#multi-process) below covers the two opt-in shapes.
+
 Agnes supports two deployment paths. Pick the one that matches your use case.
 
 ## 1. Terraform — managed, multi-customer (recommended)
@@ -41,7 +53,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | `app_mem_limit` | `clamp(RAM / 8, 4 GiB, 32 GiB)` |
 | `scheduler_mem_limit` | fixed `2 GiB` |
 | `extraction_worker_mem_limit` | `RAM × 0.6`, capped so app + worker + an 8 GiB headroom (Postgres + host) never exceeds the VM's actual RAM, floored at 4 GiB |
-| Postgres `shared_buffers` | `25% of RAM`, capped at `32 GiB` |
+| Postgres `shared_buffers` | `25% of RAM` (or of `postgres_mem_limit` when lower), capped at `32 GiB` |
 | Postgres `effective_cache_size` | `60% of RAM` |
 | Postgres `work_mem` | `clamp(RAM / 512, 16 MiB, 256 MiB)` |
 | Postgres `maintenance_work_mem` | `min(RAM / 16, 4 GiB)` |
@@ -50,7 +62,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `random_page_cost` | fixed `1.1` (every data disk is `pd-ssd`) |
 | Postgres `max_parallel_workers_per_gather` | `min(4, vCPU / 8)` |
 | Postgres `jit` | fixed `off` (measured slower on this app's visibility CTEs) |
-| Postgres `shm_size` (Docker's `/dev/shm`) | `2% of RAM`, floored at `256 MiB` |
+| Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
@@ -61,6 +73,31 @@ Postgres' stock defaults (`shared_buffers` 128-160 MiB, `work_mem` 4 MiB,
 64-vCPU / 251 GiB VM OOM-killed the app four times serving DuckDB queries and
 made every Postgres parallel worker fail with "could not resize shared
 memory segment" (~2850 times in 30 minutes), killing a facts extraction job.
+
+`postgres_mem_limit` and `caddy_mem_limit` (same per-VM objects) default to
+`""`, which leaves the Postgres side-car and Caddy without a memory limit. Set
+them (e.g. `postgres_mem_limit = "20g"`, `caddy_mem_limit = "256m"`) when the
+instance runs with `data_apps.host_memory_reserve_bytes` above zero: that
+admission check refuses every new chat sandbox and data app while any running
+container has no limit. The startup script writes them to
+`docker-compose.caddy-memory.yml` and `docker-compose.postgres-memory.yml`,
+and the shared compose-file resolver engages each one on every boot, upgrade
+tick and state-applier run. The Postgres overlay goes with the Postgres
+side-car: it is engaged whenever the resolver engages
+`docker-compose.postgres.yml`, including while the state-applier brings the
+side-car up for a migration. On a fresh boot, an image whose resolver predates
+these overlays ignores both fields and the startup script logs a warning.
+Before rolling a VM that already runs with them back to such an image without
+replacing it, remove both overlays from `COMPOSE_FILE` in `/opt/agnes/.env`:
+the older resolver keeps them as unknown entries, and after a later move off
+`side_car` the Postgres one would leave a service with no image. When
+`postgres_mem_limit` is set, `shared_buffers`, `maintenance_work_mem` and
+`shm_size` are sized from `min(RAM, postgres_mem_limit)` instead of total RAM
+(`effective_cache_size` and `work_mem` stay on total RAM), so the fixed
+allocations fit inside the limit. `work_mem` is per sort or hash operation, so
+many concurrent heavy queries can still go past a tight limit; leave headroom
+above `shared_buffers` + `shm_size` for them. With `""` the sizing is
+unchanged.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
 `agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/
@@ -162,6 +199,14 @@ module creates and owns the data directories of the `postgres`,
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
 keys in `.env`, also by digest.
+
+The extraction lane's Redis (`extraction_worker_enabled = true`) runs
+`redis:7-alpine` unless `redis_image` names a digest-pinned reference, same
+grammar and digest rule as above, for example
+`<registry>/redis:7.4.12-alpine@sha256:<digest>`. The module writes it into
+the `docker-compose.extraction.yml` it renders, so an existing VM picks it up
+on its next recreate. The image must run `redis-server` and `redis-cli` like
+the official Alpine image at major version 7.
 
 ### Host monitoring with Datadog
 
@@ -484,7 +529,7 @@ AGNES_PG_EFFECTIVE_CACHE_SIZE=19660MB
 AGNES_PG_WORK_MEM=64MB
 AGNES_PG_MAINTENANCE_WORK_MEM=2048MB
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=1
-AGNES_PG_SHM_SIZE=655m
+AGNES_PG_SHM_SIZE=2703m
 AGNES_PG_MAX_CONNECTIONS=100
 EOF
 ```
@@ -1145,12 +1190,18 @@ status. The endpoint requires admin auth (the sidecar's
 ## The `-rich` image variant (office documents)
 
 The standard image ships the `embeddings` extra: CPU-only `torch`,
-sentence-transformers and scikit-learn, plus the bge-small weights, baked
+sentence-transformers and scikit-learn, plus the bge-m3 and bge-small weights, baked
 in under `HF_HOME=/opt/agnes-models/huggingface`. That gives hybrid
 (semantic + lexical) Collections retrieval and session-analysis topic
-clustering on every instance. It costs about 1 to 1.2 GB of image. The process
-that first embeds loads the model and holds about 600 MB more memory: the
-worker for topic clustering, and the API process for Collections search.
+clustering on every instance. It costs about 3.5 GB of image (bge-m3 weights are about 2.2 GB). The process
+that first embeds loads the model and holds it: about 2.3 GB more memory for
+bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
+the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
+chunks per second and bge-small about 9 (900-character chunks, one machine); a
+model server set under `search.embeddings` replaces the built-in model for
+artifacts and collections, and their text goes to that server. Notes, session
+analysis and corporate memory always use the built-in model, so their text stays
+on the instance; the worker and the API process still load that model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
@@ -1165,7 +1216,7 @@ the two LIGHT-lane slots for at most about a minute.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
-container with eight or more. One thread embeds about 10–20 chunks a second,
+container with eight or more. On bge-small one thread embeds about 10–20 chunks a second (bge-m3: about 0.6 on a CPU),
 or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
 100,000 take two to three hours and a million take about a day. Four
 threads are roughly twice as fast. While a backlog drains, those threads
@@ -1231,6 +1282,13 @@ everywhere.
 | Best for | Multi-tenant SaaS, production | Single-instance self-host, learning |
 
 ## Multi-process
+
+Opt-in only. The default is one `all`-role process with the `memory`
+coordination backend, and nothing in this section applies to it. Two
+shapes use it: the extraction worker lane (`extraction_worker_enabled`,
+where the web stays one process) and the `mtier` role-split profile
+(`docker-compose.mtier.yml`, two `api` processes and a `gateway` behind
+`deploy/caddy/Caddyfile.mtier`).
 
 `AGNES_ROLE` (env or `instance.yaml::deployment.role`) selects which planes a
 process serves: `api`, `gateway`, `worker`, or `all` (default — today's
@@ -1365,21 +1423,199 @@ writable fields on every deployment shape. The panel's read-only
 field_locked_by_deployment` refusal remain the general mechanism for any
 leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
+### Several single-process api replicas
+
+A role split that needs more than one process for the api role runs it as
+several api replicas with one uvicorn process each, not as one container with
+`uvicorn --workers N`. Behind one upstream, the workers of a single container
+share a listening socket and Caddy reuses its most recently used keep-alive
+connections, so a few processes carry most requests and the rest idle; a
+request on a busy process waits for that process's GIL after every database
+round trip, so latency rises with total load even while the container has CPU
+to spare. Separate replicas let Caddy choose a process per request.
+
+- **Name the replicas `api1` … `apiN`** next to the `worker` and `gateway`
+  services, as `docker-compose.mtier.yml` does. `agnes-auto-upgrade.sh` takes
+  the rolling path when the compose configuration defines `worker`, `gateway`
+  and at least one service named `api` followed by digits: it recreates
+  `worker` and `gateway`, then each `api<N>` replica on its own, starting the
+  next only after the previous one answers `/readyz`, and then converges the
+  remaining services. Without that shape it recreates everything at once. On that rolling path, after the last replica is ready and before the
+  remaining services, it converges each proxy (`caddy`, `caddy-mtier`) on
+  its own (Compose leaves an unchanged proxy running) and waits until it
+  answers its admin endpoint (`127.0.0.1:2019` inside the container, as the
+  shipped Caddyfiles leave it); a proxy with the admin API turned off stops
+  the rollout there.
+- **Run one process per replica**: `AGNES_ROLE=api`, `UVICORN_WORKERS=1` and
+  `WEB_CONCURRENCY=1` (uvicorn reads `WEB_CONCURRENCY` when `--workers` is
+  absent), and drop a `--workers N` inherited from the old service's command
+  or set it to `--workers 1`. Check that each container runs one serving
+  process.
+- **Retire the old container**: when the replicas replace an existing `api`
+  service, note its container id (`docker compose ps -q api`) before changing
+  the compose files. These steps are for the base `caddy` service; the
+  `mtier` profile writes its replicas into `Caddyfile.mtier`, which
+  `caddy-mtier` reads only at start (`--force-recreate` it after an edit).
+  Retire it in this order: every replica answers
+  `/readyz`, the `caddy` service was recreated with the new
+  `AGNES_API_UPSTREAM` (`docker compose --profile tls up -d --no-deps caddy`;
+  an auto-upgrade run includes Caddy only when the `tls` profile is set in
+  `COMPOSE_PROFILES` or `certs/fullchain.pem`, `certs/privkey.pem` in the
+  state directory and the Caddyfile are all non-empty, and its own Caddyfile
+  comparison does not notice a change confined to `AGNES_API_UPSTREAM`), and
+  each proxy handler of the running Caddy dials what it should: every API
+  handler exactly the replicas, the gateway handlers the gateway, none
+  `api:8000`, and the two MCP stream handlers either the `api<N>-stream`
+  aliases or, with `AGNES_API_STREAM_UPSTREAM` left empty, nothing (`[]`; they
+  never match then) (one line per handler:
+  `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
+  with `PRINT_UPSTREAMS` set to the snippet below), with
+  `AGNES_API_STREAM_UPSTREAM` set every address in it answers from Caddy
+  (`docker compose exec -T caddy sh -c 'for a in $AGNES_API_STREAM_UPSTREAM; do wget -qO /dev/null "http://$a/readyz" || exit 1; done'`),
+  then stop the
+  old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
+  to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
+  still answering the `api` and `app` aliases with the previous image. While
+  both generations run, both hold database pools, so check Postgres
+  connection headroom for the overlap first.
+
+  ```bash
+  PRINT_UPSTREAMS='
+  import json, sys
+  def walk(o):
+      if isinstance(o, dict):
+          if o.get("handler") == "reverse_proxy":
+              print(sorted(u["dial"] for u in o.get("upstreams", [])))
+          for v in o.values():
+              walk(v)
+      elif isinstance(o, list):
+          for v in o:
+              walk(v)
+  walk(json.load(sys.stdin))
+  '
+  ```
+- **Going back to one container** is the reverse: restore the `api` service,
+  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, set
+  `AGNES_API_STREAM_UPSTREAM` to an empty value wherever it was set (the
+  `caddy` service of the overlay or `.env`; on a managed VM, the source the
+  overlay is rendered from, delivered as described for enabling below),
+  apply,
+  wait until the restored container itself is ready (`docker compose exec -T
+  api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
+  reach the replicas), recreate the proxy if the run did not
+  (`docker compose --profile tls up -d --no-deps caddy`), check that its API
+  handlers dial only `api:8000` and that no handler dials an
+  `api<N>-stream` address, and only then stop and remove the `api<N>`
+  containers by name, which `up -d` leaves running on the `api` alias. That
+  path recreates Caddy in one batch with the other changed services, so
+  expect the proxy to refuse connections for several seconds.
+- **List the replicas in the proxy's upstream** and turn on passive health
+  checks, both on the `caddy` service:
+  `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
+  `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
+  picks the replica with the fewest requests in flight (`lb_policy
+  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
+  that long a replica after a transport failure (a refused connection, or a
+  connection reset before the response headers; an HTTP error status alone
+  does not count), so a restarting replica stops drawing new requests after
+  its first failure. Caddy keeps both the count and the failure per upstream
+  address, so with the MCP list below a failure seen on `api<N>-stream` does
+  not take `api<N>` out of the other list, and the reverse. Within `lb_try_duration` the main proxies retry on
+  another replica a request of any method whose connection could not be
+  opened, and a GET whose upstream failed after connecting but before the
+  response headers; Caddy's load balancer does not fail a POST that was
+  already sent over to another replica. The parquet
+  download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  (off), and with the default single upstream `least_conn` has nothing to
+  choose from, so a deployment without replicas behaves as before.
+- **Give the MCP streams their own upstream list.** Caddy counts the requests
+  in flight per upstream address across every proxy, and an MCP client holds
+  requests to `/api/mcp/http` open for hours (Claude Code keeps `POST`s open,
+  other clients a `GET` stream), each holding a count for as long as it stays
+  connected. With them in the same count, a replica that has just restarted
+  has none and draws a disproportionate share of the other requests until
+  its clients reconnect, which can be tens of minutes. Give every replica a
+  second network alias, `api<N>-stream`, on the network it shares with
+  `caddy`, and apply the replicas one at a time as in a rollout so each
+  picks up its alias. Before Caddy uses them, check from the running `caddy`
+  container that each answers, for example
+  `docker compose exec -T caddy wget -qO /dev/null http://api1-stream:8000/readyz`
+  for the first, and repeat for every alias. Then set
+  `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
+  (one line of plain `host:port` addresses, no backticks) on the `caddy`
+  service in the source the overlay is rendered from (a managed VM rewrites
+  both `.env` and the rendered overlay at boot, so set and clear it there and
+  deliver it with that infrastructure's own procedure for overlay changes,
+  one that also survives a reboot; a change carried only by the startup
+  script of `infra/modules/customer-instance` reaches a running VM only
+  through a recreate, see [host monitoring](#host-monitoring-with-datadog);
+  with `deletion_protection = true` that is three applies, one setting it to
+  `false`, the recreate, and one setting it back to `true`, as in
+  [migrating to a new domain](#migrating-to-a-new-domain)).
+  The same holds for clearing it in a rollback. Recreate `caddy` if the delivery
+  did not, then run both checks of the rollout above, the `/config/` command
+  (both stream handlers dial the aliases) and the per-address `/readyz` loop
+  from the current `caddy` container, before counting the split as on. Every request to the MCP transport then
+  goes to the available replica with the fewest requests open on the stream aliases, and every other
+  request routed to `AGNES_API_UPSTREAM` to the available replica with the fewest
+  requests open on those addresses. A replica that has just restarted then,
+  once available, draws the requests to this transport, long streams and short tool calls
+  alike, until the stream-alias counts even out, so how much load still lands on it depends on how many
+  MCP tool calls the deployment serves. Unset or empty,
+  `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
+  `AGNES_API_UPSTREAM`, sharing its count as before.
+- **Keep the internal addresses reachable.** Give every replica the network
+  alias `api` on the default network, so callers that address `api:8000`
+  reach a replica chosen by Docker DNS for each new connection, and `app` on
+  `agnes-dataapps-internal` when hosted data apps are on (see above). The
+  process that answers `app` on the default network (the gateway, in a split
+  that retires `app`) keeps that alias, because the kai engine callbacks and
+  the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
+  `API_URL` points at `api` reaches the replicas, and its semantic auto-draft
+  sweep then finds no chat manager and drafts nothing; point it at the
+  gateway if that job matters. Services that waited for `api` wait for
+  `api1`.
+- **Divide the limits**: each replica's `cpus` and `mem_limit` is its share of
+  the former single container (for example 10 replicas of 1 CPU and 2.8 GiB
+  for one container of 10 CPU and 28 GiB). Each replica opens its own database
+  pool with the same settings each uvicorn worker had, so in steady state the
+  ceiling of Postgres connections stays the same for the same number of
+  processes.
+- **Metrics stay per process**: replicas are labelled by their container
+  hostname and process id, as workers were.
+
+Each long-lived request (MCP stream, server-sent events) counts as one request
+in flight on its upstream address, so `least_conn` sends new requests to the
+available replica with the lowest total. Without `AGNES_API_STREAM_UPSTREAM`,
+a restarted replica loses its streams, so it starts with the lowest count and
+draws short requests while its total stays below its peers'; with it, the
+MCP transport is counted on its own addresses and the other requests are not
+skewed by it. The MCP
+connector at `/api/mcp/http` is stateless, so any replica serves any request.
+The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
+keeps each session in the memory of the process that opened the stream, so
+the proxy sends both to the gateway upstream with the other surfaces that
+must reach one process; behind `uvicorn --workers N` those posts land on a
+random worker and fail with 404. A deployment with several gateway processes
+needs affinity for these two paths as well. WebSockets and chat go to the gateway as
+before.
+
 ### Coordination backend
 
 `coordination.backend` (`instance.yaml`) / `AGNES_COORDINATION_BACKEND`
 (env) selects the `CoordinationBackend` implementation everything above
 (and several other cross-process concerns) rides on: `memory` (default)
 or `redis`, pointed at `redis.url` / `AGNES_REDIS_URL`. `memory` is
-process-local — fine for `all`-role, single-process deployments, and it's
-what every non-multi-process topology uses today. `redis` is required as
-soon as any process is split by role or `UVICORN_WORKERS > 1` — it is
-itself one of the three conditions `is_multi_process()` checks (alongside
-`DATABASE_URL`/`database.backend` and `UVICORN_WORKERS > 1`), so
-configuring it alone is enough to opt a topology into the multi-process
-startup guards even before an actual role split.
+process-local and is what a default one-process instance runs. `redis` is
+required as soon as any process is split by role or `UVICORN_WORKERS > 1`:
+the shipped extraction worker lane and `mtier` role-split profile, and any
+hand-built split or multi-worker topology.
+It is itself one of the three conditions `is_multi_process()` checks
+(alongside a role split and `UVICORN_WORKERS > 1`), so configuring it alone
+is enough to opt a topology into the multi-process startup guards even
+before an actual role split.
 
-In `redis` mode the backend carries:
+In `redis` mode (extraction worker lane or `mtier` profile only) the backend carries:
 
 - WS auth tickets (chat stream/join and the admin tail route) — single-use,
   60 s TTL, visible to whichever replica the client's next request lands on;
@@ -1885,23 +2121,30 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     unit. The backup and its verification still run.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
-  `worker` + `gateway` services alongside 2+ named `api` replicas in the
-  resolved compose config). Before serving adoption it prepares the required
+  `worker` + `gateway` services alongside at least one service named `api`
+  followed by digits in the resolved compose config). Before serving adoption it prepares the required
   Docker sandbox, updates and probes `apps-runner` when Docker chat uses it,
   and runs the candidate's existing Postgres pre-migration guard. Any failed
   preparation aborts before replacing gateway/API replicas. It then recreates
   `worker`+`gateway`, followed by the `api` replicas one at a time,
   waiting for each to report `/readyz` ready before touching the next. A
-  hard failure of the initial `worker`+`gateway` recreate, or any single
-  replica that never becomes ready within the bounded timeout, **aborts the
-  whole rollout** (webhook alert, non-zero exit) without touching the
-  remaining replicas, which stay on the previous image and keep serving.
+  hard failure of the initial `worker`+`gateway` recreate, a replica whose
+  recreate fails, or any single replica that never becomes ready within the
+  bounded timeout, **aborts the
+  whole rollout** (logged, non-zero exit, and a webhook alert when
+  `WEBHOOK_URL` is set) without touching the
+  remaining replicas, which stay on the previous image and keep serving; the
+  next tick resumes the unfinished rollout of the replicas. After the last replica it
+  converges the remaining services with `docker compose up -d`.
   Single-container deployments use the same applicable preparation and
   pre-migration guards before their one-shot `docker compose up -d` recreate. The script's sync-in-flight
   defer probe also now queries `GET /api/jobs?kind=data-refresh&status=running`
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
-  separate `worker` container.
+  separate `worker` container (the jobs probe needs `SCHEDULER_API_TOKEN`,
+  and the defer cap still applies). Both probes call `localhost:8000` on the
+  host; when nothing answers there, as on a split whose services publish no
+  host port, they fail open and the upgrade does not defer.
 - **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
@@ -2115,8 +2358,8 @@ the chat surfaces to gateway-role upstreams:
   an outbound connection from the gateway leader and needs no inbound
   route);
 - `/api/teams/messages` — the Microsoft Teams bot's messaging endpoint,
-  which the Bot Framework Connector calls from the internet (only with the
-  `teams_bot` switch on); and
+  which the Bot Framework Connector calls from the internet (only once the
+  Teams bot is configured); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
   api replica the post is stored and answered `503 chat_disabled`);
@@ -2127,13 +2370,19 @@ the chat surfaces to gateway-role upstreams:
   `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
+- `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
+  artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
+  read or update the live-cursor rooms, which live in memory in the gateway
+  process that also serves the reader host's `/p/*/presence/*`;
 - the LLM broker the chat sandboxes and the kai-agent engine call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other
   broker surfaces, OTLP among them, stay on the api replicas;
 - the kai-agent engine's callbacks, `/api/kai/*`;
 - `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
-  session, and the `/admin/chat` pages.
+  session, and the `/admin/chat` pages;
+- the older MCP SSE transport, `/api/mcp/sse` and `/api/mcp/messages/*`,
+  whose session lives in the memory of the process that opened the stream.
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed
@@ -2145,7 +2394,14 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call the gateway paths without Caddy, so on a process
+without the gateway role they go to `server.gateway_url`
+(`config/instance.mtier.yaml` sets `http://gateway:8000`); with it empty,
+only `agent_ask` leaves the process, through the public URL, which then
+has to be reachable from inside the instance. An optional third variable,
+`AGNES_API_STREAM_UPSTREAM`, moves the MCP transport (`/api/mcp/http`) to
+its own replica addresses (see the multi-replica section above); unset, it
+stays on `AGNES_API_UPSTREAM`. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the
@@ -2167,6 +2423,20 @@ already owns its session) meaningfully reduces how often that cost is
 paid. Put plainly: **no stickiness is REQUIRED for correctness — affinity
 is RECOMMENDED for UX** (fewer needless takeovers, fewer dropped in-flight
 turns on an ordinary reconnect).
+
+### Live cursors in a multi-replica deployment
+
+Live cursors on artifact documents (switch `artifact_live_cursors`,
+[`artifacts.md`](artifacts.md) → *Live cursors*) keep their rooms in the memory
+of one app process; nothing about cursors goes through the coordination
+backend apart from spending each one-shot ticket. A role-split deployment
+therefore routes the reader host's `/p/*/presence/*` paths (ticket,
+visibility, choice page and socket) to the gateway, the same way the main site
+pins chat and notifications: both `Caddyfile` and
+`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
+block. Readers only see each other when their sockets sit in the same process,
+so the gateway that serves them runs one uvicorn worker. A restart closes every
+cursor socket with `1012` and the readers' pages reconnect on their own.
 
 ### Chat LLM credential failures (runbook)
 
@@ -2277,9 +2547,10 @@ Google credential instead of the service identity. What it changes and every ref
     ends the refresh tokens.
 
   Without them, people see `credential_expired` until they reconnect.
-- **IAM for every person who queries.** `roles/bigquery.jobUser` on the
-  billing project (`data_source.bigquery.billing_project`, or `project` when
-  unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+- **IAM for every person who queries.** `roles/bigquery.jobUser` and
+  `roles/serviceusage.serviceUsageConsumer` on the billing project
+  (`data_source.bigquery.billing_project`, or `project` when unset) plus
+  read access to the data (`roles/bigquery.dataViewer` on the
   datasets or tables, or authorized views, and fine-grained or masked reader
   on any policy tags they should see). `roles/bigquery.readSessionUser` is not
   needed: results download through the BigQuery REST API, because the Storage

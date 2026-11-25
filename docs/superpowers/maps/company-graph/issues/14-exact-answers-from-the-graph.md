@@ -4,17 +4,18 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slices 0 and 1 are done, and a bounded second hop is being built, so don't start anything here unasked.**
+**Slices 0 to 3 are done, so don't start anything here unasked.**
 - **Slice 0:** #6564 shipped it.
 - **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
   set it reuses.
-- **Slice 2:** Jordan chose a bounded second hop next on 5 Nov ("Yes, plan it next"). The plan is
+- **Slice 2:** #6689 merged on 16 Nov, behind the same switch, `graph_exact_answers`, off by default. Jordan accepted its
+  hidden-row timing that day ("Accept it, same as slice 1"), with no index. He chose it on 5 Nov ("Yes, plan it next"). The plan is
   `docs/superpowers/plans/2026-11-05-exact-answers-second-hop.md` on branch `claude/company-graph-second-hop-plan`. It adds one
   optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
   someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
   different hidden-row cost on two types comes back to him as a new question.
-- **Slice 3:** Jordan hasn't decided it. The recommendation is to time document mode only, and not build on it until ticket 13
-  moves.
+- **Slice 3** (TEAG-2221): document mode was timed and the refusal lifted behind `graph_exact_answers_document_mode`, off by
+  default, only under `any_evidence`. Under `all_evidence` it still refuses. See *Document mode (slice 3)* below.
 
 The frontier query still lists this ticket, but the Company brain coordinator holds the build cards. The Knowledge Graph
 Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This map owns the tool build.
@@ -55,7 +56,7 @@ filters timed out at 20 s (question 9).
 |---|---|---|
 | 0 | Fix the tool text. `graph_search` and `graph_edges` stop calling themselves the tool for aggregation, and `graph_edges` stops saying it lists every relationship. Say that a projected value is the latest document date's, and that `graph_claims` holds the others. | Small, one PR. It can ship on its own now, because it corrects agents today. |
 | 1 | The aggregate read: count, sum, average, median, min and max, range filters and group-by, on one type and through one hop. One value per fact per period, rows paged, REST, CLI and MCP, behind a rollout switch, and all three parts of the proof. | The largest. Most of the work is the gate and the proof, not the arithmetic. |
-| 2 | A bounded second hop, as Jordan chose on 5 Nov: one optional `via` edge type for questions 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. Its plan times the shapes first. |
+| 2 | A bounded second hop, as Jordan chose on 5 Nov: one optional `via` edge type for questions 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. Built in its own PR, timed first; Jordan rules on its hidden-row timing. |
 | Later | Three hops, unions and negation, for questions 2, 8, 13, 14 and 16. Held until someone asks. | Not sized. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
@@ -72,6 +73,16 @@ cache adds about 6 s to that read. A cold read during a load spike is plausible 
 
 Asked "Does the one unexplained miss over 20 s fail the done bar?", Jordan answered "Note it, mark ready" on 5 Nov. So it stands as a
 named limit, not a failed bar and not an explained one: a read can refuse at 20 s with no number, and the cause is unproved.
+
+**Slice 2 is done when** the same harness gives the true answer for questions 10, 11, 12 and 15, on common and rare subjects,
+for a wide and a narrow reader, over REST and MCP, each inside 20 s, with slice 1's seven questions still exact.
+
+**Where slice 2 stood before merging (5 Nov).** One extra edge type, through the same gate and pin, under the same switch. Every bar shape
+finished under 20 s for 1, 5 and 20 of 20 collections, at load 7.5 to 34. Hidden rows change no answer, flag or cursor. Hidden
+second-hop edges at a node the reader can see add time: about 0.5 s per 100k at one tool, where `edges()` with
+`extend_edge_type` adds about 0.34 s. That was a new timing signal, and Jordan accepted it on 16 Nov. The numbers are in #6689.
+The harness on the final commit gave 48 of 48 exact for questions 10, 11, 12 and 15, and 84 of 84 for slice 1's seven, over repo, REST and MCP, plus 42 of 42 checks on far nodes seen only through an edge. The slowest call was 16 s, on question 10 common at load 24. Whole-type by whole-type second hops (`worked_on` via `for_client`) time out at 20 s and are refused with no number. A second
+hop that starts from the end `src_id` or `dst_id` already pins is refused, since every subject would share that node.
 
 ### The biggest risk: nothing has timed the full gate
 
@@ -187,9 +198,34 @@ hidden data in principle. When one fires, the caller gets a refusal with the sam
   7.3 s, with no timeouts and no wait for a connection. With 16 CPU burners added, at load 60 to 76, 4 at once peaked at 16.8 s and
   name lookups stayed near 1 s. 8 at once wasn't run at that load. 4 is the most measured under 20 s there, and it leaves 11 of the
   15 connections for everything else.
-- **Document mode is unmeasured.** Ticket 12 shows it's where reads break: `edges` on an anchor-only type took about 100 s.
-  Ticket 16 ran collection mode only, so it can't say whether this needs ticket 13's fix first. Until slice 3 times it, the
-  rollout switch stays off on document-mode instances, as ticket 10 already has them waiting.
+- **Document mode is measured (slice 3).** It fits under `any_evidence` and breaks under `all_evidence`. See below.
+
+## Document mode (slice 3)
+
+Timed on 18 Nov on the ticket 12 world in document mode, at main 725d93957d's read code, synthetic data only:
+- 926,470 nodes, 2.7M edges and about 3.95M claims, with 1,940 permission sets;
+- 10% non-SharePoint files and 2% unverified bindings;
+- 14.0% of nodes with claims under more than one set, and 9.05% with values that depend on the reader;
+- 3,000 readable anchors and about 10k corrections.
+
+Readers held all 20 collections plus 1, 5, 20 or all sets, or none (non-SharePoint files only).
+
+- **Exact.** The aggregate gave the true answer in 217 of 220 runs, against a claim-level truth: a claim is readable when its
+  collection is granted and its file is non-SharePoint or verified-bound to a held set. That covers all 11 bar questions,
+  common and rare, both visibility modes and five readers. None was wrong. The other 3 timed out.
+- **`any_evidence` fits.** Every shape finished under 20 s on a repeat. At load 22 to 31, while two other cards built the same
+  world, three first reads for the one-set reader timed out (questions 1, 9 and 10, common). After a Postgres restart at load
+  13 to 15 they took 16.6 s or less, then about 3 s warm. That's a cold first read, a named limit as in slice 1. The quiet
+  re-time is in the slice's PR.
+- **`all_evidence` breaks** for a reader who can open most documents: questions 9, 10 and 15 (common) time out at load 6 to
+  8. The cause and what would fix it are in [ticket 13](13-anchor-only-edge-types-in-document-mode.md), update of 18 Nov.
+  So the switch answers only while `graph.visibility_mode` is `any_evidence`, read on every call. Under `all_evidence` it
+  refuses with its own message.
+- **The proof** runs for a real non-admin in document mode in `tests/db_pg/test_leak_matrix_facts_pg.py`. Hidden rows are
+  files in a set the reader doesn't hold, in the same collection. They include a mixed-ACL subject, a value only another
+  set's file gives, a group of one and an unverified binding. Part 1 compares against the row reads, part 2 checks that
+  answers, flags and cursors stay identical, and part 3's limits come from the same comparison. A forced timeout refuses
+  with no number.
 
 ## Not in this ticket
 

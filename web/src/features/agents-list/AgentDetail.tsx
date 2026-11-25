@@ -3,6 +3,8 @@ import { ChevronLeftIcon, MessageSquarePlus } from '@keboola/design/icons'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from '../../patterns/toast'
+import { RunsOn } from '../computers/ComputerTab'
+import { useAgentComputer } from '../computers/api'
 import {
   AppLink,
   ActivityList,
@@ -80,6 +82,7 @@ import {
   sortSchedules,
 } from './agentParts'
 import acronyms from './acronyms.json'
+import { agentReachQuery } from './agentQueries'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 
@@ -210,12 +213,19 @@ export function reachGroups(areas: ReachArea[], everywhere: boolean): ReachGroup
   return GROUP_ORDER.flatMap((key) => groups.get(key) ?? [])
 }
 
-export function reachChip(item: ReachItem, owner: string | null): ResourceChipProps {
+export function reachChip(
+  item: ReachItem,
+  owner: string | null,
+  connectionMarks = false,
+): ResourceChipProps {
   const base: ResourceChipProps = {
     kind: ITEM_KIND[item.type] ?? 'data',
-    name: friendly(item.name),
+    name: connectionMarks ? (item.display_name ?? friendly(item.name)) : friendly(item.name),
     href: item.href ?? undefined,
-    logo: item.logo ? { src: item.logo, seed: item.id ?? item.name } : undefined,
+    logo:
+      item.logo || (connectionMarks && item.type === 'connection')
+        ? { src: item.logo, seed: item.id ?? item.name }
+        : undefined,
   }
   if (item.state === 'expired')
     return {
@@ -299,6 +309,7 @@ export function AgentDetail({
   onDrawerStep = () => undefined,
   onShare,
   onClose,
+  connectionMarks = false,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -319,6 +330,7 @@ export function AgentDetail({
   onDrawerStep?: (open: boolean) => void
   onShare?: () => void
   onClose: () => void
+  connectionMarks?: boolean
 }) {
   const queryClient = useQueryClient()
   const [drawer, setDrawerState] = useState<RunDrawerView | null>(null)
@@ -352,8 +364,7 @@ export function AgentDetail({
   const ownerFull = agent.ownership.owner_name ?? null
   const ownerFirst = (ownerFull ?? '').split(' ')[0] || 'its owner'
   const reach = useQuery({
-    queryKey: ['agent-reach', agent.id],
-    queryFn: () => client.reach(agent.id),
+    ...agentReachQuery(agent.id, () => client.reach(agent.id)),
     retry: false,
   })
   const ownSchedules = useQuery({
@@ -817,7 +828,7 @@ export function AgentDetail({
           <ResourceChip
             key={`${item.type}:${item.id ?? item.name}`}
             size="sm"
-            {...reachChip(item, actsAs)}
+            {...reachChip(item, actsAs, connectionMarks)}
           />
         ))}
         {more > 0 || open ? (
@@ -1067,6 +1078,7 @@ export function AgentDetail({
   )
   const healthy = status.tone === 'ready' || status.tone === 'draft'
   const live = !draft && !paused
+  const computer = useAgentComputer(agent.id)
 
   const sectionHead = (
     label: string,
@@ -1238,6 +1250,7 @@ export function AgentDetail({
             {draft && recipient ? (
               <Muted>{ownerFirst} is still building it, so answers may change.</Muted>
             ) : null}
+            {computer && !recipient ? <RunsOn computer={computer} /> : null}
           </div>
           {note ? (
             <div className="agent-detail__note">

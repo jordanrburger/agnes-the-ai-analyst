@@ -221,7 +221,6 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
-    corpus_files_repo,
     extraction_runs_repo,
     file_corpora_repo,
     resource_grants_repo,
@@ -666,6 +665,7 @@ SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
     "retired_scope_collections",
     "manual_sites",
     "acl_site_group_map",
+    "site_registration",
 )
 
 
@@ -681,7 +681,7 @@ def _sharepoint_connection_or_404(connection_id: str) -> Dict[str, Any]:
 # ids compose a hostname, a GUID and a GUID with commas; some drive ids use
 # `!`). Never a `/` — the one character that would let a value escape its
 # own URL path segment.
-_GRAPH_ID_RE = re.compile(r"^[A-Za-z0-9!_.,:=-]+$")
+_GRAPH_ID_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9!_.,:=-]+$")
 
 
 def _validate_graph_id(value: str, field: str) -> None:
@@ -1558,8 +1558,6 @@ async def add_manual_site(
 
     manual_sites = [s for s in _manual_sites(row) if s.get("id") != site["id"]]
     manual_sites.append(site)
-    # See SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS's docstring above if you are
-    # adding a new key here rather than editing this one.
     new_config = {**(row.get("config") or {}), "manual_sites": manual_sites}
     source_connections_repo().update(connection_id, config=new_config)
     return site
@@ -2129,12 +2127,9 @@ async def remove_scope(
     shared = bool(collection_id) and _collection_still_referenced(
         collection_id, exclude_connection_id=connection_id, exclude_source_scope_id=source_scope_id
     )
-    kept = False
-    if collection is not None:
-        if shared or corpus_files_repo().list_for_corpus(collection_id):
-            kept = True
-        else:
-            file_corpora_repo().soft_delete(collection_id)
+    from src.sharepoint_access.connection_removal import holds_foreign_files, release_removed_scope
+
+    kept = collection is not None and (shared or holds_foreign_files(collection))
 
     # See SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS's docstring above if you are
     # adding a new key here rather than editing this one.
@@ -2144,6 +2139,9 @@ async def remove_scope(
         retired[source_scope_id] = {"collection_id": collection_id, "auto_deleted": not kept}
         new_config["retired_scope_collections"] = retired
     source_connections_repo().update(connection_id, config=new_config)
+
+    if collection is not None and not shared:
+        release_removed_scope(connection_id, removed, collection, kept)
 
     if collection_id and not shared:
         grants = resource_grants_repo()

@@ -1,4 +1,4 @@
-import type { ConnectionCard } from './api'
+import type { ConnectionCard, ConnectionOffer } from './api'
 
 const agentName = (card: ConnectionCard) => card.agent_name ?? 'This agent'
 
@@ -16,6 +16,23 @@ export const cardTitle = (card: ConnectionCard): string => {
       return `Access to ${card.name} requested`
     case 'not_registered':
       return `${card.name} isn’t set up in Agnes`
+  }
+}
+
+export const cardState = (card: ConnectionCard): string => {
+  switch (card.kind) {
+    case 'connect':
+      return 'Not connected'
+    case 'attach':
+    case 'ready':
+    case 'not_in_agent':
+      return 'Connected'
+    case 'request_access':
+      return 'Needs an admin’s OK'
+    case 'requested':
+      return 'Access requested'
+    case 'not_registered':
+      return 'Not set up'
   }
 }
 
@@ -39,5 +56,19 @@ export const cardDetail = (card: ConnectionCard): string => {
       return card.admin
         ? 'Add it in MCP sources, then come back to this chat.'
         : 'Only an admin can add a new connection.'
+  }
+}
+
+export const offerState = (offer: ConnectionOffer, agentName: string, mine = false): string => {
+  if (offer.attached && !mine) return `${agentName} already uses it`
+  switch (offer.state) {
+    case 'connected':
+      return 'Connected'
+    case 'sign_in_needed':
+      return mine ? 'Not connected yet' : 'Sign in with your own account'
+    case 'no_access':
+      return 'Needs an admin’s OK'
+    case 'requested':
+      return 'Access requested'
   }
 }

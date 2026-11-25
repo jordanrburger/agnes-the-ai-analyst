@@ -75,14 +75,26 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 
 `agnes auth login --password` signs in with your email and password in the
 terminal instead. It saves a personal access token named after this machine
-that expires in 30 days and appears under **Personal access tokens** in [API & CLI](/settings/api); `agnes auth logout` revokes it. As after a browser
-sign-in, create further tokens on that page, not with `agnes auth token
+that expires in 30 days and appears under **Personal access tokens** in [API & CLI](/settings/api); `agnes auth logout` revokes it. Like the browser
+sign-in's token it is stack-surface. For an admin, tables are read through
+your own stack and artifacts follow their ordinary sharing, without the admin
+override. For everyone, actions that need a full-surface token, such as
+controlling spending or changing an agent's settings, refuse it: create a
+full-surface token in [API & CLI](/settings/api) and load it with `agnes auth
+import-token`. As after a browser sign-in, create further tokens on that page, not with `agnes auth token
 create`. A wrong address, a wrong password and an account without a password
 all fail with the same message; an account that signs in with Google, SSO or a
 magic link has no password, so use `agnes auth login` without `--password`. If
 an administrator set your password, it is refused until you choose your own:
 sign in once with that password in the browser, set a new one on the page it
 takes you to, then run the command again.
+
+`agnes auth token revoke <id|prefix|name>` revokes one of your tokens; `agnes
+auth token list` shows them. A name or prefix matches only tokens that are not
+revoked yet. Every sign-in on one machine names its token the same way, so
+when a name matches more than one token the command revokes nothing and lists
+them with their ids: run it again with the id of the one to revoke. If every
+token it matches is already revoked, it says so and exits with an error.
 
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
@@ -250,6 +262,12 @@ mode*:
 `agnes query` works this out for you. It runs on your computer when the data
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
+
+`agnes query` prints a table by default. `--format json` or `--format csv`
+prints the rows as JSON or CSV instead (`--json` is short for `--format
+json`), and `--limit` caps the rows returned (1,000 unless you set it). Any
+other format, or a limit below 1, stops the command with an error before the
+query runs.
 
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:

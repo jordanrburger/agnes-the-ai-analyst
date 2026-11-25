@@ -12,6 +12,21 @@ from src.workflows.errors import ConsentExists, NotEligible, WorkflowError, new_
 from src.workflows.locks import lock_root, lock_workflow
 
 
+def confirm_instance_admin_in(conn: Connection, owner_user_id: str | None, actor_user_id: str) -> None:
+    from app.auth.access import is_user_admin
+    from app.auth.system_users import AGNES_INSTANCE_USER_EMAIL
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    agnes = conn.execute(
+        sa.text("SELECT 1 FROM users WHERE id = :id AND lower(email) = :email AND kind = :kind"),
+        {"id": owner_user_id, "email": AGNES_INSTANCE_USER_EMAIL, "kind": SYSTEM_IDENTITY_KIND},
+    ).first()
+    if agnes is None:
+        raise NotEligible("only the workflow's owner can do this")
+    if not is_user_admin(actor_user_id):
+        raise NotEligible("only an admin operates a service workflow")
+
+
 def _row(mapping: Any) -> dict[str, Any] | None:
     return dict(mapping) if mapping is not None else None
 
@@ -363,12 +378,17 @@ class WorkflowAuthorityPgRepository:
         if held is None:
             raise NotEligible("the deputy grant ended")
 
-    def actor_role_in(self, conn: Connection, artifact_id: str, actor_user_id: str) -> str:
+    def actor_role_in(
+        self, conn: Connection, artifact_id: str, actor_user_id: str, *, instance_admin: bool = False
+    ) -> str:
         owner = conn.execute(
             sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :a"), {"a": artifact_id}
         ).scalar()
         if owner is None:
             raise WorkflowError("no such workflow")
+        if instance_admin:
+            confirm_instance_admin_in(conn, owner, actor_user_id)
+            return "instance_admin"
         if actor_user_id == owner:
             return "owner"
         try:
@@ -384,9 +404,12 @@ class WorkflowAuthorityPgRepository:
         *,
         actor_user_id: str,
         detail: dict[str, Any] | None = None,
+        instance_admin: bool = False,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            return self.pause_workflow_in(conn, artifact_id, reason, actor_user_id=actor_user_id, detail=detail)
+            return self.pause_workflow_in(
+                conn, artifact_id, reason, actor_user_id=actor_user_id, detail=detail, instance_admin=instance_admin
+            )
 
     def pause_workflow_in(
         self,
@@ -397,6 +420,7 @@ class WorkflowAuthorityPgRepository:
         actor_user_id: str,
         detail: dict[str, Any] | None = None,
         reset_failure_streak: bool = False,
+        instance_admin: bool = False,
     ) -> dict[str, Any]:
         lock_workflow(conn, artifact_id)
         row = (
@@ -407,7 +431,7 @@ class WorkflowAuthorityPgRepository:
             .mappings()
             .one()
         )
-        role = self.actor_role_in(conn, artifact_id, actor_user_id)
+        role = self.actor_role_in(conn, artifact_id, actor_user_id, instance_admin=instance_admin)
         changed = row["paused_at"] is None
         if changed:
             conn.execute(
@@ -443,6 +467,7 @@ class WorkflowAuthorityPgRepository:
         owner_reasons: tuple[str, ...],
         deputy_reasons: tuple[str, ...],
         detail: dict[str, Any] | None = None,
+        instance_admin: bool = False,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
@@ -457,8 +482,8 @@ class WorkflowAuthorityPgRepository:
                 .mappings()
                 .one()
             )
-            role = self.actor_role_in(conn, artifact_id, actor_user_id)
-            allowed = owner_reasons if role == "owner" else deputy_reasons
+            role = self.actor_role_in(conn, artifact_id, actor_user_id, instance_admin=instance_admin)
+            allowed = deputy_reasons if role == "deputy" else owner_reasons
             if row["status"] == "trashed":
                 raise NotEligible("restore the workflow from the bin first")
             changed = row["paused_at"] is not None

@@ -46,12 +46,17 @@ export function tileQuery(client: Client, pin: HomePin) {
   }
 }
 
-export function useLivePins(client: Client): { pins: HomePin[]; settled: boolean } {
+export function useLivePins(client: Client): {
+  pins: HomePin[]
+  listed: boolean
+  settled: boolean
+} {
   const list = useQuery({ queryKey: PINS_KEY, queryFn: client.pins, retryOnMount: false })
   const pins = list.data?.pins ?? []
   const tiles = useQueries({ queries: pins.map((pin) => tileQuery(client, pin)) })
   return {
     pins: pins.map((pin, i) => ({ ...pin, last_value: tiles[i]?.data ?? pin.last_value })),
+    listed: !list.isPending,
     settled: !list.isPending && tiles.every((tile, i) => !pins[i]?.available || !tile.isPending),
   }
 }

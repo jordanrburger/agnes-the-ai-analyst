@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -8,6 +8,7 @@ from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, storage
 from src.knowledge_repository.indexer import link_key
 from src.knowledge_repository.reader import RepositoryReader
+from src.search.words import words
 
 ORIGIN = "knowledge_repository"
 ORIGIN_LABEL = "your repository"
@@ -18,11 +19,12 @@ _MAX_PATH_CHARS = 1024
 
 
 class RepositoryReadError(Exception):
-    def __init__(self, code: str, status: int, message: str) -> None:
+    def __init__(self, code: str, status: int, message: str, extra: dict[str, Any] | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = status
         self.message = message
+        self.extra = extra or {}
 
 
 def _index() -> Any:
@@ -33,7 +35,7 @@ def _index() -> Any:
 
 def _snippet(text: str, query: str) -> str:
     flat = " ".join(text.split())
-    terms = [t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) > 1]
+    terms = [t for t in words(query) if len(t) > 1]
     lowered = flat.lower()
     hits = [lowered.find(t) for t in terms if lowered.find(t) >= 0]
     start = max(0, min(hits) - _SNIPPET_CHARS // 3) if hits else 0
@@ -42,9 +44,15 @@ def _snippet(text: str, query: str) -> str:
 
 
 class _LiveLabels:
-    def __init__(self, user_id: str, principals: tuple[str, ...] | None = None) -> None:
+    def __init__(
+        self,
+        user_id: str,
+        principals: tuple[str, ...] | None = None,
+        narrow: Callable[[str, tuple[str, ...]], tuple[str, ...]] | None = None,
+    ) -> None:
         self.user_id = user_id
         self.principals = principals
+        self.narrow = narrow
         self.head = storage.head(user_id)
         self.blobs = storage.tree_blobs(user_id, self.head) if self.head else {}
         entry = self.blobs.get(privacy.POLICY_PATH)
@@ -66,8 +74,12 @@ class _LiveLabels:
             self._seen[path] = (
                 label.visibility == "normal"
                 and not label.local_only
-                and (self.principals is None or bool(privacy.scope_admits(label.federation_scope, self.principals)))
+                and (self.principals is None or bool(self.admits(path, label)))
             )
+
+    def admits(self, path: str, label: privacy.Label) -> tuple[str, ...]:
+        admitted = privacy.scope_admits(label.federation_scope, self.principals or ())
+        return self.narrow(path, admitted) if self.narrow is not None else admitted
 
     def normal(self, path: str) -> bool:
         if path not in self._seen:
@@ -102,6 +114,7 @@ def search(
     note_type: str | None = None,
     k: int = 10,
 ) -> dict[str, Any]:
+    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks, retrieval_mode
 
     k = max(1, min(int(k), MAX_K))
@@ -114,7 +127,11 @@ def search(
         live = _LiveLabels(reader.require_content())
         live.prime([chunk["path"] for chunk in candidates])
         candidates = [chunk for chunk in candidates if live.normal(chunk["path"])]
-    ranked, confidence = rank_chunks(candidates, query, k=k) if candidates else ([], "low")
+    ranked, confidence = (
+        rank_chunks(candidates, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        if candidates
+        else ([], "low")
+    )
     results = [
         {
             "path": chunk["path"],
@@ -135,7 +152,7 @@ def search(
         "source": "server",
         "scope": ORIGIN,
         "query": query,
-        "retrieval_mode": retrieval_mode(),
+        "retrieval_mode": retrieval_mode(builtin=True),
         "confidence": confidence,
         "private_notes_excluded": reader.normal_notes_only,
         "index_pending": pending,

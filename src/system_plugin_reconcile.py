@@ -104,6 +104,9 @@ def _convert_workspace_narrowing(everyone_id: str) -> bool:
 
     groups = user_groups_repo()
     existing = groups.get_by_name(everyone_email)
+    if existing and existing.get("owner_id"):
+        logger.warning("system-plugin reconcile: group %r has an owner; not converted", everyone_email)
+        return False
     if existing:
         target_id = existing["id"]
     else:

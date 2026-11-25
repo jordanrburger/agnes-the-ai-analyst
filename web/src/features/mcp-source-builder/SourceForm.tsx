@@ -33,6 +33,7 @@ export interface SourceFormProps {
   groupIds: string[]
   onGroupIdsChange: (ids: string[]) => void
   partialGroupIds?: string[]
+  accessUnsaved?: boolean
   pending: boolean
 }
 
@@ -310,7 +311,7 @@ function ToolsSection({
       {!checking && !draft.introspected && !checkError && (
         <Note tone="neutral">
           {signsInPerUser(draft)
-            ? 'With OAuth the tool list is read after you sign in.'
+            ? 'Nothing to check with OAuth: the tools are found when the first person signs in.'
             : 'Check the connection to read the tools the server offers. Read-only tools arrive on; tools that write or are not marked arrive off.'}
         </Note>
       )}
@@ -363,6 +364,7 @@ function AccessSection({
   groupIds,
   onGroupIdsChange,
   partialGroupIds = [],
+  accessUnsaved = false,
   pending,
 }: Pick<
   SourceFormProps,
@@ -372,6 +374,7 @@ function AccessSection({
   | 'groupIds'
   | 'onGroupIdsChange'
   | 'partialGroupIds'
+  | 'accessUnsaved'
   | 'pending'
 >) {
   const [term, setTerm] = useState('')
@@ -381,9 +384,14 @@ function AccessSection({
     )
   const partial = partialGroupIds
     .filter((id) => !groupIds.includes(id))
-    .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
+    .map((id) => {
+      const group = groups?.find((candidate) => candidate.id === id)
+      return group ? group.display_name || group.name : id
+    })
   const summary = groupIds.length
-    ? pluralize(groupIds.length, 'group')
+    ? accessUnsaved
+      ? `${pluralize(groupIds.length, 'group')}, Member Access off`
+      : pluralize(groupIds.length, 'group')
     : partial.length
       ? `${pluralize(partial.length, 'group')} with some tools`
       : signsInPerUser(draft)
@@ -391,10 +399,12 @@ function AccessSection({
         : 'admins only'
   return (
     <BuilderSection number={4} title="Access" summary={summary} defaultOpen>
-      <Note tone="neutral">
-        {signsInPerUser(draft)
-          ? 'Members of these groups can connect their own account. With no group chosen, everyone can.'
-          : 'These groups get the enabled tools once the source is registered.'}
+      <Note tone={accessUnsaved ? 'warn' : 'neutral'}>
+        {accessUnsaved
+          ? "Member Access is off, so members of these groups can't connect to this source yet. Save turns it on for the groups chosen here."
+          : signsInPerUser(draft)
+            ? 'Members of these groups can connect their own account. With no group chosen, everyone can.'
+            : 'These groups get the enabled tools once the source is registered.'}
       </Note>
       {partial.length > 0 && (
         <Note tone="neutral">
@@ -416,7 +426,12 @@ function AccessSection({
             rows={groups}
             term={term}
             noun={GROUPS}
-            matches={(group, t) => matchesAllTerms(`${group.name} ${group.description ?? ''}`, t)}
+            matches={(group, t) =>
+              matchesAllTerms(
+                `${group.display_name || group.name} ${group.name} ${group.description ?? ''}`,
+                t,
+              )
+            }
           >
             {(visible, state) =>
               state === 'nothing_found' ? (
@@ -427,7 +442,7 @@ function AccessSection({
                   return (
                     <BuilderItem
                       key={group.id}
-                      title={group.name}
+                      title={group.display_name || group.name}
                       actions={
                         <Button
                           variant={added ? 'primary' : 'secondary'}

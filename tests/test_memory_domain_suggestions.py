@@ -7,6 +7,8 @@ with ``created_domain_id``.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from src.db import get_system_db
 from src.repositories.memory_domain_suggestions import (
     MemoryDomainSuggestionsRepository,
@@ -18,6 +20,29 @@ def _auth(token):
 
 
 class TestSuggestEndpoint:
+    def test_parallel_duplicate_pending_suggestions(self, seeded_app):
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["analyst_token"])
+
+        def suggest(_):
+            return client.post(
+                "/api/memory-domain-suggestions",
+                json={"name": "  Parallel dedup  ", "description": "Test"},
+                headers=headers,
+            )
+
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            responses = list(executor.map(suggest, range(5)))
+        assert sorted(r.status_code for r in responses) == [201, 409, 409, 409, 409]
+        assert all(
+            r.json()["detail"] == "duplicate_pending"
+            for r in responses if r.status_code == 409
+        )
+        mine = client.get("/api/memory-domain-suggestions/mine", headers=headers)
+        matches = [r for r in mine.json()["items"] if r["name"] == "Parallel dedup"]
+        assert len(matches) == 1
+        assert matches[0]["id"] == next(r.json()["id"] for r in responses if r.status_code == 201)
+
     def test_analyst_can_suggest(self, seeded_app):
         resp = seeded_app["client"].post(
             "/api/memory-domain-suggestions",

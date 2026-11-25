@@ -438,3 +438,40 @@ describe('EditableRows filtered drafts', () => {
     expect(manage).toHaveBeenCalledWith('list_orders')
   })
 })
+
+describe('EditableRows multi column', () => {
+  it('finds an option by its detail or value and stores the value, not the typed text', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(
+      <EditableRows<{ key: string }>
+        label="Column masks"
+        rows={[{ key: 'email' }]}
+        rowKey={(row) => row.key}
+        rowLabel={(row) => row.key}
+        columns={[
+          {
+            id: 'groups',
+            header: 'Reveal to groups',
+            kind: 'multi',
+            allowCreate: true,
+            options: [
+              { value: 'okta:00g1', label: 'Finance', detail: 'team_finance' },
+              { value: 'support', label: 'Support' },
+            ],
+          },
+        ]}
+        initial={() => ({ groups: 'legacy_team' })}
+        onChange={onChange}
+      />,
+    )
+    const box = screen.getByRole('combobox')
+    await user.type(box, 'team_finance')
+    expect(screen.queryByRole('option', { name: /Create/ })).toBeNull()
+    await user.click(await screen.findByRole('option', { name: /Finance/ }))
+    expect(onChange.mock.lastCall?.[0][0].values.groups).toBe('legacy_team\nokta:00g1')
+    await user.type(box, 'okta:00g1')
+    expect(screen.queryByRole('option', { name: /Create/ })).toBeNull()
+    expect(await screen.findByRole('option', { name: /Finance/ })).toBeDefined()
+  })
+})

@@ -252,7 +252,7 @@ def _mermaid_script(bundle: dict, base: TokenSet, dark: TokenSet | None, url: st
     )
 
 
-def starter_html(bundle: dict, base: TokenSet, dark: TokenSet | None, *, chartjs_url: str, mermaid_url: str) -> str:
+def bundle_css(bundle: dict, base: TokenSet, dark: TokenSet | None) -> str:
     tokens_css = to_css(base, dark, mode="all")
     alias_css = role_css_vars(bundle, base)
     role_css = _role_css(bundle, base)
@@ -266,7 +266,15 @@ def starter_html(bundle: dict, base: TokenSet, dark: TokenSet | None, *, chartjs
             continue
         _refuse_style_breakout(comp_css, where=f"component {component.get('name')!r}")
         css_parts.append(comp_css)
-    css = "\n".join(p for p in css_parts if p)
+    return "\n".join(p for p in css_parts if p)
+
+
+def font_links(bundle: dict) -> str:
+    return _font_links(bundle)
+
+
+def starter_html(bundle: dict, base: TokenSet, dark: TokenSet | None, *, chartjs_url: str, mermaid_url: str) -> str:
+    css = bundle_css(bundle, base, dark)
     head = _font_links(bundle)
     scripts = []
     if (bundle.get("charts") or {}).get("library") == "chart.js":

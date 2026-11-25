@@ -692,3 +692,13 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  #
     finally:
         if timer is not None:
             timer.cancel()
+
+
+@pytest.fixture
+def tmp_path(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    attempt = getattr(request.node, "execution_count", 1)
+    if attempt <= 1:
+        return tmp_path
+    fresh = tmp_path / f"rerun-{attempt}"
+    fresh.mkdir()
+    return fresh

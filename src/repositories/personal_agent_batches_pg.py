@@ -9,6 +9,12 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 OPEN_STATES = ("claimed", "running", "deferred")
+_DESTINATION_COLUMNS = {
+    "inbox": "inbox_state",
+    "slack": "slack_state",
+    "telegram": "telegram_state",
+    "google_chat": "google_chat_state",
+}
 
 
 def _decode(row: Any) -> dict[str, Any]:
@@ -464,7 +470,8 @@ class PersonalAgentBatchesPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT id FROM personal_agent_outbox WHERE inbox_state IN ('pending', 'uncertain') "
-                    "OR (inbox_state = 'sent' AND (slack_state = 'pending' OR telegram_state = 'pending')) "
+                    "OR (inbox_state = 'sent' AND (slack_state = 'pending' OR telegram_state = 'pending' "
+                    "OR google_chat_state = 'pending')) "
                     "ORDER BY created_at LIMIT :n"
                 ),
                 {"n": int(limit)},
@@ -483,7 +490,7 @@ class PersonalAgentBatchesPgRepository:
         return bool(result.rowcount)
 
     def claim_destination(self, outbox_id: str, destination: str, from_state: str, to_state: str) -> bool:
-        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        column = _DESTINATION_COLUMNS[destination]
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(f"UPDATE personal_agent_outbox SET {column} = :to WHERE id = :id AND {column} = :from"),
@@ -494,7 +501,7 @@ class PersonalAgentBatchesPgRepository:
     def claim_destination_on(
         self, conn: Connection, outbox_id: str, destination: str, from_state: str, to_state: str
     ) -> bool:
-        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        column = _DESTINATION_COLUMNS[destination]
         result = conn.execute(
             sa.text(f"UPDATE personal_agent_outbox SET {column} = :to WHERE id = :id AND {column} = :from"),
             {"id": outbox_id, "to": to_state, "from": from_state},
@@ -502,14 +509,14 @@ class PersonalAgentBatchesPgRepository:
         return bool(result.rowcount)
 
     def set_destination_on(self, conn: Connection, outbox_id: str, destination: str, state: str) -> None:
-        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        column = _DESTINATION_COLUMNS[destination]
         conn.execute(
             sa.text(f"UPDATE personal_agent_outbox SET {column} = :state WHERE id = :id"),
             {"id": outbox_id, "state": state},
         )
 
     def set_destination(self, outbox_id: str, destination: str, state: str) -> None:
-        column = {"inbox": "inbox_state", "slack": "slack_state", "telegram": "telegram_state"}[destination]
+        column = _DESTINATION_COLUMNS[destination]
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(f"UPDATE personal_agent_outbox SET {column} = :state WHERE id = :id"),

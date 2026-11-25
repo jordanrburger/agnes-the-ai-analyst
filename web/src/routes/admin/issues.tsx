@@ -19,7 +19,7 @@ import {
 } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
-import { ResponderHistory } from '../../features/issues/IssueResponderPanel'
+import { useIssueResponderPanel } from '../../features/issues/useIssueResponderPanel'
 import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
@@ -118,6 +118,9 @@ function AdminIssuesRoute() {
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
+  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, {
+    trackedNotice: true,
+  })
 
   const resolve = useMutation({
     mutationFn: (note: string) => client.resolve(openId!, note),
@@ -204,6 +207,7 @@ function AdminIssuesRoute() {
       body={{
         columns: issueColumns(showCategory, {
           basePath: '/admin/issues',
+          showTeam: (rows ?? []).some((r) => r.responder != null),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -233,9 +237,10 @@ function AdminIssuesRoute() {
           adminPanel={
             detail.data ? (
               <>
-                {detail.data.triage ? <ResponderHistory triage={detail.data.triage} /> : null}
+                {responderPanel}
                 <IssueAdminPanel
                   detail={detail.data}
+                  showResolve={!detail.data.triage}
                   onResolve={(note) => resolve.mutate(note)}
                   resolving={resolve.isPending}
                   onUnlink={(reason) => unlink.mutate(reason)}

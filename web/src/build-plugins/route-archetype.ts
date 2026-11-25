@@ -1,6 +1,19 @@
 import ts from 'typescript'
 
-export function rootTags(source: string): string[] {
+interface RootElement {
+  tag: string
+  attributes: string[]
+}
+
+const NOT_JSX: RootElement = { tag: '<not jsx>', attributes: [] }
+
+function attributeNames(attributes: ts.JsxAttributes, sf: ts.SourceFile): string[] {
+  return attributes.properties.flatMap((attribute) =>
+    ts.isJsxAttribute(attribute) ? [attribute.name.getText(sf)] : [],
+  )
+}
+
+function rootElements(source: string): RootElement[] {
   const sf = ts.createSourceFile(
     'route.tsx',
     source,
@@ -23,19 +36,31 @@ export function rootTags(source: string): string[] {
   visit(sf)
   const fn = componentName ? fns.get(componentName) : undefined
   if (!fn?.body) return []
-  const tags: string[] = []
+  const elements: RootElement[] = []
   const collect = (node: ts.Node): void => {
     if (ts.isReturnStatement(node) && node.expression) {
       let e: ts.Expression = node.expression
       while (ts.isParenthesizedExpression(e)) e = e.expression
-      if (ts.isJsxElement(e)) tags.push(e.openingElement.tagName.getText(sf))
-      else if (ts.isJsxSelfClosingElement(e)) tags.push(e.tagName.getText(sf))
-      else tags.push('<not jsx>')
+      const opening = ts.isJsxElement(e) ? e.openingElement : e
+      if (ts.isJsxOpeningElement(opening) || ts.isJsxSelfClosingElement(opening))
+        elements.push({
+          tag: opening.tagName.getText(sf),
+          attributes: attributeNames(opening.attributes, sf),
+        })
+      else elements.push(NOT_JSX)
     }
     if (!ts.isFunctionLike(node) || node === fn) ts.forEachChild(node, collect)
   }
   collect(fn)
-  return tags
+  return elements
+}
+
+export function rootTags(source: string): string[] {
+  return rootElements(source).map((element) => element.tag)
+}
+
+export function rootAttributes(source: string): Set<string> {
+  return new Set(rootElements(source).flatMap((element) => element.attributes))
 }
 
 export function archetypeBindings(source: string): Map<string, string> {
@@ -52,7 +77,7 @@ export function archetypeBindings(source: string): Map<string, string> {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      /(^|\/)patterns(\/index|\/FormPage|\/ProseView|\/SettingsOverview|\/SettingsArea|\/BuilderShell|\/LandingPage)?$/.test(
+      /(^|\/)patterns(\/index|\/FormPage|\/ProseView|\/SettingsOverview|\/SettingsArea|\/BuilderShell|\/LandingPage|\/SignInPage)?$/.test(
         node.moduleSpecifier.text,
       ) &&
       node.importClause?.namedBindings &&

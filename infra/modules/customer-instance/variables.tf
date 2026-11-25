@@ -36,6 +36,24 @@ variable "prod_instance" {
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
 
+    `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the
+    branding fields: `instance_slug` becomes `instance.slug`, and `llm_vertex`
+    becomes `ai` and `chat.llm` on the `vertex` provider for the named project
+    and region, with `model` in both where set, `background_model` as
+    `chat.vertex_background_model`, and `chat.enabled: true` when
+    `chat_enabled = true`, accepted only beside `chat_provider = "docker"` and
+    without the dispatcher; `false` or leaving it out writes no `chat.enabled`
+    and leaves it to the usual resolution (off unless something else turns it
+    on). An empty `instance_slug`, `model` or `background_model` means "leave it
+    out". These are the settings `POST /auth/llm/provision` stores, so a call
+    that asks for the same values afterwards changes nothing and needs no
+    restart. The seed only configures: the VM still needs permission to call
+    Vertex in that project.
+    The seeded models win over a
+    static `instance.yaml` default, where that call fills a model only while it
+    is unset. Unset, these inputs add nothing to the seed, and they are written
+    only when the overlay file does not exist yet.
+
     `capacity_reservation = true` keeps a standing GCE reservation of one VM
     of this `machine_type` in `zone`, which only this VM consumes (specific
     affinity). The capacity stays held while the VM is replaced, so a
@@ -131,6 +149,8 @@ variable "prod_instance" {
     # limit, so an under-sized cap OOM-kills uvicorn mid-WAL-write).
     app_mem_limit       = optional(string, "auto")
     scheduler_mem_limit = optional(string, "auto")
+    postgres_mem_limit  = optional(string, "")
+    caddy_mem_limit     = optional(string, "")
     # Container CPU caps written to /opt/agnes/.env and read by
     # docker-compose.yml (cpus: $${AGNES_APP_CPUS:-2.0}). Raise app_cpus on
     # hosts with more cores (e.g. "3.0" on a 4-core VM) for headroom under
@@ -387,6 +407,15 @@ variable "prod_instance" {
     copyright    = optional(string, "")
     favicon      = optional(string, "")
 
+    instance_slug = optional(string, "")
+    llm_vertex = optional(object({
+      project_id       = string
+      region           = string
+      model            = optional(string, "")
+      background_model = optional(string, "")
+      chat_enabled     = optional(bool, false)
+    }))
+
     # theme_colors -> the top-level `theme:` block in instance.yaml. Known color
     # keys recolor the design-system --ds-* tokens (primary -> --ds-primary,
     # background -> --ds-bg, surface -> --ds-surface, border -> --ds-border,
@@ -456,6 +485,21 @@ variable "prod_instance" {
     error_message = "prod_instance.theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
+  validation {
+    condition     = var.prod_instance.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.prod_instance.instance_slug))
+    error_message = "prod_instance.instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+
+  validation {
+    condition     = var.prod_instance.llm_vertex == null ? true : (can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.prod_instance.llm_vertex.project_id)) && can(regex("^[a-z0-9][a-z0-9-]{0,31}$", var.prod_instance.llm_vertex.region)) && alltrue([for m in [var.prod_instance.llm_vertex.model, var.prod_instance.llm_vertex.background_model] : m == "" || (length(m) <= 100 && can(regex("^claude-[a-z0-9]+(-[a-z0-9]+)*(@[a-z0-9]+)?$", m)))]))
+    error_message = "prod_instance.llm_vertex needs a Google Cloud project id, a Vertex region such as eu, us, global or europe-west1, and Claude model ids of at most 100 characters where a model is set."
+  }
+
+  validation {
+    condition     = !try(var.prod_instance.llm_vertex.chat_enabled, false) || (var.prod_instance.chat_provider == "docker" && !var.prod_instance.dispatcher_enabled)
+    error_message = "prod_instance.llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
+  }
+
   # The app resolves an unknown chat.provider by REFUSING the ChatManager at
   # boot (app/main.py provider allowlist) — loud, but only at runtime on the
   # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
@@ -488,6 +532,11 @@ variable "prod_instance" {
   validation {
     condition     = !var.prod_instance.kai_agent_broker_otlp_enabled || var.prod_instance.kai_agent_enabled
     error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
+  }
+
+  validation {
+    condition     = alltrue([for v in [var.prod_instance.postgres_mem_limit, var.prod_instance.caddy_mem_limit] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))])
+    error_message = "prod_instance.postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
   }
 
 }
@@ -543,6 +592,8 @@ variable "dev_instances" {
     # See prod_instance for the rationale; same defaults ("auto").
     app_mem_limit       = optional(string, "auto")
     scheduler_mem_limit = optional(string, "auto")
+    postgres_mem_limit  = optional(string, "")
+    caddy_mem_limit     = optional(string, "")
     app_cpus            = optional(string, "2.0")
     scheduler_cpus      = optional(string, "1.0")
     dispatcher_enabled  = optional(bool, false)
@@ -611,6 +662,15 @@ variable "dev_instances" {
     subtitle     = optional(string, "")
     copyright    = optional(string, "")
     favicon      = optional(string, "")
+
+    instance_slug = optional(string, "")
+    llm_vertex = optional(object({
+      project_id       = string
+      region           = string
+      model            = optional(string, "")
+      background_model = optional(string, "")
+      chat_enabled     = optional(bool, false)
+    }))
     theme_colors = optional(object({
       primary        = optional(string)
       primary_dark   = optional(string)
@@ -634,6 +694,21 @@ variable "dev_instances" {
     })), [])
   }))
   default = []
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.instance_slug == "" || can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", d.instance_slug))])
+    error_message = "Every dev_instances[*].instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.llm_vertex == null ? true : (can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", d.llm_vertex.project_id)) && can(regex("^[a-z0-9][a-z0-9-]{0,31}$", d.llm_vertex.region)) && alltrue([for m in [d.llm_vertex.model, d.llm_vertex.background_model] : m == "" || (length(m) <= 100 && can(regex("^claude-[a-z0-9]+(-[a-z0-9]+)*(@[a-z0-9]+)?$", m)))]))])
+    error_message = "Every dev_instances[*].llm_vertex needs a Google Cloud project id, a Vertex region such as eu, us, global or europe-west1, and Claude model ids of at most 100 characters where a model is set."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : !try(d.llm_vertex.chat_enabled, false) || (d.chat_provider == "docker" && !d.dispatcher_enabled)])
+    error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
+  }
 
   # Same failure as prod_instance: an alias equal to the domain gives Caddy two
   # site blocks with one address and it refuses to start, taking the primary
@@ -696,6 +771,11 @@ variable "dev_instances" {
   validation {
     condition     = alltrue([for d in var.dev_instances : !try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)])
     error_message = "dev_instances[*].kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for d in var.dev_instances : [for v in [try(d.postgres_mem_limit, ""), try(d.caddy_mem_limit, "")] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))]]))
+    error_message = "dev_instances[*].postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
   }
 
 }
@@ -1007,6 +1087,40 @@ variable "postgres_image" {
   validation {
     condition     = var.postgres_image == "" || can(regex("(^|/)postgres([:@][^/]*)?$", var.postgres_image))
     error_message = "postgres_image must name a repository whose last path component is exactly postgres (e.g. registry.example/mirror/postgres@sha256:<digest>): the Datadog Postgres check and its monitoring-role bootstrap recognise the side-cars by that image name, so any other name silently loses database monitoring."
+  }
+}
+
+variable "redis_image" {
+  description = <<-EOT
+    Digest-pinned image reference for the Redis container the extraction
+    lane runs (`extraction_worker_enabled = true`), e.g.
+    "<registry>/redis@sha256:<digest>". Empty (the default) keeps
+    `redis:7-alpine` from Docker Hub. The image must run `redis-server` and
+    `redis-cli` like the official Alpine image at major version 7: the
+    service starts `redis-server` with persistence off and its healthcheck
+    runs `redis-cli ping`.
+
+    Written into the module-owned docker-compose.extraction.yml at boot.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must end in an `@sha256:` digest, optionally after a `:tag`.
+    A tag-only reference is refused: agnes-auto-upgrade pulls a moved tag
+    but does not recreate the container for it, so a tag would not be a pin.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.redis_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.redis_image))
+    error_message = "redis_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/redis@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.redis_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.redis_image))
+    error_message = "redis_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
   }
 }
 

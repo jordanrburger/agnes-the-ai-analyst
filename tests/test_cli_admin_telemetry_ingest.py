@@ -1,3 +1,4 @@
+import json
 import re
 
 from cli.main import app
@@ -69,13 +70,26 @@ def test_identities_passes_filters(monkeypatch):
 
     def fake(path, **kw):
         seen.update(path=path, params=kw.get("params"))
-        return _Resp(200, {"identities": []})
+        return _Resp(200, {"identities": [], "total": 0, "next_cursor": None})
 
     monkeypatch.setattr(mod, "api_get", fake)
-    r = runner.invoke(app, ["admin", "telemetry", "identities", "--unassigned", "--limit", "5", "--json"])
+    r = runner.invoke(
+        app,
+        [
+            "admin",
+            "telemetry",
+            "identities",
+            "--unassigned",
+            "--with-unassigned-sessions",
+            "--limit",
+            "5",
+            "--cursor",
+            "c1",
+        ],
+    )
     assert r.exit_code == 0 and seen == {
         "path": "/api/admin/telemetry/identities",
-        "params": {"unassigned": True, "limit": 5},
+        "params": {"unassigned": True, "limit": 5, "with_unassigned_sessions": True, "cursor": "c1"},
     }
 
 
@@ -83,12 +97,37 @@ def test_identities_text(monkeypatch):
     import cli.commands.admin_usage as mod
 
     rows = [
-        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2},
+        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2, "unassigned_sessions": 1},
         {"id": "i2", "kind": "host", "value": "h", "user_email": "anna@example.com", "sessions": 0},
     ]
-    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, {"identities": rows}))
+    body = {"identities": rows, "total": 7, "next_cursor": "c2"}
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
     out = _plain(runner.invoke(app, ["admin", "telemetry", "identities"]).output)
-    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions)" in out
+    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions, 1 unassigned)" in out
+    assert "(0 sessions)" in out and "2 shown, 7 match; next page: --cursor c2" in out
+    assert out.rstrip().endswith("source: server")
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, {"identities": rows}))
+    r = runner.invoke(app, ["admin", "telemetry", "identities", "--all"])
+    assert r.exit_code == 1 and "identity paging" in _plain(r.output)
+
+
+def test_identities_all_follows_the_cursor(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    pages = {
+        None: {"identities": [{"id": "i1"}], "total": 2, "next_cursor": "c1"},
+        "c1": {"identities": [{"id": "i2"}], "total": 2, "next_cursor": None},
+    }
+    seen = []
+
+    def fake(path, **kw):
+        seen.append(kw["params"].get("cursor"))
+        return _Resp(200, pages[kw["params"].get("cursor")])
+
+    monkeypatch.setattr(mod, "api_get", fake)
+    r = runner.invoke(app, ["admin", "telemetry", "identities", "--all", "--json"])
+    assert r.exit_code == 0 and seen == [None, "c1"]
+    assert [row["id"] for row in json.loads(r.stdout)] == ["i1", "i2"] and "2 shown, 2 match" in r.stderr
 
 
 def test_assign_and_unassign(monkeypatch):
@@ -227,3 +266,66 @@ def test_quiet_lists_people_and_says_when_switched_off(monkeypatch):
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(404, {"detail": {"code": "quiet_telemetry_disabled"}}))
     r = runner.invoke(app, ["admin", "telemetry", "quiet"])
     assert r.exit_code == 1 and "not switched on" in _plain(r.output)
+
+
+def test_identities_print_the_hint_and_claims_print_each_batch(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    identity = {
+        "id": "i1",
+        "kind": "account",
+        "value": "acct-1",
+        "user_email": None,
+        "sessions": 3,
+        "hint_user_email": "someone@personal.example",
+        "hint_agnes_user": None,
+    }
+    claims = {
+        "id": "i1",
+        "kind": "account",
+        "value": "acct-1",
+        "last_seen_at": "2026-11-16T08:00:00Z",
+        "retention_days": 7,
+        "past_retention": False,
+        "batches": [
+            {
+                "received_at": "2026-11-16T08:00:00Z",
+                "signal": "logs",
+                "records": 2,
+                "agnes_users": [],
+                "user_emails": [],
+                "service_names": ["claude-code"],
+                "os_types": ["darwin"],
+                "no_email": True,
+            },
+            {
+                "received_at": "2026-11-16T07:00:00Z",
+                "signal": "logs",
+                "records": 1,
+                "agnes_users": ["ghost@test.com"],
+                "user_emails": ["someone@personal.example"],
+                "service_names": ["claude-code"],
+                "os_types": ["darwin"],
+                "no_email": False,
+            },
+        ],
+    }
+    seen = []
+
+    def fake(path, **kw):
+        seen.append((path, kw.get("params")))
+        return _Resp(200, claims if path.endswith("/claims") else {"identities": [identity]})
+
+    monkeypatch.setattr(mod, "api_get", fake)
+    out = _plain(runner.invoke(app, ["admin", "telemetry", "identities"]).output)
+    assert "hint: user.email someone@personal.example" in out
+    r = runner.invoke(app, ["admin", "telemetry", "claims", "i1", "--limit", "5"])
+    out = _plain(r.output)
+    assert r.exit_code == 0 and seen[-1] == ("/api/admin/telemetry/identities/i1/claims", {"limit": 5})
+    first, second = out.splitlines()[:2]
+    assert "no e-mail sent" in first and "claude-code" in first and "darwin" in first
+    assert "ghost@test.com" in second and "someone@personal.example" in second
+    assert out.rstrip().endswith("source: server")
+    claims.update(batches=[], past_retention=True)
+    out = _plain(runner.invoke(app, ["admin", "telemetry", "claims", "i1"]).output)
+    assert "past retention" in out and "2026-11-16T08:00:00Z" in out

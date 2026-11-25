@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0553_artifact_guest_reads",
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role"
+  ],
+  "stamp": "0556_graph_match_keys"
+}

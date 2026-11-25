@@ -34,11 +34,12 @@ gone; ``docs/semantic-layer.md`` keeps the old → new table.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, error_detail_object
+from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.lib.user_input import read_user_file
 from cli.query_hints import volatile_count_lines
 from src.semantic.adapters import adapter_names
@@ -48,6 +49,7 @@ _SECTION_MODELS = "Semantic models"
 _SECTION_SOURCES = "Sources & imports"
 _SECTION_HEALTH = "Health & checks"
 _SECTION_REVIEW = "Feedback & review"
+_SECTION_LINKS = "Dataset links"
 
 # ---------------------------------------------------------------------------
 # Endpoints, named once
@@ -62,6 +64,7 @@ _DRAFTER_ACCESS_PATH = "/api/admin/semantic-coverage/drafter-access"
 _KEBOOLA_IMPORT_PATH = "/api/admin/semantic-layer/coverage"
 _HEALTH_PATH = "/api/admin/semantic-layer/health"
 _MUTES_PATH = "/api/admin/semantic-layer/mutes"
+_DATASET_LINKS_PATH = "/api/admin/semantic-dataset-links"
 
 _COVERAGE_DOMAINS = ("semantic", "metrics", "glossary", "skill", "agent", "knowledge_base")
 _COVERAGE_TAGGABLE = ("marketplace_plugin", "agent", "memory_domain")
@@ -421,9 +424,22 @@ def add_source(
     ),
     repo_url: str | None = typer.Option(None, "--repo-url", help="git: repository URL"),
     ref: str | None = typer.Option(None, "--ref", help="git: branch/tag (default: repo default)"),
-    glob: str | None = typer.Option(None, "--glob", help="git: glob for document files (default: **/*.yaml)"),
-    token_env: str | None = typer.Option(None, "--token-env", help="git: env var holding the clone token"),
+    glob: str | None = typer.Option(
+        None,
+        "--glob",
+        help="git: glob for document files (default: **/*.yaml; **/model.bim for powerbi_tmsl, **/*.tmdl for powerbi_tmdl)",
+    ),
+    token_env: str | None = typer.Option(
+        None,
+        "--token-env",
+        help="git: env var holding the clone token (advanced; `source set-secret` stores one in the vault)",
+    ),
     file: str | None = typer.Option(None, "--file", help="upload: local document to read into config.documents"),
+    directory: str | None = typer.Option(
+        None,
+        "--dir",
+        help="upload (powerbi_tmdl): local Power BI project folder; every .tmdl file under it is read into config.files",
+    ),
     disabled: bool = typer.Option(False, "--disabled", help="Create disabled (excluded from sync)"),
 ):
     """Register a source to sync semantic models from."""
@@ -440,14 +456,27 @@ def add_source(
         if token_env:
             config["token_env"] = token_env
     elif kind == "upload":
-        if not file:
-            typer.echo("--file is required for --kind upload", err=True)
+        if not file and not directory:
+            typer.echo("--file or --dir is required for --kind upload", err=True)
             raise typer.Exit(2)
-        p = Path(file)
-        if not p.exists():
-            typer.echo(f"Path not found: {file}", err=True)
-            raise typer.Exit(1)
-        config = {"documents": [read_user_file(p)]}
+        if directory:
+            root = Path(directory)
+            if not root.is_dir():
+                typer.echo(f"Folder not found: {directory}", err=True)
+                raise typer.Exit(1)
+            files = {
+                p.relative_to(root).as_posix(): read_user_file(p) for p in sorted(root.rglob("*.tmdl")) if p.is_file()
+            }
+            if not files:
+                typer.echo(f"No .tmdl files under {directory}", err=True)
+                raise typer.Exit(1)
+            config = {"files": files}
+        else:
+            p = Path(file)
+            if not p.exists():
+                typer.echo(f"Path not found: {file}", err=True)
+                raise typer.Exit(1)
+            config = {"documents": [read_user_file(p)]}
     elif kind == "connection":
         config = {}
     else:
@@ -530,7 +559,7 @@ def list_sources(
         owned = _owned_models_cell(r)
         typer.echo(
             f"{r.get('id', ''):<16}  {r.get('kind', ''):<10}  {r.get('name', ''):<24}  "
-            f"{state:<9}  {owned:<10}  {last}{_scan_scope_cell(r)}"
+            f"{state:<9}  {owned:<10}  {last}{_scan_scope_cell(r)}{'  token stored' if r.get('secret_stored') else ''}"
         )
         # A source that synced and imported nothing is the finding this
         # column exists for; one that has never run yet owning nothing is
@@ -572,6 +601,56 @@ def sync_source(
     for bad in report.get("invalid") or []:
         errors = bad.get("errors") or []
         typer.echo(f"  skipped a document: {'; '.join(errors)}", err=True)
+
+
+def _secret_refused(resp, source_id: str) -> None:
+    if resp.status_code == 404:
+        _source_not_found(source_id)
+    if resp.status_code == 409 and _detail(resp).get("error") == "feature_disabled":
+        typer.echo(
+            "Storing a git token in the vault is switched off on this instance "
+            "(features.semantic_source_vault_token_enabled).",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+@source_app.command("set-secret")
+def set_source_secret(
+    source_id: str = typer.Argument(..., help="Semantic source id of a git source"),
+    token_stdin: bool = typer.Option(
+        False, "--token-stdin", help="Read the token from stdin instead of a hidden prompt"
+    ),
+):
+    """Store the git access token of a private-repository source in the vault.
+
+    The token is read from stdin (`--token-stdin`) or a hidden prompt, never
+    from the command line, and is not shown again. A sync then clones with it
+    ahead of the source's `token_env`.
+    """
+    value = sys.stdin.read().strip() if token_stdin else typer.prompt("Git access token", hide_input=True).strip()
+    if not value:
+        typer.echo("No token given.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"{_SOURCES_PATH}/{source_id}/secret", json={"value": value})
+    if resp.status_code != 204:
+        _secret_refused(resp, source_id)
+    typer.echo(f"Stored the git token for semantic source {source_id}")
+
+
+@source_app.command("clear-secret")
+def clear_source_secret(
+    source_id: str = typer.Argument(..., help="Semantic source id of a git source"),
+):
+    """Remove the stored git token of a semantic source.
+
+    The clone then falls back to the source's token_env, or to no credential.
+    """
+    resp = api_delete(f"{_SOURCES_PATH}/{source_id}/secret")
+    if resp.status_code != 204:
+        _secret_refused(resp, source_id)
+    typer.echo(f"Removed the git token for semantic source {source_id}")
 
 
 @source_app.command("rm")
@@ -1052,6 +1131,15 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
                 typer.echo(f"  table {f.get('table_id')}: {f.get('column_count')} profiled column(s) orphaned")
         typer.echo("")
 
+    unmapped = body.get("unmapped_datasets") or []
+    if unmapped:
+        typer.echo(f"Datasets with no registered table ({len(unmapped)}):")
+        for f in unmapped:
+            reason = _LINK_REASONS.get(f.get("reason") or "", f.get("reason") or "unknown")
+            typer.echo(f"  {f.get('slug') or f['model_id']} / {f.get('dataset')}: {reason}")
+        typer.echo("  Link one: agnes admin semantic link set <model-id> <dataset> <table-id>")
+        typer.echo("")
+
     invalid = body.get("invalid_models") or []
     if invalid:
         typer.echo(f"Invalid documents ({len(invalid)}):")
@@ -1364,6 +1452,134 @@ def feedback_resolve(
 
 findings_app = typer.Typer(help="Submit findings about a semantic model as proposals for review.")
 admin_semantic_app.add_typer(findings_app, name="findings", rich_help_panel=_SECTION_REVIEW)
+
+link_app = typer.Typer(help="Link a model's datasets to registered tables when the automatic match fails.")
+admin_semantic_app.add_typer(link_app, name="link", rich_help_panel=_SECTION_LINKS)
+
+_LINK_REASONS = {
+    "no_source": "the dataset names no source",
+    "not_db_schema_table": "its source is not DATABASE.SCHEMA.TABLE",
+    "no_registered_table": "no registered table matches its source",
+    "link_target_missing": "the table it was linked to is no longer registered",
+    "link_dataset_missing": "the model no longer has the dataset this link was set for",
+}
+
+
+def _fail_link(resp) -> None:
+    code = _detail(resp).get("error")
+    if code == "feature_disabled":
+        typer.echo("Dataset links are off on this instance (switch semantic_dataset_links).", err=True)
+        raise typer.Exit(1)
+    _fail_needs_postgres(resp, "Dataset links")
+    if code == "model_not_found":
+        typer.echo("Semantic model not found. Try: agnes admin semantic list", err=True)
+        raise typer.Exit(1)
+    if code == "dataset_not_found":
+        typer.echo("The model has no such dataset. Try: agnes admin semantic link list <model-id>", err=True)
+        raise typer.Exit(1)
+    if code == "table_not_registered":
+        typer.echo("That table is not registered. Register it first: agnes admin register-table", err=True)
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+def _echo_link_status(item: dict) -> None:
+    if item.get("status") == "linked":
+        typer.echo(f"{item.get('dataset')}  ->  {item.get('table_id')}  ({item.get('via')})")
+        return
+    reason = _LINK_REASONS.get(item.get("reason") or "", item.get("reason") or "unknown")
+    typer.echo(f"{item.get('dataset')}  UNMAPPED  {reason}")
+
+
+@link_app.command("list")
+def link_list(
+    model_id: str = typer.Argument(..., help="Model id, as shown by `agnes admin semantic list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the table each dataset of a model resolves to.
+
+    Admin only. A dataset with no table says why it has none.
+
+    Mirrors `GET /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_links_list` tool.
+    """
+    resp = api_get(_DATASET_LINKS_PATH, params={"model_id": model_id})
+    if resp.status_code != 200:
+        _fail_link(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    for item in body.get("datasets") or []:
+        _echo_link_status(item)
+
+
+@link_app.command("unmapped")
+def link_unmapped(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """List datasets that resolve to no registered table.
+
+    Admin only. Also lists links whose dataset the model no longer has.
+
+    Mirrors `GET /api/admin/semantic-dataset-links/unmapped` and the MCP `semantic_dataset_links_unmapped` tool.
+    """
+    resp = api_get(f"{_DATASET_LINKS_PATH}/unmapped")
+    if resp.status_code != 200:
+        _fail_link(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    unmapped = body.get("unmapped") or []
+    orphaned = body.get("orphaned_links") or []
+    if not unmapped and not orphaned:
+        typer.echo("Every dataset resolves to a registered table.")
+        return
+    for item in unmapped:
+        typer.echo(f"{item.get('model_id')}  ", nl=False)
+        _echo_link_status(item)
+    for item in orphaned:
+        typer.echo(
+            f"{item.get('model_id')}  {item.get('dataset')}  ORPHANED LINK  "
+            f"the model no longer has this dataset (was linked to {item.get('table_id')})"
+        )
+
+
+@link_app.command("set")
+def link_set(
+    model_id: str = typer.Argument(..., help="Model id"),
+    dataset: str = typer.Argument(..., help="Dataset name in the model"),
+    table_id: str = typer.Argument(..., help="Registered table id"),
+):
+    """Link a dataset to a registered table.
+
+    Admin only. The link survives every sync of the model's source.
+
+    Mirrors `PUT /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_link_set` tool.
+    """
+    resp = api_put(_DATASET_LINKS_PATH, params={"model_id": model_id, "dataset": dataset}, json={"table_id": table_id})
+    if resp.status_code != 200:
+        _fail_link(resp)
+    _echo_link_status(resp.json())
+
+
+@link_app.command("clear")
+def link_clear(
+    model_id: str = typer.Argument(..., help="Model id"),
+    dataset: str = typer.Argument(..., help="Dataset name in the model"),
+):
+    """Remove a dataset's link to a table.
+
+    Admin only. The dataset falls back to the automatic match.
+
+    Mirrors `DELETE /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_link_clear` tool.
+    """
+    resp = api_delete(_DATASET_LINKS_PATH, params={"model_id": model_id, "dataset": dataset})
+    if resp.status_code != 204:
+        if _detail(resp).get("error") == "link_not_found":
+            typer.echo("That dataset has no link to remove.", err=True)
+            raise typer.Exit(1)
+        _fail_link(resp)
+    typer.echo(f"Removed the link of {dataset}")
+
 
 annotations_app = typer.Typer(help="Manage approved caveats and corrections over source-owned semantic models.")
 admin_semantic_app.add_typer(annotations_app, name="annotations", rich_help_panel=_SECTION_REVIEW)

@@ -5,11 +5,12 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import require_super_admin
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import identity_for_audit, log_safe
@@ -254,9 +255,23 @@ class UnbackedProposalOut(BaseModel):
 
 class UnbackedEvidenceOut(BaseModel):
     count: int = Field(
-        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs, "
+        "leaving out evidence kept because its quote is still in the conversation."
     )
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
+    kept_by_quote: int = Field(
+        default=0,
+        description="Memory proposals, open or decided, with live evidence a conversation re-read kept because its "
+        "quote is still in the conversation; no stored signal backs it, so it is counted here and not above.",
+    )
+
+
+class RereadEvidenceOut(BaseModel):
+    kept: int = Field(
+        description="Proposal evidence a conversation re-read did not find again but kept, because its quote is "
+        "still in the conversation."
+    )
+    withdrawn: int = Field(description="Proposal evidence a conversation re-read withdrew.")
 
 
 class ReviewBucketOut(BaseModel):
@@ -294,8 +309,37 @@ class ReviewWorkOut(BaseModel):
     )
 
 
+class QuestionOffersOut(BaseModel):
+    asked: int = Field(description="Open knowledge questions offered in chat in the window.")
+    answered: int = Field(description="Of those, answered by the person they were offered to.")
+    not_me: int = Field(description="Of those, the person said the question is not for them.")
+    unanswered: int = Field(description="Of those, neither answered nor declined.")
+
+
+class QuestionAsksHealthOut(BaseModel):
+    asked: int = Field(0, description="Inbox asks made in the last 7 days.")
+    answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
+    not_me: int = Field(0, description="Inbox asks passed on with Not me in the last 7 days.")
+    dismissed: int = Field(0, description="Inbox asks dismissed in the last 7 days.")
+    expired: int = Field(
+        0,
+        description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
+        "or settled by someone else first.",
+    )
+    escalated: int = Field(
+        0,
+        description="Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last "
+        "7 days, while `memory_business_owner_routing` is on.",
+    )
+
+
 class PipelineOut(BaseModel):
     days: int
+    question_asks: QuestionAsksHealthOut | None = Field(
+        default=None,
+        description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "
+        "is. Null while `memory_question_routing` is off.",
+    )
     authors_outside_listed_groups: int = Field(
         default=0,
         description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "
@@ -335,6 +379,16 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    reread_evidence: RereadEvidenceOut | None = Field(
+        default=None,
+        description="Proposal evidence kept and withdrawn by conversation re-reads in the window; null while the "
+        "memory_keep_quoted_evidence switch is off.",
+    )
+    question_offers: QuestionOffersOut | None = Field(
+        default=None,
+        description="Open knowledge questions offered in chat in the window and what became of them; null while "
+        "the memory_question_offers switch is off.",
+    )
     honest_numbers: bool = Field(
         default=False,
         description="The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",
@@ -435,6 +489,12 @@ class ImpactOut(BaseModel):
         description="The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page "
         "shows them.",
     )
+    interactive_only: bool = Field(
+        default=False,
+        description="The `memory_impact_interactive_only` switch is on: conversation counts, rates, the comparison "
+        "and every Topic, Category and Theme row count only conversations a person started that ran at least one "
+        "turn, leaving out scheduled, delegated, workflow and API runs and notification feeds.",
+    )
     conversations_attributed: int
     attributed_success_rate: float | None
     comparison: ImpactComparisonOut
@@ -445,6 +505,42 @@ class ImpactOut(BaseModel):
 
 def _iso_value(value: object) -> object:
     return value.isoformat() if isinstance(value, datetime) else value
+
+
+class OwnerDigestItemOut(BaseModel):
+    kind: Literal["question", "proposal", "decision_request"] = Field(
+        description="An open knowledge question you were asked, a memory proposal you may decide, or a Decision "
+        "Request for a domain you hold decision rights on."
+    )
+    item_id: str
+    title: str
+    people: int = Field(description="How many people asked or support it.")
+    since: datetime | None = Field(None, description="When it was first asked or proposed.")
+    url: str = Field(description="Where to open it.")
+    passed_on: bool = Field(description="A curator asked the Decision Owners to decide it.")
+    reason: str | None = Field(None, description="The curator's reason, when passed on.")
+
+
+class OwnerDigestOut(BaseModel):
+    data: list[OwnerDigestItemOut]
+    has_more: bool = Field(False, description="Always false: the whole list is returned.")
+    next_cursor: str | None = Field(None, description="Always null: the whole list is returned.")
+
+
+@router.get("/owner-digest", response_model=OwnerDigestOut)
+def get_my_owner_digest(user: dict = Depends(require_person_credential)) -> OwnerDigestOut:
+    """What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:
+    the open questions you were asked, the memory proposals you may decide and the open Decision Requests for the
+    domains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own
+    items; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off."""
+    from src.corporate_memory.owner_digest import waiting_for
+    from src.corporate_memory.question_routing import owners_on
+
+    if not owners_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    return OwnerDigestOut(
+        data=[OwnerDigestItemOut.model_validate(item, from_attributes=True) for item in waiting_for(str(user["id"]))]
+    )
 
 
 @router.get("/pipeline", response_model=PipelineOut)
@@ -471,7 +567,7 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_interactive_only` switch is on, both sides count only conversations a person started that ran at least one turn. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
     from app.switches import switch_value
     from src.corporate_memory.impact import compute_impact
@@ -481,8 +577,246 @@ def memory_impact(
         datetime.now(UTC),
         honest=bool(switch_value("memory_impact_honest_numbers")),
         findings_on=bool(switch_value("session_analysis")),
+        interactive_only=bool(switch_value("memory_impact_interactive_only")),
     )
     if not reads_transcript_derived(_user):
         for key in ("topics", "categories", "themes"):
             body[key] = [{**node, "name": None} for node in body[key]]
     return ImpactOut(**body)
+
+
+class UseReportCorpusOut(BaseModel):
+    source: str
+    conversations_with_facets: int
+    conversations_reached: int = Field(description="Conversations with any usage row for an organisation item.")
+    kind_separable: bool = Field(
+        description="Whether searched and cited can be told apart in this corpus. False for analyst, where only "
+        "retrieved is known."
+    )
+
+
+class UseReportCandidatesOut(BaseModel):
+    same_topic: int = Field(description="In a Conversation Topic where the item was cited in another conversation.")
+    entity_terms: int = Field(
+        description="The conversation's task summary names one of the item's entities or title terms."
+    )
+    either: int
+
+
+class UseReportItemOut(BaseModel):
+    item_id: str
+    title: str
+    revision: int
+    token_estimate: int = Field(description="Tokens the item costs each time it is loaded.")
+    loaded: int = Field(description="Conversations it was delivered into.")
+    retrieved: int = Field(description="Conversations with a retrieved row: returned by a search or cited.")
+    searched: int | None = Field(
+        description="Chat conversations whose search returned it but whose answers never cited it."
+    )
+    cited: int | None = Field(description="Chat conversations whose answer cited it in its sources.")
+    retrieved_unsplit: int = Field(
+        description="Analyst conversations with a retrieved row; searched and cited are not separable there."
+    )
+    loaded_and_cited: int | None
+    loaded_not_cited: int | None = Field(description="Chat conversations it was loaded into and never cited in.")
+    cited_without_load: int | None
+    context_tokens: int = Field(description="token_estimate times loaded.")
+    success_rate_when_loaded: float | None = Field(description="Null under 10 conversations.")
+    success_rate_when_cited: float | None = Field(description="Null under 10 conversations.")
+    candidate_misses: UseReportCandidatesOut | None = Field(
+        description="Conversations the item could have reached but was neither loaded into nor cited in. "
+        "Candidates, not confirmed."
+    )
+
+
+class UseReportTotalsOut(BaseModel):
+    items_active: int
+    conversations_loaded: int
+    conversations_retrieved: int
+    conversations_searched: int | None
+    conversations_cited: int | None
+    conversations_retrieved_unsplit: int
+    loaded_never_cited_share: float | None = Field(
+        description="Of chat item-conversation pairs where the item was loaded, the share it was never cited in."
+    )
+    context_tokens_loaded: int
+    budget_tokens: int = Field(description="The organisation share of the memory rules budget per conversation.")
+    candidate_misses: int | None
+    candidate_misses_label: str
+
+
+class UseReportOut(BaseModel):
+    days: int
+    generated_at: str
+    transcript_derived: bool = Field(
+        description="False when the caller lacks transcript access: searched, cited and candidate counts are null."
+    )
+    corpora: list[UseReportCorpusOut]
+    totals: UseReportTotalsOut
+    items: list[UseReportItemOut] = Field(description="Active organisation items, most loaded first.")
+
+
+@router.get("/use-report", response_model=UseReportOut)
+def memory_use_report(
+    days: int = Query(30, ge=1, le=90),
+    _user: dict = Depends(require_admin),
+) -> UseReportOut:
+    """Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while the `memory_use_report` switch is off. Admin only."""
+    from app.auth.super_admin import reads_transcript_derived
+    from app.switches import switch_value
+    from src.corporate_memory.use_report import compute_use_report
+
+    if not switch_value("memory_use_report"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    body = compute_use_report(days, datetime.now(UTC), transcripts=reads_transcript_derived(_user))
+    return UseReportOut(**body)
+
+
+class UseJudgeBody(BaseModel):
+    days: int = Field(default=30, ge=1, le=90, description="Conversations started in the last `days` days.")
+    max_usd: float = Field(gt=0, le=50, description="The run stops before any call that would take it past this.")
+    confirm: bool = Field(default=False, description="True starts a real run, which spends money.")
+
+
+class UseJudgeEstimateOut(BaseModel):
+    days: int
+    model: str = Field(description="The session analysis model the run would call; empty when it cannot be resolved.")
+    conversations: int
+    calls: int
+    pairs: int = Field(description="Item and conversation pairs the run would judge.")
+    estimated_usd_ceiling: float = Field(
+        description="Every call's first attempt priced at its upper bound: one token per byte sent plus framing, "
+        "and the full output allowance."
+    )
+    max_usd: float
+    fits_cap: bool
+
+
+class UseJudgeStartedOut(BaseModel):
+    started: bool
+    job_id: str | None
+    deduped: bool
+    estimate: UseJudgeEstimateOut
+
+
+class UseJudgeRunOut(BaseModel):
+    job_id: str
+    status: str
+    days: int | None
+    max_usd: float | None
+    created_at: str | None
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    result: dict | None = Field(
+        description="Once done: calls planned, made and failed, spent_usd (actual cost, or the ceiling for calls priced by estimate), why it stopped, and per item "
+        "judged_loaded, applied_when_loaded, used_when_loaded, judged_candidates, confirmed_misses and unanswered."
+    )
+
+
+def _require_use_judge() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("memory_use_judge"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+@router.post(
+    "/use-report/judge",
+    response_model=UseJudgeStartedOut,
+    responses={202: {"description": "A real run was queued: follow it with GET /use-report/judge/{job_id}."}},
+)
+def start_memory_use_judge(
+    body: UseJudgeBody,
+    response: Response,
+    admin: dict = Depends(require_super_admin),
+    _switch: None = Depends(_require_use_judge),
+) -> UseJudgeStartedOut:
+    """Price, and with `confirm` start, the memory use judge: one paid run that asks the session analysis model, per chat conversation of the last `days` days, whether each approved item that was loaded but not cited, or that the use report counts as a candidate miss, applied to the task and was used in the final answer.
+
+    Without `confirm` it only counts the calls and prices each first attempt at its upper bound; no model is called. With `confirm: true` it queues one background run and answers 202 with the job id. The run sends the facet task summary, the final answer (capped) and the item statements, never a full transcript or a private conversation, makes one attempt on one model per call (a cascade or fallback model is refused) and stops before any call whose upper-bound cost, added to the actual cost spent so far, would take it past `max_usd`, records its calls in the LLM ledger under purpose `memory_use_judge`, writes nothing to memory and keeps only per-item counts. Super admin only, Postgres only (typed 501 otherwise), `404` while the `memory_use_judge` switch is off, `409 nothing_to_judge` when no conversation qualifies.
+    """
+    from app.worker.registry import job_max_attempts
+    from src.corporate_memory import use_judge
+    from src.repositories import jobs_repo
+
+    now = datetime.now(UTC)
+    estimate = use_judge.estimate(body.days, now, body.max_usd)
+    job_id: str | None = None
+    deduped = False
+    if body.confirm:
+        if not estimate["calls"]:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "nothing_to_judge", "message": "no conversation in the window has an item to judge"},
+            )
+        job = jobs_repo().enqueue(
+            use_judge.JOB_KIND,
+            {"days": body.days, "max_usd": body.max_usd},
+            max_attempts=job_max_attempts(use_judge.JOB_KIND),
+            idempotency_key=f"{use_judge.JOB_KIND}:{body.days}:{body.max_usd}:{now.date().isoformat()}",
+        )
+        if job is None:
+            raise HTTPException(status_code=503, detail={"code": "enqueue_failed", "message": "the run was not queued"})
+        job_id = str(job["id"])
+        deduped = bool(job.get("deduped"))
+        response.status_code = 202
+    log_safe(
+        user_id=admin.get("id"),
+        action="memory.use_judge",
+        resource="memory_use_judge",
+        params={
+            "days": body.days,
+            "max_usd": body.max_usd,
+            "calls": estimate["calls"],
+            "confirmed": body.confirm,
+            "job_id": job_id,
+            "deduped": deduped,
+        },
+        result="success",
+    )
+    return UseJudgeStartedOut(
+        started=body.confirm, job_id=job_id, deduped=deduped, estimate=UseJudgeEstimateOut(**estimate)
+    )
+
+
+@router.get("/use-report/judge/{job_id}", response_model=UseJudgeRunOut)
+def get_memory_use_judge_run(
+    job_id: str = Path(max_length=100),
+    admin: dict = Depends(require_super_admin),
+    _switch: None = Depends(_require_use_judge),
+) -> UseJudgeRunOut:
+    """The state and, once it is done, the per-item counts of one memory use judge run started by `POST /use-report/judge`. It holds counts and item titles only. Only a read of a finished run is audited. Super admin only, `404` while the `memory_use_judge` switch is off and `404 memory_use_judge_run_not_found` for an id that is not such a run."""
+    from src.corporate_memory import use_judge
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().get(job_id)
+    if job is None or job.get("kind") != use_judge.JOB_KIND:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "memory_use_judge_run_not_found", "message": "no memory use judge run has that id"},
+        )
+    if job["status"] in ("done", "failed"):
+        log_safe(
+            user_id=admin.get("id"),
+            action="memory.use_judge_result",
+            resource=f"job:{job['id']}",
+            params={"status": job["status"]},
+            result="success",
+        )
+    payload = job.get("payload_json") or {}
+
+    def _when(value: object) -> str | None:
+        return value.isoformat() if isinstance(value, datetime) else None
+
+    return UseJudgeRunOut(
+        job_id=str(job["id"]),
+        status=job["status"],
+        days=payload.get("days"),
+        max_usd=payload.get("max_usd"),
+        created_at=_when(job.get("created_at")),
+        started_at=_when(job.get("started_at")),
+        finished_at=_when(job.get("finished_at")),
+        error=job.get("error"),
+        result=payload.get("result"),
+    )

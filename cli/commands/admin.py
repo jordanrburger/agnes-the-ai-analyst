@@ -7,8 +7,12 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
+from cli.commands.admin_access_requests import admin_access_requests_app
 from cli.commands.admin_ai_key import admin_ai_key_app
+from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
+from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
@@ -22,6 +26,7 @@ from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
+from cli.commands.admin_google_chat import admin_google_chat_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
@@ -38,8 +43,10 @@ from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
+from cli.commands.admin_cards import admin_cards_app
 from cli.commands.admin_push import admin_push_secret_app
-from cli.commands.admin_search import admin_search_key_app
+from cli.commands.admin_resources import resources as admin_resources
+from cli.commands.admin_search import admin_search_key_app, admin_search_models_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_session_analysis import session_analysis_app
@@ -56,11 +63,15 @@ from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
+from cli.commands.agent_connection import access_request_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from cli.lib.local_state import require_local_state
 from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
+from src.user_list import USER_LIST_MAX
 
 
 def column_metadata_repo():
@@ -106,6 +117,11 @@ admin_app.command(
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
 )(admin_ask)
+admin_app.command(
+    "resources",
+    help="Show the data disk, synced extracts size, memory and CPU of the server.",
+    rich_help_panel=_SECTION_MONITORING,
+)(admin_resources)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,
@@ -158,6 +174,12 @@ admin_app.add_typer(
     admin_artifacts_app,
     name="artifacts",
     help="Manage artifacts across the instance: usage, ownership and cleanup.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_artifact_guests_app,
+    name="artifact-guests",
+    help="End artifact guest sessions and replace the guest sign-in key.",
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
@@ -234,11 +256,28 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(
+    admin_access_requests_app,
+    name="access-requests",
+    help="Set up the access request webhook's signing secret.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
     admin_ai_key_app,
     name="ai-key",
     help="Manage the AI features' key, kept in the server's vault.",
     rich_help_panel=_SECTION_AI,
 )
+admin_app.add_typer(
+    admin_sensitivity_key_app,
+    name="sensitivity-key",
+    help="Manage the session sensitivity provider's token, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.command(
+    "sensitivity-backfill",
+    help="Rate the sessions that ended in a date range, after showing the estimated cost.",
+    rich_help_panel=_SECTION_AI,
+)(sensitivity_backfill)
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
@@ -264,9 +303,21 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
+    admin_search_models_app,
+    name="search-models",
+    help="Check that the artifact search models answer.\n\nCalls the saved settings once with a sample text.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
     admin_teams_secret_app,
     name="teams-secret",
     help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_google_chat_app,
+    name="google-chat",
+    help="Set up Google Chat notifications: the key and a test message.\n\nThe key is write-only and kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
@@ -274,6 +325,11 @@ admin_app.add_typer(
     name="voice-secret",
     help="Set the voice-call secrets: Gemini API key and Twilio credentials.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_cards_app,
+    name="cards",
+    rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
     admin_push_secret_app,
@@ -333,6 +389,12 @@ admin_app.add_typer(
     admin_connection_app,
     name="connection",
     help="Manage named source connections, such as several Keboola projects.",
+    rich_help_panel=_SECTION_DATA,
+)
+admin_app.add_typer(
+    access_request_app,
+    name="connection-access",
+    help="Decide people's requests for access to a connection.",
     rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
@@ -414,6 +476,8 @@ def add_user(
     Without --invite nothing is sent. The person can still sign in with Google,
     Microsoft or SSO if their email domain is allowed there; for password
     sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    An email outside the instance's sign-in domains is refused here: an admin
+    confirms that account on the People page of the web UI.
     New users join the Everyone group — to make them admin, add them to the
     Admin group separately:
 
@@ -423,6 +487,7 @@ def add_user(
         "/api/users",
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
+    _exit_on_web_only_refusal(resp)
     if resp.status_code != 201:
         _fail_account(resp)
 
@@ -465,12 +530,13 @@ def add_user(
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
 def list_users(as_json: bool = typer.Option(False, "--json")):
     """List all users."""
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"limit": USER_LIST_MAX})
     if resp.status_code != 200:
         typer.echo(f"Failed: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
 
     users = resp.json()
+    n = len(users)
     if as_json:
         typer.echo(json.dumps(users, indent=2))
     else:
@@ -478,6 +544,13 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
             status_str = "active" if u.get("active", True) else "DEACTIVATED"
             admin_flag = "admin" if u.get("is_admin") else "user"
             typer.echo(f"  {u['email']:30s} {admin_flag:6s} {status_str:12s} id={u['id'][:8]}")
+        typer.echo(f"{n} user{'' if n == 1 else 's'}")
+    if n >= USER_LIST_MAX:
+        typer.echo(
+            f"Warning: the server returns at most {USER_LIST_MAX} users, newest first. "
+            "Any older accounts are not listed.",
+            err=True,
+        )
 
 
 @admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)
@@ -486,18 +559,18 @@ def remove_user(
     force: bool = typer.Option(
         False,
         "--force",
-        help="For a service account that manages Power BI sync groups: also delete those groups, "
+        help="For an account that owns owned groups: also delete those groups, "
         "with their members and the table grants on them.",
     ),
 ):
     """Remove a user."""
     path = f"/api/users/{_resolve_user_id(user_ref)}"
-    resp = api_delete(path, params={"delete_sync_groups": "true"}) if force else api_delete(path)
+    resp = api_delete(path, params={"delete_owned_groups": "true"}) if force else api_delete(path)
     if resp.status_code == 204:
         typer.echo("User removed.")
         return
     detail = error_detail_object(resp)
-    if isinstance(detail, dict) and detail.get("code") == "owns_sync_groups":
+    if isinstance(detail, dict) and detail.get("code") == "owns_groups":
         typer.echo(f"Not removed: {detail.get('message')}", err=True)
         typer.echo("Run again with --force to delete the account and its groups.", err=True)
         raise typer.Exit(1)
@@ -520,7 +593,8 @@ def _checked_enforcement_mode(value: str) -> str:
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
     source_type: str = typer.Option(
-        "keboola", help="Source type: keboola | bigquery | jira | local | databricks | snowflake"
+        "keboola",
+        help="Source type: keboola | bigquery | jira | local | databricks | snowflake | claude_enterprise",
     ),
     bucket: str = typer.Option(
         "",
@@ -529,7 +603,10 @@ def register_table(
     source_table: str = typer.Option("", help="Source table name in the bucket/dataset/schema"),
     query_mode: str | None = typer.Option(
         None,
-        help="Query mode: local | remote | materialized (default: local for keboola/jira/local, materialized for databricks/snowflake, remote for bigquery)",
+        help=(
+            "Query mode: local | remote | materialized (default: decided by the server for keboola, "
+            "materialized for databricks/snowflake, remote for bigquery, local otherwise)"
+        ),
     ),
     query: str = typer.Option(
         "",
@@ -631,9 +708,12 @@ def register_table(
 
     Modes:
     - **local** (Keboola): batch pull, parquet on disk. Requires
-      `--bucket` + `--source-table`.
+      `--bucket`; `--source-table` defaults to the registered `name`.
+    - **materialized** (Keboola): Storage API export to parquet. Requires
+      `--bucket`; `--source-table` defaults to the registered `name`. Without
+      `--query-mode` the server picks the Keboola mode.
     - **remote** (BigQuery): view only, queries go to BQ. Requires
-      `--bucket` + `--source-table`.
+      `--bucket`; `--source-table` defaults to the registered `name`.
     - **materialized** (BigQuery): server-side scheduled SQL → parquet.
       Requires `--query` (inline or `@file.sql`) AND `--bucket` (BQ
       dataset of the destination identifier). `--source-table` defaults
@@ -643,17 +723,18 @@ def register_table(
       empty `--bucket` here registers the row but breaks subsequent
       schema/describe calls.
 
-    `--dry-run` goes through /precheck (BQ remote only — for materialized
-    rows, dry-run is a no-op since the SQL itself is the contract).
+    `--dry-run` goes through /precheck and registers nothing: BigQuery remote
+    rows are looked up in BigQuery, Keboola rows are checked against Storage,
+    other materialized rows are only validated.
     """
     from pathlib import Path
 
     if query_mode is None:
         if source_type == "bigquery":
             query_mode = "remote"
-        elif source_type in ("databricks", "snowflake"):
+        elif source_type in ("databricks", "snowflake", "claude_enterprise"):
             query_mode = "materialized"
-        else:
+        elif source_type != "keboola":
             query_mode = "local"
 
     # Resolve --query @file.sql shorthand.
@@ -676,7 +757,11 @@ def register_table(
     # --query is still required — BQ has no analogous "full table" semantic
     # at the registry layer (the path is a SELECT against
     # `<project>.<dataset>.<table>`, which the admin must spell out).
-    if query_mode == "materialized" and not source_query and source_type not in ("keboola", "databricks", "snowflake"):
+    if (
+        query_mode == "materialized"
+        and not source_query
+        and source_type not in ("keboola", "databricks", "snowflake", "claude_enterprise")
+    ):
         typer.echo(
             "Error: --query-mode materialized requires --query (literal SQL or @path.sql) for source_type="
             + source_type,
@@ -690,7 +775,7 @@ def register_table(
     # registry" at query time). For Keboola it's the bucket id passed to
     # `/v2/storage/tables/<bucket>.<source_table>/export-async` — without
     # it the export call would 404. Same requirement, different rationale.
-    if query_mode == "materialized" and not bucket:
+    if query_mode == "materialized" and not bucket and source_type != "claude_enterprise":
         typer.echo(
             "Error: --query-mode materialized requires --bucket (the "
             "BQ dataset / Keboola bucket id for the source identifier).",
@@ -717,9 +802,10 @@ def register_table(
         "source_type": source_type,
         "bucket": bucket,
         "source_table": source_table or name,
-        "query_mode": query_mode,
         "description": description,
     }
+    if query_mode is not None:
+        payload["query_mode"] = query_mode
     # Omit empty optional fields so the server-side validator doesn't see
     # `source_query=""` on a remote/local row (which would trigger the
     # "source_query forbidden" branch).
@@ -780,6 +866,8 @@ def register_table(
             data = resp.json()
             t = data.get("table") or {}
             typer.echo("[DRY RUN] precheck OK")
+            for warning in data.get("warnings") or []:
+                typer.echo(f"  Warning: {warning}")
             typer.echo(f"  name:         {t.get('name')}")
             typer.echo(f"  source_type:  {t.get('source_type')}")
             typer.echo(f"  bucket:       {t.get('bucket')}")
@@ -818,6 +906,8 @@ def register_table(
             body = resp.json()
         except Exception:
             body = {}
+        for warning in body.get("warnings") or []:
+            typer.echo(f"  Warning: {warning}")
         if body.get("status") == "registered_unverified":
             typer.echo(
                 f"  Note: no {source_type} connection is configured on this instance — "
@@ -840,7 +930,7 @@ def register_table(
         # Hint #1 only fires for `local` and `materialized` (the modes
         # that actually produce a parquet); 202-async path covers a
         # different signal, so don't double-message there.
-        if query_mode in ("local", "materialized") and resp.status_code != 202:
+        if query_mode in (None, "local", "materialized") and resp.status_code != 202:
             typer.echo(
                 "  Next: run `agnes setup first-sync` to materialize the parquet (or wait for the scheduler tick)."
             )
@@ -1021,6 +1111,42 @@ def sync(
         typer.echo(f"Sync triggered (source={scope}, tables={which}).{suffix}")
 
 
+@admin_app.command("sync-cancel", rich_help_panel=_SECTION_DATA)
+def sync_cancel(
+    job_id: str = typer.Argument(
+        None,
+        help="The data-refresh job to cancel (default: every queued or running data sync).",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
+):
+    """Cancel a queued or running data sync.
+
+    Posts to `/api/sync/cancel`. A running Keboola extractor is stopped at the
+    worker's next heartbeat; see the Admin guide for what data and temporary
+    files a cancelled run leaves. The scheduler
+    starts a new sync on every tick (every 15 minutes by default), so set a
+    table's schedule to manual to keep it from syncing again.
+    """
+    resp = api_post("/api/sync/cancel", json={"job_id": job_id} if job_id is not None else None)
+    if resp.status_code == 409:
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "sync_not_active":
+            typer.echo(f"Sync job {job_id} has already finished ({detail.get('status')}).", err=True)
+        else:
+            typer.echo("No data sync is queued or running.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    for job in data.get("cancelled") or []:
+        typer.echo(f"Cancelled {job.get('was')} sync job {job.get('job_id')}.")
+    typer.echo(data.get("message", ""))
+
+
 @admin_app.command("list-tables", rich_help_panel=_SECTION_DATA)
 def list_tables(as_json: bool = typer.Option(False, "--json")):
     """List registered tables."""
@@ -1054,6 +1180,8 @@ def list_tables(as_json: bool = typer.Option(False, "--json")):
                 if reason:
                     line += f" ({reason})"
                 typer.echo(line)
+            if t.get("last_sync_wait_until"):
+                typer.echo(f"    waiting for disk until {t['last_sync_wait_until']}")
 
 
 @admin_app.command("unregister-table", rich_help_panel=_SECTION_DATA)
@@ -1179,16 +1307,6 @@ def update_table(
         "--policy-note",
         help="Why this access policy exists. Required whenever --policy sets a non-empty body.",
     ),
-    require_identity: str = typer.Option(
-        None,
-        "--require-identity",
-        help=(
-            "Linked identity the access policy requires of every non-admin reader, as "
-            "`entra_oidc:<Entra tenant GUID>`; a reader whose account is not linked to that tenant "
-            "gets 403 with the fix to sign in with SSO. `--require-identity=` (empty) clears it. "
-            "Needs a policy on the table and the synced_row_rules switch."
-        ),
-    ),
     policy_mapping: bool | None = typer.Option(
         None,
         "--policy-mapping/--no-policy-mapping",
@@ -1204,7 +1322,7 @@ def update_table(
         "--connection-id",
         help=(
             "Pin this table to a named source connection (source_connections.id). "
-            "NULL uses the default connection for the row's source_type."
+            "`--connection-id=` (empty value) returns it to the default connection for the row's source_type."
         ),
     ),
     enforcement_mode: str = typer.Option(
@@ -1304,12 +1422,10 @@ def update_table(
             raise typer.Exit(2)
     if policy_note is not None:
         payload["access_policy_note"] = policy_note
-    if require_identity is not None:
-        payload["access_policy_required_identity"] = require_identity or None
     if policy_mapping is not None:
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
-        payload["connection_id"] = connection_id
+        payload["connection_id"] = connection_id or None
     if enforcement_mode is not None:
         payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
     if retire is not None:
@@ -1411,7 +1527,6 @@ def table_policy_show(
                     "access_policy_note": row.get("access_policy_note"),
                     "access_policy_updated_at": row.get("access_policy_updated_at"),
                     "access_policy_updated_by": row.get("access_policy_updated_by"),
-                    "access_policy_required_identity": row.get("access_policy_required_identity"),
                     "policy_mapping": bool(row.get("policy_mapping")),
                     "policy_mapping_status": mapping_status,
                 },
@@ -1431,7 +1546,6 @@ def table_policy_show(
     typer.echo(f"  updated_by:     {row.get('access_policy_updated_by') or ''}")
     typer.echo(f"  updated_at:     {row.get('access_policy_updated_at') or ''}")
     typer.echo(f"  policy_mapping: {bool(row.get('policy_mapping'))}")
-    typer.echo(f"  requires:       {row.get('access_policy_required_identity') or 'any caller'}")
     if mapping_status:
         typer.echo("  mapping status:")
         for entry in mapping_status:
@@ -1798,6 +1912,17 @@ def _resolve_user_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _exit_on_web_only_refusal(resp) -> None:
+    if resp.status_code != 403:
+        return
+    from cli.error_render import credential_refusal_text
+
+    refusal = credential_refusal_text(error_detail_object(resp), "/admin/users")
+    if refusal:
+        typer.echo(f"Failed: {refusal}", err=True)
+        raise typer.Exit(1)
+
+
 def _print_user_result(resp, ok_msg: str) -> None:
     if resp.status_code in (200, 204):
         typer.echo(ok_msg)
@@ -1831,18 +1956,72 @@ def set_role(
 
 
 @admin_app.command("deactivate", rich_help_panel=_SECTION_USERS)
-def deactivate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Deactivate a user (blocks login, existing tokens also rejected)."""
+def deactivate(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    reassign_artifacts_to: str | None = typer.Option(
+        None,
+        "--reassign-artifacts-to",
+        help="After deactivating, move the Artifacts this person owns to this active user (id or email).",
+    ),
+):
+    """Deactivate a user (blocks login, existing tokens also rejected).
+
+    Prints how many Artifacts the person still owns. With --reassign-artifacts-to
+    the new owner is checked first (nobody is deactivated when it is unknown or
+    inactive) and the Artifacts are then moved; exits 1 when the move is incomplete.
+    """
+    from cli.commands.admin_artifacts import print_reassign_summary, reassign_artifacts, resolve_user_id
+
     uid = _resolve_user_id(user_ref)
+    target_id: str | None = None
+    if reassign_artifacts_to:
+        target_id = resolve_user_id(reassign_artifacts_to)
+        if target_id == uid:
+            typer.echo("Error: the new owner is the person being deactivated.", err=True)
+            raise typer.Exit(1)
+        check = api_get(f"/api/users/{target_id}")
+        if check.status_code != 200:
+            typer.echo(f"Error: cannot use {reassign_artifacts_to} as the new owner: {error_detail(check)}", err=True)
+            raise typer.Exit(1)
+        target = check.json()
+        if not target.get("active", True) or target.get("deactivated_at"):
+            typer.echo(f"Error: {reassign_artifacts_to} is not an active account; nobody was deactivated.", err=True)
+            raise typer.Exit(1)
     resp = api_post(f"/api/users/{uid}/deactivate")
     _print_user_result(resp, f"Deactivated {user_ref}")
+    count_resp = api_get(f"/api/admin/artifacts/owned-by/{uid}", params={"limit": 1})
+    if count_resp.status_code != 200:
+        typer.echo("Could not check which Artifacts this person owns.", err=True)
+        raise typer.Exit(1 if target_id else 0)
+    owned = int(count_resp.json().get("artifact_count", 0))
+    if owned == 0:
+        return
+    if target_id is None:
+        typer.echo(
+            f"{user_ref} still owns {owned} Artifact(s). Move them with: "
+            f"agnes admin artifacts reassign --from {user_ref} --to <new owner>"
+        )
+        return
+    typer.echo(f"Reassigning {owned} Artifact(s) to {reassign_artifacts_to} ...")
+    summary = reassign_artifacts(uid, target_id, None)
+    if not print_reassign_summary(summary):
+        typer.echo(
+            f"The reassignment is incomplete; {user_ref} is deactivated. Retry with: "
+            f"agnes admin artifacts reassign --from {user_ref} --to {reassign_artifacts_to}",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)
 def activate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Re-activate a deactivated user."""
+    """Re-activate a deactivated user.
+
+    An account whose email is outside the instance's sign-in domains is
+    refused here: an admin activates it on the People page of the web UI."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
+    _exit_on_web_only_refusal(resp)
     _print_user_result(resp, f"Activated {user_ref}")
 
 
@@ -1946,7 +2125,20 @@ def _fail(resp, prefix: str = "Failed") -> None:
     raise typer.Exit(1)
 
 
+def _owned_params(force: bool) -> dict:
+    return {"params": {"confirm_owned": "true"}} if force else {}
+
+
+def _fail_owned(resp) -> None:
+    detail = error_detail_object(resp)
+    if resp.status_code == 409 and isinstance(detail, dict) and detail.get("code") == "group_owned":
+        typer.echo(f"Not changed: {detail.get('message')}", err=True)
+        typer.echo("Run again with --force to change it anyway.", err=True)
+        raise typer.Exit(1)
+
+
 def _fail_membership(resp) -> None:
+    _fail_owned(resp)
     if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
         typer.echo(
             "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
@@ -1993,13 +2185,30 @@ def _print_rows(rows: list, columns: list[tuple[str, str, int]]) -> None:
 
 def _resolve_group_id(ref: str) -> str:
     """Accept group id (UUID-ish) or name; look up via /api/admin/groups."""
+    groups = [{"id": g["id"], "key": g["name"], "name": g.get("display_name") or g["name"]} for g in _admin_groups()]
+    try:
+        match = match_group(ref, groups)
+    except AmbiguousGroup as exc:
+        typer.echo(f"Group name {ref} matches more than one group; use an id: {describe_groups(exc.matches)}", err=True)
+        raise typer.Exit(1) from None
+    if match is None:
+        typer.echo(f"Group not found: {ref}", err=True)
+        raise typer.Exit(1)
+    return match
+
+
+def _admin_groups() -> list[dict]:
     resp = api_get("/api/admin/groups")
     if resp.status_code != 200:
         _fail(resp, prefix="Could not list groups")
-    for g in resp.json():
-        if g["id"] == ref or g["name"] == ref:
+    return resp.json()
+
+
+def _group_id_by_key(key: str) -> str:
+    for g in _admin_groups():
+        if g["name"] == key:
             return g["id"]
-    typer.echo(f"Group not found: {ref}", err=True)
+    typer.echo(f"Group not found: {key}", err=True)
     raise typer.Exit(1)
 
 
@@ -2044,7 +2253,8 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     _print_rows(
         rows,
         [
-            ("name", "NAME", 24),
+            ("display_name", "NAME", 24),
+            ("name", "KEY", 24),
             ("description", "DESCRIPTION", 40),
             ("is_system", "SYSTEM", 7),
             ("member_count", "MEMBERS", 8),
@@ -2053,26 +2263,144 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     )
 
 
+def _unit_path(text: str) -> list[str]:
+    path = [part.strip() for part in text.split("/") if part.strip()]
+    if not path:
+        typer.echo("Name the unit as a path from the top, for example Company/Sales/Prague.", err=True)
+        raise typer.Exit(1)
+    return path
+
+
+def _print_unit_preview(preview: dict) -> None:
+    where = " / ".join(preview["unit_path"]) + (" and below" if preview["include_below"] else " only")
+    typer.echo(f"Unit: {where}")
+    typer.echo(f"People there: {preview['people']}")
+    typer.echo(f"Accounts that would be members: {preview['would_join']}")
+    typer.echo(f"People without an account yet (they join when their account pairs): {preview['without_account']}")
+    if preview.get("bare_unit_only"):
+        typer.echo(
+            f"People whose record names only {preview['unit_path'][-1]!r}, without its path "
+            f"(they join once the directory gives the full path): {preview['bare_unit_only']}"
+        )
+    if preview["sample"]:
+        typer.echo("Sample: " + ", ".join(preview["sample"]))
+
+
 @group_app.command("create")
 def group_create(
     name: str = typer.Argument(..., help="Group name"),
     description: str = typer.Option("", help="Description"),
+    owned: bool = typer.Option(False, "--owned", help="You own the group: other admins must confirm a change."),
+    from_unit: str = typer.Option(
+        "",
+        "--from-unit",
+        help="Make a unit group: its members are the people in this unit of the directory, as a path from the top "
+        'such as "Company/Sales/Prague", and follow the directory.',
+    ),
+    only_this_unit: bool = typer.Option(
+        False, "--only-this-unit", help="With --from-unit: only that unit, not the units below it."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="With --from-unit: show who would join and create nothing."),
+    as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
 ):
-    """Create a new user group."""
-    resp = api_post("/api/admin/groups", json={"name": name, "description": description or None})
+    """Create a user group, or a unit group with --from-unit.
+
+    With --from-unit the group follows a unit of the directory: its members are the people there.
+    """
+    if not from_unit:
+        if only_this_unit or dry_run:
+            typer.echo("--only-this-unit and --dry-run need --from-unit.", err=True)
+            raise typer.Exit(1)
+        body = {"name": name, "description": description or None, "owned": owned}
+        resp = api_post("/api/admin/groups", json=body)
+        if resp.status_code != 201:
+            _fail(resp)
+        typer.echo(f"Created group: {name} (id={resp.json()['id']})")
+        return
+    if owned:
+        typer.echo("A unit group cannot be owned: its members come from the directory.", err=True)
+        raise typer.Exit(1)
+    unit = {"unit_path": _unit_path(from_unit), "include_below": not only_this_unit}
+    if dry_run:
+        resp = api_post("/api/admin/unit-groups/preview", json=unit)
+        if resp.status_code != 200:
+            _fail(resp)
+        if as_json:
+            typer.echo(json.dumps(resp.json(), indent=2))
+            return
+        _print_unit_preview(resp.json())
+        typer.echo("Nothing was created (dry run).")
+        return
+    resp = api_post("/api/admin/unit-groups", json={"name": name, "description": description or None, **unit})
     if resp.status_code != 201:
         _fail(resp)
-    typer.echo(f"Created group: {name} (id={resp.json()['id']})")
+    created = resp.json()
+    if as_json:
+        typer.echo(json.dumps(created, indent=2))
+        return
+    typer.echo(f"Created unit group: {name} (id={created['id']}), {created['joined']} accounts joined.")
+    if created["without_account"]:
+        typer.echo(f"{created['without_account']} people have no account yet and join when their account pairs.")
+    if created.get("bare_unit_only"):
+        typer.echo(
+            f"{created['bare_unit_only']} people name only {created['unit_path'][-1]!r} without its path "
+            "and join once the directory gives the full path."
+        )
+
+
+@group_app.command("repoint")
+def group_repoint(
+    group_ref: str = typer.Argument(..., help="Unit group id or name"),
+    to_unit: str = typer.Option("", "--to-unit", help='The new unit as a path from the top, "Company/Sales/Prague".'),
+    only_this_unit: bool | None = typer.Option(
+        None,
+        "--only-this-unit/--and-below",
+        help="Whether units below the unit count; keeps the current setting when left out.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show who would be in the group and change nothing."),
+    as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
+):
+    """Point a unit group at another unit of the directory.
+
+    Use it after the directory renamed the unit the group follows.
+    """
+    if not to_unit and only_this_unit is None:
+        typer.echo("Give --to-unit, --only-this-unit or --and-below.", err=True)
+        raise typer.Exit(1)
+    gid = _resolve_group_id(group_ref)
+    body: dict = {"dry_run": dry_run}
+    if to_unit:
+        body["unit_path"] = _unit_path(to_unit)
+    if only_this_unit is not None:
+        body["include_below"] = not only_this_unit
+    resp = api_patch(f"/api/admin/unit-groups/{gid}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    answer = resp.json()
+    if as_json:
+        typer.echo(json.dumps(answer, indent=2))
+        return
+    if dry_run:
+        _print_unit_preview(answer["preview"])
+        typer.echo(f"The group has {answer['member_count']} members now. Nothing was changed (dry run).")
+        return
+    typer.echo(
+        f"Pointed {group_ref} at {' / '.join(answer['unit_path'])}: {answer['joined']} joined, {answer['left']} left."
+    )
 
 
 @group_app.command("delete")
-def group_delete(group_ref: str = typer.Argument(..., help="Group id or name")):
+def group_delete(
+    group_ref: str = typer.Argument(..., help="Group id or name"),
+    force: bool = typer.Option(False, "--force", help="Also change an owned group another account owns."),
+):
     """Delete a user group (and its members + grants)."""
     gid = _resolve_group_id(group_ref)
-    resp = api_delete(f"/api/admin/groups/{gid}")
+    resp = api_delete(f"/api/admin/groups/{gid}", **_owned_params(force))
     if resp.status_code in (200, 204):
         typer.echo(f"Deleted group {group_ref}")
         return
+    _fail_owned(resp)
     _fail(resp)
 
 
@@ -2100,13 +2428,14 @@ def group_members(group_ref: str = typer.Argument(..., help="Group id or name"))
 def group_add_member(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     email: str = typer.Argument(..., help="User email"),
+    force: bool = typer.Option(False, "--force", help="Also change an owned group another account owns."),
 ):
     """Add a user to a group (source='admin' — survives Google sync).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
     admin and any group that holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
-    resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email})
+    resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email}, **_owned_params(force))
     if resp.status_code != 201:
         _fail_membership(resp)
     typer.echo(f"Added {email} to {group_ref}")
@@ -2116,6 +2445,7 @@ def group_add_member(
 def group_remove_member(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     email: str = typer.Argument(..., help="User email"),
+    force: bool = typer.Option(False, "--force", help="Also change an owned group another account owns."),
 ):
     """Remove a user from a group (only admin-source rows can be removed this way).
 
@@ -2123,7 +2453,7 @@ def group_remove_member(
     admin and any group that holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
-    resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}")
+    resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}", **_owned_params(force))
     if resp.status_code in (200, 204):
         typer.echo(f"Removed {email} from {group_ref}")
         return
@@ -2219,7 +2549,7 @@ def grant_everyone(
     # whatever is sent here is discarded. Send the seeded group's id anyway
     # rather than a placeholder, so a server that has not yet been upgraded
     # writes a grant on the group — the same reach, one release earlier.
-    gid = _resolve_group_id("Everyone")
+    gid = _group_id_by_key("Everyone")
     resp = api_post(
         "/api/admin/grants",
         json={
@@ -2381,7 +2711,7 @@ def grant_create(
     if level is not None:
         body["access_level"] = level
     resp = api_post("/api/admin/grants", json=body)
-    if resp.status_code == 409:
+    if resp.status_code == 409 and not isinstance(error_detail_object(resp), dict):
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
         ls = api_get(

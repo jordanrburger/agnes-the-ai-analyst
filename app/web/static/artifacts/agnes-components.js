@@ -173,10 +173,6 @@
     return !Array.isArray(info.reader_filters) || !!info.reader_time_range;
   }
 
-  function readerParameters() {
-    return typeof window.Agnes.freshness === "function" && !!window.Agnes.freshness().reader_parameters;
-  }
-
   function takesRange(info) {
     return !!rangeOf(info) || !!(info && info.reader_time_range);
   }
@@ -250,8 +246,7 @@
       }
     });
     if (selection.range && echo.time_range && ISO_DATE.test(echo.time_range.to)) {
-      var end = readerParameters() ? shiftDay(echo.time_range.to, -1) : echo.time_range.to;
-      parts.push("period: " + echo.time_range.from + " to " + end);
+      parts.push("period: " + echo.time_range.from + " to " + shiftDay(echo.time_range.to, -1));
     } else if (selection.range && echo.params && echo.params.from && echo.params.to) {
       parts.push("period: " + echo.params.from + " to " + echo.params.to);
     }
@@ -275,6 +270,31 @@
       refreshedAt: body.refreshed_at || null,
       reason: null
     };
+  }
+
+  function datasetResult(name) {
+    var value;
+    try {
+      value = window.Agnes && typeof window.Agnes.dataset === "function" ? window.Agnes.dataset(name) : undefined;
+    } catch (err) {
+      value = undefined;
+    }
+    if (!Array.isArray(value)) {
+      return { ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: "Dataset " + name + " is not available" };
+    }
+    var columns = [];
+    value.forEach(function (row) {
+      if (row && typeof row === "object" && !Array.isArray(row)) {
+        Object.keys(row).forEach(function (key) { if (columns.indexOf(key) < 0) { columns.push(key); } });
+      }
+    });
+    var rows = value.map(function (row) {
+      return columns.map(function (column) {
+        var cell = row && typeof row === "object" ? row[column] : undefined;
+        return cell === undefined ? null : cell;
+      });
+    });
+    return { ok: true, columns: columns, rows: rows, truncated: false, verification: null, refreshedAt: null, reason: null };
   }
 
   function titleCase(dim) {
@@ -532,6 +552,18 @@
         var self = this;
         var ticket = (this._ticket || 0) + 1;
         this._ticket = ticket;
+        var dataset = attr(this, "data").slice(0, 64);
+        if (dataset) {
+          var staticResults = [datasetResult(dataset)];
+          this._rendered = true;
+          this._results = staticResults;
+          this._waitingKey = null;
+          this._shownKey = "";
+          this._shownSelection = null;
+          this.removeAttribute("aria-busy");
+          draw(this, staticResults);
+          return;
+        }
         var boundQuery = attr(this, "query").slice(0, 64);
         if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
         var raw = this._selection
@@ -898,7 +930,7 @@
   });
 
   function reportScope(el) {
-    return attr(el, "scope") === "report" && !attr(el, "for") && readerParameters();
+    return attr(el, "scope") === "report" && !attr(el, "for");
   }
 
   function rangeTargets(el) {
@@ -945,11 +977,8 @@
       var self = this;
       var customOption = node("option", null, "Custom range");
       customOption.value = "custom";
-      customOption.hidden = true;
-      customOption.disabled = true;
       var visibility = function () {
         self.hidden = !anyTargetAllowsRange(self);
-        customOption.hidden = customOption.disabled = !readerParameters();
       };
       whenReady().then(visibility);
       document.addEventListener("agnes:data", visibility);

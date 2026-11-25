@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { flashToast, toast } from '../../patterns/toast'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { agentBuilderApi } from './api'
 import { toolsetKey } from './useIngredients'
 import {
@@ -11,6 +12,7 @@ import {
   displayName,
   isShared,
   newAgent,
+  parseAgent,
   readyBlocker,
   saveErrorText,
   savedToastText,
@@ -97,7 +99,7 @@ export function useAgentBuilder(
   })
   const loaded = useQuery({
     queryKey: ['agent-builder', 'agent', openId],
-    queryFn: () => client.agent(openId ?? ''),
+    queryFn: async () => parseAgent(await fetchAgentDetail(queryClient, api, openId ?? '')),
     enabled: !!openId,
     retry: false,
   })

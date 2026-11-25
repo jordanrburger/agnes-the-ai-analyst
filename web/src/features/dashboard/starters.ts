@@ -1,13 +1,7 @@
 import type { AskSuggestion } from '../../patterns/AskBar'
 import type { ChatAbout } from '../../patterns/askHandoff'
 import type { AgentResult, HomePin, Suggestion } from './api'
-import {
-  dayOrder,
-  isResumableChat,
-  personalSuggestions,
-  type DaySignals,
-  type LastChat,
-} from './model'
+import { dayOrder, personalSuggestions, type DaySignals, type LastChat } from './model'
 
 declare global {
   interface Window {
@@ -19,19 +13,6 @@ export const PROMPTS_SHOWN = 3
 
 export type Starter = AskSuggestion & { about?: ChatAbout }
 
-const RAIL_WAIT_MS = 800
-
-export const RECENT_CHATS_KEY = ['home-dashboard', 'recent-chats'] as const
-
-export async function recentChats(): Promise<LastChat[]> {
-  if (!window.agnesSessionsSeen) await new Promise((done) => setTimeout(done, RAIL_WAIT_MS))
-  const seen = window.agnesSessionsSeen
-  if (!seen) return []
-  const list = await seen.promise.catch(() => null)
-  if (!Array.isArray(list)) return []
-  return (list as LastChat[]).filter(isResumableChat)
-}
-
 export const NEWCOMER_STARTERS: AskSuggestion[] = [
   {
     id: 'newcomer-what-can-you-do',
@@ -42,7 +23,7 @@ export const NEWCOMER_STARTERS: AskSuggestion[] = [
   {
     id: 'newcomer-what-data',
     label: 'What data can I ask you about?',
-    reason: 'See what Agnes can reach for you',
+    reason: 'See what you can ask about',
     tone: 'neutral',
   },
 ]

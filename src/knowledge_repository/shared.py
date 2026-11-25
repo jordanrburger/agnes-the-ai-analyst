@@ -13,7 +13,9 @@ from urllib.parse import unquote
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, settings, storage
 from src.knowledge_repository.indexer import ensure_current, link_key
+from src.knowledge_repository.owner_shares import StopFilter, stop_filter
 from src.knowledge_repository.reader import RepositoryReader
+from src.search.words import words
 from src.knowledge_repository.search import (
     MAX_K,
     PAGE_CHARS,
@@ -28,6 +30,7 @@ SWITCH = "knowledge_repository_sharing"
 ORIGIN = "shared_knowledge"
 OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
+AMBIGUOUS_NAME = "ambiguous_name"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
 
 _MD_TITLE = re.compile(r"""[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\Z""")
@@ -35,7 +38,6 @@ _HTML_ATTR = re.compile(
     r"""\b(href|src)([ \t]*=[ \t]*)(?:"([^"\n]{0,2048})"|'([^'\n]{0,2048})'|([^\s>"']{1,2048}))""", re.IGNORECASE
 )
 _CUT_HTML_ATTR = re.compile(r"""\b(?:href|src)[ \t]*=[ \t]*["']?[^"'\s>]{0,2048}\Z""", re.IGNORECASE)
-_QUERY_TERM = re.compile(r"[a-z0-9]+")
 _REF_DEFINITION = re.compile(r"^([ \t]*\[[^\]\n]{1,1024}\]:[ \t]*)<?(\S+?)>?([ \t].*)?$", re.MULTILINE)
 _BARE_NOTE_PATH = re.compile(r"(?<![\w/:.@-])(?:[\w@.-]+/)+[\w@.-]+\.md\b", re.IGNORECASE)
 _SLASH_TOKEN = re.compile(r"(?<![\w/:.@-])[\w@.-]+(?:/[\w@.-]+)+")
@@ -114,6 +116,7 @@ class _Names:
         self._seen: dict[str, str | None] = {}
 
     def _resolve(self, principal: str) -> str | None:
+        from app.auth.group_sources import group_labels
         from src.repositories import user_groups_repo, users_repo
 
         kind, _, value = principal.partition(":")
@@ -121,7 +124,7 @@ class _Names:
             row = users_repo().get_by_email_ci(value)
             return _display(row) if row is not None and _active_person(row) else None
         group = user_groups_repo().get(value)
-        return str(group["name"]) if group is not None and not group.get("is_system") else None
+        return group_labels.group_label(group) if group is not None and not group.get("is_system") else None
 
     def name(self, principal: str) -> str | None:
         if principal not in self._seen:
@@ -417,11 +420,12 @@ class _OwnerView:
     row: dict[str, Any]
     reader: RepositoryReader
     paths: list[str]
+    stops: StopFilter
     live: _LiveLabels = field(init=False)
     _rewriter: LinkRewriter | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        self.live = _LiveLabels(str(self.row["id"]), self.reader.principals)
+        self.live = _LiveLabels(str(self.row["id"]), self.reader.principals, self.stops.narrow)
 
     @property
     def owner_id(self) -> str:
@@ -429,10 +433,11 @@ class _OwnerView:
 
     def scope(self, path: str) -> Any:
         label = self.live.label(path)
-        return label.federation_scope if label is not None else "none"
+        return self.stops.scope(path, label.federation_scope) if label is not None else "none"
 
     def admitted_by(self, path: str) -> str | None:
-        return next(iter(privacy.scope_admits(self.scope(path), self.reader.principals)), None)
+        label = self.live.label(path)
+        return next(iter(self.live.admits(path, label)), None) if label is not None else None
 
     def rewriter(self, note_path: str) -> LinkRewriter:
         if self._rewriter is None:
@@ -444,8 +449,9 @@ def _open(reader_user_id: str, owner_row: dict[str, Any], session_id: str | None
     reader = RepositoryReader.shared(reader_user_id, str(owner_row["id"]), session_id)
     if not reader.principals:
         return None
-    paths = _index().all_paths(reader=reader)
-    return _OwnerView(row=owner_row, reader=reader, paths=paths) if paths else None
+    stops = stop_filter(reader)
+    paths = [path for path in _index().all_paths(reader=reader) if not stops.blocks_all(path)]
+    return _OwnerView(row=owner_row, reader=reader, paths=paths, stops=stops) if paths else None
 
 
 def _owner_row(owner: str) -> dict[str, Any] | None:
@@ -492,7 +498,10 @@ def has_shared_notes(reader_user_id: str) -> bool:
     directory = RepositoryReader.shared_directory(reader_user_id, principals)
     for owner_id in _index().shared_owner_ids(reader=directory):
         reader = RepositoryReader.shared(reader_user_id, owner_id)
-        if reader.principals and _index().all_paths(reader=reader):
+        if not reader.principals:
+            continue
+        stops = stop_filter(reader)
+        if any(not stops.blocks_all(path) for path in _index().all_paths(reader=reader)):
             return True
     return False
 
@@ -605,13 +614,14 @@ def list_shared(reader_user_id: str, *, owner: str | None, session_id: str | Non
 
 
 def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tuple[list[tuple[float, dict]], str]:
+    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks
 
     candidates = _index().search_candidates(reader=view.reader, query=query, path_prefix=prefix)
     if not candidates:
         return [], "low"
     view.live.prime([chunk["path"] for chunk in candidates])
-    terms = set(_QUERY_TERM.findall(query.lower()))
+    terms = set(words(query))
     current: list[dict[str, Any]] = []
     for chunk in candidates:
         path = chunk["path"]
@@ -619,7 +629,7 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
             continue
         rewriter = view.rewriter(path)
         text = rewriter.chunk(chunk.get("text") or "")
-        if terms & set(_QUERY_TERM.findall(text.lower())):
+        if terms & set(words(text)):
             current.append(
                 {
                     **chunk,
@@ -628,7 +638,11 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
                     "section_path": rewriter.line(chunk["section_path"]) if chunk.get("section_path") else None,
                 }
             )
-    return rank_chunks(current, query, k=k) if current else ([], "low")
+    return (
+        rank_chunks(current, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        if current
+        else ([], "low")
+    )
 
 
 def _hit(view: _OwnerView, score: float, chunk: dict[str, Any], query: str, names: _Names) -> dict[str, Any]:
@@ -720,7 +734,7 @@ def search_shared(
         "source": "server",
         "scope": ORIGIN,
         "query": query,
-        "retrieval_mode": retrieval_mode(),
+        "retrieval_mode": retrieval_mode(builtin=True),
         "confidence": confidence,
         "index_pending": pending,
         "results": results,
@@ -733,17 +747,78 @@ def _repository_row(owner_id: str) -> dict[str, Any] | None:
     return knowledge_repositories_repo().get(reader=RepositoryReader.owner(owner_id))
 
 
+_LIST_HINTS = {
+    "cli": "`agnes knowledge-repo shared` lists what is",
+    "mcp": "shared_with_me lists what is",
+    "chat": "shared_with_me lists what is",
+}
+_LEADING_DOTS = re.compile(r"^(?:\.{1,2}/)+")
+_MAX_CHOICES = 10
+
+
+def note_not_shared(surface: str) -> RepositoryReadError:
+    hint = _LIST_HINTS.get(surface, "GET /api/v1/me/shared-knowledge lists what is")
+    return RepositoryReadError(FILE_NOT_FOUND, 404, f"No note by that path or name is shared with you; {hint}")
+
+
+def _visible_targets(view: _OwnerView, path: str) -> list[str]:
+    target = unquote(path.strip().split("#", 1)[0].split("?", 1)[0]).replace("\\", "/")
+    key = link_key(_LEADING_DOTS.sub("", target))
+    if not key:
+        return []
+    view.live.prime(view.paths)
+    found = []
+    for candidate in view.paths:
+        bare = (candidate[:-3] if candidate.lower().endswith(".md") else candidate).lower()
+        if (bare == key or bare.endswith(f"/{key}")) and view.live.normal(candidate):
+            found.append(candidate)
+    return sorted(found)
+
+
+def _which_one(paths: list[str]) -> RepositoryReadError:
+    shown = paths[:_MAX_CHOICES]
+    more = f" and {len(paths) - len(shown)} more" if len(paths) > len(shown) else ""
+    return RepositoryReadError(
+        AMBIGUOUS_NAME,
+        409,
+        f"That name matches more than one note shared with you: {', '.join(shown)}{more}. Read one by its full path",
+        {"candidates": shown},
+    )
+
+
 def read_shared(
     reader_user_id: str, owner: str, path: str, *, offset: int, session_id: str | None, surface: str
 ) -> dict[str, Any]:
     view = _named_view(reader_user_id, owner, session_id)
-    not_found = RepositoryReadError(
-        FILE_NOT_FOUND, 404, "That note is not shared with you. See what is with shared_with_me"
-    )
-    clean = normalize_path(path)
-    indexed = _index().file(reader=view.reader, path=clean)
-    if indexed is None or not view.live.normal(clean):
-        raise not_found
+    not_found = note_not_shared(surface)
+    try:
+        exact: str | None = normalize_path(path)
+    except RepositoryReadError:
+        exact = None
+    indexed = _index().file(reader=view.reader, path=exact) if exact else None
+    if exact is not None and indexed is not None and view.live.normal(exact):
+        clean = exact
+    else:
+        found = _visible_targets(view, path)
+        if len(found) > 1:
+            _deliver(session_id, reader_user_id, {view.owner_id: []})
+            _audit(
+                "knowledge_repository.shared_listed",
+                reader_user_id,
+                None,
+                surface,
+                session_id,
+                {"owners": 1, "owner_user_ids": [view.owner_id]},
+            )
+            raise _which_one(found)
+        if not found:
+            if exact is None:
+                normalize_path(path)
+            raise not_found
+        clean = found[0]
+        indexed = _index().file(reader=view.reader, path=clean)
+        if indexed is None:
+            raise not_found
     repository = _repository_row(view.owner_id)
     if repository is None or kr_paths.is_local_only(clean, list(repository["local_only_paths"])):
         raise not_found

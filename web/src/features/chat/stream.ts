@@ -1,9 +1,11 @@
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ChatAbout } from '../../patterns/askHandoff'
+import { localTimeZone } from '../../patterns/moment'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
   QUIESCE_COPY,
   RECONNECT_FAILED_COPY,
+  START_FAILED_COPY,
   SEND_FAILURE_COPY,
   isReadOnlyKind,
   readOnlyCopy,
@@ -34,6 +36,7 @@ export interface SendContext {
   selection?: SelectionWire
   runId?: string
   about?: ChatAbout
+  workingCopy?: WorkingCopy
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
@@ -59,6 +62,7 @@ export const CLOSE = {
   refused: 4409,
   coordinationUnavailable: 4503,
   shuttingDown: 4512,
+  sandboxStartFailed: 4513,
 } as const
 
 export type StreamPhase =
@@ -141,6 +145,7 @@ export interface StreamDeps {
 export type CloseAction =
   | 'rejected'
   | 'shutting_down'
+  | 'start_failed'
   | 'read_only'
   | 'quiesce_retry'
   | 'final'
@@ -150,6 +155,7 @@ export const closeAction = (code: number, reason: string, readOnly: boolean): Cl
   if (readOnly || isReadOnlyKind(reason)) return 'read_only'
   if (code === CLOSE.sessionNotFound || code === CLOSE.refused) return 'rejected'
   if (code === CLOSE.shuttingDown) return 'shutting_down'
+  if (code === CLOSE.sandboxStartFailed) return 'start_failed'
   if (code === CLOSE.tryAgainLater && reason in QUIESCE_COPY) return 'quiesce_retry'
   if (code === CLOSE.normal) return 'final'
   return 'reconnect'
@@ -188,6 +194,7 @@ interface Live {
   resolveAdmission: (ok: boolean) => void
   admissionReady: boolean
   runnerReady: boolean
+  attached: boolean
   pingSentAt: number | null
   confirmed: boolean
   frameSeen: boolean
@@ -205,6 +212,7 @@ export const createChatStream = (deps: StreamDeps) => {
   let chatId: string | null = null
   let lastSeq: number | undefined
   let attempts = 0
+  let startFailures = 0
   let gen = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let reopening: Promise<boolean> | null = null
@@ -313,10 +321,10 @@ export const createChatStream = (deps: StreamDeps) => {
     stopPoll = null
   }
 
-  const giveUp = () => {
+  const giveUp = (copy: string = RECONNECT_FAILED_COPY) => {
     clearRunnerRecovery()
     settleReopening(false)
-    status('failed', RECONNECT_FAILED_COPY)
+    status('failed', copy)
     if (earlyPending.size === 0 && admittedTurns.size === 0) deps.onTurn(false)
     restorePending(true)
   }
@@ -452,6 +460,11 @@ export const createChatStream = (deps: StreamDeps) => {
         clearRunnerRecovery()
         status('closed')
         restorePending(true)
+        return
+      case 'start_failed':
+        startFailures += 1
+        if (startFailures > RECONNECT_MAX_ATTEMPTS) giveUp(START_FAILED_COPY)
+        else scheduleReconnect(id)
         return
       case 'quiesce_retry':
         scheduleQuiesce(id, reason)
@@ -658,6 +671,13 @@ export const createChatStream = (deps: StreamDeps) => {
     if (!frame) return
     current.pingSentAt = null
     current.frameSeen = true
+    if (
+      frame.type === 'runner_ready' ||
+      (frame.type === 'ready' && !isRuntimeStartingFrame(frame) && frame.heartbeat !== true)
+    ) {
+      current.attached = true
+      startFailures = 0
+    }
     if (preparation) {
       if (frame.type === 'pong') {
         current.confirmed = true
@@ -667,7 +687,6 @@ export const createChatStream = (deps: StreamDeps) => {
         frame.type !== 'ready' &&
         frame.type !== 'runner_ready' &&
         frame.type !== 'admission_ready' &&
-        frame.type !== 'session_participants' &&
         frame.type !== 'session_renamed'
       ) {
         teardown()
@@ -706,8 +725,10 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     if (frame.type === 'pong' || (frame.type === 'ready' && frame.heartbeat === true)) {
       current.confirmed = true
-      attempts = 0
-      quiesce = null
+      if (current.attached || !current.admissionReady) {
+        attempts = 0
+        quiesce = null
+      }
       if (current.runnerReady || current.admissionReady || deps.requiresRuntimeReady?.() !== true)
         status('open')
     }
@@ -802,6 +823,7 @@ export const createChatStream = (deps: StreamDeps) => {
       resolveAdmission,
       admissionReady: false,
       runnerReady: false,
+      attached: false,
       pingSentAt: null,
       confirmed: false,
       frameSeen: false,
@@ -855,6 +877,7 @@ export const createChatStream = (deps: StreamDeps) => {
       restart = null
     }
     attempts = 0
+    startFailures = 0
     chatId = id
     if (readOnly || revoked) return
     status('connecting')
@@ -915,6 +938,7 @@ export const createChatStream = (deps: StreamDeps) => {
     const id = chatId
     if (!live && !reopening) {
       attempts = 0
+      startFailures = 0
       await open(chatId, undefined, false)
     }
     if (!live && reopening) await reopening
@@ -951,6 +975,7 @@ export const createChatStream = (deps: StreamDeps) => {
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
+    const timeZone = localTimeZone()
     try {
       const frame: UserMsgWire = {
         type: 'user_msg',
@@ -961,6 +986,8 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
         ...(context.about ? { about: context.about } : {}),
+        ...(context.workingCopy ? { working_copy: context.workingCopy } : {}),
+        ...(timeZone ? { timezone: timeZone } : {}),
       }
       if (current.admissionReady) {
         earlyPending.add(clientMsgId)

@@ -55,7 +55,8 @@ def graph_client(seeded_app, duckdb_backend_pinned, monkeypatch):
         pytest.param("get", "/api/graph/ingest-runs", {}, id="ingest_runs"),
     ],
 )
-def test_write_route_404s_when_flag_off(seeded_app, method, path, kwargs):
+def test_write_route_404s_when_flag_off(seeded_app, method, path, kwargs, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     r = seeded_app["client"].request(method, path, headers=_auth(seeded_app["admin_token"]), **kwargs)
     assert r.status_code == 404
 

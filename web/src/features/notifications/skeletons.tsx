@@ -40,11 +40,11 @@ export function ListSkeleton({ phone = false }: { phone?: boolean }) {
             }}
           >
             <Bar width={`${72 - (index % 3) * 10}%`} />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="tw:flex tw:items-center tw:gap-2">
               <div style={{ flex: '1 1 auto' }}>
                 <Bar width={`${55 + (index % 2) * 15}%`} />
               </div>
-              <div style={{ width: 24 }}>
+              <div className="tw:w-6">
                 <Skeleton height="xxs" />
               </div>
             </div>
@@ -62,10 +62,10 @@ export function PaneSkeleton() {
       aria-busy="true"
       aria-label="Loading"
       data-pane-skeleton
-      style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '20px 24px' }}
+      className="tw:flex tw:flex-col tw:gap-4 tw:py-5 tw:px-6"
     >
       <Bar width="55%" height="lg" />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="tw:flex tw:flex-col tw:gap-2.5">
         <Bar width="100%" />
         <Bar width="92%" />
         <Bar width="64%" />

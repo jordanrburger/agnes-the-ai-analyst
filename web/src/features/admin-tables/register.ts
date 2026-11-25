@@ -94,13 +94,14 @@ export const SOURCES: Record<RegisterSource, SourceSpec> = {
     modes: [
       {
         value: 'whole',
-        title: 'Whole table (extension)',
-        description: 'The DuckDB Keboola extension pulls the full table each tick.',
+        title: 'Whole table (Storage API export)',
+        description: 'Keboola exports the full table to parquet each tick. Fast for large tables.',
       },
       {
         value: 'direct',
-        title: 'Direct extract (Storage API)',
-        description: 'Supports incremental, partitioned and row filters.',
+        title: 'Direct extract (extension)',
+        description:
+          'Supports incremental, partitioned and row filters. A plain full refresh reads through the DuckDB Keboola extension.',
       },
       {
         value: 'custom',
@@ -402,6 +403,7 @@ export interface RegisterOutcome {
   tables: PickedTable[]
   registered: string[]
   failed: { table: PickedTable | undefined; reason: unknown }[]
+  warnings: string[]
   syncError: unknown
   synced: boolean
 }
@@ -420,6 +422,9 @@ export async function registerPicked(
     tables.map((t) => client.register(buildPayload(form, t))),
   )
   const registered = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.id] : []))
+  const warnings = results.flatMap((r) =>
+    r.status === 'fulfilled' ? responseWarnings(r.value) : [],
+  )
   const syncError =
     sync && registered.length > 0
       ? await client.sync(registered).then(
@@ -435,9 +440,15 @@ export async function registerPicked(
     tables,
     registered,
     failed,
+    warnings,
     syncError,
     synced: sync && registered.length > 0,
   }
+}
+
+export function responseWarnings(body: unknown): string[] {
+  const warnings = (body as { warnings?: unknown } | null)?.warnings
+  return Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : []
 }
 
 export function registerMessage({ source, tables, failed, syncError, synced }: RegisterOutcome): {

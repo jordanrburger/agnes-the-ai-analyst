@@ -83,6 +83,7 @@ from src.chat_upload_types import (
     is_accepted,
 )
 from src.corpus_allowlist import library_refusal
+from src.ingest.csv_types import csv_relation
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
     TEXT_COLUMNS_NOTE,
@@ -397,7 +398,12 @@ def _register_workspace_table(
             """
         )
         source_relation = f"{reader}(?)"
-        source_params = [str(source)]
+        source_params: list = [str(source)]
+        if reader == "read_csv_auto":
+            try:
+                source_relation, source_params = csv_relation(conn, source)
+            except duckdb.Error as exc:
+                raise UnreadableUpload(_unreadable_upload_message(file_path.name)) from exc
         columns_read_as_text = False
         if reader == "read_xlsx":
             try:
@@ -593,15 +599,7 @@ async def chat_upload(
             image was accepted for the chat but is a type the Library cannot
             store, so no Library copy was saved; null otherwise.
     """
-    # --- reject co-session principals --------------------------------------
-    # require_chat_access can return a SessionPrincipal (co-drive runner token)
-    # rather than a user dict; those have no personal workspace and no
-    # ``["email"]`` key, so uploads (which write into a per-user workspace) are
-    # not meaningful for them. Fail closed with 403 instead of 500ing on the
-    # dict subscript below.
-    from app.auth.session_principal import SessionPrincipal
-
-    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+    if not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(
             status_code=403,
             detail="Chat uploads require a personal user workspace.",
@@ -915,12 +913,10 @@ def _owned_stored_upload(repo, email: str, upload_id: str):
 
 
 def uploads_for_new_chat(user, upload_ids: list[str]) -> list[str]:
-    from app.auth.session_principal import SessionPrincipal
-
     wanted = list(dict.fromkeys(upload_ids))
     if not wanted:
         return []
-    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+    if not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(status_code=403, detail="Chat uploads require a personal user workspace.")
 
     from src.repositories import chat_uploads_repo
@@ -970,9 +966,7 @@ async def list_chat_uploads(
     ``user["email"]`` alone — never another user's files, whatever chat_id is
     later passed to attach.
     """
-    from app.auth.session_principal import SessionPrincipal
-
-    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+    if not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(status_code=403, detail="Chat uploads require a personal user workspace.")
 
     from src.repositories import chat_uploads_repo
@@ -1017,9 +1011,7 @@ async def attach_chat_upload(
     Either mismatch is a 404, not a 403 — see ``_require_own_chat_or_404``.
     A chat that already has a different file of the same name answers 409.
     """
-    from app.auth.session_principal import SessionPrincipal
-
-    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+    if not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(status_code=403, detail="Chat uploads require a personal user workspace.")
 
     _require_own_chat_or_404(request, user, body.chat_id)

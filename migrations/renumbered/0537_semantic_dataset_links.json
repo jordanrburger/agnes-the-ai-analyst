@@ -1,0 +1,12 @@
+{
+  "apply": [
+    "0537_workflow_job_links",
+    "0538_claims_document_status",
+    "0539_computers",
+    "0540_computer_hand",
+    "0541_computer_logins",
+    "0542_computer_teach",
+    "0543_ops_turn_outcome_usage"
+  ],
+  "stamp": "0544_semantic_dataset_links"
+}

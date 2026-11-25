@@ -19,6 +19,7 @@ from app.chat.session_status import (
     derive_state,
     publish_session_status,
     read_session_status,
+    read_session_statuses,
     session_counts_toward_cap,
     status_channel,
 )
@@ -120,7 +121,7 @@ def test_session_counts_toward_cap_foreign_session_reads_the_status_snapshot():
 def test_build_status_shape_and_outcome_only_when_idle():
     live = _Live(in_flight=True, turn_id="t-1", chat_id="chat-a")
     payload = build_status(live, outcome="completed")
-    assert set(payload) == {"chat_id", "state", "outcome", "turn_id", "at"}
+    assert set(payload) == {"chat_id", "state", "outcome", "turn_id", "parked", "at"}
     assert payload["chat_id"] == "chat-a"
     assert payload["state"] == "running"
     # Outcome is meaningless while a turn is live — dropped, never echoed.
@@ -188,8 +189,20 @@ def test_read_session_status_tolerates_missing_and_garbage():
     coordination().kv_set(f"{STATUS_KV_PREFIX}notadict", '"a string"', ttl_s=60)
     assert read_session_status("notadict") is None
 
+    coordination().kv_set(f"{STATUS_KV_PREFIX}known", '{"state":"running"}', ttl_s=60)
+    assert read_session_statuses(["known", "nope", "garbage", "notadict", "known"]) == {
+        "known": {"state": "running"},
+        "nope": None,
+        "garbage": None,
+        "notadict": None,
+    }
+    assert read_session_statuses([]) == {}
+
     class _Down:
         def kv_get(self, _key):
+            raise CoordinationUnavailable("redis blip")
+
+        def kv_get_many(self, _keys):
             raise CoordinationUnavailable("redis blip")
 
     import app.chat.session_status as mod
@@ -198,8 +211,27 @@ def test_read_session_status_tolerates_missing_and_garbage():
     try:
         mod.coordination = lambda: _Down()
         assert read_session_status("chat-a") is None
+        assert read_session_statuses(["chat-a"]) == {}
     finally:
         mod.coordination = orig
+
+
+def test_batch_status_read_keeps_healthy_rows_when_a_redis_key_has_wrong_type(monkeypatch):
+    import fakeredis
+
+    from app.coordination.redis_backend import RedisCoordinationBackend
+
+    client = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr("app.coordination.factory._instance", RedisCoordinationBackend(client))
+    payload = {"chat_id": "healthy", "state": "running"}
+    client.set(f"{STATUS_KV_PREFIX}healthy", json.dumps(payload))
+    client.lpush(f"{STATUS_KV_PREFIX}corrupt", "not-a-string")
+
+    assert read_session_statuses(["healthy", "corrupt", "missing"]) == {
+        "healthy": payload,
+        "corrupt": None,
+        "missing": None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -899,14 +931,9 @@ def test_status_stream_does_not_leak_another_users_frames(status_client):
 
 def test_status_ticket_403s_a_restricted_principal(status_client):
     from app.api.chat import require_chat_access
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal(
-        session_id="chat_1",
-        participant_user_ids=["user1"],
-        participant_emails=["alice@test.com"],
-        intersection={},
-    )
+    principal = AgentPrincipal(session_id="chat_1", agent_id="agent-restricted", owner_user_id="user1", owner_email="alice@test.com", intersection={})
     status_client.app.dependency_overrides[require_chat_access] = lambda: principal
     try:
         r = status_client.post("/api/chat/status/ticket")

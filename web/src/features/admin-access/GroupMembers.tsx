@@ -15,22 +15,31 @@ import {
 } from '../../patterns'
 import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
-import { MEMBERS_KEY, type AccessApi, type GroupMember, type OverviewGroup } from './api'
-import { canEditMembers, isAdminGroup, memberSource, syncLabel } from './groups'
+import { outsideDomainRefusal } from '../admin-users/refusals'
+import { MEMBERS_KEY, type AccessApi, type GroupMember } from './api'
+import { canEditMembers, isAdminGroup, memberSource, syncLabel, type AccessGroup } from './groups'
 import { groupName } from './model'
+import { isUnitGroup, unitFollowText } from './unitGroups'
 
 export interface GroupMembersProps {
-  group: OverviewGroup
+  group: AccessGroup
   client: AccessApi
   accountTotal: number
   refresh: () => Promise<unknown>
+  confirmable: (call: (confirmOwned: boolean) => Promise<unknown>) => Promise<boolean>
 }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function GroupMembers({ group, client, accountTotal, refresh }: GroupMembersProps) {
+export function GroupMembers({
+  group,
+  client,
+  accountTotal,
+  refresh,
+  confirmable,
+}: GroupMembersProps) {
   const queryClient = useQueryClient()
   const key = [...MEMBERS_KEY, group.id]
   const members = useQuery({
@@ -41,6 +50,7 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
   const [term, setTerm] = useState('')
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
+  const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
   const editable = canEditMembers(group)
@@ -62,7 +72,8 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
   const add = async (email: string) => {
     setBusy(true)
     try {
-      await client.addMember(group.id, email)
+      const done = await confirmable((confirm) => client.addMember(group.id, email, confirm))
+      if (!done) return
       await reload()
       toast.success(`${email} added to ${name}`)
     } catch (error) {
@@ -73,10 +84,15 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
     }
   }
 
-  const invite = async (email: string) => {
+  const invite = async (email: string, confirmOutside = false) => {
     setBusy(true)
     try {
-      const response = await client.invite(email)
+      const response = await client.invite(email, confirmOutside)
+      const refusal = confirmOutside ? null : outsideDomainRefusal(response.error)
+      if (refusal) {
+        setOutside({ email, message: refusal })
+        return
+      }
       if (rawDetail(response.error) === 'link_needs_super_admin')
         throw new Error(
           'email is not configured on this server, so only a super admin can invite someone',
@@ -84,7 +100,14 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
       if (!response.response.ok && response.response.status !== 409)
         throw new Error(`the account could not be created (${response.response.status})`)
       try {
-        await client.addMember(group.id, email)
+        const done = await confirmable((confirm) => client.addMember(group.id, email, confirm))
+        if (!done) {
+          await reload()
+          toast.error(
+            `${email} has an account now, but was not added to ${name}. Add them again from the list.`,
+          )
+          return
+        }
       } catch (error) {
         await reload()
         toast.error(
@@ -93,17 +116,6 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
         return
       }
       await reload()
-      const warning = response.data?.domain_warning
-      if (warning) {
-        toast.error(
-          `${email} is now in ${name}, but: ${warning}${
-            response.data?.invite_email_sent
-              ? ''
-              : ' No email was sent; share the sign-in link from People.'
-          }`,
-        )
-        return
-      }
       toast.success(
         response.response.status === 409
           ? `${email} already had an account and is now in ${name}`
@@ -116,6 +128,7 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
     } finally {
       setBusy(false)
       setAdding(null)
+      if (confirmOutside) setOutside(null)
     }
   }
 
@@ -129,7 +142,10 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
     if (!removing) return
     setBusy(true)
     try {
-      await client.removeMember(group.id, removing.user_id)
+      const done = await confirmable((confirm) =>
+        client.removeMember(group.id, removing.user_id, confirm),
+      )
+      if (!done) return
       await reload()
       toast.success(
         `${removing.name || removing.email} removed: they lose everything granted through ${name}`,
@@ -182,6 +198,12 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
           nobodyMatches="No account matches. Type a full address to invite them."
           onChange={pick}
         />
+      ) : isUnitGroup(group) ? (
+        <Note tone="neutral">
+          Members follow the directory: {unitFollowText(group)}. People join and leave as the
+          directory changes, so there is nothing to add or remove by hand; what this group can use
+          is still yours to set below.
+        </Note>
       ) : group.super_admin_only ? (
         <Note tone="neutral">
           Only a super admin changes who is in {name}. What this group can use is still yours to set
@@ -223,14 +245,16 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
           }
           messages={{
             loading: 'Loading members',
-            empty: editable ? 'Nobody yet. Add people above.' : 'Nobody yet.',
+            empty: editable
+              ? 'Nobody yet. Add people above.'
+              : 'Nobody in the unit has an account yet.',
             nothingFound: 'Nobody matches your search.',
           }}
           onClear={() => setTerm('')}
           rowActions={{
             label: (m) => `Actions for ${m.name || m.email}`,
             menu: (m) =>
-              editable && m.source === 'admin'
+              editable && (m.source === 'admin' || (group.owner_id && m.source === 'owner'))
                 ? [{ label: 'Remove from group', danger: true, onSelect: () => setRemoving(m) }]
                 : [],
           }}
@@ -246,6 +270,17 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
         busy={busy}
         onCancel={() => setAdding(null)}
         onConfirm={() => adding && void (adding.invite ? invite(adding.email) : add(adding.email))}
+      />
+      <ConfirmAction
+        open={outside !== null}
+        title="Invite someone outside your sign-in domains?"
+        body={outside?.message}
+        confirmLabel="Invite anyway"
+        busyLabel="Inviting…"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setOutside(null)}
+        onConfirm={() => outside && void invite(outside.email, true)}
       />
       <ConfirmAction
         open={removing !== null}

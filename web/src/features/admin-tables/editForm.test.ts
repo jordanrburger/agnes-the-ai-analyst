@@ -115,4 +115,20 @@ describe('edit payloads', () => {
     ).toMatchObject({ sync_schedule: 'every 6h' })
     expect(kbPayload({ ...base, mode: 'whole' })).toMatchObject({ source_query: null })
   })
+  it('sends connection_id only when the Keboola connection changed', () => {
+    const r = row({
+      source_type: 'keboola',
+      query_mode: 'local',
+      bucket: 'in.c-demo',
+      source_table: 'customers',
+      sync_schedule: 'daily 03:00',
+      connection_id: 'conn-a',
+    })
+    const base = kbInitialValues(r)
+    expect(kbPayload(base, r)).not.toHaveProperty('connection_id')
+    expect(kbPayload({ ...base, connection_id: 'conn-b' }, r)).toMatchObject({
+      connection_id: 'conn-b',
+    })
+    expect(kbPayload({ ...base, connection_id: '' }, r)).toMatchObject({ connection_id: null })
+  })
 })

@@ -87,6 +87,50 @@ def resolve_prompt_user(user_email: str, conn: Optional[Any] = None) -> Optional
     return resolved
 
 
+def computer_rail(
+    server_url: str,
+    *,
+    browser: bool = False,
+    computer_id: str | None = None,
+    logins: bool = False,
+    browser_missing: bool = False,
+) -> str:
+    rail = (
+        "You are working on your owner's Computer: a persistent Linux machine with Docker. "
+        "You have sudo without a password there, so install what a task needs with `sudo apt-get update && sudo apt-get install -y <package>`; "
+        "if `sudo -n true` fails, the Computer is on an older image: use pip, npm or a container instead. "
+        "Files you write there, packages you install and containers you start stay for later conversations. "
+        f"From the Computer, the Agnes server is at {server_url}; use that address wherever another one is named."
+    )
+    if browser_missing:
+        return rail + (
+            " This Computer's image has no browser, so you have no `browser_*` tools here. Do not look for them: "
+            "say so if a task needs a website opened, and tell your owner the Computer needs a new image and a restart."
+        )
+    if not browser:
+        return rail
+    rail += (
+        " The Computer has a desktop (display :99) that your owner can watch, and a browser you drive with the "
+        "`browser_*` tools; it keeps its sign-ins between conversations. Use those tools for websites instead of "
+        "installing or starting another browser. Opening and reading pages needs no approval; clicking, typing and "
+        "submitting may ask your owner first. A site outside the Computer's allowed sites cannot be opened."
+    )
+    if computer_id:
+        rail += (
+            " When a step needs your owner's own hands (a sign-in, a code sent to their phone, a captcha), call "
+            f"`computer_request_person` with computer_id {computer_id} and the reason, then end your turn: they take "
+            "control of the screen, and you get a message when they hand it back. While they hold the screen, the "
+            "browser tools refuse and tell you to wait."
+        )
+    if logins and computer_id:
+        rail += (
+            " Your owner can save logins for sites on the Computer: on a site's sign-in page, call "
+            f"`computer_fill_login` with computer_id {computer_id} and the site, and the browser fills the "
+            "saved login without you seeing the password; never ask for or type a password yourself."
+        )
+    return rail
+
+
 def sandbox_reader(user: dict[str, Any]) -> dict[str, Any]:
     return {**user, "credential_surface": "stack"}
 

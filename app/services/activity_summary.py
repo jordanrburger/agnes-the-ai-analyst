@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.auth.group_sources import group_labels
 from app.coordination import CoordinationUnavailable, coordination
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
@@ -34,6 +35,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
+from src.request_memo import ensure_request_memo
 from src.store_naming import strip_archive_suffix, suffixed_name
 
 logger = logging.getLogger(__name__)
@@ -356,6 +358,7 @@ def _ranked(rows: list[dict]) -> list[dict]:
 
 def _team_display(name: str) -> tuple[str, str]:
     """Display a directory group address without changing its stored identity."""
+    name = group_labels.group_label(name)
     local, at, domain = name.partition("@")
     parts = local.split("_", 2)
     label = name
@@ -512,6 +515,11 @@ def _pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, l
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
+    with ensure_request_memo():
+        return _build_activity_leaderboard(current_user_id, period_days)
+
+
+def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
     from app.switches import switch_value
 
     if not switch_value("activity_leaderboard"):
@@ -558,8 +566,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "rank": r["rank"],
             "user_id": r["user_id"],
             "display_name": _display_name(info, r["user_id"]),
-            "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
-            or no_team,
+            "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], [])) or no_team,
             "tokens": r["tokens"],
             "prompts": r["prompts"],
             "active_days": r["active_days"],

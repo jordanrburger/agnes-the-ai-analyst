@@ -33,11 +33,13 @@
   position: sticky;
   top: calc(var(--app-header-height, 0px) + 24px);
   font-size: var(--fs-13-5, 13.5px);
+  line-height: var(--lhr-13-5);
 }
 
 .prose-view__nav-heading {
   margin: 18px 0 6px;
   font-size: var(--fs-11, 11px);
+  line-height: var(--lhr-11);
   font-weight: var(--fw-700, 700);
   letter-spacing: var(--ls-label, 0.08em);
   text-transform: var(--tt-label, uppercase);
@@ -73,7 +75,7 @@
 }
 
 .prose-view__nav a[aria-current='page'] {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
   background: var(--ds-surface-dim);
   font-weight: var(--fw-600, 600);
 }
@@ -85,11 +87,13 @@
   border-radius: var(--ds-radius-btn);
   background: var(--ds-surface);
   font-size: var(--fs-13-5, 13.5px);
+  line-height: var(--lhr-13-5);
 }
 
 .prose-view__toc-title {
   margin: 0 0 6px;
   font-size: var(--fs-11, 11px);
+  line-height: var(--lhr-11);
   font-weight: var(--fw-700, 700);
   letter-spacing: var(--ls-label, 0.08em);
   text-transform: var(--tt-label, uppercase);
@@ -106,7 +110,7 @@
 }
 
 .prose-view__toc a:hover {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .prose-view__toc-sub {
@@ -115,7 +119,7 @@
 
 .prose-view__body {
   font-size: var(--fs-15, 15px);
-  line-height: 1.65;
+  line-height: var(--lhr-15, 1.65);
 }
 
 .prose-view__body--cards > div {
@@ -209,6 +213,7 @@
   background: var(--ds-surface-dim);
   color: var(--ds-text-primary);
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   font-weight: var(--fw-600, 600);
 }
 
@@ -217,6 +222,7 @@
   padding-top: 16px;
   border-top: 1px solid var(--ds-border);
   font-size: var(--fs-13-5, 13.5px);
+  line-height: var(--lhr-13-5);
   color: var(--ds-text-secondary);
 }
 
@@ -278,19 +284,20 @@
   margin: 0;
   font-size: var(--fs-15, 15px);
   font-weight: var(--fw-600, 600);
-  line-height: 1.35;
+  line-height: var(--lhr-15, 1.35);
 }
 
 .prose-view__capability-text {
   margin: 0;
   font-size: var(--fs-14, 14px);
-  line-height: 1.5;
+  line-height: var(--lhr-14, 1.5);
   color: var(--ds-text-primary);
 }
 
 .prose-view__capability-requires {
   margin: auto 0 0;
   font-size: var(--fs-12-5, 12.5px);
+  line-height: var(--lhr-12-5);
   color: var(--ds-text-secondary);
 }
 
@@ -316,6 +323,7 @@
 
 .prose-view__figcaption {
   font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13);
   color: var(--ds-text-secondary);
 }
 
@@ -325,7 +333,8 @@
 }
 
 .prose-view__diagram-scroll:focus-visible,
-.prose-view__diagram-full:focus-visible {
+.prose-view__diagram-full:focus-visible,
+.prose-view__diagram-viewport:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
@@ -374,6 +383,65 @@
   max-height: calc(100dvh - 9rem);
 }
 
+.prose-view__diagram-host [aria-label='Fullscreen'] {
+  display: none;
+}
+
+.prose-view__diagram-viewer {
+  width: calc(100vw - 32px);
+  max-width: none;
+  height: calc(100dvh - 32px);
+  max-height: none;
+}
+
+.prose-view__diagram-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.prose-view__diagram-scale {
+  min-width: 56px;
+  text-align: center;
+  font-size: var(--fs-12-5, 12.5px);
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.prose-view__diagram-viewer-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.prose-view__diagram-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface-dim);
+  cursor: grab;
+  touch-action: none;
+}
+
+.prose-view__diagram-viewport:active {
+  cursor: grabbing;
+}
+
+.prose-view__diagram-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.prose-view__diagram-stage svg {
+  display: block;
+  max-width: none;
+}
+
 .prose-view__divider {
   display: flex;
   align-items: center;
@@ -386,6 +454,7 @@
 
 .prose-view__divider-label {
   font-size: var(--fs-11, 11px);
+  line-height: var(--lhr-11);
   font-weight: var(--fw-700, 700);
   letter-spacing: var(--ls-label, 0.08em);
   text-transform: var(--tt-label, uppercase);
@@ -410,6 +479,12 @@
 
 .prose-view__inline-body img {
   display: none;
+}
+
+.prose-view__inline-body.prose-view__inline-body--images img {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 
 .prose-view__body [data-table-cue] {

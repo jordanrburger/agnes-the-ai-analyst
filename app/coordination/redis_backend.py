@@ -49,7 +49,7 @@ import json
 import logging
 import math
 import threading
-from typing import Callable, Optional
+from typing import Callable, Optional, cast
 
 import redis as redis_lib
 
@@ -108,6 +108,14 @@ class RedisCoordinationBackend(CoordinationBackend):
             return self._client.get(key)
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis kv_get failed: {exc}") from exc
+
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        if not keys:
+            return []
+        try:
+            return cast(list[Optional[str]], self._client.mget(keys))
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis kv_get_many failed: {exc}") from exc
 
     def kv_delete(self, key: str) -> Optional[str]:
         try:
@@ -182,6 +190,32 @@ class RedisCoordinationBackend(CoordinationBackend):
                 )
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis incr_existing failed: {exc}") from exc
+
+    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float:
+        try:
+            with self._client.pipeline() as pipe:
+                for _ in range(_MAX_CAS_RETRIES):
+                    try:
+                        pipe.watch(key)
+                        seconds, micros = pipe.time()
+                        now = float(seconds) + float(micros) / 1_000_000
+                        raw = pipe.get(key)
+                        due = max(float(raw), now) if raw is not None else now
+                        wait = due - now - (capacity - 1) * refill_s
+                        if wait > 0:
+                            pipe.unwatch()
+                            return wait
+                        pipe.multi()
+                        pipe.set(key, repr(due + refill_s), ex=ttl_s)
+                        pipe.execute()
+                        return 0.0
+                    except redis_lib.exceptions.WatchError:
+                        continue
+                raise CoordinationUnavailable(
+                    f"redis bucket_take on {key!r} did not converge after {_MAX_CAS_RETRIES} retries"
+                )
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis bucket_take failed: {exc}") from exc
 
     # -- Leases -------------------------------------------------------------------
 

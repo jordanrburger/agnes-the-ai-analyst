@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import type { ExtraSave, PeopleEditor } from '../share-dialog/ShareDialog'
-import { CommentRules } from './CommentRules'
 import type { ArtifactDetail, ArtifactDetailApi } from './api'
+import { GuestsSection } from './GuestsSection'
 import { LinkReach } from './LinkReach'
-import { PeopleGrants } from './PeopleGrants'
 
 export interface AccessExtrasProps {
   client: ArtifactDetailApi
@@ -12,9 +11,9 @@ export interface AccessExtrasProps {
   publicLinks: boolean
   people: PeopleEditor
   onDirtyChange: (dirty: boolean) => void
+  guests?: boolean
+  onGuestDraftChange?: (dirty: boolean) => void
 }
-
-type Panel = 'link' | 'rules'
 
 export function AccessExtras({
   client,
@@ -23,41 +22,32 @@ export function AccessExtras({
   publicLinks,
   people,
   onDirtyChange,
+  guests = false,
+  onGuestDraftChange,
 }: AccessExtrasProps) {
-  const [dirty, setDirty] = useState<Record<Panel, boolean>>({ link: false, rules: false })
-  const mark = useCallback(
-    (panel: Panel) => (next: boolean) =>
-      setDirty((current) => (current[panel] === next ? current : { ...current, [panel]: next })),
-    [],
-  )
-  const [onLink, onRules] = [mark('link'), mark('rules')]
-  const anyDirty = dirty.link || dirty.rules
-  useEffect(() => onDirtyChange(anyDirty), [anyDirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
   const { registerSave } = people
-  const [registerLink, registerRules] = useMemo(
-    () =>
-      (['link', 'rules'] as const).map(
-        (panel) => (entry: ExtraSave | null) => registerSave(panel, entry),
-      ),
+  const registerLink = useMemo(
+    () => (entry: ExtraSave | null) => registerSave('link', entry),
     [registerSave],
   )
+  const reportGuestDraft = useCallback(
+    (dirty: boolean) => onGuestDraftChange?.(dirty),
+    [onGuestDraftChange],
+  )
   return (
-    <div className="tw:flex tw:flex-col tw:text-sm" style={{ gap: 20, marginTop: 16 }}>
-      <PeopleGrants client={client} editor={people} />
+    <div className="tw:flex tw:flex-col tw:text-sm" style={{ gap: 20, marginTop: 20 }}>
       <LinkReach
         client={client}
         artifact={artifact}
         brand={brand}
         publicLinks={publicLinks}
-        onDirtyChange={onLink}
+        onDirtyChange={onDirtyChange}
         register={registerLink}
       />
-      <CommentRules
-        client={client}
-        artifact={artifact}
-        onDirtyChange={onRules}
-        register={registerRules}
-      />
+      {guests && (
+        <GuestsSection client={client} artifactId={artifact.id} onDirtyChange={reportGuestDraft} />
+      )}
     </div>
   )
 }

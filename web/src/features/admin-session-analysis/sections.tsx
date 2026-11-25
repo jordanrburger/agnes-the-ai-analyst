@@ -29,6 +29,7 @@ import {
 } from './api'
 import { attentionSection, type AttentionContext } from './attention'
 import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
+import { sensitivitySections, useSensitivity } from './sensitivity'
 import {
   AudienceChips,
   AudienceFilter,
@@ -53,6 +54,7 @@ import {
   toolErrorFooter,
   ToolsTable,
   TrendTiles,
+  BrainUseTiles,
   type CategoryOrdering,
 } from './overview'
 import { hrefFor, type Resolved, type SaSearch, type View } from './search'
@@ -68,6 +70,17 @@ import {
   type useTaxonomyEvents,
 } from './taxonomy'
 import { RefitButton, TopicsBody, type useTopics } from './topics'
+import {
+  HistoryBody,
+  HistoryRange,
+  SnapshotActions,
+  SnapshotFind,
+  SnapshotsBody,
+  historyMeta,
+  snapshotsOff,
+  type useHistory,
+  type useSnapshots,
+} from './history'
 import { pluralize } from '../../patterns/pluralize'
 
 const SUBTITLE =
@@ -97,6 +110,7 @@ const VIEW_LABELS: Record<View, string> = {
   overview: 'Overview',
   conversations: 'Conversations',
   audit: 'Audit',
+  sensitivity: 'Sensitivity',
 }
 
 export interface PageContext {
@@ -112,6 +126,7 @@ export interface PageContext {
   audience: ConversationFilters
   conversations: ReturnType<typeof useConversations>
   audit: ReturnType<typeof useAudit>
+  sensitivity: ReturnType<typeof useSensitivity>
   topics: ReturnType<typeof useTopics>
   openKey: string | null
   onOpen: (row: FacetRow) => void
@@ -127,6 +142,8 @@ export interface PageContext {
     'summary' | 'status' | 'hierarchy' | 'search' | 'resolved'
   > | null
   taxonomy: ReturnType<typeof useTaxonomy>
+  history: ReturnType<typeof useHistory>
+  snapshots: ReturnType<typeof useSnapshots>
   index: TaxonomyIndex | null
   openNode: string | null
   onOpenNode: (nodeId: string) => void
@@ -301,15 +318,20 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
         <AudienceChips filters={ctx.audience} />
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
-          views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
-            id: view,
-            label: VIEW_LABELS[view],
-            href: hrefFor({
-              ...search,
-              view: view === 'overview' ? undefined : view,
-              page: undefined,
-            }),
-          }))}
+          views={(['overview', 'conversations', 'audit', 'sensitivity'] as View[])
+            .filter(
+              (view) =>
+                view !== 'sensitivity' || ctx.status?.sensitivity_enabled || resolved.view === view,
+            )
+            .map((view) => ({
+              id: view,
+              label: VIEW_LABELS[view],
+              href: hrefFor({
+                ...search,
+                view: view === 'overview' ? undefined : view,
+                page: undefined,
+              }),
+            }))}
           activeId={resolved.view}
           onSelect={(id) =>
             setSearch({ view: id === 'overview' ? undefined : (id as Exclude<View, 'overview'>) })
@@ -408,6 +430,7 @@ function hierarchyBody(ctx: PageContext): ReactNode {
       <FactList layout="grid" facts={taxonomyFacts(index, ctx.topics.data)} />
       <TaxonomyTable
         index={index}
+        trendRange={ctx.resolved.range}
         term={ctx.categoryTerm}
         selectedId={ctx.openNode}
         onOpen={(node) => ctx.onOpenNode(node.id)}
@@ -504,6 +527,61 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       meta: `Last ${resolved.days} days · per day`,
       body: <TrendTiles summary={summary} />,
     },
+    ...(summary.brain_use
+      ? [
+          {
+            id: 'brain-use',
+            title: 'Brain definitions',
+            frame: false,
+            meta: `Last ${resolved.days} days · used and accepted`,
+            body: <BrainUseTiles brainUse={summary.brain_use} />,
+          },
+        ]
+      : []),
+    {
+      id: 'history',
+      title: 'Success over time',
+      frame: false,
+      meta: historyMeta(ctx.history.data, resolved.range),
+      actions: (
+        <HistoryRange
+          value={resolved.range}
+          onChange={(range) => ctx.setSearch({ range: range === '4w' ? undefined : range })}
+        />
+      ),
+      body: <HistoryBody query={ctx.history} />,
+    },
+    ...(snapshotsOff(ctx.snapshots)
+      ? []
+      : [
+          {
+            id: 'snapshots',
+            title: 'Snapshots',
+            meta: 'Dated records of adoption and success by Theme, to compare and export for a report.',
+            actions: (
+              <>
+                <SnapshotFind
+                  snapshots={ctx.snapshots.data ?? []}
+                  term={ctx.search.snapfind ?? ''}
+                  onChange={(term) => ctx.setSearch({ snapfind: term || undefined })}
+                />
+                <SnapshotActions
+                  client={client}
+                  snapshots={ctx.snapshots.data ?? []}
+                  term={ctx.search.snapfind ?? ''}
+                  onTerm={(term) => ctx.setSearch({ snapfind: term || undefined })}
+                />
+              </>
+            ),
+            body: (
+              <SnapshotsBody
+                query={ctx.snapshots}
+                term={ctx.search.snapfind ?? ''}
+                onClear={() => ctx.setSearch({ snapfind: undefined })}
+              />
+            ),
+          },
+        ]),
     ...(hierarchy ? hierarchySections(summary, ctx) : taxonomySections(summary, ctx)),
     {
       id: 'failures',
@@ -637,6 +715,8 @@ export function sessionAnalysisSections(summary: Summary, ctx: PageContext): Det
       ? conversationSections(ctx)
       : ctx.resolved.view === 'audit'
         ? auditSections(ctx)
-        : overviewSections(summary, ctx)
+        : ctx.resolved.view === 'sensitivity'
+          ? sensitivitySections(ctx)
+          : overviewSections(summary, ctx)
   return [windowSection(summary, ctx), ...rest]
 }

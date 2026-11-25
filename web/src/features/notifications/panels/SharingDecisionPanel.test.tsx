@@ -134,6 +134,24 @@ describe('SharingDecisionPanel', () => {
     expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull()
   })
 
+  it('keeps a decline apart from another group shown by the same name', async () => {
+    const { calls } = mountPanel(
+      notification({ ...DECLINED, body: 'Share with Finance declined · Admin' }),
+      { group_ids: ['g_custom'], declined: [{ group_id: 'g_okta', note: 'Not this one.' }] },
+      [
+        { id: 'g_custom', name: 'Finance', is_everyone: false, key: 'Finance' },
+        { id: 'g_okta', name: 'Finance', is_everyone: false, key: 'okta:00g1' },
+      ],
+    )
+    expect(await screen.findByText('Not this one.')).toBeInTheDocument()
+    expect(screen.getByText('Still declined')).toBeInTheDocument()
+    expect(screen.queryByText('Finance can use it now')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(
+      calls.find((c) => c.method === 'POST' && c.path.endsWith('/declines/seen'))?.body,
+    ).toEqual({ group_id: 'g_okta' })
+  })
+
   it('has no Got it for an approval', async () => {
     mountPanel(notification({ ...DECLINED, body: 'Shared with Sales Ops' }), {
       group_ids: ['g_sales'],

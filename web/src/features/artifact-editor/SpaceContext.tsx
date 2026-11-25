@@ -5,10 +5,12 @@ import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { errorCode, KEYS, type SpaceItem, type EditorApi } from './api'
 import type { SwitchResult } from './pages'
+import { InSpaces, lockedNote } from '../artifact-detail/InSpaces'
 
 export interface Listing {
   data: readonly SpaceItem[]
   partial: boolean
+  locked_count?: number
 }
 
 export function memberLink(item: SpaceItem): { href: string; newTab: boolean } {
@@ -72,7 +74,11 @@ export function hasSpaceContext(input: {
   members: Listing | null
   memberships: Listing | null
 }): boolean {
-  return input.members !== null || (input.memberships?.data.length ?? 0) > 0
+  return (
+    input.members !== null ||
+    (input.memberships?.data.length ?? 0) > 0 ||
+    (input.memberships?.locked_count ?? 0) > 0
+  )
 }
 
 export function SpaceContext({
@@ -93,30 +99,33 @@ export function SpaceContext({
     if (!result.ok) setProblem(`${item.title}: ${result.message}`)
   }
   const [memberTerm, setMemberTerm] = useState('')
-  const [partTerm, setPartTerm] = useState('')
   const belongs = memberships?.data ?? []
+  const lockedSpaces = memberships?.locked_count ?? 0
+  const lockedMembers = members?.locked_count ?? 0
   const shownMembers = (members?.data ?? []).filter((item) =>
     matchesAllTerms([item.title, item.group_label ?? ''], memberTerm),
   )
-  const shownBelongs = belongs.filter((item) => matchesAllTerms(item.title, partTerm))
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2">
       {members && (
         <>
-          <GroupHeading label="Members of this space" count={members.data.length} />
-          {members.data.length === 0 && (
-            <Note tone="neutral">You can see no members of this space yet.</Note>
+          <GroupHeading
+            label="Artifacts in this space"
+            count={members.data.length + lockedMembers}
+          />
+          {members.data.length === 0 && lockedMembers === 0 && (
+            <Note tone="neutral">No artifacts yet.</Note>
           )}
           {members.data.length > QUICK_FILTER_THRESHOLD && (
             <ListSearch
               count={members.data.length}
-              noun={{ one: 'member', other: 'members' }}
+              noun={{ one: 'artifact', other: 'artifacts' }}
               value={memberTerm}
               onChange={setMemberTerm}
             />
           )}
           {shownMembers.length === 0 && members.data.length > 0 && (
-            <Note tone="neutral">No member matches. Clear the search to see them all.</Note>
+            <Note tone="neutral">No artifact matches. Clear the search to see them all.</Note>
           )}
           {shownMembers.map((item) => {
             const link = memberLink(item)
@@ -144,32 +153,15 @@ export function SpaceContext({
               />
             )
           })}
-          {members.partial && <Note tone="neutral">Some members are hidden from you.</Note>}
+          {lockedMembers > 0 && (
+            <Note tone="neutral">{lockedNote(members.data.length, lockedMembers)}</Note>
+          )}
         </>
       )}
-      {belongs.length > 0 && (
-        <>
-          <GroupHeading label="Part of" count={belongs.length} />
-          {belongs.length > QUICK_FILTER_THRESHOLD && (
-            <ListSearch
-              count={belongs.length}
-              noun={{ one: 'space', other: 'spaces' }}
-              value={partTerm}
-              onChange={setPartTerm}
-            />
-          )}
-          {shownBelongs.length === 0 && (
-            <Note tone="neutral">No space matches. Clear the search to see them all.</Note>
-          )}
-          {shownBelongs.map((item) => (
-            <ListRow
-              key={item.id}
-              href={`/artifacts/${encodeURIComponent(item.id)}`}
-              title={item.title}
-            />
-          ))}
-          {memberships?.partial && <Note tone="neutral">Some spaces are hidden from you.</Note>}
-        </>
+      {(belongs.length > 0 || lockedSpaces > 0) && (
+        <p style={{ margin: 0 }}>
+          <InSpaces spaces={belongs} locked={lockedSpaces} />
+        </p>
       )}
       {problem && <Note tone="warn">{problem}</Note>}
     </div>

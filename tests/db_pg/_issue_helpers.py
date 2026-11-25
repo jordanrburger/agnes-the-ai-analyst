@@ -119,3 +119,55 @@ def make_attachments_due(issue_id: str) -> None:
             sa.text("UPDATE issue_comment_attachments SET next_attempt_at = current_timestamp WHERE issue_id = :id"),
             {"id": issue_id},
         )
+
+
+TRACKER = {"id": "support", "name": "Support", "description": "Agnes itself is broken.", "kind": "support_tracker"}
+
+
+class Picks:
+    model = "instance-model"
+    responder_id = "data"
+
+    def extract_json(self, *_a, **_kw):
+        return {"responder_id": self.responder_id, "confidence": 0.9, "reason": "fits"}
+
+
+def run_triage(issue_id: str) -> dict:
+    from app.worker.kinds_issue_triage import run
+
+    return run({"issue_id": issue_id})
+
+
+def run_route(issue_id: str) -> None:
+    from app.worker.kinds_issue_triage import route
+
+    route({"issue_id": issue_id})
+
+
+def answer_hold(issue_id: str) -> dict | None:
+    from src.repositories import issue_triage_repo
+
+    return issue_triage_repo().answer_hold(issue_id)
+
+
+def backdate_hold(issue_id: str, column: str) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    assert column in ("answer_by", "resolve_after"), column
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(f"UPDATE issue_answer_holds SET {column} = now() - interval '1 minute' WHERE issue_id = :i"),
+            {"i": issue_id},
+        )
+
+
+def needs_you(issue_id: str) -> list[str]:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    sql = "SELECT user_id FROM notifications WHERE kind = 'issue_responder' AND target_id = :i"
+    with get_engine().connect() as conn:
+        return [r[0] for r in conn.execute(sa.text(sql), {"i": issue_id})]

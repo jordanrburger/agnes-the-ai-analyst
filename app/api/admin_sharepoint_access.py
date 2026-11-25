@@ -158,6 +158,17 @@ class PermissionWalkStarted(BaseModel):
     sites_without_drives: list[str]
 
 
+class ScopeLoadRequest(BaseModel):
+    scope_id: str
+
+
+class ScopeLoadStarted(BaseModel):
+    status: Literal["started", "drive_already_managed"]
+    drive_id: str
+    job_id: str | None
+    deduped: bool
+
+
 class MembershipRefreshStarted(BaseModel):
     job_id: str | None
     deduped: bool
@@ -295,6 +306,34 @@ async def start_permission_walk(connection_id: str, user: dict = Depends(require
         params={"drives": drives, "sites_without_drives": empty_sites},
     )
     return {"jobs": jobs, "sites_without_drives": empty_sites}
+
+
+@router.post("/connections/{connection_id}/scopes/load", status_code=202, response_model=ScopeLoadStarted)
+def load_scope(
+    connection_id: str, body: ScopeLoadRequest, response: Response, user: dict = Depends(require_admin)
+) -> dict[str, Any]:
+    """Start the first load of one scope on a drive the connection has never walked: a permission walk of
+    that drive alone, after which the content delta lists the drive once and ingests what the connection's
+    scopes on it cover. No crawl of the connection runs. `status=drive_already_managed` (HTTP 200, nothing
+    queued) when the drive is already walked. `404 scope_not_found`, `409 not_document_mode`,
+    `409 walk_in_progress` (a permission walk of the drive was started without a first load),
+    `422 site_scope` or `422 no_drive`."""
+    from connectors.sharepoint.scope_load import ScopeLoadRefused, request_scope_load
+
+    row = _sharepoint_connection_or_404(connection_id)
+    try:
+        outcome = request_scope_load(row, body.scope_id)
+    except ScopeLoadRefused as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.error}) from exc
+    if outcome["job_id"] is None:
+        response.status_code = 200
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint.scope_load_requested",
+        resource=f"connection:{connection_id}",
+        params={"scope_id": body.scope_id, "drive_id": outcome["drive_id"], "status": outcome["status"]},
+    )
+    return outcome
 
 
 @router.post(

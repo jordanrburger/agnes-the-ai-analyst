@@ -16,12 +16,16 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
+
+from src.sharepoint_access.collection_fence import ensure_collection_accepts_writes
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
@@ -88,6 +92,30 @@ class CorpusFileSourcesPgRepository:
                 {"ids": list(corpus_file_ids)},
             ).all()
         return {str(row[0]): row[1] for row in rows}
+
+    @contextmanager
+    def document_write_lock(
+        self, corpus_id: str, source_stable_id: str, *, fenced: bool = True
+    ) -> Iterator[datetime | None]:
+        lock_engine = sa.create_engine(self._engine.url, poolclass=NullPool)
+        key = {"k": f"corpus_file_sources:{corpus_id}:{source_stable_id}"}
+        try:
+            with lock_engine.connect() as conn:
+                conn.execute(sa.text("SET lock_timeout = '60s'"))
+                conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+                if fenced:
+                    ensure_collection_accepts_writes(corpus_id)
+                with self._engine.connect() as read_conn:
+                    stored = read_conn.execute(
+                        sa.text(
+                            "SELECT source_modified_at FROM corpus_file_sources "
+                            "WHERE corpus_id = :c AND source_stable_id = :s"
+                        ),
+                        {"c": corpus_id, "s": source_stable_id},
+                    ).scalar()
+                yield stored
+        finally:
+            lock_engine.dispose()
 
     def set_source_modified_at(self, corpus_file_id: str, modified_at: datetime | None) -> None:
         with self._engine.begin() as conn:

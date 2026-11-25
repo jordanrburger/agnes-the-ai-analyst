@@ -168,6 +168,17 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # also left the instance with two lists of the same objects: this
             # table and the selector Access's editor already had.
             {"label": "Tokens", "href": "/admin/tokens", "match": ["/admin/tokens"]},
+            {
+                "label": "Directory",
+                "href": "/admin/directory",
+                "match": ["/admin/directory"],
+                "when": "can_directory",
+            },
+            {
+                "label": "Artifact handover",
+                "href": "/admin/artifact-handover",
+                "match": ["/admin/artifact-handover"],
+            },
         ],
     },
     {
@@ -590,6 +601,20 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Opens and people per app",
                 "match": ["/admin/app-usage"],
                 "when": "can_app_usage",
+            },
+            {
+                "label": "Artifacts",
+                "href": "/admin/artifacts",
+                "gloss": "How artifacts are used, exposed and rendered",
+                "match": ["/admin/artifacts"],
+                "when": "can_artifacts",
+            },
+            {
+                "label": "Data approvals",
+                "href": "/admin/artifact-data-approvals",
+                "gloss": "Who was allowed an artifact's numbers",
+                "match": ["/admin/artifact-data-approvals"],
+                "when": "can_artifact_data_approvals",
             },
             {
                 "label": "Analyst sessions",

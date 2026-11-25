@@ -43,7 +43,7 @@ If the source can't confirm the table exists, **stop and ask the user to verify*
 
 ```bash
 agnes admin register-table <name> \
-    --source-type=<keboola|bigquery|jira|databricks|snowflake> \
+    --source-type=<keboola|bigquery|jira|databricks|snowflake|claude_enterprise> \
     --bucket=<dataset_or_bucket_or_schema> \
     --source-table=<source_object_name> \
     --query-mode=<local|remote|materialized> \
@@ -55,7 +55,7 @@ Field meanings:
 | Flag | Meaning | Example |
 |---|---|---|
 | `<name>` | Display name; the slugged form (`lower`, spaces→`_`) becomes the table id | `User Sessions` → id `user_sessions` |
-| `--source-type` | Connector identity | `keboola`, `bigquery`, `jira`, `databricks`, `snowflake` |
+| `--source-type` | Connector identity | `keboola`, `bigquery`, `jira`, `databricks`, `snowflake`, `claude_enterprise` |
 | `--bucket` | BQ dataset / Keboola bucket / Jira board / Databricks schema (`catalog.schema`) / Snowflake schema | `product_analytics` |
 | `--source-table` | Object name at the source (case-sensitive for BQ; Snowflake/Databricks identifiers quoted as-is) | `events_daily` |
 | `--query-mode` | `local` = synced parquet / `remote` = on-demand at source / `materialized` = server-side scheduled SQL → parquet | `remote` for BQ views; `materialized` for Databricks/Snowflake |

@@ -81,3 +81,53 @@ def test_the_load_handler_only_reads_never_refreshes():
     assert "await Agnes.refresh()" not in outside_click
     # And the doc says why.
     assert "daily refresh cap" in text or "warehouse quer" in text
+
+
+_JSON_FENCE = re.compile(r"```json\n(.*?)```", re.DOTALL)
+
+
+class _OpenFetchGate:
+    def require_enabled(self) -> None:
+        return None
+
+    def admit(self, manifest) -> None:
+        return None
+
+
+def _fetch_bundles(path: Path) -> list[dict]:
+    import json
+
+    blocks = [
+        json.loads(block) for block in _JSON_FENCE.findall(path.read_text(encoding="utf-8")) if '"fetches"' in block
+    ]
+    return [block for block in blocks if isinstance(block, dict)]
+
+
+@pytest.mark.parametrize(
+    "path", [PLUGIN / "artifact-live-data" / "SKILL.md", Path("docs/artifacts.md")], ids=lambda p: str(p)
+)
+def test_every_fetch_bundle_example_validates_and_resolves(path):
+    from datetime import date
+
+    from src.artifacts.mcp_fetch_admission import first_page_arguments
+    from src.artifacts.queries import validate_manifest
+
+    bundles = _fetch_bundles(path)
+    assert bundles, f"{path}: no fetch bundle example"
+    for bundle in bundles:
+        manifest = validate_manifest(bundle, remote_allowed=True, catalog=[], fetch_gate=_OpenFetchGate())
+        assert manifest.fetches and all(q.over_fetches for q in manifest.queries)
+        for fetch in manifest.fetches:
+            arguments = first_page_arguments(fetch, date(2026, 11, 11))
+            assert "$relative_date" not in json_text(arguments) and "$concat" not in json_text(arguments)
+        github = next((f for f in manifest.fetches if f.tool == "search_pull_requests"), None)
+        if github is not None:
+            resolved = first_page_arguments(github, date(2026, 11, 11))
+            assert resolved["query"].endswith("merged:>=2026-10-12") and resolved["page"] == 1
+            assert github.missing_rows_are_empty is True
+
+
+def json_text(value) -> str:
+    import json
+
+    return json.dumps(value)

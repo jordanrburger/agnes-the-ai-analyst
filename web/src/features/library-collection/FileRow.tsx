@@ -1,114 +1,75 @@
-import { Button } from '@keboola/design'
-import { Download, FileText, Image, Sheet, Trash2 } from '@keboola/design/icons'
-import type { MouseEvent } from 'react'
-import { AppLink, IconButton, ListRow, StatusMark } from '../../patterns'
+import { FileText, Image, Sheet } from '@keboola/design/icons'
+import { ListRow, OverflowMenu, StatusMark, Timestamp, type OverflowMenuItem } from '../../patterns'
 import type { CollectionFile } from './types'
-import { fileKind, fileMeta, statusTone, statusWord } from './words'
+import { fileKind, fileMeta, fileNote, folderLabel, statusTone, statusWord } from './words'
 
 const KIND_ICON = { table: Sheet, image: Image, doc: FileText } as const
 
 export interface FileRowProps {
   file: CollectionFile
   slug: string
+  showFolder: boolean
   canDelete: boolean
   canReingest: boolean
   busy: boolean
-  folderHref: (path: string) => string
   onPreview: (file: CollectionFile) => void
   onReingest: (file: CollectionFile) => void
   onDelete: (file: CollectionFile) => void
 }
 
-const opensInPlace = (event: MouseEvent<HTMLAnchorElement>) =>
-  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+export const fileHref = (slug: string, fileId: string) =>
+  `/library/${encodeURIComponent(slug)}/f/${encodeURIComponent(fileId)}`
 
 export const FileRow = ({
   file,
   slug,
+  showFolder,
   canDelete,
   canReingest,
   busy,
-  folderHref,
   onPreview,
   onReingest,
   onDelete,
 }: FileRowProps) => {
   const Icon = KIND_ICON[fileKind(file.file_type)]
-  const href = `/library/${encodeURIComponent(slug)}/f/${encodeURIComponent(file.id)}`
-  const segments = file.path_segments ?? []
+  const ready = file.processing_status === 'indexed'
+  const archive = file.bundle_children != null || file.from_archive ? fileMeta(file) : ''
+  const sub = [archive, showFolder ? folderLabel(file) : ''].filter(Boolean).join(' · ')
+  const note = fileNote(file)
+  const menu: OverflowMenuItem[] = [
+    { label: 'Preview', onSelect: () => onPreview(file) },
+    ...(file.download_href ? [{ label: 'Download', href: file.download_href }] : []),
+    ...(canReingest
+      ? [{ label: 'Re-ingest', disabled: busy, onSelect: () => onReingest(file) }]
+      : []),
+    ...(canDelete
+      ? [{ label: 'Delete file', danger: true, disabled: busy, onSelect: () => onDelete(file) }]
+      : []),
+  ]
   return (
     <ListRow
-      interactive={false}
+      href={fileHref(slug, file.id)}
       mark={<Icon aria-hidden size={16} />}
-      title={
-        <AppLink
-          href={href}
-          onClick={(event) => {
-            if (!opensInPlace(event)) return
-            event.preventDefault()
-            onPreview(file)
-          }}
-        >
-          {file.filename}
-        </AppLink>
+      title={file.filename}
+      sub={sub || undefined}
+      note={note || undefined}
+      noteTone={file.processing_status === 'rejected' ? 'danger' : undefined}
+      clamp={1}
+      meta={
+        file.created_at ? (
+          <Timestamp value={file.created_at} dateOnly focusable={false} />
+        ) : undefined
       }
-      sub={
-        <>
-          {fileMeta(file)}
-          {segments.length > 0 && (
-            <span className="tw:block" title={file.path ?? undefined}>
-              {segments.map((segment, index) => {
-                const prefix = segments.slice(0, index + 1).join('/')
-                return (
-                  <span key={prefix}>
-                    {index > 0 && <span aria-hidden="true"> / </span>}
-                    <AppLink href={folderHref(prefix)} title={`Show everything in ${prefix}`}>
-                      {segment}
-                    </AppLink>
-                  </span>
-                )
-              })}
-            </span>
-          )}
-        </>
-      }
-      note={file.reason ?? undefined}
       trailing={
-        <>
+        ready ? undefined : (
           <StatusMark
             tone={statusTone(file.processing_status)}
             label={statusWord(file.processing_status)}
           />
-          {file.download_href && (
-            <IconButton label={`Download ${file.filename}`} variant="invisible" asChild>
-              <AppLink href={file.download_href} download={file.filename}>
-                <Download aria-hidden size={15} />
-              </AppLink>
-            </IconButton>
-          )}
-          {canReingest && (
-            <Button
-              type="button"
-              variant="invisible"
-              size="small"
-              disabled={busy}
-              onClick={() => onReingest(file)}
-            >
-              Re-ingest
-            </Button>
-          )}
-          {canDelete && (
-            <IconButton
-              label={`Delete ${file.filename}`}
-              variant="invisible"
-              disabled={busy}
-              onClick={() => onDelete(file)}
-            >
-              <Trash2 aria-hidden size={15} />
-            </IconButton>
-          )}
-        </>
+        )
       }
+      actionReveal="hover"
+      action={<OverflowMenu variant="invisible" label={`More for ${file.filename}`} items={menu} />}
     />
   )
 }

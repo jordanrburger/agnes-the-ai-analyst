@@ -74,6 +74,10 @@ COMPOSE_FILE="$(_env_get COMPOSE_FILE)"
 # is needed. Wiring the Terraform module to set these by default is a
 # later wave (this one only makes the host scripts role-split-ready).
 SCHEDULER_API_TOKEN="$(_env_get SCHEDULER_API_TOKEN)"
+if [ -x /opt/agnes/scripts/ops/agnes-computers-host.sh ]; then
+  STATE_DIR="${STATE_DIR:-/data/state}" timeout 900 /opt/agnes/scripts/ops/agnes-computers-host.sh \
+    || logger -t agnes-auto-upgrade "computers host setup failed; its reason is in this tick's log"
+fi
 COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
 # AGNES_IMAGE_REPO: alternate registry/repository for the app image (e.g. a
 # GCP Artifact Registry mirror when the default registry needs auth the VM
@@ -560,6 +564,14 @@ if [ -n "$EXTRACT_CID" ]; then
     || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
 fi
 
+COMPUTERS_HOST=/opt/agnes/scripts/ops/agnes-computers-host.sh
+if [ -n "$EXTRACT_CID" ]; then
+  mkdir -p "$(dirname "$COMPUTERS_HOST")"
+  extract_host_artifact scripts/ops/agnes-computers-host.sh "$COMPUTERS_HOST" \
+    && chmod 0755 "$COMPUTERS_HOST" \
+    || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-computers-host.sh from $IMAGE -- keeping existing"
+fi
+
 # Data-app subdomains: re-apply the wiring the BOOT script does, because the
 # Caddyfile it wired was just re-fetched pristine by the loop above. Without
 # this, a VM with a data-app subdomain base lost its `*.<base>` vhost and its
@@ -614,24 +626,28 @@ fi
 # Only when a base is configured: `*.` with an empty value is a site address
 # Caddy refuses to parse, taking the PRIMARY site down with it — the same way
 # an empty DOMAIN_ALIAS once did.
-#
-# The global options block must be FIRST in a Caddyfile, so it is prepended,
-# not appended. Guarded on its own marker because this script runs on EVERY
-# boot and a second copy is a file Caddy cannot parse. (The boot-time image
-# extract normally restores a pristine Caddyfile first; the guard covers the
-# paths that do not.)
-if [ -n "$APPS_SUBDOMAIN_BASE" ] && [ -f "$APP_DIR/Caddyfile" ]; then
-    if [ ! -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
-        echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
-    elif grep -q on_demand_tls "$APP_DIR/Caddyfile"; then
-        :  # already wired this boot — idempotent
-    else
-        {
-            printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
-            cat "$APP_DIR/Caddyfile"
+if [ -f "$APP_DIR/Caddyfile" ] && [ "$(head -n 1 "$APP_DIR/Caddyfile")" != "{" ]; then
+    APPS_WIRED=""
+    if [ -n "$APPS_SUBDOMAIN_BASE" ]; then
+        if [ -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
+            APPS_WIRED=1
+        else
+            echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
+        fi
+    fi
+    {
+        printf '{\n\tlog default {\n\t\toutput stderr\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>headers>Cf-Access-Jwt-Assertion replace REDACTED\n\t\t}\n\t}\n'
+        if [ -n "$APPS_WIRED" ]; then
+            printf '\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n'
+        fi
+        printf '}\n\n'
+        cat "$APP_DIR/Caddyfile"
+        if [ -n "$APPS_WIRED" ]; then
             printf '\n'
             cat "$APP_DIR/Caddyfile.apps-subdomain"
-        } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+        fi
+    } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+    if [ -n "$APPS_WIRED" ]; then
         echo "INFO: data-app subdomains wired for *.$APPS_SUBDOMAIN_BASE (per-app certs via on-demand TLS)"
     fi
 fi
@@ -1035,11 +1051,9 @@ fi
 # deployments never define `worker`/`gateway` at all, so this always
 # prints nothing there — the one-shot recreate path below is unchanged.
 list_api_replicas() {
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || return 0
-    grep -qx worker <<<"$services" || return 0
-    grep -qx gateway <<<"$services" || return 0
-    grep -E '^api[0-9]+$' <<<"$services" | sort || true
+    grep -qx worker <<<"$RESOLVED_SERVICES" || return 0
+    grep -qx gateway <<<"$RESOLVED_SERVICES" || return 0
+    grep -E '^api[0-9]+$' <<<"$RESOLVED_SERVICES" | sort || true
 }
 
 # wait_for_readyz: polls /readyz INSIDE the replica's own container — api
@@ -1086,13 +1100,42 @@ recreate_role_split() {
 
     local svc
     for svc in "$@"; do
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$svc"
+        if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$svc"; then
+            send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — docker compose up -d --no-deps $svc exited non-zero. Remaining api replicas left on the previous image."
+            return 1
+        fi
         if ! wait_for_readyz "$svc"; then
             send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — $svc did not report /readyz ready within ${READYZ_POLL_TIMEOUT}s. Remaining api replicas left on the previous image."
             return 1
         fi
         logger -t agnes-auto-upgrade "rolling recreate: $svc ready, proceeding"
     done
+    converge_proxy_alone || return 1
+}
+
+proxy_up_and_serving() {
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$1" </dev/null || return 1
+    local waited=0
+    while :; do
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} exec -T "$1" wget -qO /dev/null -T 3 http://127.0.0.1:2019/config/ </dev/null 2>/dev/null && return 0
+        [ "$waited" -ge "$PROXY_READY_TIMEOUT" ] && return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+PROXY_READY_TIMEOUT="${AGNES_AUTO_UPGRADE_PROXY_TIMEOUT:-20}"
+case "$PROXY_READY_TIMEOUT" in
+    ''|*[!0-9]*|?????*) PROXY_READY_TIMEOUT=20 ;;
+esac
+converge_proxy_alone() {
+    local proxy
+    while IFS= read -r proxy; do
+        proxy_up_and_serving "$proxy" && continue
+        proxy_up_and_serving "$proxy" && continue
+        send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rollout — $proxy did not come back serving its configuration after two attempts once the api replicas were rolled; the remaining services were not converged."
+        return 1
+    done < <(grep -xE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || true)
 }
 
 # sync_or_refresh_busy: populates the DEFER_REASON array (global) and
@@ -1108,14 +1151,12 @@ recreate_role_split() {
 # worse than interrupting a hypothetical sync.
 premigrate_new_image() {
     [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q 2>/dev/null | head -1)" ] || return 0
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
-    grep -qx migrate <<<"$services" || return 0
+    grep -qx migrate <<<"$RESOLVED_SERVICES" || return 0
     if [ "$(cat "$PREMIGRATE_FAILED_MARKER" 2>/dev/null || true)" = "$TAG_ID" ]; then
         echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed on an earlier tick - holding the running stack until a new image arrives"
         return 1
     fi
-    if grep -qx postgres <<<"$services"; then
+    if grep -qx postgres <<<"$RESOLVED_SERVICES"; then
         docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-recreate --wait postgres >/dev/null 2>&1 || true
     fi
     if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T migrate >"$PREMIGRATE_LOG" 2>&1); then
@@ -1162,6 +1203,11 @@ sync_or_refresh_busy() {
 # environment `up`/`ps` below will use. Single-container deployments never
 # define `worker`/`gateway`, so API_REPLICAS is always empty there and the
 # one-shot recreate path is exercised unchanged.
+if ! RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
+    && ! RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null); then
+    logger -t agnes-auto-upgrade "WARN: docker compose config --services failed twice; skipping this tick so the topology is not guessed"
+    exit 0
+fi
 API_REPLICAS=()
 while IFS= read -r _api_svc; do
     [ -n "$_api_svc" ] && API_REPLICAS+=("$_api_svc")
@@ -1173,11 +1219,11 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     # them is a valid drift reference; `worker` is never gated behind the
     # tls/gcplogs profile logic above, unlike `app` itself under mtier
     # (profiles: ["standalone"], never started there).
-    DRIFT_REF_SERVICES=(worker)
+    DRIFT_REF_SERVICES=(worker gateway "${API_REPLICAS[@]}")
 else
     ROLE_SPLIT=0
     DRIFT_REF_SERVICES=(app)
-    _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    _services=$RESOLVED_SERVICES
     if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
         DRIFT_REF_SERVICES=()
         while IFS= read -r _ref_svc; do
@@ -1214,6 +1260,7 @@ CONFIG_MARKER=/opt/agnes/.agnes-config-applied
 # First-deferred-tick timestamp for the drift now pending (see the defer
 # guard below). Absent = nothing has been deferred since the last recreate.
 DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
+ROLLOUT_MARKER=/opt/agnes/.agnes-rollout-pending
 PREMIGRATE_FAILED_MARKER=/opt/agnes/.agnes-premigrate-failed
 PREMIGRATE_LOG=/opt/agnes/.agnes-premigrate-failed.log
 if [ ! -f "$CONFIG_MARKER" ]; then
@@ -1227,10 +1274,14 @@ else
     publish_config_hash
 fi
 
-if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
+ROLLOUT_PENDING=0
+[ -f "$ROLLOUT_MARKER" ] && ROLLOUT_PENDING=1
+
+if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING" = "1" ]; then
     REASON=()
     [ "$IMAGE_DRIFT" = "1" ] && REASON+=("image drift")
     [ "$CONFIG_DRIFT" = "1" ] && REASON+=("config files")
+    [ "$ROLLOUT_PENDING" = "1" ] && REASON+=("unfinished rollout")
 
     # Sync-in-flight defer guard. ``docker compose up -d`` recreates the
     # uvicorn worker, which kills any in-flight extractor / materialized
@@ -1331,20 +1382,13 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # so the next tick re-detects the same pending drift and retries; the
     # remaining api replicas are left serving the previous image.
     if [ "$ROLE_SPLIT" = "1" ]; then
+        : > "$ROLLOUT_MARKER"
         if ! recreate_role_split "${API_REPLICAS[@]}"; then
             echo "$(date): role-split rolling recreate ABORTED (${REASON[*]}) — see logs/alert" >&2
             exit 1
         fi
-        # The rolling recreate touches only worker/gateway/api replicas, and
-        # the every-tick retry above only starts a DOWN engine — so on a VM
-        # that is both role-split and kai-agent-enabled, an engine image bump
-        # would otherwise never land via the tick. Recreate it tolerantly
-        # here; `up -d kai-agent` no-ops when nothing about it drifted.
-        if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
-            docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d kai-agent >/dev/null 2>&1 \
-                || logger -t agnes-auto-upgrade "WARN: kai-agent engine sidecar failed to recreate after the role-split rollout; next tick retries"
-        fi
-    elif [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
+    fi
+    if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
         # The optional kai-agent engine overlay (startup-script section 4c)
         # must not gate the app's recreate: the engine's one-shot migrate is
         # a hard start condition for the ENGINE service, and under `set -e`
@@ -1367,6 +1411,7 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    rm -f "$ROLLOUT_MARKER"
     publish_config_hash
     # This drift is applied — the next deferral starts its own clock.
     rm -f "$DEFER_MARKER"

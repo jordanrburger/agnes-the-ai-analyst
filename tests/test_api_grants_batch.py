@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import uuid
 
-from src.repositories import data_packages_repo, resource_grants_repo, user_groups_repo
+import pytest
+
+from src.repositories import (
+    data_apps_repo,
+    data_packages_repo,
+    marketplace_registry_repo,
+    resource_grants_repo,
+    user_groups_repo,
+)
 
 
 def _group() -> str:
@@ -80,4 +88,79 @@ def test_an_item_repeated_in_the_batch_is_refused(seeded_app):
 
     assert r.status_code == 422, r.text
     assert [(i["index"], i["error"]) for i in r.json()["detail"]["items"]] == [(1, "duplicate_in_batch")]
+    assert resource_grants_repo().list_all(group_id=gid) == []
+
+
+def _single(seeded_app, gid, resource_type, resource_id):
+    return seeded_app["client"].post(
+        "/api/admin/grants",
+        json={"group_id": gid, "resource_type": resource_type, "resource_id": resource_id},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+def _marketplace() -> str:
+    mid = f"mk-{uuid.uuid4().hex[:8]}"
+    marketplace_registry_repo().register(id=mid, name=mid, url="https://example.invalid/repo.git")
+    return mid
+
+
+def _data_app() -> str:
+    slug = f"app-{uuid.uuid4().hex[:8]}"
+    data_apps_repo().create(slug=slug, name=slug, owner_user_id="test")
+    return slug
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "make_id", "status"),
+    [
+        ("marketplace_plugin", lambda: f"nope-{uuid.uuid4().hex[:8]}/alpha", 404),
+        ("marketplace_plugin", lambda: _marketplace(), 404),
+        ("marketplace_plugin", lambda: f"{_marketplace()}//alpha", 404),
+        ("marketplace_plugin", lambda: f"{_marketplace()}/unsynced", 201),
+        ("data_app", lambda: "no-such-app", 404),
+        ("data_app", lambda: _data_app(), 201),
+        ("slack_channel", lambda: "#sales", 404),
+        ("slack_channel", lambda: "D0123ABCD", 404),
+        ("slack_channel", lambda: "C0123ABCD", 201),
+    ],
+)
+def test_grant_ids_of_marketplace_plugin_data_app_and_slack_channel_are_checked(
+    seeded_app, resource_type, make_id, status
+):
+    gid, rid = _group(), make_id()
+
+    r = _single(seeded_app, gid, resource_type, rid)
+
+    assert r.status_code == status, r.text
+    if status == 404:
+        assert r.json()["detail"]["error"] == "resource_not_found"
+        assert resource_grants_repo().list_all(group_id=gid) == []
+
+
+def test_batch_with_unknown_marketplace_data_app_and_slack_channel_writes_nothing(seeded_app):
+    gid = _group()
+    items = [
+        {"op": "create", "group_id": gid, "resource_type": "marketplace_plugin", "resource_id": "nope/alpha"},
+        {"op": "create", "group_id": gid, "resource_type": "data_app", "resource_id": "no-such-app"},
+        {"op": "create", "group_id": gid, "resource_type": "slack_channel", "resource_id": "#sales"},
+        {
+            "op": "create",
+            "group_id": gid,
+            "resource_type": "marketplace_plugin",
+            "resource_id": f"{_marketplace()}//alpha",
+        },
+    ]
+
+    r = _post(seeded_app, items)
+
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "grant_batch_refused"
+    assert [(i["index"], i["status"], i["error"]) for i in detail["items"]] == [
+        (0, 404, "resource_not_found"),
+        (1, 404, "resource_not_found"),
+        (2, 404, "resource_not_found"),
+        (3, 404, "resource_not_found"),
+    ]
     assert resource_grants_repo().list_all(group_id=gid) == []

@@ -7,6 +7,7 @@ import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard, type ConnectionTone } from '../../../patterns/ConnectionCard'
 import { formatTimestamp } from '../../../patterns'
+import { toast } from '../../../patterns/toast'
 import { modelOption } from '../copy'
 import { messageOf, OVERVIEW_QUERY_KEY, type ServerConfigApi, type SettingsResponse } from '../api'
 import {
@@ -193,13 +194,7 @@ function ProcessList({
           return (
             <div
               key={target}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 16,
-                padding: '8px 0',
-              }}
+              className="tw:flex tw:justify-between tw:items-center tw:gap-4 tw:py-2 tw:px-0"
             >
               <div>
                 <strong>{nameOf(target)}</strong>
@@ -552,6 +547,91 @@ function SummariesConnection({ api }: { api: ApiClient }) {
   )
 }
 
+type GuestAction = 'end' | 'rotate'
+
+const GUEST_ACTIONS: Record<
+  GuestAction,
+  { label: string; title: string; body: string; confirm: string; done: string }
+> = {
+  end: {
+    label: 'End all guest sessions',
+    title: 'End every artifact guest session?',
+    body: 'Every guest on every artifact is signed out at once, and every unused sign-in code and link stops working. Guests keep their invitations and can sign in again. Members are not affected.',
+    confirm: 'End all guest sessions',
+    done: 'Every guest session and unused sign-in code has ended.',
+  },
+  rotate: {
+    label: 'Replace guest sign-in key',
+    title: 'Replace the guest sign-in key?',
+    body: 'Agnes makes a new key and never shows it. Every guest session and every unused sign-in code and link ends at once; guests sign in again with a new code. Members are not affected.',
+    confirm: 'Replace key',
+    done: 'The guest sign-in key was replaced and every guest session has ended.',
+  },
+}
+
+function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: boolean }) {
+  const [asking, setAsking] = useState<GuestAction | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const run = async (action: GuestAction) => {
+    setBusy(true)
+    setError(null)
+    try {
+      if (action === 'end') await unwrap(api.POST('/api/admin/artifact-guests/end-sessions'))
+      else await unwrap(api.POST('/api/admin/artifact-guests/challenge-key/rotate'))
+      setAsking(null)
+      toast.success(GUEST_ACTIONS[action].done)
+    } catch (err) {
+      setError(plainError(err).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const open = asking ? GUEST_ACTIONS[asking] : null
+  return (
+    <ConnectionCard
+      id="card-artifact-guests"
+      title="Artifact guests"
+      about="People outside your organization invited to one artifact sign in with a code sent by email. Use these if a guest sign-in may have leaked or guests must leave at once."
+      status={allowed ? { tone: 'ok', text: 'On' } : { tone: 'off', text: 'Off' }}
+      note={
+        <WriteControls>
+          <div className="tw:flex tw:flex-wrap tw:gap-2">
+            {(Object.keys(GUEST_ACTIONS) as GuestAction[]).map((action) => (
+              <Button
+                key={action}
+                variant="danger"
+                size="small"
+                disabled={busy}
+                disabledReason={busy ? 'Wait until the current action finishes.' : undefined}
+                onClick={() => {
+                  setError(null)
+                  setAsking(action)
+                }}
+              >
+                {GUEST_ACTIONS[action].label}
+              </Button>
+            ))}
+          </div>
+          {open && asking && (
+            <ConfirmAction
+              open
+              tone="danger"
+              title={open.title}
+              body={open.body}
+              confirmLabel={open.confirm}
+              busy={busy}
+              error={error ?? undefined}
+              onCancel={() => setAsking(null)}
+              onConfirm={() => void run(asking)}
+            />
+          )}
+        </WriteControls>
+      }
+    />
+  )
+}
+
 export const operationsModules: ConnectionModule[] = [
   {
     area: 'server',
@@ -569,5 +649,16 @@ export const operationsModules: ConnectionModule[] = [
     area: 'integrations',
     replaces: ['artifact-summaries-section'],
     render: ({ api }) => <SummariesConnection api={api} />,
+  },
+  {
+    area: 'integrations',
+    replaces: [],
+    render: ({ data, api }) =>
+      valueOf(data, 'features.artifact_guests') === true ? (
+        <GuestAccessConnection
+          api={api}
+          allowed={valueOf(data, 'features.artifact_guests_enabled') !== false}
+        />
+      ) : null,
   },
 ]

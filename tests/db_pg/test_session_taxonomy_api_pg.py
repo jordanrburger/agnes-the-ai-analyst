@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.db_pg.test_session_taxonomy_naming_pg import ScriptedLLM, _seed
+from tests.db_pg.test_session_taxonomy_naming_pg import NOW, ScriptedLLM, _seed
 
 ROOT = "/api/admin/session-analysis/taxonomy"
 
@@ -43,7 +43,10 @@ def _nodes(client, token, level):
     return [n for n in tree["nodes"] if n["level"] == level]
 
 
-def test_an_admin_reads_and_curates_the_taxonomy_and_every_edit_is_an_event(world):
+def test_an_admin_reads_and_curates_the_taxonomy_and_every_edit_is_an_event(world, monkeypatch):
+    from app.api.admin_session_taxonomy_health import window_since
+
+    monkeypatch.setattr("app.api.admin_session_taxonomy.window_since", lambda days: window_since(days, NOW))
     client, admin = world["client"], _auth(world["admin_token"])
 
     tree = client.get(ROOT, headers=admin).json()

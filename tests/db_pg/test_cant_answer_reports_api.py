@@ -16,11 +16,7 @@ def _h(token: str) -> dict:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, pg_engine):
-    from app import switches
-
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
     from app.auth.jwt import create_access_token
     from src.repositories import table_registry_repo, users_repo
 
@@ -114,9 +110,7 @@ def test_a_non_admin_reads_no_request(env):
     assert client.get(QUEUE, headers=_h(analyst)).status_code == 403
     assert client.get(f"{QUEUE}/{request['id']}", headers=_h(analyst)).status_code == 403
     assert (
-        client.post(
-            f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)
-        ).status_code
+        client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)).status_code
         == 403
     )
 
@@ -241,3 +235,72 @@ def test_a_duplicate_tells_nobody_and_one_failed_notice_stops_no_other(env, monk
     assert merged.status_code == 200 and sent == []
     added = client.post(f"{QUEUE}/{keep}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
     assert added.status_code == 200 and sorted(sent) == ["analyst1", "analyst2"]
+
+
+def test_a_source_hint_reaches_the_admin_and_in_progress_reaches_the_reporter(env, monkeypatch):
+    from app import switches
+
+    client, admin_token, analyst, analyst2 = env
+    hint = {"system": "NetSuite", "location": "finance.vendor_bills", "report": "", "quote": "it's in vendor_bills"}
+    assert _report(client, analyst, source_hint=hint).status_code == 201
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    start = f"{QUEUE}/{request['id']}/start"
+    assert client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["source_hints"] == []
+    off = client.post(start, headers=_h(admin_token))
+    assert off.status_code == 409 and off.json()["detail"]["code"] == "data_request_source_hints_disabled"
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "data_request_source_hints" or real(name))
+    no_quote = _report(client, analyst2, source_hint={**hint, "quote": ""})
+    assert no_quote.status_code == 400 and no_quote.json()["detail"]["code"] == "hint_quote_required"
+    noisy = {**hint, "system": "Net\x00Suite\u202e", "quote": "it's in\nvendor_bills"}
+    assert _report(client, analyst2, source_hint=noisy).status_code == 201
+    detail = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()
+    assert detail["source_hints"] == [hint] and detail["can_mark_in_progress"] is True
+
+    _notify(monkeypatch)
+    [item] = _admin_items("admin1")
+    assert "In NetSuite / finance.vendor_bills" in item["body"]
+
+    assert client.post(start, headers=_h(analyst)).status_code == 403
+    marked = client.post(start, headers=_h(admin_token))
+    assert marked.status_code == 200 and marked.json()["state"] == "in_progress"
+    [mine] = client.get(FILE, headers=_h(analyst2)).json()["items"]
+    assert mine["state"] == "in_progress" and mine["resolved_at"] is None
+    monkeypatch.setattr(switches, "switch_value", real)
+    assert [r["state"] for r in client.get(QUEUE, headers=_h(admin_token)).json()["items"]] == ["open"]
+    assert client.get(FILE, headers=_h(analyst2)).json()["items"][0]["state"] == "open"
+    added = client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
+    assert added.status_code == 200 and added.json()["state"] == "added"
+    assert client.post(start, headers=_h(admin_token)).status_code == 409
+
+
+def test_a_private_conversation_keeps_the_hint_but_not_the_quote(env, monkeypatch):
+    from app import switches
+    from app.api import cant_answer
+
+    client, admin_token, analyst, _analyst2 = env
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "data_request_source_hints" or real(name))
+    monkeypatch.setattr(cant_answer, "_private_conversation", lambda *args: True)
+    hint = {"system": "NetSuite", "location": "", "report": "", "quote": "ask finance, it's in NetSuite"}
+    assert _report(client, analyst, source_hint=hint).status_code == 201
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    detail = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()
+    assert detail["source_hints"] == [{**hint, "quote": ""}]
+
+
+def test_a_private_question_reaches_only_admins_who_may_read_conversations(env, monkeypatch):
+    from app.api import cant_answer
+    from app.auth import super_admin
+
+    client, admin_token, analyst, _analyst2 = env
+    monkeypatch.setattr(cant_answer, "_private_conversation", lambda *args: True)
+    assert _report(client, analyst, detail="looked in the orders table").status_code == 201
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    monkeypatch.setattr(super_admin, "can_read_transcripts", lambda *args, **kwargs: False)
+    [withheld] = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["request_reports"]
+    assert (withheld["question"], withheld["detail"]) == (cant_answer.PRIVATE_QUESTION, "")
+    monkeypatch.setattr(super_admin, "can_read_transcripts", lambda *args, **kwargs: True)
+    [shown] = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["request_reports"]
+    assert shown["question"] == "How many refunds per country last week?"

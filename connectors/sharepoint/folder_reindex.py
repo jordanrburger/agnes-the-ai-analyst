@@ -24,7 +24,27 @@ from src.sharepoint_access.store_types import UnverifiedBinding
 logger = logging.getLogger(__name__)
 
 FOLDER_REINDEX_JOB_KIND = "sharepoint-folder-reindex"
-FOLDER_REINDEX_TIMEOUT_S = 15 * 60
+FOLDER_REINDEX_TIMEOUT_SETTING = "extraction.folder_reindex_timeout_s"
+DEFAULT_FOLDER_REINDEX_TIMEOUT_S = 15 * 60
+
+
+def folder_reindex_timeout_s() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("extraction", "folder_reindex_timeout_s", default=DEFAULT_FOLDER_REINDEX_TIMEOUT_S)
+    try:
+        return max(int(raw), 1)
+    except (TypeError, ValueError):
+        return DEFAULT_FOLDER_REINDEX_TIMEOUT_S
+
+
+class _ReindexDeadline(crawler._Deadline):
+    def check(self) -> None:
+        if self.expired():
+            raise crawler.CrawlTimeout(
+                f"{FOLDER_REINDEX_TIMEOUT_SETTING} ({self.timeout_s:.0f}s) elapsed — stopping; "
+                "files indexed so far stay; reindex a subfolder to finish the rest"
+            )
 
 
 class ReindexFailure(StrEnum):
@@ -598,7 +618,7 @@ async def _reindex_async(
             stats=stats,
             cap=cap,
             max_file_mb=crawler._max_file_mb(),
-            deadline=crawler._Deadline(FOLDER_REINDEX_TIMEOUT_S),
+            deadline=_ReindexDeadline(folder_reindex_timeout_s()),
             recorder=None,
             stop_watcher=None,
             extra_exclude_prefixes=(),

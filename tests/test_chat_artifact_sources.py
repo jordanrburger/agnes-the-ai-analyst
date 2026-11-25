@@ -679,29 +679,24 @@ def test_resolve_artifact_has_no_url_without_a_reader_host(monkeypatch):
 
 
 def _principal(*artifact_ids: str):
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    return SessionPrincipal(
-        session_id="cs1",
-        participant_user_ids=["u1", "u2"],
-        participant_emails=["u1@example.com", "u2@example.com"],
-        intersection={"artifact": frozenset(artifact_ids)},
-    )
+    return AgentPrincipal(session_id="cs1", agent_id="agent-restricted", owner_user_id="u1", owner_email="u1@example.com", intersection={"artifact": frozenset(artifact_ids)})
 
 
-def test_a_co_session_principal_sees_only_what_its_intersection_holds(monkeypatch, artifacts_host):
+def test_a_restricted_principal_sees_only_what_its_intersection_holds(monkeypatch, artifacts_host):
     """Review on PR E: the live frame resolved artifacts as the OWNER and
-    went to every sink, so a co-drive participant who cannot read artifact
-    X still saw its title and link. A co-session resolves for the session's
-    effective principal — the participants' grant intersection — and a
-    public link never opens for a principal."""
+    went to every sink, so a reader who cannot read artifact
+    X still saw its title and link. A restricted session resolves for the
+    session's effective principal and a public link never opens for a
+    principal."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(visibility="public")))
     assert resolve_artifact("art1", _principal("art1"))["artifact_id"] == "art1"
     assert resolve_artifact("art1", _principal()) is None
     assert resolve_artifact("shr_cur", _principal()) is None
 
 
-def test_artifact_sources_for_a_participant_who_cannot_read_are_empty(monkeypatch, artifacts_host):
+def test_artifact_sources_for_a_principal_who_cannot_read_are_empty(monkeypatch, artifacts_host):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
     parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "art1"}, _read_result())]
     cannot = attach_artifact_sources({"declared": False, "claims": []}, parts, _principal())

@@ -256,7 +256,7 @@ def test_get_data_hides_sql_below_manage(monkeypatch):
             raise AssertionError("SQL looked up for a reader")
 
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub, **kw: None)
     out = api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None)
     assert out["queries"] == [{"name": "one"}]
 
@@ -298,3 +298,101 @@ def test_viewer_query_route_hands_the_request_to_the_refresh(state_backend, seed
         r = c.get(f"/api/artifacts/{pub['id']}/data/one", headers=headers)
         assert r.status_code == 200, r.text
     assert seen == ["sess_in_sandbox", None]
+
+
+_FETCH_BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "linear",
+            "tool": "list_issues",
+            "arguments": {"limit": 50},
+            "rows_path": "issues",
+            "columns": [{"name": "id", "path": "id", "type": "VARCHAR"}],
+        }
+    ],
+    "queries": [{"name": "issue_count", "over": "fetches", "sql": "SELECT count(*) AS n FROM issues"}],
+}
+
+
+def test_create_and_submit_take_the_object_form_with_fetches(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    r = c.post("/api/artifacts", json={"markdown": "# Issues", "queries": _FETCH_BUNDLE}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "fetches_disabled"
+
+    pub = c.post("/api/artifacts", json={"markdown": "# Issues"}, headers=tok).json()
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Issues v2", "base_version": 1, "queries": _FETCH_BUNDLE},
+        headers=tok,
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "fetches_disabled"
+
+    monkeypatch.setattr("src.artifacts.mcp_fetch_admission.enabled", lambda: True)
+    r = c.post("/api/artifacts", json={"markdown": "# Issues", "queries": _FETCH_BUNDLE}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "fetch_tool_not_allowed"
+
+    plain = [{"name": "one", "sql": "SELECT 1 AS x"}]
+    r = c.post("/api/artifacts", json={"markdown": "# Plain", "queries": plain}, headers=tok)
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"schema": 1},
+        {"schema": 1, "query": [{"name": "two", "sql": "SELECT 2"}]},
+        {"fetchs": []},
+        {"queries": False},
+    ],
+)
+def test_a_malformed_queries_document_is_refused_and_keeps_the_existing_queries(
+    state_backend, seeded_app_both, fake_store, monkeypatch, bad
+):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    queries = [{"name": "one", "sql": "SELECT 1 AS x"}]
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "queries": queries}, headers=tok).json()
+
+    r = c.post("/api/artifacts", json={"markdown": "# New", "queries": bad}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_queries"
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Dash v2", "base_version": 1, "queries": bad},
+        headers=tok,
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_queries"
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok).status_code == 200
+    )
+    view = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).json()
+    assert [q["name"] for q in view["queries"]] == ["one"]
+
+
+def test_version_locks_need_the_manage_level(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "instance_audience": "everyone"}, headers=owner).json()
+    path = f"/api/artifacts/{pub['id']}/data-settings"
+    unlocked = c.put(path, json={"certified_locks": {"big": False}}, headers=owner)
+    assert unlocked.status_code == 200 and unlocked.json()["certified_locks"] == []
+    assert c.put(path, json={"certified_locks": {"big": True}}, headers=owner).status_code == 422
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="reader1", email="reader@test.com", name="Reader")
+    reader = _auth(create_access_token("reader1", "reader@test.com"))
+    assert c.put(path, json={"certified_locks": {"big": False}}, headers=reader).status_code in (403, 404)
+    body = {"markdown": "# Dash", "data_settings": {"certified_locks": {"big": True}}}
+    assert c.post("/api/artifacts", json=body, headers=owner).status_code == 422

@@ -1131,7 +1131,7 @@ Notes:
   mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
   `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
   the mirror, re-points nothing and opens no issue. Use the workflow rather
-  than a local `docker` push: only these workflows can write to the mirror.
+  than a local `docker` push: only these workflows write the app's tags to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -1435,8 +1435,22 @@ is one verdict message per candidate, posted at the end.
     `tests/remote/profiles/regression.yaml` to both instances
     (`apply_profile.py --apply --check`), fingerprints them and compares the
     fingerprints. Instances that differ stop the run with no verdict: the
-    comparison would be meaningless. So does a profile that was applied but
-    needs a restart (`apply_profile.py` exit 3): the record says "restart
+    comparison would be meaningless. The comparison leaves out what says
+    nothing about the candidate: build tag and version; per-instance identity
+    and endpoints (`instance.slug`, object-store locations, AI gateway
+    endpoints, leaves named `project_id`: `PER_INSTANCE_PATHS`,
+    `PER_INSTANCE_PATTERN` and `NEVER_HASHED_LEAVES` in
+    `scripts/rc/fingerprint.py`); a switch unless both
+    releases have it and one instance pins it (sets it, or reports it locked); a setting unless both releases
+    have it and one instance configures it; settings and config values under
+    profile keys unknown on either release; and keys the candidate lists as retired (a leftover
+    `chat.bootstrap_marketplace` on the baseline, for example). A retired key
+    is skipped by name, whatever the baseline sets it to: when a failing
+    test exercises that behaviour, compare the baseline's effective behaviour
+    with the candidate's for the same test case. Within the
+    sections the profile touches, a captured config value present on only one
+    instance, or with a different effective value, still stops the run.
+    So does a profile that was applied but needs a restart (`apply_profile.py` exit 3): the record says "restart
     pending on <instance>" and nothing is restarted.
   - **S2 upgrade.** Not part of the run yet: it is tracked in
     [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
@@ -1488,6 +1502,14 @@ is one verdict message per candidate, posted at the end.
     says "the tests did not run" when S0 or S1 stopped the run and "the tests
     did not finish" when a later stage did, lists only the first stage that
     did not finish (the later ones never started) and shows no finding counts.
+  - A shard that did not finish on qa-baseline alone, while every candidate
+    shard finished, does not stop the run: S4 re-runs every candidate failure
+    of that shard on qa-baseline (a partial qa-baseline report settles
+    nothing), and the candidate's failures are classified from those re-runs.
+    The unfinished qa-baseline shard is listed under "Did not finish", and
+    GREEN becomes AMBER because any known issue in that shard could not be
+    checked against qa-baseline. A missing or unreadable S4 result is still no verdict
+    (S4), with the qa-baseline shard listed after it.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails. Every
   entry names its open tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`)

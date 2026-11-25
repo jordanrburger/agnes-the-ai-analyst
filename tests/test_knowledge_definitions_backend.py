@@ -14,6 +14,7 @@ from tests.test_api_stack_views import (
 
 from tests._page_refusal import refused_with
 
+
 def _metric(**over):
     return {"id": "m/x", "name": "x", "display_name": "X", **over}
 
@@ -123,13 +124,21 @@ def test_usage_is_off_when_knowledge_is_off(seeded_app, monkeypatch):
 
 
 def test_usage_lists_only_readable_packages_and_emits_no_view_event(seeded_app, monkeypatch):
+    from src.repositories import glossary_repo, metric_repo
+
     monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
-    monkeypatch.setattr(
-        defs, "_readable_metrics", lambda user, conn: [_metric(id="m/u", display_name="U One", table_name="Usage Tbl")]
-    )
-    monkeypatch.setattr(defs, "_readable_terms", lambda user: [])
-    monkeypatch.setattr(defs, "approved_metric_ids", lambda ids: set())
     _register_table("usage_tbl", "Usage Tbl")
+    metric_repo().create(
+        id="m/u",
+        name="usage_revenue",
+        display_name="Usage Revenue",
+        category="core",
+        sql="SELECT 1",
+        table_name="Usage Tbl",
+        synonyms=["Usage ARR"],
+    )
+    glossary_repo().create(id="usage-term", term="Usage ARR", definition="Revenue from usage")
+    glossary_repo().create(id="unused-term", term="Other revenue", definition="Unrelated")
     gid = _create_group_with_analyst("UsageG")
     shown = _create_package("usage-shown")
     hidden = _create_package("usage-hidden")
@@ -139,7 +148,10 @@ def test_usage_lists_only_readable_packages_and_emits_no_view_event(seeded_app, 
     before = _telemetry_count("data_package.view", "analyst1", "usage-shown")
     resp = seeded_app["client"].get("/api/knowledge/definition-usage", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200, resp.text
-    assert [p["slug"] for p in resp.json()["usage"]["def:metric:m/u"]] == ["usage-shown"]
+    assert resp.json()["usage"] == {
+        "def:metric:m/u": [{"slug": "usage-shown", "name": "ViewPkg"}],
+        "def:term:usage-term": [{"slug": "usage-shown", "name": "ViewPkg"}],
+    }
     assert _telemetry_count("data_package.view", "analyst1", "usage-shown") == before
 
 

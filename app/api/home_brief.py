@@ -9,6 +9,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api import home_day
@@ -167,7 +168,7 @@ def _record(item: DayFeedItem) -> dict[str, Any]:
 async def _previous(request: Request, user: dict, meeting: DayFeedItem, zone: ZoneInfo | None) -> DayFeedItem | None:
     from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
 
-    target = home_day._target(user, "meetings")
+    target = await run_in_threadpool(home_day._target, user, "meetings")
     if isinstance(target, DayFeed) or not meeting.start:
         return None
     day = home_day._today(zone)
@@ -233,7 +234,7 @@ async def day_brief(body: BriefRequest, request: Request, user: dict = Depends(g
 
     zone = home_day._zone(body.tz)
     own_kind, other_kind = ("meetings", "tasks") if body.kind == "meeting" else ("tasks", "meetings")
-    target = home_day._target(user, own_kind)
+    target = await run_in_threadpool(home_day._target, user, own_kind)
     if isinstance(target, DayFeed):
         return _feed_state(target)
     numbers = hashlib.sha256(json.dumps([n.model_dump() for n in body.numbers]).encode()).hexdigest()[:16]
@@ -242,7 +243,7 @@ async def day_brief(body: BriefRequest, request: Request, user: dict = Depends(g
         cached = _briefs.get(key)
         if cached is not None:
             return cached
-    _rate_limit(str(user["id"]))
+    await run_in_threadpool(_rate_limit, str(user["id"]))
     feed = await home_day.day_feed(own_kind, request, user, zone)
     if feed.state != "ready":
         return _feed_state(feed)
@@ -279,7 +280,7 @@ async def day_brief(body: BriefRequest, request: Request, user: dict = Depends(g
         data[sid] = {"kind": "Home number", **number.model_dump(exclude_none=True)}
 
     try:
-        extractor = _extractor()
+        extractor = await run_in_threadpool(_extractor)
     except ValueError:
         return DayBrief(state="not_configured", message="Briefs need a server-side model. An admin sets one up.")
     except Exception:

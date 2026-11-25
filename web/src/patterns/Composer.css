@@ -27,7 +27,7 @@
 }
 
 .composer__box[data-dragging] {
-  border-color: var(--ds-primary);
+  border-color: var(--ds-accent);
 }
 
 .composer__box[data-disabled] {
@@ -49,7 +49,7 @@
 }
 
 .composer__lead {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .composer__icon {
@@ -76,8 +76,8 @@
   background: transparent;
   color: var(--ds-text-primary);
   font: inherit;
-  font-size: 15px;
-  line-height: 20px;
+  font-size: var(--fs-15, 15px);
+  line-height: var(--lh-15, 20px);
   padding: 10px 8px;
   max-height: 180px;
 }
@@ -91,7 +91,7 @@
   height: 36px;
   margin: 2px;
   cursor: pointer;
-  background: var(--ds-primary);
+  background: var(--ds-action);
   color: var(--ds-primary-ink);
   transition:
     background 0.15s ease,
@@ -119,7 +119,8 @@
 }
 
 .composer--large .composer__input {
-  font-size: 16px;
+  font-size: var(--fs-16, 16px);
+  line-height: var(--lhr-16, 20px);
   padding: 12px 8px;
 }
 
@@ -151,7 +152,8 @@
 }
 
 .composer__menu-hint {
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   color: var(--ds-text-muted);
 }
 
@@ -243,7 +245,7 @@
   overflow: hidden;
   font-size: var(--fs-13, 13px);
   font-weight: var(--fw-600, 600);
-  line-height: 18px;
+  line-height: var(--lh-13, 18px);
   color: var(--ds-text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -251,7 +253,7 @@
 
 .composer__file-meta {
   font-size: var(--fs-12, 12px);
-  line-height: 16px;
+  line-height: var(--lh-12, 16px);
   color: var(--ds-text-muted);
 }
 
@@ -303,8 +305,8 @@
 }
 
 .composer-shell > form textarea {
-  font-size: 15px;
-  line-height: 20px;
+  font-size: var(--fs-15, 15px);
+  line-height: var(--lh-15, 20px);
   padding-block: 10px;
 }
 
@@ -320,6 +322,7 @@
 
 .composer__hint {
   margin: 6px 12px 0;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   color: var(--ds-text-muted);
 }

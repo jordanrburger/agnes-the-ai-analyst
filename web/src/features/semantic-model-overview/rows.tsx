@@ -1,12 +1,23 @@
 import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { AppLink, type Column } from '../../patterns'
+import { Tooltip, TooltipProvider, Truncated } from '@keboola/design'
+import { Pencil, X } from '@keboola/design/icons'
+import { AppLink, StatusMark, type Column } from '../../patterns'
+import { IconButton } from '../../patterns/IconButton'
 import { crossHref, objectHref } from './links'
-import type { OverviewRow, OverviewTab, SemanticModelOverview } from './types'
+import type {
+  DatasetLinkActions,
+  DatasetTable,
+  OverviewRow,
+  OverviewTab,
+  SemanticModelOverview,
+} from './types'
 
 const MUTED = 'tw:text-muted-foreground'
 
 const dash = <span className={MUTED}>—</span>
+
+const SHOW_ON_ROW_HOVER = 'row-hover-reveal'
 
 function column(id: string, header: string, headTitle?: string): Column<OverviewRow> {
   return { id, header, headTitle, cell: (row) => row.cells[id] }
@@ -50,6 +61,81 @@ export const TAB_COLUMNS: Record<OverviewTab, Column<OverviewRow>[]> = {
   ],
 }
 
+export const DATASET_COLUMNS_WITH_TABLE: Column<OverviewRow>[] = [
+  column('name', 'Name'),
+  column('source', 'Source'),
+  column('table', 'Table'),
+  column('fields', 'Fields'),
+  column('description', 'Description'),
+  column('related', 'Related'),
+]
+
+const UNMAPPED_REASONS: Record<string, string> = {
+  no_source: 'The dataset names no source.',
+  not_db_schema_table: 'Its source is not DATABASE.SCHEMA.TABLE.',
+  no_registered_table: 'No registered table matches its source.',
+  link_target_missing: 'The linked table is no longer registered.',
+}
+
+function tableCell(
+  name: string,
+  table: DatasetTable | null | undefined,
+  actions?: DatasetLinkActions,
+) {
+  if (!table) return dash
+  const manual = table.status === 'linked' && table.via === 'manual'
+  const reason = UNMAPPED_REASONS[table.reason ?? ''] ?? 'No registered table matches.'
+  return (
+    <span className="tw:flex tw:items-center tw:gap-1">
+      {table.status === 'linked' ? (
+        table.table_id ? (
+          <code className="tw:text-xs">{table.table_id}</code>
+        ) : (
+          <span className={MUTED}>Restricted table</span>
+        )
+      ) : (
+        <TooltipProvider>
+          <Tooltip tooltip={reason} placement="top" triggerAsChild>
+            <span>
+              <StatusMark tone="needs-you" label="Unmapped" />
+            </span>
+          </Tooltip>
+        </TooltipProvider>
+      )}
+      {actions && (
+        <IconButton
+          variant="invisible"
+          size="icon-xs"
+          className={SHOW_ON_ROW_HOVER}
+          label={table.status === 'linked' ? 'Change table' : 'Link table'}
+          onClick={() => actions.link(name)}
+        >
+          <Pencil aria-hidden size={12} className="tw:text-muted-foreground" />
+        </IconButton>
+      )}
+      {actions && manual && (
+        <IconButton
+          variant="invisible"
+          size="icon-xs"
+          className={SHOW_ON_ROW_HOVER}
+          label="Remove link"
+          onClick={() => actions.unlink(name)}
+        >
+          <X aria-hidden size={12} className="tw:text-muted-foreground" />
+        </IconButton>
+      )}
+    </span>
+  )
+}
+
+function sourceCell(source: string) {
+  return (
+    <span className="tw:block tw:min-w-40 tw:max-w-64">
+      <Truncated text={source} className="tw:font-mono tw:text-xs" />
+    </span>
+  )
+}
+
 function dataset(
   slug: string,
   name: string,
@@ -66,6 +152,7 @@ function dataset(
 export function overviewRows(
   overview: SemanticModelOverview,
   modelId: string | undefined,
+  linkActions?: DatasetLinkActions,
 ): OverviewRow[] {
   const { slug } = overview
   switch (overview.active_tab) {
@@ -74,7 +161,8 @@ export function overviewRows(
         key: d.name,
         cells: {
           name: <AppLink href={objectHref(slug, 'dataset', d.name, modelId)}>{d.name}</AppLink>,
-          source: d.source ?? dash,
+          source: d.source ? sourceCell(d.source) : dash,
+          table: tableCell(d.name, d.table, linkActions),
           fields: d.field_count,
           description: d.description ?? '',
           related: (

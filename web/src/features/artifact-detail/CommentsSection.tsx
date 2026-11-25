@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import {
   ConfirmAction,
@@ -13,7 +14,14 @@ import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
-import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, commentHeading, emptyText } from './comments'
+import { AddImageButton, useCommentImages } from './CommentImageDrop'
+import {
+  COMMENT_BODY_MAX,
+  COMMENT_TITLE_MAX,
+  commentHeading,
+  emptyText,
+  guestDiscussionNote,
+} from './comments'
 import { humanError } from '../../api/errorMessages'
 
 const FILTERS: { value: CommentFilter; label: string }[] = [
@@ -38,6 +46,7 @@ export interface CommentsSectionProps {
   reviewUrl: string | null | undefined
   liveVersions: number[]
   importedFirst?: boolean
+  imagesEnabled?: boolean
   onChanged: () => void
 }
 
@@ -52,9 +61,11 @@ export function CommentsSection({
   reviewUrl,
   liveVersions,
   importedFirst = false,
+  imagesEnabled = false,
   onChanged,
 }: CommentsSectionProps) {
   const ids = { title: useId(), body: useId() }
+  const csrfToken = useRouteContext({ from: '__root__' }).bootstrap.csrf_token
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<CommentFilter>('open')
   const [confirm, setConfirm] = useState<Pending>(null)
@@ -102,6 +113,13 @@ export function CommentsSection({
       refresh()
     },
     onError: (error) => setProblem(`Could not post the comment: ${error.message}`),
+  })
+  const images = useCommentImages({
+    artifactId,
+    csrfToken,
+    fieldId: ids.body,
+    setBody,
+    busy: post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
   })
 
   const data = list.data
@@ -210,7 +228,7 @@ export function CommentsSection({
         </Note>
       )}
       {data?.may_comment && (
-        <div className="tw:flex tw:flex-col tw:gap-2">
+        <div className="tw:flex tw:flex-col tw:gap-2" {...(imagesEnabled ? images.form : {})}>
           <p className="tw:m-0 tw:font-semibold">Write a document comment</p>
           <FormGroup>
             <Label htmlFor={ids.title}>Title (optional)</Label>
@@ -232,10 +250,23 @@ export function CommentsSection({
               onValueChange={setBody}
             />
             {head && <FormGroup.Help>About v{head} (the current version).</FormGroup.Help>}
+            {guestDiscussionNote(data?.guest_visibility) && (
+              <FormGroup.Help>{guestDiscussionNote(data?.guest_visibility)}</FormGroup.Help>
+            )}
+            {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>
-          <div>
+          <div className="tw:flex tw:items-center tw:gap-2">
+            {imagesEnabled && (
+              <AddImageButton
+                disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+                onFiles={images.add}
+              />
+            )}
             <Button
-              disabled={post.isPending}
+              disabled={post.isPending || images.uploading}
+              disabledReason={
+                images.uploading ? 'Wait for the image to finish uploading.' : undefined
+              }
               onClick={() => (body.trim() ? post.mutate() : setProblem('Write the comment first.'))}
             >
               {post.isPending ? 'Posting…' : 'Post'}

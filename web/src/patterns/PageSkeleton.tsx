@@ -8,6 +8,8 @@ export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 
 export interface PageSkeletonProps {
   kind?: PageSkeletonKind
   label?: ReactNode
+  single?: boolean
+  nav?: boolean
 }
 
 const ROWS = 6
@@ -63,7 +65,14 @@ function Field() {
   )
 }
 
-function Body({ kind }: { kind: PageSkeletonKind }) {
+function Body({ kind, single }: { kind: PageSkeletonKind; single: boolean }) {
+  if (kind === 'detail' && single)
+    return (
+      <div className="page-skeleton__main">
+        <Block lines={4} />
+        <Block />
+      </div>
+    )
   if (kind === 'detail')
     return (
       <div className="page-skeleton__cols">
@@ -119,7 +128,12 @@ function Body({ kind }: { kind: PageSkeletonKind }) {
   )
 }
 
-export function PageSkeleton({ kind = 'page', label = 'Loading…' }: PageSkeletonProps) {
+export function PageSkeleton({
+  kind = 'page',
+  label = 'Loading…',
+  single = false,
+  nav = false,
+}: PageSkeletonProps) {
   const host = usePaneHost()
   return (
     <div
@@ -130,9 +144,12 @@ export function PageSkeleton({ kind = 'page', label = 'Loading…' }: PageSkelet
       role="status"
     >
       <span className="tw:sr-only">{label}</span>
-      <div aria-hidden="true">
-        {!host && <Header />}
-        <Body kind={kind} />
+      <div aria-hidden="true" className={nav ? 'page-skeleton__with-nav' : undefined}>
+        {nav && <div className="page-skeleton__nav" />}
+        <div className={nav ? 'page-skeleton__article' : undefined}>
+          {!host && <Header />}
+          <Body kind={kind} single={single} />
+        </div>
       </div>
     </div>
   )

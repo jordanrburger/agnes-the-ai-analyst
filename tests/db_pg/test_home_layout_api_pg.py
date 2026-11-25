@@ -96,3 +96,49 @@ def test_agent_credentials_are_refused(ctx):
         assert c.delete("/api/me/home/layout", headers=admin).status_code == 403
     finally:
         c.app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.parametrize(
+    "path,field,expected,analyst_status",
+    [
+        pytest.param("/api/admin/dashboard/signals", "zone", "needs_fixing", 403, id="admin-signals"),
+        pytest.param("/api/me/connections", "sources", [], 200, id="connections"),
+    ],
+)
+def test_home_dependencies_do_not_run_database_reads_on_the_event_loop(ctx, path, field, expected, analyst_status):
+    import asyncio
+    import threading
+
+    import httpx
+    import sqlalchemy as sa
+
+    from app.services import admin_dashboard
+    from src.db_pg import get_engine
+
+    client, admin, analyst = ctx
+    admin_dashboard.invalidate_cache()
+    reads = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().lower().startswith("select"):
+            reads.append(threading.get_ident())
+
+    async def request():
+        loop_thread = threading.get_ident()
+        engine = get_engine()
+        sa.event.listen(engine, "before_cursor_execute", capture)
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=client.app), base_url="http://testserver"
+            ) as api:
+                response = await api.get(path, headers=admin)
+                refused = await api.get(path, headers=analyst)
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", capture)
+        assert response.status_code == 200, response.text
+        assert response.json()[field] == expected
+        assert refused.status_code == analyst_status
+        assert reads
+        assert loop_thread not in reads, f"{reads.count(loop_thread)} of {len(reads)} SELECTs ran on the event loop"
+
+    asyncio.run(request())

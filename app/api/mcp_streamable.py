@@ -37,12 +37,17 @@ not ride in on it).
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
+import json
 import logging
 import os
 import re
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from typing import Any
+from urllib.parse import unquote, unquote_to_bytes, urlencode
 
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -158,7 +163,7 @@ def _admin_gate_closed() -> bool:
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or is_edge_client(client_id)
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID
 
 
 class _EdgeIdentityMiddleware:
@@ -191,9 +196,9 @@ class _EdgeIdentityMiddleware:
         )[:128]
         client_ip = reported_client_ip(scope["headers"], cfg)
 
-        async def refuse(reason: str, subject: str, error: str, status_code: int) -> None:
+        async def refuse(reason: str, subject: str, error: str, status_code: int, email: str = "") -> None:
             logger.warning("edge identity refused: %s", reason)
-            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id, client_ip)
+            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id, client_ip, email)
             await JSONResponse({"error": error}, status_code=status_code)(scope, receive, send)
 
         if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
@@ -210,7 +215,13 @@ class _EdgeIdentityMiddleware:
         try:
             user = await run_in_threadpool(user_for_claims, claims, cfg)
         except NoActiveAccount as exc:
-            await refuse(str(exc), str(claims["sub"])[:256], "no_active_account", 403)
+            await refuse(
+                str(exc),
+                str(claims["sub"])[:256],
+                "no_active_account",
+                403,
+                str(claims["email"]).strip().lower()[:320],
+            )
             return
         token = await run_in_threadpool(mint_edge_token, user)
         headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"authorization"]
@@ -468,6 +479,138 @@ def _patch_revocation_route_for_public_clients(app: Starlette, provider: AgnesMC
             )
             return
     logger.error("Streamable MCP: /revoke route not found — public-client token revocation patch not applied")
+
+
+_OAUTH_FORM_BODY_LIMIT = 65536
+_OAUTH_REFUSAL_BODY_LIMIT = 4096
+
+
+def _basic_auth_client_id(headers: list[tuple[bytes, bytes]]) -> str | None:
+    for name, value in headers:
+        if name.lower() != b"authorization":
+            continue
+        raw = value.decode("latin-1")
+        if not raw.startswith("Basic "):
+            return None
+        try:
+            decoded = base64.b64decode(raw[6:].strip(), validate=True).decode("utf-8")
+        except (binascii.Error, ValueError, UnicodeDecodeError):
+            return None
+        client_id, separator, _ = decoded.partition(":")
+        return unquote(client_id) if separator and client_id else None
+    return None
+
+
+def _form_has_field(body: bytes, field: bytes) -> bool:
+    return any(unquote_to_bytes(part.split(b"=", 1)[0].replace(b"+", b" ")) == field for part in body.split(b"&"))
+
+
+def _is_form_body(headers: list[tuple[bytes, bytes]]) -> bool:
+    for name, value in headers:
+        if name.lower() == b"content-type":
+            return value.split(b";", 1)[0].strip().lower() == b"application/x-www-form-urlencoded"
+    return False
+
+
+def _with_basic_auth_client_id(app: ASGIApp) -> ASGIApp:
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        headers = list(scope.get("headers") or [])
+        client_id = _basic_auth_client_id(headers) if scope.get("method") == "POST" else None
+        if client_id is None or not _is_form_body(headers):
+            await app(scope, receive, send)
+            return
+
+        messages: deque[Any] = deque()
+        size = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] == "http.disconnect":
+                break
+            size += len(message.get("body", b""))
+            if not message.get("more_body", False) or size > _OAUTH_FORM_BODY_LIMIT:
+                break
+
+        last = messages[-1]
+        complete = last["type"] != "http.disconnect" and not last.get("more_body", False)
+        if complete and size <= _OAUTH_FORM_BODY_LIMIT:
+            body = b"".join(m.get("body", b"") for m in messages)
+            if not _form_has_field(body, b"client_id"):
+                body = body + (b"&" if body else b"") + urlencode({"client_id": client_id}).encode("ascii")
+                messages = deque([{**last, "body": body, "more_body": False}])
+                headers = [(k, v) for k, v in headers if k.lower() != b"content-length"]
+                headers.append((b"content-length", str(len(body)).encode("ascii")))
+                scope = {**scope, "headers": headers}
+
+        async def replay() -> Any:
+            if messages:
+                return messages.popleft()
+            return await receive()
+
+        await app(scope, replay, send)
+
+    return wrapped
+
+
+def _log_oauth_refusal(path: str, status: int, body: bytes, scope: Scope) -> None:
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    user_agent = next(
+        (v.decode("latin-1") for k, v in scope.get("headers") or [] if k.lower() == b"user-agent"),
+        "",
+    )
+    logger.warning(
+        "MCP OAuth %s refused with %s: error=%r description=%r user_agent=%r",
+        path,
+        status,
+        str(payload.get("error", ""))[:100],
+        str(payload.get("error_description", ""))[:500],
+        user_agent[:200],
+    )
+
+
+def _log_oauth_refusals(app: ASGIApp, path: str) -> ASGIApp:
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        status = 0
+        captured = bytearray()
+
+        async def capture(message: Any) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body" and status >= 400:
+                if len(captured) < _OAUTH_REFUSAL_BODY_LIMIT:
+                    captured.extend(message.get("body", b""))
+                if not message.get("more_body", False):
+                    _log_oauth_refusal(path, status, bytes(captured), scope)
+            await send(message)
+
+        await app(scope, receive, capture)
+
+    return wrapped
+
+
+def _accept_basic_auth_client_id_and_log_refusals(app: Starlette) -> None:
+    from mcp.server.auth.routes import REGISTRATION_PATH, REVOCATION_PATH, TOKEN_PATH
+    from starlette.routing import Route
+
+    patched = set()
+    for route in app.router.routes:
+        if not isinstance(route, Route):
+            continue
+        if route.path in (TOKEN_PATH, REVOCATION_PATH):
+            route.app = _log_oauth_refusals(_with_basic_auth_client_id(route.app), route.path)
+            patched.add(route.path)
+        elif route.path == REGISTRATION_PATH:
+            route.app = _log_oauth_refusals(route.app, route.path)
+            patched.add(route.path)
+    missing = {TOKEN_PATH, REVOCATION_PATH, REGISTRATION_PATH} - patched
+    if missing:
+        logger.error("Streamable MCP: OAuth routes not found, Basic-auth client_id patch not applied: %s", missing)
 
 
 def _oauth_metadata_for_request(request: Request):
@@ -863,6 +1006,7 @@ def _make_streamable_app() -> ASGIApp:
     # Fix the SDK's /revoke for public clients (RFC 7009) before wrapping —
     # see _PublicClientRevocationHandler.
     _patch_revocation_route_for_public_clients(inner, provider)
+    _accept_basic_auth_client_id_and_log_refusals(inner)
     # Layer 0: serve the MCP endpoint at the mount root — the URL clients
     # actually paste — not only at the SDK-internal /mcp sub-path.
     rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))

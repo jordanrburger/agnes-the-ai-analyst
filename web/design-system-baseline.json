@@ -79,7 +79,7 @@
   },
   "stylesheets": {
     "/admin/knowledge-digests": ["css/icon_btn.css", "css/knowledge_digests.css"],
-    "/admin/data-packages/{package_id}": ["css/section_card.css", "css/admin_package_detail.css"],
+    "/admin/data-packages/{package_id}": ["css/admin_package_detail.css"],
     "/admin/data-packages": [
       "css/filter_toolbar.css",
       "css/catalog_card.css",

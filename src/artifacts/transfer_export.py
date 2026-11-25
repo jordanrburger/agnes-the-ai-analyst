@@ -21,6 +21,7 @@ from urllib.parse import quote
 import sqlalchemy as sa
 
 from src.artifacts import asset_refs, page_tree, transfer
+from src.artifacts.comment_images import plain as plain_comment
 from src.artifacts.errors import InvalidContent, NotFound, TooLarge
 from src.artifacts.pages import home_page_id
 from src.artifacts.properties import as_map
@@ -95,8 +96,8 @@ _PAGE_VERSION_COLUMNS = (
 )
 _THREAD_COLUMNS = (
     "id, page_id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
-    "status_at, author_user_id, created_at, imported_author_name, imported_created_at, imported_original_id, "
-    "imported_status_by_name"
+    "status_at, author_user_id, author_guest_id, created_at, imported_author_name, imported_created_at, "
+    "imported_original_id, imported_status_by_name"
 )
 _DECISION_COLUMNS = (
     "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, page_id, version_number, "
@@ -104,10 +105,10 @@ _DECISION_COLUMNS = (
     "imported_original_id, imported_recorder_name"
 )
 _ARTIFACT_SQL = (
-    "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
-    "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
+    "SELECT id, title, status, presentation, open_as, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
+    "form_responses, live_cursors, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
     "cover_key, cover_sha256, created_at, imported_from, origin, original_created_at, original_updated_at, "
-    "last_edited_at FROM artifacts WHERE id = :id"
+    "last_edited_at, next_version FROM artifacts WHERE id = :id"
 )
 
 
@@ -182,6 +183,19 @@ def _names(conn: Any, table: str, ids: set[str]) -> dict[str, str | None]:
         return {}
     rows = conn.execute(sa.text(f"SELECT id, name FROM {table} WHERE id = ANY(:ids)"), {"ids": sorted(ids)}).all()
     return {r[0]: clean_name(r[1]) for r in rows}
+
+
+def _guest_names(conn: Any, ids: set[str]) -> dict[str, str | None]:
+    if not ids:
+        return {}
+    rows = conn.execute(
+        sa.text("SELECT id, display_name FROM artifact_guests WHERE id = ANY(:ids)"), {"ids": sorted(ids)}
+    ).all()
+    out: dict[str, str | None] = {}
+    for guest_id, display_name in rows:
+        name = clean_name(display_name)
+        out[guest_id] = f"{name} (guest)" if name else None
+    return out
 
 
 def snapshot(
@@ -278,7 +292,8 @@ def snapshot(
                 "replies": _rows(
                     conn,
                     budget,
-                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.created_at, r.imported_author_name, "
+                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.author_guest_id, r.created_at, "
+                    "r.imported_author_name, "
                     "r.imported_created_at, r.imported_original_id FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
                     "WHERE t.artifact_id = :id ORDER BY r.created_at, r.id",
                     id=artifact_id,
@@ -315,7 +330,14 @@ def snapshot(
                 user_ids.update((row.get("decided_by_user_id"), row.get("recorded_by")))
             snap["user_names"] = _names(conn, "users", {i for i in user_ids if i})
             snap["agent_names"] = _names(conn, "agents", {i for i in agent_ids if i})
-            for name in (*snap["user_names"].values(), *snap["agent_names"].values()):
+            snap["guest_names"] = _guest_names(
+                conn, {row.get("author_guest_id") for row in (*snap["threads"], *snap["replies"])} - {None}
+            )
+            for name in (
+                *snap["user_names"].values(),
+                *snap["agent_names"].values(),
+                *snap["guest_names"].values(),
+            ):
                 budget.add({"name": name})
             for link in snap["related"]:
                 budget.add(link)
@@ -435,10 +457,17 @@ class _Resolver:
     def __init__(self, snap: dict[str, Any]) -> None:
         self.users: dict[str, str | None] = snap["user_names"]
         self.agents: dict[str, str | None] = snap["agent_names"]
+        self.guests: dict[str, str | None] = snap.get("guest_names") or {}
         self.omissions: list[str] = []
 
     def user(self, user_id: str | None) -> str | None:
         return self.users.get(user_id) if user_id else None
+
+    def commenter(self, row: dict[str, Any]) -> str | None:
+        if row.get("author_user_id"):
+            return self.user(row.get("author_user_id"))
+        guest_id = row.get("author_guest_id")
+        return self.guests.get(guest_id) if guest_id else None
 
     def author(self, user_id: str | None, agent_id: str | None) -> str | None:
         if agent_id:
@@ -466,6 +495,7 @@ def _revision(
     res: _Resolver,
     valid: set[int],
     scope: str,
+    artifact_id: str | None = None,
 ) -> RevisionEntry:
     number = row["number"]
     base = f"{HISTORY_ROOT}/{page_id}/v{number:06d}"
@@ -513,8 +543,32 @@ def _revision(
         reserved_at=_claimed_time(row, "reserved_at"),
         finalized_at=_claimed_time(row, "finalized_at"),
         provenance=_provenance(row),
-        files=RevisionFiles(html=html, source=source_ref, queries=queries_ref, cover=cover_ref),
+        files=RevisionFiles(
+            html=html,
+            source=source_ref,
+            queries=queries_ref,
+            cover=cover_ref,
+            parts=_composed_parts(builder, artifact_id, number, base) if artifact_id else None,
+        ),
     )
+
+
+def _composed_parts(builder: _Builder, artifact_id: str, number: int, base: str) -> dict[str, FileRef] | None:
+    from src.artifacts.composed_publish import optional_repo, part_key
+
+    repo = optional_repo()
+    if repo is None:
+        return None
+    rows = repo.version_parts(artifact_id, number)
+    if not any(row["role"] == "manifest" for row in rows):
+        return None
+    out: dict[str, FileRef] = {}
+    for row in rows:
+        label = f"data-{row['name']}" if row["role"] == "data" else row["role"]
+        out[label] = builder.put(
+            f"{base}/parts/{label}", part_key(artifact_id, row["sha256"]), expect_sha=row["sha256"]
+        )
+    return out
 
 
 @dataclass
@@ -601,7 +655,9 @@ class _Projector:
         if self.rewrite and self.assets and item.extension == ".html":
             return self.builder.writer.add_stream(
                 item.path,
-                asset_refs.rewrite_stream(_chunks(self.builder.store, item.key, item.path), self._asset_resolver(item.path)),
+                asset_refs.rewrite_stream(
+                    _chunks(self.builder.store, item.key, item.path), self._asset_resolver(item.path)
+                ),
             )
         if not (self.rewrite and item.extension == ".md"):
             return self.builder.put(item.path, item.key)
@@ -630,11 +686,7 @@ class _Projector:
         result = page_links.rewrite_markdown(text, destination)
         for target in result.left:
             reason = (
-                "unsupported syntax"
-                if target in live
-                else "trashed or unpublished"
-                if target in known
-                else "unknown"
+                "unsupported syntax" if target in live else "trashed or unpublished" if target in known else "unknown"
             )
             self.unresolved.append((item.path, target, reason))
         return self.builder.writer.add_bytes(item.path, result.text.encode("utf-8"))
@@ -646,8 +698,12 @@ class _Projector:
 
         resolver = link if self.rewrite else None
         data = render_comments(pages=[(p.id, p.title, p.trashed) for p in pages], comments=comments, link=resolver)
-        self._report(COMMENTS_NAME, "comments", data, "lists the comments and replies by page and revision (generated).")
-        data = render_decisions(pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver)
+        self._report(
+            COMMENTS_NAME, "comments", data, "lists the comments and replies by page and revision (generated)."
+        )
+        data = render_decisions(
+            pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver
+        )
         self._report(DECISIONS_NAME, "decisions", data, "is the register of decisions (generated).")
 
     def _report(self, name: str, kind: Literal["comments", "decisions"], data: bytes | None, line: str) -> None:
@@ -712,7 +768,11 @@ def _build_manifest(
     projector = _Projector(builder, rewrite=link_rewrite == "projections", assets=asset_paths)
     revisions: list[RevisionEntry] = []
     for row in snap["versions"]:
-        revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
+        revisions.append(
+            _revision(
+                row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope, artifact_id=art["id"]
+            )
+        )
     home_title = (head_row or {}).get("title") or art["title"]
     aliases: dict[str, list[str]] = {}
     for row in snap["aliases"]:
@@ -776,7 +836,13 @@ def _build_manifest(
     for entry, row, trashed in page_slots:
         pages.append(entry)
     for entry, row, trashed in sorted(
-        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", s[0].aliases[0] if s[0].aliases else s[0].id, s[0].id)
+        page_slots,
+        key=lambda s: (
+            s[0].position,
+            (s[1] or {}).get("html_sha256") or "",
+            s[0].aliases[0] if s[0].aliases else s[0].id,
+            s[0].id,
+        ),
     ):
         projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
     written = projector.write()
@@ -831,8 +897,8 @@ def _build_manifest(
         replies.setdefault(reply["thread_id"], []).append(
             ReplyEntry(
                 id=reply["id"],
-                body=reply["body"],
-                author_name=_attributed(reply, "imported_author_name", res.user(reply.get("author_user_id"))),
+                body=plain_comment(reply["body"]),
+                author_name=_attributed(reply, "imported_author_name", res.commenter(reply)),
                 created_at=_claimed_time(reply, "created_at"),
                 provenance=_provenance(reply),
             )
@@ -862,7 +928,7 @@ def _build_manifest(
                     selector=t.get("selector"),
                 ),
                 title=t.get("title"),
-                body=t["body"],
+                body=plain_comment(t["body"]),
                 origin=t.get("origin") or "comment",
                 status=t["status"],
                 addressed_in_revision=res.keep(
@@ -871,7 +937,7 @@ def _build_manifest(
                 status_note=t.get("status_note"),
                 status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
                 status_at=_iso(t.get("status_at")),
-                author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
+                author_name=_attributed(t, "imported_author_name", res.commenter(t)),
                 created_at=_claimed_time(t, "created_at"),
                 provenance=_provenance(t),
                 replies=replies.get(t["id"], []),
@@ -940,6 +1006,9 @@ def _build_manifest(
         )
         for item in snap["related"]
     ]
+    highest = max((r.number for r in revisions if r.page_id == HOME_PAGE_ID), default=0)
+    next_version = int(art.get("next_version") or 0)
+    carried_next = next_version if next_version > highest + 1 else None
     has_dates = any(
         row.get(key) is not None
         for row in (art, *snap["pages"])
@@ -956,6 +1025,8 @@ def _build_manifest(
             *(["page_tree"] if tree_parents else []),
             *(["original_dates"] if has_dates else []),
             *(["origin"] if art.get("origin", "person") != "person" else []),
+            *(["next_version"] if carried_next is not None else []),
+            *(["open_as"] if (art.get("open_as") or "viewer") != "viewer" else []),
         ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
@@ -966,11 +1037,13 @@ def _build_manifest(
             summary=(head_row or {}).get("summary"),
             keywords=(head_row or {}).get("keywords"),
             presentation=art["presentation"],
+            open_as=art.get("open_as") or "viewer",
             comments_open=art["comments_open"],
             comments_visible=art["comments_visible"],
             reader_menu=art["reader_menu"],
             reader_menu_hidden=list(art.get("reader_menu_hidden") or []),
             form_responses=art["form_responses"],
+            live_cursors=bool(art.get("live_cursors", True)),
             design_system_ref=art.get("design_system_ref"),
             content_system_ref=art.get("content_system_ref"),
             writing_style_ref=art.get("writing_style_ref"),
@@ -983,6 +1056,7 @@ def _build_manifest(
             origin=art.get("origin") or "person",
             cover=cover,
             cover_sha256=art.get("cover_sha256") if cover else None,
+            next_version=carried_next,
         ),
         pages=pages,
         revisions=revisions,

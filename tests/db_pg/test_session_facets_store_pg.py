@@ -174,6 +174,7 @@ def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path
     unchanged = tick()["store"]
 
     assert (unchanged["scanned"], unchanged["processed"], unchanged["skipped"]) == (1, 0, 1)
+    assert unchanged["skipped_unchanged"] == 1 and unchanged["last_skip_at"]
     assert len(extractor.prompts) == 1
     assert tick()["store"]["scanned"] == 0
 
@@ -199,7 +200,8 @@ def test_a_new_revision_that_renders_the_same_text_makes_no_call(store, tmp_path
     project_session(sid)
     _settle(store)
 
-    assert tick()["store"]["processed"] == 1
+    changed = tick()["store"]
+    assert (changed["processed"], changed["skipped_unchanged"]) == (1, 0)
     assert len(extractor.prompts) == 2 and "now count the refunds" in extractor.prompts[1]
 
     with store.begin() as conn:

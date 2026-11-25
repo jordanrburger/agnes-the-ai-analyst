@@ -124,13 +124,22 @@ jobs:
         if: (github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage') || (github.event_name == 'merge_group' && vars.MERGE_QUEUE_SCOPE == 'selected')
         env:
           GH_TOKEN: ${{ github.token }}
+          COVERAGE_MAP_MAX_AGE_DAYS: ${{ vars.COVERAGE_MAP_MAX_AGE_DAYS || '2' }}
         run: |
           mapdir="$RUNNER_TEMP/coverage-map"
           mkdir -p "$mapdir"
-          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+          for row in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId,createdAt --jq '.[] | "\(.databaseId),\(.createdAt)"' 2>/dev/null); do
+            run_id=${row%%,*}
+            created=${row#*,}
             if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name coverage-map --dir "$mapdir" 2>/dev/null && [ -s "$mapdir/coverage-map.json.gz" ]; then
-              echo "coverage map from run $run_id"
+              echo "coverage map from run $run_id, started $created"
               echo "path=$mapdir/coverage-map.json.gz" >> "$GITHUB_OUTPUT"
+              age_days=$(( ($(date -u +%s) - $(date -u -d "$created" +%s)) / 86400 ))
+              if [ "$age_days" -gt "$COVERAGE_MAP_MAX_AGE_DAYS" ]; then
+                message="the newest usable coverage map is $age_days days old (run $run_id, $created), over the $COVERAGE_MAP_MAX_AGE_DAYS-day limit; check the nightly coverage-map workflow on main"
+                echo "::warning title=Stale coverage map::$message"
+                echo "- Stale coverage map: $message" >> "$GITHUB_STEP_SUMMARY"
+              fi
               exit 0
             fi
           done
@@ -290,6 +299,9 @@ jobs:
       - name: Sync-map check
         run: python3 scripts/verify_syncmap.py
 
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
+
       - name: Alembic has exactly one head
         run: |
           heads=$(alembic heads | grep -c '(head)' || true)
@@ -359,6 +371,9 @@ jobs:
       - name: Copilot foundation catalogue matches its generator
         run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
 
+      - name: Inline styles in web/src only go down
+        run: python3 scripts/inline_style_ratchet.py
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
@@ -366,7 +381,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-24.04' }}
     permissions:
       contents: read
       actions: write
@@ -429,7 +444,7 @@ jobs:
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
-            python -m playwright install --with-deps chromium
+            python -m playwright install ${{ vars.AGNES_CI_SELF_HOSTED != 'true' && '--with-deps' || '' }} chromium
             export AGNES_REQUIRE_BROWSER=1
           fi
           # Directories + --shard-files (root conftest.py), not the file paths
@@ -671,7 +686,7 @@ jobs:
       always() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' &&
       (needs.test-shard.result == 'failure' || needs.test-pg.result == 'failure')
     timeout-minutes: 25
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -762,7 +777,7 @@ jobs:
     if: needs.decide.outputs.cq_plus_main_groups != '[]'
     continue-on-error: true
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
@@ -1025,7 +1040,7 @@ jobs:
       - name: Generate the route tree
         run: pnpm gen:routes
       - name: Install Chromium for browser-backed regressions
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: pnpm exec playwright install ${{ vars.AGNES_CI_SELF_HOSTED != 'true' && '--with-deps' || '' }} --only-shell chromium
       - name: Unit tests
         run: pnpm exec vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
 
@@ -1119,8 +1134,34 @@ jobs:
       - name: ruff check
         run: ruff check . --output-format=github
 
+  mypy:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install the dependencies uv.lock pins
+        run: scripts/ci/install-from-lock.sh dev server extraction session-analysis
+
+      - name: mypy over the clean packages
+        run: scripts/typecheck-core.sh
+
   test:
-    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, base-recheck, lock-check, web-static, web-unit, suite-cost, ruff]
+    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, base-recheck, lock-check, web-static, web-unit, suite-cost, ruff, mypy]
     if: always()
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
@@ -1136,6 +1177,10 @@ jobs:
           fi
           if { [ "${{ github.event_name }}" = pull_request ] || [ "${{ github.event_name }}" = merge_group ]; } && [ "${{ needs.ruff.result }}" != "success" ]; then
             echo "::error::ruff result was '${{ needs.ruff.result }}' — ruff check found violations; run 'make lint' locally"
+            exit 1
+          fi
+          if { [ "${{ github.event_name }}" = pull_request ] || [ "${{ github.event_name }}" = merge_group ]; } && [ "${{ needs.mypy.result }}" != "success" ]; then
+            echo "::error::mypy result was '${{ needs.mypy.result }}' — a package on the clean list in scripts/typecheck-core.sh has type errors; run scripts/typecheck-core.sh locally"
             exit 1
           fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then
@@ -1217,30 +1262,6 @@ jobs:
             fi
           done
           echo "scope $SCOPE re-ran $COUNT test files the merge queue left failed or unfinished, and they passed"
-
-  lint:
-    # The mypy step below is NOT a gate and cannot be made one without
-    # clearing years of backlog first. Type checking that *does* block runs
-    # over a curated typed core (scripts/typecheck-core.sh), driven from the
-    # test suite by tests/test_exhaustiveness_gate.py so it rides the
-    # already-required `test` check. Tighten that list, not this step.
-    needs: decide
-    if: >
-      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample')
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
-      - name: Type check with mypy
-        run: |
-          pip install mypy
-          mypy src/ app/ cli/ connectors/ --ignore-missing-imports --no-error-summary || true
-        continue-on-error: true
 
   cli-wheel-clean-install:
     # Catches the "wheel METADATA conflicts with transitive deps under fresh
@@ -1408,7 +1429,7 @@ jobs:
       - name: Build Docker image
         env:
           DOCKER_BUILDKIT: "1"
-        run: docker build --cache-from "ghcr.io/${GITHUB_REPOSITORY}:stable" -t data-analyst:test .
+        run: docker build --cache-from "ghcr.io/${GITHUB_REPOSITORY}:stable" --cache-from "ghcr.io/${GITHUB_REPOSITORY}:web-cache" --build-arg BUILD_CACHE_DATE="$(date -u +%Y-%m-%d)" -t data-analyst:test .
 
       # Boot the image the way a deployed VM runs it and render the pages.
       # Building alone proved nothing about runtime: an image whose every HTML
@@ -1563,7 +1584,7 @@ jobs:
           retention-days: 30
 
   nightly-report:
-    needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e, feature-coverage, cli-wheel-clean-install, docker-build, lint, lock-check]
+    needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e, feature-coverage, cli-wheel-clean-install, docker-build, lock-check]
     if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.suite_only)) }}
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10

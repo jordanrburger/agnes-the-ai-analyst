@@ -30,12 +30,13 @@ from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
 from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
+from app.auth.group_sources import group_labels
 from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
 from app.auth.token_scopes import InvalidTokenScope, normalize_scopes, scopes_of
 from app.resource_types import ResourceType
-from app.switches import get_switch
+from app.switches import get_switch, switch_value
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
 from src.grant_sources import describe as describe_grant_source
@@ -85,7 +86,9 @@ PURPOSE_MAX_LENGTH = 500
 JOB_SCOPES_FIELD = Field(
     default=None,
     description="What the jobs of the apps bound to this account may do beyond reading data: "
-    "`write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). "
+    "`write:own-groups` (manage its own groups), `read:user-lookup` (find users), `write:service-problems` "
+    "(report service problems to admins) and `write:access-policies` (write the access policy of tables an admin "
+    "allowed). "
     "Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
 )
 
@@ -239,7 +242,7 @@ def _to_response(row: dict) -> ServiceAccountResponse:
         soonest_expiry=str(row["soonest_expiry"]) if row.get("soonest_expiry") else None,
         purpose=row.get("purpose") if profile else None,
         owner_group_id=row.get("owner_group_id") if profile else None,
-        owner_group_name=row.get("owner_group_name") if profile else None,
+        owner_group_name=group_labels.group_label(row.get("owner_group_name")) or None if profile else None,
         group_id=row.get("group_id") if profile else None,
         job_scopes=_stored_job_scopes(row),
     )
@@ -262,7 +265,7 @@ def _revoke_job_runs(account_id: str) -> list[str]:
     return slugs
 
 
-def _clean_job_scopes(requested: list[str] | None) -> list[str]:
+def _clean_job_scopes(requested: list[str] | None, *, existing: list[str] | None = None) -> list[str]:
     from app.auth.token_scopes import SERVER_MINTED_SCOPES
     from src.data_apps.jobs import jobs_enabled
 
@@ -276,6 +279,8 @@ def _clean_job_scopes(requested: list[str] | None) -> list[str]:
             },
         )
     scopes = sorted(set(requested or []))
+    if "write:access-policies" in scopes and "write:access-policies" not in (existing or []):
+        _require_policy_writer_switch()
     unknown = [scope for scope in scopes if scope not in SERVER_MINTED_SCOPES]
     if unknown:
         raise HTTPException(
@@ -519,7 +524,7 @@ async def mint_service_account_token(
         action="token.create",
         resource=f"token:{result.id}",
         params={
-            "name": payload.name,
+            "name": result.name,
             "surface": payload.surface,
             "scope": payload.scope,
             "scopes": scopes,
@@ -555,7 +560,11 @@ async def update_service_account(
     profile = {"purpose", "owner_group_id"} & payload.model_fields_set
     if profile and not service_accounts_v2_enabled():
         raise _v2_disabled()
-    job_scopes = _clean_job_scopes(payload.job_scopes) if "job_scopes" in payload.model_fields_set else None
+    job_scopes = (
+        _clean_job_scopes(payload.job_scopes, existing=_stored_job_scopes(account))
+        if "job_scopes" in payload.model_fields_set
+        else None
+    )
     if payload.active is None and not profile and job_scopes is None:
         raise HTTPException(
             status_code=400, detail="Nothing to change: send active, purpose, owner_group_id or job_scopes"
@@ -612,7 +621,7 @@ def service_account_detail(
     groups = [
         ServiceAccountGroup(
             id=g["id"],
-            name=g["name"],
+            name=group_labels.group_label(g),
             is_own_group=g["id"] == account.get("own_group_id"),
             source=g.get("source"),
             added_at=_text(g.get("added_at")),
@@ -733,3 +742,98 @@ async def get_service_account_artifact_audience(
     return ArtifactAudienceResponse(
         service_account_id=account["id"], group_ids=users_repo().artifact_audience(account["id"])
     )
+
+
+class PolicyTableAllowance(BaseModel):
+    table_id: str
+    table_name: str
+    granted_at: datetime
+
+
+class PolicyTableList(BaseModel):
+    data: list[PolicyTableAllowance]
+    has_more: bool = False
+    next_cursor: str | None = None
+
+
+def _require_policy_writer_switch() -> None:
+    if not switch_value("synced_row_rules"):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "synced_row_rules_disabled", "message": "Synced row rules are switched off."},
+        )
+
+
+@router.get("/{service_account_id}/policy-tables", response_model=PolicyTableList)
+def list_policy_tables(service_account_id: str, admin: dict = Depends(require_admin)):
+    """List the tables whose access policy this service account's jobs may write; this grants no data access."""
+    from src.repositories import access_policy_writers_repo
+
+    _require_policy_writer_switch()
+    _get_service_account_or_404(service_account_id)
+    return PolicyTableList(data=access_policy_writers_repo().list_for_account(service_account_id))
+
+
+@router.put("/{service_account_id}/policy-tables/{table_id}", response_model=PolicyTableAllowance)
+def allow_policy_table(service_account_id: str, table_id: str, admin: dict = Depends(require_admin)):
+    """Allow policy writes starting with the next job run; another writer must first be removed."""
+    from app.api.admin import _locked_registry_row
+    from src.repositories import access_policy_writers_repo
+
+    _require_policy_writer_switch()
+    writers = access_policy_writers_repo()
+    with _locked_registry_row(table_id) as table:
+        account = _get_service_account_or_404(service_account_id)
+        if not account.get("active"):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "access_policy_writer_inactive", "message": "The service account is inactive."},
+            )
+        if not table:
+            raise HTTPException(status_code=404, detail="Table not found")
+        if table.get("query_mode") != "remote" and not table.get("server_only"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "access_policy_table_ineligible",
+                    "message": "Access policies require a remote or server-only table.",
+                },
+            )
+        allowance = writers.grant(table_id, service_account_id)
+        if allowance["account_id"] != service_account_id:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "access_policy_writer_conflict",
+                    "writer_account_id": allowance["account_id"],
+                    "message": "Another service account already writes this table's access policy.",
+                },
+            )
+        log_safe(
+            user_id=admin["id"],
+            action="access_policy.writer.allow",
+            resource=f"table:{table_id}",
+            params={"account_id": service_account_id},
+        )
+        return PolicyTableAllowance(table_id=table_id, table_name=table["name"], granted_at=allowance["granted_at"])
+
+
+@router.delete("/{service_account_id}/policy-tables/{table_id}", status_code=204)
+def remove_policy_table(service_account_id: str, table_id: str, admin: dict = Depends(require_admin)) -> None:
+    """Revoke policy writes immediately, serialized with any in-flight write to the table."""
+    from app.api.admin import _locked_registry_row
+    from src.repositories import access_policy_writers_repo
+
+    _require_policy_writer_switch()
+    writers = access_policy_writers_repo()
+    with _locked_registry_row(table_id) as table:
+        _get_service_account_or_404(service_account_id)
+        if not table:
+            raise HTTPException(status_code=404, detail="Table not found")
+        removed = writers.revoke(table_id, service_account_id)
+        log_safe(
+            user_id=admin["id"],
+            action="access_policy.writer.remove",
+            resource=f"table:{table_id}",
+            params={"account_id": service_account_id, "removed": removed},
+        )

@@ -26,7 +26,7 @@ from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
-from src.corporate_memory.check_recovery import recover, recovery_on
+from src.corporate_memory.check_recovery import NEEDS_GROUP, flag_for_person, recover, recovery_on
 from src.corporate_memory.checks import request_item_rechecks, requeue_budget_waiting, requeue_now_checkable
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
@@ -45,7 +45,12 @@ from src.corporate_memory.check_scoring import (
     run_verdict,
     score_evaluation,
 )
-from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
+from src.corporate_memory.check_sessions import (
+    AUDIENCE_GROUP_UNAVAILABLE,
+    check_audience,
+    not_checkable_reason,
+    runner_domain_ids,
+)
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.neighbour_checks import FAIR_SCORED, SKIPPED_UNRELIABLE, unstable_checks
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
@@ -223,6 +228,13 @@ def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
     if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation)):
         file_for_proposal(proposal_id)
     return FINISHED
+
+
+def _not_checkable(evaluation: Mapping, proposal_id: str, reason: str) -> str:
+    finished = _finish(evaluation, proposal_id, reason)
+    if reason == AUDIENCE_GROUP_UNAVAILABLE:
+        flag_for_person(proposal_id, NEEDS_GROUP)
+    return finished
 
 
 def _exhaust(evaluation: Mapping, proposal_id: str) -> str:
@@ -978,7 +990,7 @@ def evaluate_proposal(
         return _finish(evaluation, proposal_id, REASON_DIRECTIVE)
     payload = proposal.get("payload") or {}
     if check_audience(payload, domain_ids=runner_domain_ids()) is None:
-        return _finish(evaluation, proposal_id, not_checkable_reason(payload))
+        return _not_checkable(evaluation, proposal_id, not_checkable_reason(payload))
     if ARM_BASELINE in arms_carrying_skill(current) and arm_skill(current, ARM_BASELINE) is None:
         logger.warning("memory checks: the skill %s updates could not be read; not checked", proposal_id)
         return _retry_after_error(evaluation, proposal_id)

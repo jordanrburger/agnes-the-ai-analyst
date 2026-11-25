@@ -1,7 +1,9 @@
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
 import type { ArtifactDetail } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export type Reach = 'public' | 'everyone' | 'private'
 
@@ -17,6 +19,16 @@ export const isReach = (value: string): value is Reach =>
 
 export function reachChoices(brand: string, publicLinks: boolean) {
   return [
+    {
+      value: 'private' as const,
+      title: 'Only people with access',
+      description: 'Only you and the people and groups above can open it.',
+    },
+    {
+      value: 'everyone' as const,
+      title: SHARING_LABEL.everyone,
+      description: `Anyone signed in to ${brand} can open it.`,
+    },
     ...(publicLinks
       ? [
           {
@@ -26,16 +38,6 @@ export function reachChoices(brand: string, publicLinks: boolean) {
           },
         ]
       : []),
-    {
-      value: 'everyone' as const,
-      title: SHARING_LABEL.everyone,
-      description: `Everyone signed in to ${brand} can open it.`,
-    },
-    {
-      value: 'private' as const,
-      title: 'Only the people and groups above',
-      description: 'Only you and the people and groups listed above.',
-    },
   ]
 }
 
@@ -43,6 +45,18 @@ export const ROLE_ITEMS = LEVELS.map(([value, label]) => ({ value, label }))
 
 export const roleLabel = (level: string | null | undefined) =>
   LEVELS.find(([value]) => value === (level || 'read'))?.[1] ?? 'Reader'
+
+export const ROLE_LEGEND =
+  'Reader reads. Commenter reads and comments. Editor publishes new versions and changes settings.'
+
+export function groupAudience(group: {
+  is_everyone?: boolean | null
+  members?: number | null
+}): string | null {
+  if (group.is_everyone) return SHARING_LABEL.everyone
+  if (group.members == null) return null
+  return pluralize(group.members, 'member')
+}
 
 export function addPersonProblem(
   people: readonly { email: string }[],
@@ -57,12 +71,14 @@ export interface RuleState {
   comments_open: boolean
   comments_visible: boolean
   form_responses: boolean
+  live_cursors?: boolean
 }
 
 export const rulesOf = (artifact: ArtifactDetail): RuleState => ({
   comments_open: Boolean(artifact.comments_open),
   comments_visible: Boolean(artifact.comments_visible),
   form_responses: Boolean(artifact.form_responses),
+  ...(typeof artifact.live_cursors === 'boolean' ? { live_cursors: artifact.live_cursors } : {}),
 })
 
 export const RULES: readonly {
@@ -93,6 +109,13 @@ export const RULES: readonly {
     on: 'The document may ask readers to send answers.',
     off: 'The document cannot ask readers to send answers.',
   },
+  {
+    key: 'live_cursors',
+    label: 'Live cursors',
+    hint: 'Readers see each other’s cursors. Needs the reader menu on.',
+    on: 'Readers see each other’s cursors.',
+    off: 'Readers do not see each other’s cursors.',
+  },
 ]
 
 export const MIN_LINK_PASSWORD_LENGTH = 8
@@ -113,6 +136,7 @@ export function passwordProblem(
 
 export function serverMessage(error: Error): string {
   if (!(error instanceof ApiError)) return error.message
+  if (apiErrorCode(error) === 'audience_exceeded') return humanError(error)
   const [firstFieldError] = error.fieldErrors
   if (firstFieldError) return firstFieldError.message
   if (error.detail && typeof error.detail === 'object') {

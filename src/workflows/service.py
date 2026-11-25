@@ -3,8 +3,15 @@ from __future__ import annotations
 from typing import Any
 
 from src.workflows import contracts as contract_registry
-from src.workflows.canonical import DefinitionParseError, parse_definition_text, to_yaml
-from src.workflows.dsl import DSL_VERSION, workflow_json_schema
+from src.workflows import edits
+from src.workflows.canonical import DefinitionParseError, canonical_json, parse_definition_text, to_yaml
+from src.workflows.dsl import (
+    DSL_VERSION,
+    MAX_DEFINITION_BYTES,
+    MAX_DOCUMENT_DEPTH,
+    editor_catalogue,
+    workflow_json_schema,
+)
 from src.workflows.validator import (
     ResolvedWorkflow,
     ValidationContext,
@@ -28,6 +35,12 @@ class BadInput(Exception):
     pass
 
 
+class InputRefused(BadInput):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 class VersionNotFound(Exception):
     pass
 
@@ -41,6 +54,77 @@ def parse_input(definition: Any, yaml_text: str | None) -> Any:
         except DefinitionParseError as exc:
             raise BadInput(str(exc)) from exc
     return definition
+
+
+def parse_edit_start(definition: Any, yaml_text: str | None) -> dict[str, Any] | None:
+    if definition is None and yaml_text is None:
+        return None
+    if definition is not None and yaml_text is not None:
+        raise BadInput("send at most one of definition or yaml")
+    start = parse_input(definition, yaml_text)
+    if not isinstance(start, dict):
+        raise BadInput("a workflow definition is an object")
+    if edits.too_deep(start):
+        raise InputRefused("too_deep", f"a definition nests at most {MAX_DOCUMENT_DEPTH} levels")
+    try:
+        size = len(canonical_json(start))
+    except (TypeError, ValueError) as exc:
+        raise BadInput("a definition holds only text, numbers, booleans, lists and objects") from exc
+    if size > MAX_DEFINITION_BYTES:
+        raise InputRefused("too_large", f"a definition is at most {MAX_DEFINITION_BYTES // 1024} KB")
+    return start
+
+
+def preview_edits(
+    *,
+    actor: dict[str, Any],
+    artifact_id: str,
+    base_version: int | None,
+    start: dict[str, Any] | None,
+    ops: list[dict[str, Any]],
+    scope_for: list[str],
+    made_on: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+    from src.workflows.changes import step_changes
+
+    if any(edits.too_deep(op) for op in ops):
+        raise InputRefused("too_deep", "an operation nests too deeply")
+    if len(canonical_json(ops)) > MAX_DEFINITION_BYTES:
+        raise InputRefused("too_large", f"the operations are at most {MAX_DEFINITION_BYTES // 1024} KB")
+    repo = workflows_repo()
+    workflow = repo.get(artifact_id)
+    if workflow is None:
+        raise NotAWorkflow(artifact_id)
+    head = repo.latest_version(artifact_id)
+    base = head if base_version is None else repo.get_version(artifact_id, base_version)
+    if head is None or base is None:
+        raise VersionNotFound(base_version)
+    moved: frozenset[str] = frozenset()
+    checked = 0
+    if start is None and made_on is not None and made_on["version"] != int(base["version_number"]):
+        older = repo.get_version(artifact_id, made_on["version"])
+        before = edits.case_lists(older["definition"]) if older is not None else {}
+        after = edits.case_lists(base["definition"])
+        moved = frozenset(step for step, cases in after.items() if before.get(step) != cases)
+        checked = made_on["count"]
+    edited, results = edits.apply_edits(
+        base["definition"] if start is None else start, ops, moved_cases=moved, checked=checked
+    )
+    result = validate(edited, owner_user_id=workflow["owner_user_id"], artifact_id=artifact_id, actor=actor)
+    shown = result.normalized if result.normalized is not None else edited
+    return {
+        "base_version": int(base["version_number"]),
+        "head_version": int(head["version_number"]),
+        "definition": shown,
+        "valid": result.valid,
+        "errors": [issue.public() for issue in result.errors],
+        "warnings": [issue.public() for issue in result.warnings],
+        "yaml": to_yaml(shown),
+        "changes": step_changes(base["definition"], shown),
+        "ops": results,
+        "scope": edits.scopes_at(edited, scope_for),
+    }
 
 
 def _resolver(actor: dict[str, Any] | None):
@@ -83,24 +167,43 @@ def _agent_profile_resolver(owner_user_id: str | None):
     return resolve
 
 
+def _job_params_resolver(app_slug: str, job_name: str) -> tuple[bool, dict[str, Any] | None]:
+    from src.repositories import data_app_jobs_repo, data_apps_repo
+
+    app = data_apps_repo().get_by_slug(app_slug)
+    job = data_app_jobs_repo().get_job(app["id"], job_name) if app else None
+    return (job is not None, job.get("params") if job else None)
+
+
 def build_context(
-    owner_user_id: str | None, artifact_id: str | None, actor: dict[str, Any] | None = None
+    owner_user_id: str | None,
+    artifact_id: str | None,
+    actor: dict[str, Any] | None = None,
+    instance: bool | None = None,
 ) -> ValidationContext:
     from app.agent_execution_policy import get_execution_policy
+    from src.workflows import exposure
 
     return ValidationContext(
         policy=get_execution_policy(),
         resolve_workflow=_resolver(actor),
         resolve_agent_profile=_agent_profile_resolver(owner_user_id),
+        resolve_job_params=_job_params_resolver,
         owner_user_id=owner_user_id,
         artifact_id=artifact_id,
+        instance_only=exposure.is_instance_owner(owner_user_id) if instance is None else instance,
     )
 
 
 def validate(
-    raw: Any, *, owner_user_id: str | None, artifact_id: str | None = None, actor: dict[str, Any] | None = None
+    raw: Any,
+    *,
+    owner_user_id: str | None,
+    artifact_id: str | None = None,
+    actor: dict[str, Any] | None = None,
+    instance: bool | None = None,
 ) -> ValidationResult:
-    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor))
+    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor, instance))
 
 
 def _kind_label(body: dict[str, Any]) -> str:
@@ -162,23 +265,61 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     )
 
 
-def dsl_description() -> dict[str, Any]:
-    from src.workflows.rework import rework_enabled
+_BRIEF_KEYS = ("name", "title", "effect", "description")
 
-    schema = workflow_json_schema()
-    if not rework_enabled():
-        schema["$defs"]["step_body"]["properties"].pop("rework", None)
-    return {
+
+def dsl_description(*, instance: bool = False, names: list[str] | None = None, brief: bool = False) -> dict[str, Any]:
+    contracts = contract_registry.list_contracts()
+    wanted = set(names or ())
+    shown = [c.public() for c in contracts if not wanted or c.name in wanted]
+    out: dict[str, Any] = {
         "dsl_version": DSL_VERSION,
-        "json_schema": schema,
-        "contracts": [c.public() for c in contract_registry.list_contracts()],
+        "contracts": [{key: c[key] for key in _BRIEF_KEYS} for c in shown] if brief and not wanted else shown,
     }
+    if not wanted:
+        out["json_schema"] = workflow_json_schema()
+    if not wanted and not brief:
+        out["editor"] = editor_catalogue(contracts, _unavailable_actions(instance=instance))
+    return out
+
+
+def _unavailable_actions(*, instance: bool) -> list[tuple[contract_registry.ActionContract, str]]:
+    job = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
+    reason = _app_job_unavailable(job, instance=instance)
+    return [] if reason is None else [(job, reason)]
+
+
+def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: bool) -> str | None:
+    if not contract_registry.switch_on(job):
+        return "App jobs aren't turned on here. An admin turns them on in Settings first."
+    if not instance:
+        return "Only a service workflow runs a job of an app. An admin creates one on the Service workflows tab."
+    if not _service_app_ready():
+        return (
+            "No app runs as a service account yet. Bind an app to a service account under Data identity on its "
+            "page and deploy it so its jobs exist."
+        )
+    return None
+
+
+def _service_app_ready() -> bool:
+    from src.data_apps.identity import service_account_of
+    from src.repositories import data_apps_repo
+    from src.service_accounts import active_service_account
+
+    for app in data_apps_repo().list(include_drafts=False):
+        ref = service_account_of(app)
+        if ref and active_service_account(ref) is not None:
+            return True
+    return False
 
 
 def _in_txn_creating(owner_user_id: str, result: ValidationResult, created_by: str | None):
     def hook(conn: Any, artifact_id: str, number: int) -> None:
-        from src.repositories import workflows_repo
+        from src.repositories import artifacts_repo, workflows_repo
 
+        if owner_user_id != created_by:
+            artifacts_repo().update_settings_in(conn, artifact_id, owner_user_id=owner_user_id)
         repo = workflows_repo()
         repo.create_in(conn, artifact_id, owner_user_id, DSL_VERSION)
         repo.add_version_in(
@@ -214,11 +355,17 @@ def _in_txn_versioning(result: ValidationResult, created_by: str | None, restore
     return hook
 
 
-def create_workflow(*, actor: dict[str, Any], title: str | None, raw: Any, artifacts_service: Any) -> dict[str, Any]:
+def create_workflow(
+    *, actor: dict[str, Any], title: str | None, raw: Any, artifacts_service: Any, instance: bool = False
+) -> dict[str, Any]:
     from app.instance_config import artifacts_config
     from src.artifacts.service import RefChange
 
     owner = str(actor["id"])
+    if instance:
+        from app.auth.system_users import ensure_agnes_instance_user
+
+        owner = str(ensure_agnes_instance_user()["id"])
     result = validate(raw, owner_user_id=owner, actor=actor)
     if not result.valid:
         raise DefinitionInvalid(result)
@@ -233,7 +380,7 @@ def create_workflow(*, actor: dict[str, Any], title: str | None, raw: Any, artif
         reader_menu=cfg["reader_menu_default"],
         password=None,
         design_system_ref=RefChange.of(None),
-        in_version_txn=_in_txn_creating(owner, result, owner),
+        in_version_txn=_in_txn_creating(owner, result, str(actor["id"])),
     )
     return {
         "artifact_id": created["id"],
@@ -368,8 +515,11 @@ def _version_view(
         "last_activation": _last_activation_view(last_activation),
     }
     if with_definition:
+        from src.workflows import form as form_rules
+
         out["definition"] = row["definition"]
         out["yaml"] = to_yaml(row["definition"])
+        out["form_fields"] = form_rules.schema_for(row["definition"])
     return out
 
 
@@ -432,8 +582,17 @@ def list_workflows(user: Any, limit: int = WORKFLOW_LIST_CAP) -> list[dict[str, 
     return list_visible_workflows(user, limit)[0]
 
 
-def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[list[dict[str, Any]], bool]:
+def list_visible_workflows(
+    user: Any,
+    cap: int = WORKFLOW_LIST_CAP,
+    *,
+    query: str | None = None,
+    active: bool | None = None,
+    owner_user_id: str | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     from datetime import UTC, datetime
+
+    from src.workflows.human_tasks import fold
 
     from app.artifacts.access import effective_level, human_id
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -443,6 +602,15 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
     shown = exposure.workflow_filter(user)
     person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
     deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
+    terms = fold(query or "").split()
+
+    def wanted(row: dict[str, Any], title: str | None) -> bool:
+        if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+            return False
+        if active is not None and (row["active_version"] is not None) != active:
+            return False
+        return all(term in fold(title or "") for term in terms)
+
     out: list[dict[str, Any]] = []
     after = None
     scanned = 0
@@ -456,6 +624,8 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
         for row in batch:
             artifact = artifacts.get(row["artifact_id"])
             if artifact is None or artifact.get("status") == "trashed" or not shown(row):
+                continue
+            if not wanted(row, artifact.get("title")):
                 continue
             if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
                 continue

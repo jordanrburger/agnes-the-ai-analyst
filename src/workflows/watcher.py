@@ -5,7 +5,9 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
+from src.workflows import instance_watch
 from src.workflows import service as workflows
 
 logger = logging.getLogger(__name__)
@@ -55,10 +57,14 @@ def default_max_failures() -> int:
 
 
 def check_streak(artifact_id: str) -> bool:
-    from src.repositories import workflow_watch_repo
+    from src.repositories import workflow_watch_repo, workflows_repo
 
     if not enabled():
         return False
+    owner = instance_watch.owner_id()
+    workflow = workflows_repo().get(artifact_id) if owner is not None else None
+    if workflow is not None and workflow.get("owner_user_id") == owner:
+        return bool(instance_watch.evaluate(artifact_id, str(owner), datetime.now(UTC))["paused_now"])
     paused = workflow_watch_repo().pause_on_failure_streak(artifact_id, default_max_failures())
     if paused is not None:
         from src.audit_helpers import log_safe
@@ -92,7 +98,8 @@ def sweep(now: datetime) -> dict[str, int]:
         return summary
     repo = workflow_watch_repo()
     summary["dropped"] = repo.drop_stale(now - STALE_AFTER)
-    for artifact_id in repo.streak_candidates(STREAK_SWEEP_LIMIT, default_max_failures()):
+    summary["paused"] += instance_watch.sweep(now)
+    for artifact_id in repo.streak_candidates(STREAK_SWEEP_LIMIT, default_max_failures(), instance_watch.owner_id()):
         try:
             if check_streak(artifact_id):
                 summary["paused"] += 1
@@ -112,9 +119,10 @@ def _clip(value: Any, limit: int) -> str:
 
 def _active_user(user_id: str) -> bool:
     from src.repositories import users_repo
+    from src.service_accounts import is_person
 
     row = users_repo().get_by_id(user_id)
-    return row is not None and row.get("active") is not False
+    return row is not None and row.get("active") is not False and is_person(row)
 
 
 def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:
@@ -432,7 +440,7 @@ def _send(person: str, key: str, title: str, body: str, artifact_id: str, url: s
             "title": title,
             "body": body,
             "event_key": key,
-            "url": url or f"/artifacts/{artifact_id}",
+            "url": url or f"/workflows/{quote(artifact_id, safe='')}",
             "target_type": "artifact",
             "target_id": artifact_id,
         },

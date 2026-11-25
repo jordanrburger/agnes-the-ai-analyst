@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl git \
         libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress \
         fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
+        chromium fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /usr/local/bin/uv
@@ -67,7 +68,7 @@ COPY --chown=agnes:agnes connectors/__init__.py connectors/
 COPY --chown=agnes:agnes connectors/snowflake/__init__.py connectors/snowflake/attach.py connectors/snowflake/
 COPY --chown=agnes:agnes scripts/install-adbc-driver.sh scripts/
 
-RUN python -c "from src.ingest.embeddings import embedding_model_name; from sentence_transformers import SentenceTransformer; SentenceTransformer(embedding_model_name())"
+RUN python -c "from src.ingest.embeddings import BUILTIN_MODELS; from sentence_transformers import SentenceTransformer; [SentenceTransformer(hf_id) for hf_id, _ in BUILTIN_MODELS.values()]"
 
 RUN /app/scripts/install-adbc-driver.sh /app
 
@@ -119,6 +120,7 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
        /app/scripts/ops/agnes-chat-runtime-reconcile.py \
        /app/scripts/ops/agnes-metadata-harden.sh \
        /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
+       /app/scripts/ops/agnes-computers-host.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
        /app/scripts/ops/agnes-tls-rotate.sh \
@@ -139,6 +141,7 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     chmod 0755 /opt/agnes-host/agnes-auto-upgrade.sh \
               /opt/agnes-host/scripts/ops/agnes-chat-sandbox-image.sh \
               /opt/agnes-host/scripts/ops/agnes-kai-e2b-key-sync.sh \
+              /opt/agnes-host/scripts/ops/agnes-computers-host.sh \
               /opt/agnes-host/agnes-tls-rotate.sh \
               /opt/agnes-host/agnes-state-applier.sh \
               /opt/agnes-host/post-deploy-smoke-test.sh \

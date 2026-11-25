@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageTitledContext } from './PaneHost'
+import { withSideNav } from './SideNavPage'
 import { SplitView } from './SplitView'
-import { SPLIT_QUERY, useNarrow } from './useNarrow'
+import { SPLIT_QUERY, SPLIT_WITH_NAV_QUERY, useNarrow } from './useNarrow'
 
 export interface ListPanePageProps {
   header: PageHeaderProps
@@ -11,6 +13,7 @@ export interface ListPanePageProps {
   empty?: ReactNode
   paneKey?: string
   recordOpen: boolean
+  nav?: ReactNode
   children?: ReactNode
 }
 
@@ -22,11 +25,14 @@ export function ListPanePage({
   empty,
   paneKey,
   recordOpen,
+  nav,
   children,
 }: ListPanePageProps) {
-  const narrow = useNarrow(SPLIT_QUERY)
+  const narrowQuery = nav ? SPLIT_WITH_NAV_QUERY : SPLIT_QUERY
+  const narrow = useNarrow(narrowQuery)
   const paneOnly = narrow && recordOpen
-  return (
+  return withSideNav(
+    nav,
     <div className="index-page">
       {paneOnly ? null : (
         <>
@@ -34,14 +40,17 @@ export function ListPanePage({
           {tabs}
         </>
       )}
-      <SplitView
-        framed={!narrow}
-        paneKey={paneKey}
-        list={list}
-        pane={recordOpen || !narrow ? pane : null}
-        empty={empty}
-      />
+      <PageTitledContext.Provider value={!paneOnly}>
+        <SplitView
+          framed={!narrow}
+          narrowQuery={narrowQuery}
+          paneKey={paneKey}
+          list={list}
+          pane={recordOpen || !narrow ? pane : null}
+          empty={empty}
+        />
+      </PageTitledContext.Provider>
       {children}
-    </div>
+    </div>,
   )
 }

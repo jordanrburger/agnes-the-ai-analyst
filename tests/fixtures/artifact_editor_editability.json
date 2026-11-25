@@ -6,6 +6,12 @@
     "reason": null
   },
   {
+    "name": "embed suffix after links",
+    "markdown": "# Title\n\n[Demo](https://youtu.be/dQw4w9WgXcQ){embed} and [Ref][r]{embed} and \\{embed}\n\n[r]: https://vimeo.com/76979871\n",
+    "editable": true,
+    "reason": null
+  },
+  {
     "name": "anchor line",
     "markdown": "# Title\n\n<a id=\"cesky\"></a>\n\nText\n",
     "editable": false,

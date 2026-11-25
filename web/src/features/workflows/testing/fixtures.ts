@@ -68,6 +68,9 @@ export const SHOW: WorkflowShow = {
   deputy_view: false,
   viewer_is_deputy: false,
   can_manage: true,
+  can_test_versions: false,
+  instance: false,
+  job_grant: null,
   versions: [
     {
       version_number: 2,
@@ -120,6 +123,7 @@ export const LIST: WorkflowListItem[] = [
     active_version: 1,
     paused_reason: null,
     updated_at: '2026-10-20T09:00:00Z',
+    instance: false,
   },
   {
     artifact_id: 'wf-2',
@@ -131,6 +135,7 @@ export const LIST: WorkflowListItem[] = [
     active_version: null,
     paused_reason: null,
     updated_at: '2026-10-15T09:00:00Z',
+    instance: false,
   },
   {
     artifact_id: 'wf-3',
@@ -142,6 +147,7 @@ export const LIST: WorkflowListItem[] = [
     active_version: 3,
     paused_reason: 'failure_threshold',
     updated_at: '2026-10-12T09:00:00Z',
+    instance: false,
   },
 ]
 
@@ -276,7 +282,7 @@ export const RUNS_SUMMARY = {
   steps_executed: 7,
   total_usd: '1.5',
   average_usd: '0.75',
-  includes_reserved: false,
+  cost_final: true,
   has_runs: true,
   since: '2026-09-28T00:00:00Z',
   until: '2026-10-29T00:00:00Z',

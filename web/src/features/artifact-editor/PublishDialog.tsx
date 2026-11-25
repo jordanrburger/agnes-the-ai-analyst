@@ -13,7 +13,7 @@ import {
   type Published,
 } from './api'
 import { publishWithCover } from './coverCapture'
-import { pluralWord } from '../../patterns/pluralize'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import {
   failedCount,
   isAlreadyPublished,
@@ -204,17 +204,20 @@ export function PublishDialog({
     const pageCount = done.pages?.length ?? 0
     const partial = done.status === 'partial'
     const failedPages = left.filter((page) => page.kind === 'failed')
+    const notices = done.notices ?? []
     const newerPages = left.filter((page) => page.kind === 'newer')
     return (
       <DialogShell
         open
         title={partial ? partialHeadline(failedCount(left)) : 'Published'}
         body={
-          subpage
-            ? `Version ${done.version} of this page is live.`
-            : pageCount > 0 && !partial
-              ? `Version ${done.version} is live, with its ${pageCount} ${pagesNoun(pageCount)}.`
-              : `Version ${done.version} is live.`
+          done.pinned && done.head_version != null && done.head_version !== done.version
+            ? `Version ${done.version} is published. Readers still see version ${done.head_version}, which is pinned as the current one; make version ${done.version} current under Versions when it’s ready.`
+            : subpage
+              ? `Version ${done.version} of this page is live.`
+              : pageCount > 0 && !partial
+                ? `Version ${done.version} is live, with its ${pageCount} ${pagesNoun(pageCount)}.`
+                : `Version ${done.version} is live.`
         }
         onDismiss={onKeepEditing}
         error={error}
@@ -240,6 +243,11 @@ export function PublishDialog({
         }
       >
         {problems}
+        {notices.map((notice) => (
+          <Note key={notice.code} tone="warn">
+            {notice.message}
+          </Note>
+        ))}
         {failedPages.length > 0 && (
           <Note
             heading="Pages that need attention"
@@ -314,8 +322,8 @@ export function PublishDialog({
         <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
       )}
       {homeFields && open.length > 0 && (
-        <Note tone="neutral" heading={`${open.length} open ${pluralWord(open.length, 'comment')}`}>
-          Publishing does not close them.
+        <Note tone="neutral">
+          {`${pluralize(open.length, 'open comment')}. Publishing doesn’t close ${pluralWord(open.length, 'it', 'them')}.`}
         </Note>
       )}
       {metadataFields && (
@@ -334,9 +342,7 @@ export function PublishDialog({
             />
           </FormGroup>
           <FormGroup>
-            <Label htmlFor="editor-publish-keywords">
-              Keywords (optional, separated by commas)
-            </Label>
+            <Label htmlFor="editor-publish-keywords">Tags (optional, separated by commas)</Label>
             <FormGroup.TextInput
               id="editor-publish-keywords"
               value={keywords}

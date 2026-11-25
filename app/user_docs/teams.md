@@ -3,7 +3,6 @@ title: Chatting with {{ brand }} in Microsoft Teams
 summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat or by mentioning it in a channel. Send new to start over and stop to stop an answer.
 section: Using Agnes in your tools
 order: 22
-requires: teams_bot
 ---
 
 When your organization has set up the Teams bot, you can chat with
@@ -50,16 +49,25 @@ question, and the answer replaces it. The first answer in a new conversation
 can take several seconds; later ones come faster.
 
 To stop an answer while {{ brand }} is still working on it, send `stop` (in a
-channel or a group chat, mention the bot with `stop`).
+channel or a group chat, mention the bot with `stop`). The bot replies
+"(stopped)" with a link to the conversation on the web, where the part
+written before the stop is kept.
 
 All your messages to the bot belong to one conversation, so {{ brand }}
 remembers what you asked before. To start over on a new topic, send `new`
 (or `/new`). Your next message then starts a new conversation. The old one is
-archived, not deleted.
+archived, not deleted. When a conversation cannot continue, for example
+because your plugin access changed since it began, the bot tells you so;
+send `new` in a 1:1 chat, or start a new thread in a channel.
 
 Answers arrive as formatted text. An answer with a table or a chart arrives
 as a card: the table keeps its columns (up to 30 rows, with a note for the
-rest) and the chart is a picture. When {{ brand }} suggests follow-up
+rest) and the chart is drawn by Teams itself, so it matches your theme and
+shows each value when you point at it. Where the answer card is turned on,
+an answer whose result is one number shows it the way the web chat does: the
+number large, with its period and its change against the comparison, and a
+**Based on** line under the answer; a bullet that names its source links to
+that source in {{ brand }} on the web. When {{ brand }} suggests follow-up
 questions, they show as buttons under the answer; click one to ask it. The
 buttons work only for the person who asked and only in the current
 conversation: after `new`, or for someone else, the bot says so instead of

@@ -81,12 +81,16 @@ def resolve_link(share_id: str) -> dict | None:
     return artifact
 
 
+def may_ask_for_access(user: Any) -> bool:
+    return _is_person_account(user) and not _view_as_active()
+
+
 def request_eligible(artifact: dict, user: Any) -> bool:
     from app.artifacts.reader_auth import reader_level
 
     if artifact.get("status") == "trashed":
         return False
-    if not _is_person_account(user) or _view_as_active():
+    if not may_ask_for_access(user):
         return False
     return reader_level(user, artifact) is None
 
@@ -237,6 +241,9 @@ def reconcile_open_notices(*, artifact_id: str | None = None, requester_user_id:
                     closed += 1
                     continue
                 reason = _stranded_reason(artifacts.get(row["artifact_id"]), users.get_by_id(row["requester_user_id"]))
+                if reason == ALREADY_HAD_ACCESS:
+                    with artifacts.engine.begin() as conn:
+                        _repo().transition(conn, row["id"], to="resolved", decided_by=None)
                 if reason is not None:
                     resolve_notifications(_notice_key(row["id"]), reason)
                     closed += 1
@@ -313,6 +320,7 @@ def list_requests(
     user: Any,
     *,
     artifact_id: str | None = None,
+    request_id: str | None = None,
     status: str = "pending",
     limit: int = 100,
     offset: int = 0,
@@ -327,10 +335,12 @@ def list_requests(
         if artifact is None or not _may_decide(artifact, user):
             raise NotFound("artifact not found")
     repo = _repo()
-    if status != "pending":
+    if status != "pending" and request_id is None:
         return repo.list(owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
     from src.repositories import users_repo
 
+    if status != "pending":
+        raise ArtifactError("invalid_filter", 422, "request_id finds pending requests only.")
     users = users_repo()
     live: list[dict] = []
     skipped = 0
@@ -340,6 +350,8 @@ def list_requests(
             owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=LIST_SCAN_PAGE, offset=cursor
         )
         for row in rows:
+            if request_id is not None and row["id"] != request_id:
+                continue
             if not _row_actionable(row, users):
                 continue
             if skipped < offset:
@@ -412,7 +424,74 @@ def _as_artifact_error(exc: HTTPException) -> ArtifactError:
     return ArtifactError(str(detail), exc.status_code, str(detail))
 
 
-def approve(request_id: str, decider: Any) -> dict:
+def quick_share_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_quick_share"))
+
+
+def approval_level(raw: str | None) -> str:
+    from app.artifacts.access import normalize_level
+
+    if raw is None:
+        return REQUEST_LEVEL
+    level = normalize_level(raw)
+    if level is None:
+        raise ArtifactError("invalid_level", 422, "The role must be Reader, Commenter or Editor.", extra={"level": raw})
+    if level != REQUEST_LEVEL and not quick_share_enabled():
+        raise ArtifactError("level_not_available", 422, "An access request can only be approved as Reader.")
+    return level
+
+
+def _may_grant(artifact: dict, user: Any) -> bool:
+    from app.api.sharing import _admin_shares_for_others
+
+    owner = artifact.get("owner_user_id")
+    if str(owner) == str(user["id"]):
+        return True
+    return _admin_shares_for_others(user, "artifact", str(artifact["id"]), owner)
+
+
+def get_for_decider(request_id: str, user: Any) -> dict:
+    from src.repositories import users_repo
+
+    _gate()
+    repo = _repo()
+    if not quick_share_enabled() or not _is_person_account(user) or _view_as_active():
+        raise NotFound("request not found")
+    row = repo.get(request_id)
+    if row is None:
+        raise NotFound("request not found")
+    artifact = _artifacts().get(row["artifact_id"])
+    if artifact is None or not _may_decide(artifact, user) or not _may_grant(artifact, user):
+        raise NotFound("request not found")
+    requester = users_repo().get_by_id(row["requester_user_id"]) or {}
+    return {
+        **row,
+        "artifact_title": artifact.get("title"),
+        "requester_name": requester.get("name"),
+        "requester_email": requester.get("email"),
+    }
+
+
+def data_outcomes(rows: list[dict], user: Any) -> dict[str, dict]:
+    from src.artifacts.share_plan import prospective_reader_outcomes
+
+    asking: dict[str, list[dict]] = {}
+    for row in rows:
+        if row.get("status") == "pending":
+            asking.setdefault(str(row["artifact_id"]), []).append(row)
+    out: dict[str, dict] = {}
+    for artifact_id, requests in asking.items():
+        artifact = _artifacts().get(artifact_id)
+        if artifact is None or not _may_grant(artifact, user):
+            continue
+        outcomes = prospective_reader_outcomes(artifact, [str(r["requester_user_id"]) for r in requests])
+        out.update({r["id"]: outcomes[str(r["requester_user_id"])] for r in requests})
+    return out
+
+
+def approve(request_id: str, decider: Any, level: str = REQUEST_LEVEL) -> dict:
     from app.api.sharing import add_artifact_user_grant
     from src.repositories import users_repo
 
@@ -431,20 +510,19 @@ def approve(request_id: str, decider: Any) -> dict:
             raise RequestClosed("this request was already answered")
 
     def _mark_approved(conn) -> None:
-        if not repo.transition(
-            conn, request_id, to="approved", decided_by=str(decider["id"]), granted_level=REQUEST_LEVEL
-        ):
+        if not repo.transition(conn, request_id, to="approved", decided_by=str(decider["id"]), granted_level=level):
             raise RequestClosed("this request was already answered")
 
     try:
         diff = add_artifact_user_grant(
             artifact["id"],
             row["requester_user_id"],
-            REQUEST_LEVEL,
+            level,
             actor=decider,
             in_transaction=_mark_approved,
             should_grant=_still_needed,
             on_skip=_mark_resolved,
+            reopen_ended=True,
         )
     except HTTPException as exc:
         if exc.status_code == 404:

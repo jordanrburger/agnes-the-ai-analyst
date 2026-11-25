@@ -51,6 +51,7 @@ from app.api.builder_core import (
     turn_response,
 )
 from app.auth.access import require_admin
+from app.auth.group_sources import group_labels
 
 logger = logging.getLogger(__name__)
 
@@ -225,7 +226,7 @@ def _candidates() -> Dict[str, List[Dict[str, Any]]]:
             }
         )
     groups: List[Dict[str, Any]] = [
-        {"id": str(row.get("id") or ""), "name": str(row.get("name") or "")} for row in user_groups_repo().list_all()
+        {"id": str(row.get("id") or ""), "name": group_labels.group_label(row)} for row in user_groups_repo().list_all()
     ]
     return {"tables": tables, "groups": groups}
 

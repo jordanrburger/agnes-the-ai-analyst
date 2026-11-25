@@ -11,7 +11,7 @@ SCHEMA_VERSION = 1
 
 SECTIONS = ("users", "chat", "artifacts", "agents", "tools", "data", "sessions", "system")
 
-ACTOR_KINDS = ("person", "schedule", "agent", "system", "anonymous")
+ACTOR_KINDS = ("person", "schedule", "agent", "system", "anonymous", "guest")
 
 CLIENT_KINDS = (
     "web",
@@ -103,6 +103,7 @@ EVENTS: dict[str, EventSpec] = {
     "artifact.shared": _spec("artifacts", "share_kind", "groups_count", "people_count"),
     "artifact.commented": _spec("artifacts", "comment_action"),
     "artifact.data_refreshed": _spec("artifacts", "data_mode", "auto"),
+    "agent.created": _spec("agents", "origin"),
     "agent.run_ended": _spec("agents", "agent_id", "status", "tokens_in", "tokens_out", "cost_usd"),
     "agent.proposal_decided": _spec("agents", "decision", "kind"),
     "tool.called": _spec("tools", "args_hash", "driven_by", "user_agent", "reported_by", "turn_id"),

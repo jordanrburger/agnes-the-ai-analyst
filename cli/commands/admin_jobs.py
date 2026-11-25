@@ -57,6 +57,10 @@ def _print_job(job: dict) -> None:
     if job.get("finished_at"):
         typer.echo(f"  finished_at:     {job.get('finished_at')}")
     typer.echo(f"  payload:         {json.dumps(job.get('payload') or {})}")
+    result = (job.get("payload") or {}).get("result")
+    waiting = result.get("waiting_for_disk") if isinstance(result, dict) else None
+    if waiting:
+        typer.echo(f"  waiting for disk: {', '.join(waiting)}")
 
 
 @admin_jobs_app.command("enqueue")
@@ -155,3 +159,46 @@ def list_jobs(
             f"{j['id']:<34}  {j['kind']:<20}  {j['status']:<10}  "
             f"{j['attempts']}/{j['max_attempts']:<8}  {j.get('created_at', '')}"
         )
+
+
+@admin_jobs_app.command("scheduled")
+def scheduled_jobs(
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
+):
+    """List Agnes's built-in jobs with their schedule, last run and last failure.
+
+    One row per scheduler row, grouped by area; admins only. Server-only: the
+    rows and their runs are the server's own state, never pulled to this
+    machine, so there is no --scope.
+    """
+    resp = api_get("/api/admin/scheduler/jobs")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2))
+        return
+    if not body.get("reported"):
+        typer.echo("The scheduler has not reported its jobs yet.")
+        typer.echo("source: server")
+        return
+    if body.get("stale"):
+        typer.echo(f"The scheduler last reported at {body.get('seen_at')}; it may be down.")
+    rows = body.get("rows") or []
+    typer.echo(f"Built-in jobs: {len(rows)}")
+    typer.echo(f"{'AREA':<22}  {'JOB':<36}  {'SCHEDULE':<16}  {'LAST RUN':<26}  RESULT")
+    for row in rows:
+        result = row.get("last_result") or {}
+        outcome = result.get("state") or "-"
+        if row.get("problem"):
+            outcome = f"{outcome} (open problem: {row['problem'].get('title')})"
+        typer.echo(
+            f"{row.get('area', ''):<22}  {row.get('label', ''):<36}  {row.get('schedule', ''):<16}  "
+            f"{row.get('last_run_at') or '-':<26}  {outcome}"
+        )
+        failure = row.get("last_failure")
+        if failure:
+            error = " ".join(str(failure.get("error") or "").split())
+            clipped = error[:117] + "..." if len(error) > 120 else error
+            typer.echo(f"{'':<24}last failure {failure.get('at')}: {clipped}")
+    typer.echo("source: server")

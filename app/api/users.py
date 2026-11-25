@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 import duckdb
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
+from app.auth.group_sources import group_labels
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import (
     guard_listed_email,
@@ -29,7 +31,8 @@ from app.auth.super_admin import (
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
-from src.powerbi_sync import groups as sync_groups
+from src import owned_groups
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
@@ -37,9 +40,9 @@ from src.repositories import (
     users_repo,
 )
 from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
-from src.service_accounts import is_service_account
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
+from src.user_list import USER_LIST_MAX
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -78,6 +81,7 @@ class CreateUserRequest(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     name: str = Field(min_length=1, max_length=120)
     send_invite: bool = False
+    confirm_outside_domain: bool = False
 
 
 class UpdateUserRequest(BaseModel):
@@ -99,6 +103,7 @@ class GroupBrief(BaseModel):
     # needs the origin to pick the right swatch.
     origin: str = "custom"
     display_name: str
+    directory_name: str | None = None
 
 
 class UsersSummaryResponse(BaseModel):
@@ -187,6 +192,7 @@ def _user_groups(account: dict, viewer_super: bool = False) -> list[GroupBrief]:
                 is_system=bool(r["is_system"]),
                 origin=origin,
                 display_name=_display_name(r),
+                directory_name=group_labels.directory_name(r),
             )
         )
     return briefs
@@ -316,6 +322,59 @@ def _link_withheld(actor: dict, conn: duckdb.DuckDBPyConnection | None = None) -
     return True
 
 
+OUTSIDE_DOMAIN_NEEDS_CONFIRMATION = "outside_domain_needs_confirmation"
+
+
+def _sign_in_domains_excluding(email: str) -> list[str]:
+    from app.auth.providers import sso
+    from app.instance_config import get_allowed_domains
+
+    allowed = list(get_allowed_domains())
+    if not allowed or email.rpartition("@")[2] in allowed or sso.sso_forced_for_email(email):
+        return []
+    return allowed
+
+
+def _outside_domain_notice(email: str, allowed: list[str]) -> str:
+    return (
+        f"{email} is outside this instance's sign-in domains "
+        f"({', '.join(allowed)}). They will not be able to sign in with "
+        f"Google, Microsoft or a magic link — only with a provider that "
+        f"does not check the domain."
+    )
+
+
+def _refuse_token_outside_domain(request: Request, email: str, allowed: list[str]) -> None:
+    from app.auth.dependencies import non_interactive_credential_kind
+
+    kind = non_interactive_credential_kind(request)
+    if kind is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "interactive_session_required",
+                "message": (
+                    f"{email} is outside this instance's sign-in domains ({', '.join(allowed)}). "
+                    f"An account for someone outside them needs an admin's confirmation in the web UI, "
+                    f"which {kind} cannot give."
+                ),
+            },
+        )
+
+
+def _guard_outside_domain(request: Request, email: str, allowed: list[str], confirmed: bool) -> None:
+    _refuse_token_outside_domain(request, email, allowed)
+    if not confirmed:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": OUTSIDE_DOMAIN_NEEDS_CONFIRMATION,
+                "message": _outside_domain_notice(email, allowed),
+                "allowed_domains": allowed,
+            },
+        )
+
+
 def _super_admin_people(search: str | None, active: bool | None, limit: int) -> list[dict]:
     from src.repositories.users import filter_people
     from src.service_accounts import SYSTEM_IDENTITY_KIND
@@ -336,7 +395,7 @@ def _super_admin_people(search: str | None, active: bool | None, limit: int) -> 
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
-    limit: int = Query(default=1000, ge=1, le=10000),
+    limit: int = Query(default=1000, ge=1, le=USER_LIST_MAX),
     active: bool | None = Query(default=None, description="Only active (true) or only deactivated (false) accounts"),
     user: dict = Depends(require_admin),
 ):
@@ -345,9 +404,9 @@ def list_users(
     /admin/users page requests a 10-row window and pushes search +
     group filtering here instead of loading every account to the client.
 
-    ``limit`` defaults to 1000 so list-everything callers (the ``agnes admin
-    list-users`` CLI, the setup health check) keep their prior reach; only
-    the ordering changed (recency-first instead of email-sorted)."""
+    There is no offset: a caller that wants every account (``agnes admin
+    list-users``, ``agnes setup verify``) asks for the maximum ``limit`` and
+    treats a full result as possibly cut."""
     from app.api.access import _hidden_from_viewer
 
     viewer_super = is_super_admin_session(user)
@@ -419,28 +478,11 @@ async def create_user(
     guard_listed_email(email, user, conn)
     if repo.get_by_email_ci(email):
         raise HTTPException(status_code=409, detail="User with this email already exists")
-    # Outside the sign-in allowlist? Say so, but do NOT refuse. Google,
-    # Microsoft and the magic-link provider all enforce `auth.allowed_domain`,
-    # so such an account cannot sign in through any of them — but the keboola,
-    # password and sso providers do not check it, so an out-of-domain account
-    # is legitimate on an instance offering one of those. Refusing here would
-    # break that configuration; saying nothing is how an admin completes the
-    # whole invite flow, ticks the checklist, and creates an account that can
-    # never authenticate.
     domain_warning = None
-    try:
-        from app.instance_config import get_allowed_domains
-
-        allowed = get_allowed_domains()
-        if allowed and domain.lower() not in allowed:
-            domain_warning = (
-                f"{email} is outside this instance's sign-in domains "
-                f"({', '.join(allowed)}). They will not be able to sign in with "
-                f"Google, Microsoft or a magic link — only with a provider that "
-                f"does not check the domain."
-            )
-    except Exception:
-        logger.exception("allowed-domain check failed for %s", email)
+    allowed = _sign_in_domains_excluding(email)
+    if allowed:
+        _guard_outside_domain(request, email, allowed, payload.confirm_outside_domain)
+        domain_warning = _outside_domain_notice(email, allowed)
     import secrets
 
     from app.auth.provider_registry import sign_in_door_for_email
@@ -467,7 +509,7 @@ async def create_user(
     from app.auth.provisioning import ensure_default_agent
 
     ensure_default_agent(user_id)
-    _audit(conn, user["id"], "user.create", user_id, {"email": email})
+    _audit(conn, user["id"], "user.create", user_id, {"email": email, "outside_domain": bool(allowed)})
     product_events.record(
         "user.created",
         actor=email,
@@ -490,7 +532,9 @@ async def create_user(
         if invite_door:
             sign_in_url = build_sign_in_url(request, "/login")
             invite_url = None if link_withheld else sign_in_url
-            invite_email_sent = send_sign_in_invite_email(email, sign_in_url, invite_door.label)
+            invite_email_sent = send_sign_in_invite_email(
+                email, sign_in_url, invite_door.label, inviter=user.get("name") or user.get("email")
+            )
         else:
             token = secrets.token_urlsafe(32)
             repo.update(
@@ -499,7 +543,7 @@ async def create_user(
                 setup_token_created=datetime.now(UTC),
             )
             invite_url = None if link_withheld else build_setup_url(request, email, token)
-            invite_email_sent = send_setup_email(request, email, token)
+            invite_email_sent = send_setup_email(request, email, token, inviter=user.get("name") or user.get("email"))
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
         product_events.record(
             "user.invited",
@@ -545,6 +589,10 @@ async def update_user(
             raise HTTPException(status_code=409, detail="Cannot deactivate yourself")
         if target_is_admin and payload.active is False and repo.count_admins(active_only=True) <= 1:
             raise HTTPException(status_code=409, detail="Cannot deactivate the last active admin")
+        if payload.active and not target.get("active", True):
+            allowed = _sign_in_domains_excluding(normalize_email(target["email"]))
+            if allowed:
+                _refuse_token_outside_domain(request, target["email"], allowed)
         updates["active"] = payload.active
         if payload.active is False:
             updates["deactivated_at"] = datetime.now(UTC)
@@ -569,7 +617,10 @@ async def update_user(
                 attrs={"by_admin": True},
             )
             _reconcile_requester_notices(user_id)
+            _cancel_ownership_offers(user_id)
             revoke_account_credentials(user_id)
+            _clear_backups(user_id)
+            _drop_reader_drafts(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -584,6 +635,61 @@ def _sync_owned_agent_declines(user_id: str) -> None:
             sync_owner_declines(str(agent["id"]))
     except Exception:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _clear_backups(user_id: str) -> None:
+    from src.repositories import agent_questions_repo, use_pg
+
+    if not use_pg():
+        return
+    try:
+        agent_ids = agent_questions_repo().clear_backups_of_user(user_id)
+    except Exception:
+        logger.warning("users: could not clear %s as a backup", user_id, exc_info=True)
+        return
+    if agent_ids:
+        logger.info("users: %s is no longer the backup of %d agents", user_id, len(agent_ids))
+
+
+def _drop_reader_drafts(user_id: str) -> None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return
+    try:
+        from src.artifacts.reader_drafts import drop_reader
+
+        drop_reader("u", user_id)
+    except Exception:
+        logger.warning("users: could not remove the kept form answers of %s", user_id, exc_info=True)
+
+
+def _pending_offer_ids(user_id: str) -> list[str]:
+    try:
+        from src.artifacts.ownership_offers import pending_ids_for_user
+
+        return pending_ids_for_user(user_id)
+    except Exception:
+        logger.warning("users: could not list ownership offers of %s", user_id, exc_info=True)
+        return []
+
+
+def _resolve_deleted_offer_notices(offer_ids: list[str]) -> None:
+    try:
+        from src.artifacts.ownership_offers import resolve_notices_of_deleted
+
+        resolve_notices_of_deleted(offer_ids)
+    except Exception:
+        logger.warning("users: could not resolve ownership offer notices", exc_info=True)
+
+
+def _cancel_ownership_offers(user_id: str) -> None:
+    try:
+        from src.artifacts.ownership_offers import cancel_for_user
+
+        cancel_for_user(user_id, "deactivated")
+    except Exception:
+        logger.warning("users: could not cancel ownership offers for %s", user_id, exc_info=True)
 
 
 def _reconcile_requester_notices(user_id: str) -> None:
@@ -792,9 +898,9 @@ async def delete_user(
     user_id: str,
     request: Request,
     hard: bool = False,
-    delete_sync_groups: bool = Query(
+    delete_owned_groups: bool = Query(
         False,
-        description="Also delete the Power BI sync groups this service account owns, with their members and grants.",
+        description="Also delete the owned groups this account owns, with their members and grants.",
     ),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -805,17 +911,18 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
-    sync_group_count = sync_groups.owned_group_count(target["id"]) if is_service_account(target) else 0
-    if sync_group_count and not delete_sync_groups:
+    owned_count = owned_groups.owned_count(target["id"])
+    if owned_count and not delete_owned_groups:
         raise HTTPException(
             status_code=409,
             detail={
-                "code": "owns_sync_groups",
-                "group_count": sync_group_count,
+                "code": "owns_groups",
+                "group_count": owned_count,
                 "message": (
-                    f"This service account manages {sync_group_count} Power BI sync "
-                    f"{'group' if sync_group_count == 1 else 'groups'}. Deleting it deletes them too, with their "
-                    "members and the table grants on them. Confirm to delete the account and its groups."
+                    f"This account owns {owned_count} {owned_groups.TERM}"
+                    f"{'' if owned_count == 1 else 's'}. Deleting it deletes them too, with their "
+                    "members and the table grants on them. Row rules that name these groups stay; remove them. "
+                    "Confirm to delete the account and its groups."
                 ),
             },
         )
@@ -829,8 +936,9 @@ async def delete_user(
     target_email = target["email"]
     if hard:
         await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
-    if sync_group_count:
-        sync_groups.delete_all_for_owner(target["id"], user["id"])
+    if owned_count:
+        owned_groups.delete_all_for_owner(target["id"], user["id"])
+    offer_ids = _pending_offer_ids(user_id)
     try:
         repo.delete(user_id)
     except sa_exc.IntegrityError:
@@ -838,12 +946,15 @@ async def delete_user(
         if not owned:
             raise
         raise _owned_content_conflict(owned) from None
+    _resolve_deleted_offer_notices(offer_ids)
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 
     if hard:
         # GDPR hard-delete: purge all chat sessions and per-user workdir
         # files in addition to removing the user row.
-        _purge_user_chat_data(conn, request, target_email, actor_id=user["id"], target_user_id=target["id"])
+        await run_in_threadpool(
+            _purge_user_chat_data, conn, request, target_email, actor_id=user["id"], target_user_id=target["id"]
+        )
 
 
 @router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)
@@ -867,17 +978,13 @@ async def reset_password(
     from app.auth.providers.password import build_reset_url, send_reset_email
 
     token = f"{ADMIN_RESET_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
-    repo.update(
-        id=user_id,
-        reset_token=hash_token(token),
-        reset_token_created=datetime.now(UTC),
-    )
+    repo.issue_admin_reset_token(user_id, hash_token(token), datetime.now(UTC))
     _audit(conn, user["id"], "user.reset_password", user_id, {"email": target["email"]})
     # Dedicated password-reset email/URL — points to /auth/password/reset where the
     # user sets a new password, NOT to the magic-link verify endpoint (which would
     # log them in without prompting for a new password).
     reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
-    email_sent = send_reset_email(request, target["email"], token)
+    email_sent = send_reset_email(request, target["email"], token, reset_by=user.get("name") or user.get("email"))
     return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)
 
 
@@ -889,8 +996,8 @@ async def set_password(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    if not payload.password or len(payload.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if password_too_short(payload.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
     repo = users_repo()
     target = repo.get_by_id(user_id)
     if not target:

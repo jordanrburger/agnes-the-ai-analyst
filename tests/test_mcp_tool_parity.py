@@ -303,11 +303,16 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_create",
         "data_app_create_draft",
         "data_app_delete_draft",
+        "data_app_publish_draft",
         "data_app_deploy",
         "data_app_git_credential",
         "data_app_logs",
         "data_app_usage",
         "data_app_query_cost",
+        "data_app_views_list",
+        "data_app_view_read",
+        "data_app_action_call",
+        "data_app_agent_info",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
@@ -331,6 +336,9 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_table_append",
         "data_app_table_delete",
         "data_app_files_list",
+        "data_app_code_tree",
+        "data_app_code_read",
+        "data_app_code_diff",
         "data_app_file_put",
         "data_app_file_delete",
         "data_app_set_settings",
@@ -338,6 +346,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_secret_unset",
         "data_app_readiness",
         "data_app_stop",
+        "data_app_trash",
+        "data_app_restore",
         "data_app_delete",
         "data_app_deployments_list",
         "data_app_deployment_get",
@@ -409,6 +419,10 @@ SEMANTIC_TOOL_NAMES = frozenset(
         "semantic_model_reattach",
         "semantic_model_link_package",
         "semantic_model_unlink_package",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_dataset_link_set",
+        "semantic_dataset_link_clear",
     }
 )
 
@@ -507,7 +521,11 @@ def test_a_removal_tool_is_declared_destructive():
 
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "compare",
+    "fill",
     "move",
+    "start",
+    "hibernate",
     "activate",
     "deactivate",
     "pause",
@@ -517,6 +535,10 @@ _TITLE_VERBS = {
     "revoke",
     "name",
     "hand",
+    "offer",
+    "accept",
+    "decline",
+    "cancel",
     "apply",
     "list",
     "get",
@@ -582,6 +604,8 @@ _TITLE_VERBS = {
     "wait",
     "send",
     "withdraw",
+    "record",
+    "confirm",
 }
 
 

@@ -20,14 +20,21 @@ class EmbeddablePage:
 
     @property
     def pattern(self) -> re.Pattern[str]:
-        parts = re.split(r"\{[^}]+\}", self.route)
-        return re.compile("^" + "[^/]+".join(re.escape(p) for p in parts) + "$")
+        pieces = re.split(r"(\{[^}]+\})", self.route)
+        body = "".join(
+            (".+" if piece.endswith(":path}") else "[^/]+") if piece.startswith("{") else re.escape(piece)
+            for piece in pieces
+        )
+        return re.compile("^" + body + "$")
 
 
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
     EmbeddablePage("/chat", section="agents", review="agent-conversation"),
+    EmbeddablePage(
+        "/computers/{computer_id}/view/{path:path}", section="computers", review="computer-screen", inbox=False
+    ),
 )
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}

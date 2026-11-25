@@ -13,15 +13,38 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
+from src.issue_answer_hold import (
+    ACTIVE_STATES,
+    REPLY_RULE_STATES,
+    EFFECT_NONE,
+    EFFECT_REOPENED,
+    EFFECT_RESOLVED,
+    EFFECT_ROUTED,
+    OUTCOME_ESCALATED,
+    OUTCOME_NO_REPLY,
+    OUTCOME_REOPENED,
+    OUTCOME_REPORTER_ASKED,
+    OUTCOME_REPORTER_REPLIED,
+    OUTCOME_REPORTER_RESOLVED,
+    OUTCOME_STAFF,
+    OUTCOME_TIMED_OUT,
+    REPLY_NOTE,
+    SILENCE_NOTE,
+    VERDICT_ESCALATE,
+    VERDICT_NONE,
+    VERDICT_RESOLVED,
+    VERDICT_SOLVED,
+    resolve_after,
+)
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
     MOVE_DUPLICATE_RECEIVED,
@@ -44,7 +67,6 @@ from src.issue_participants import (
     EVENT_SKIPPED,
     MAX_PARTICIPANTS,
     may_see,
-    participants_on,
 )
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
@@ -56,6 +78,7 @@ from src.issue_triage import (
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
+    MOVE_ANSWER_SOLVED,
     MOVE_WITHDRAW,
     PASSED_ON_MOVES,
     RECEIVED_MOVES,
@@ -75,14 +98,20 @@ from src.models.issue_reports import (
     WIRE_UPLOAD_MAX_BYTES,
 )
 from src.repositories.issue_triage_pg import (
+    ANSWER_HELD_SQL,
+    AUTOMATED_COMMENT_SQL,
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
+    RESOLVE_DUE_SQL,
+    RESOLVED_SET_SQL,
     TRACKER_HOLDS_SQL,
+    end_hold,
     insert_move,
     lock_triage,
     record_decline,
     record_status_move,
     release_for_withdraw,
+    resolve_held,
     responder_scope_sql,
     set_responder,
     tracker_triage,
@@ -263,11 +292,6 @@ class IssueParticipantIsReporter(Exception):
 
 _ORIGINAL_OF_SQL = "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id WHERE d.issue_id = "
 
-_RESOLVED_SET_SQL = (
-    "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
-    "updated_at = current_timestamp, last_activity_at = current_timestamp"
-)
-
 
 class IssueMarkedDuplicate(IssueRepliesClosed):
     def __init__(self, original_number: int):
@@ -297,6 +321,130 @@ def _row(mapping: Any) -> dict[str, Any]:
     if isinstance(ctx, str):
         d["context_json"] = json.loads(ctx)
     return d
+
+
+class AnswerRefused(Exception):
+    def __init__(self, code: str, outcome: str | None = None) -> None:
+        super().__init__(code)
+        self.code, self.outcome = code, outcome
+
+
+class VerdictNotExpected(Exception):
+    pass
+
+
+def _reply_hold_state(conn: Connection, issue_id: str) -> str | None:
+    hold = conn.execute(sa.text("SELECT state FROM issue_answer_holds WHERE issue_id = :id"), {"id": issue_id}).first()
+    if hold is None or hold[0] not in ("answering", *REPLY_RULE_STATES):
+        return None
+    lock_triage(conn, issue_id)
+    row = conn.execute(
+        sa.text(
+            "SELECT h.state, (h.state <> 'resolved' OR (r.status = 'resolved' AND r.resolved_at <= h.ended_at)) "
+            "FROM issue_answer_holds h JOIN issue_reports r ON r.id = h.issue_id "
+            "WHERE h.issue_id = :id FOR UPDATE OF h"
+        ),
+        {"id": issue_id},
+    ).first()
+    return str(row[0]) if row is not None and row[1] else None
+
+
+def _back_to_open(conn: Connection, issue_id: str) -> bool:
+    return bool(
+        conn.execute(
+            sa.text(
+                "UPDATE issue_reports r SET status = 'open', updated_at = current_timestamp, "
+                "last_activity_at = current_timestamp "
+                f"WHERE r.id = :id AND r.status = 'awaiting_customer' AND NOT {TRACKER_HOLDS_SQL}"
+            ),
+            {"id": issue_id, "bound_after": None},
+        ).rowcount
+    )
+
+
+def _ask_for_person(conn: Connection, issue_id: str, *, outcome: str = OUTCOME_REPORTER_ASKED) -> bool:
+    moved = _back_to_open(conn, issue_id)
+    end_hold(conn, issue_id, outcome=outcome, route=True)
+    return moved
+
+
+def _apply_reply_rule(
+    conn: Connection, issue_id: str, state: str, *, verdict: str | None, thanks: bool, author_id: str | None
+) -> str:
+    if state == "solved":
+        if verdict == VERDICT_NONE:
+            return EFFECT_NONE
+        if verdict == VERDICT_ESCALATE:
+            _ask_for_person(conn, issue_id)
+            return EFFECT_ROUTED
+        if verdict == VERDICT_RESOLVED or (verdict is None and thanks):
+            resolved = resolve_held(conn, issue_id, outcome=OUTCOME_REPORTER_RESOLVED, note=REPLY_NOTE)
+            return EFFECT_RESOLVED if resolved else EFFECT_NONE
+        record_status_move(conn, issue_id, move=MOVE_REPORTER_REPLIED, actor_id=author_id)
+        _ask_for_person(conn, issue_id, outcome=OUTCOME_REPORTER_REPLIED)
+        return EFFECT_ROUTED
+    if verdict in (VERDICT_RESOLVED, VERDICT_NONE):
+        return EFFECT_NONE
+    reopened = conn.execute(
+        sa.text(
+            "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
+            "external_resolved_by = NULL, resolution_note = NULL, updated_at = current_timestamp, "
+            "last_activity_at = current_timestamp WHERE id = :id AND status = 'resolved'"
+        ),
+        {"id": issue_id},
+    ).rowcount
+    if not reopened:
+        return EFFECT_NONE
+    record_status_move(conn, issue_id, move=MOVE_REPORTER_REPLIED, actor_id=author_id)
+    end_hold(conn, issue_id, outcome=OUTCOME_REOPENED, route=True, states=("resolved",))
+    return EFFECT_REOPENED
+
+
+def _insert_comment(conn: Connection, values: dict[str, Any]) -> None:
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
+                                        author_team, author_display_name, body, attachments_expected,
+                                        created_at)
+            VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team,
+                    :author_display_name, :body, :attachments_expected, clock_timestamp())
+            """
+        ),
+        values,
+    )
+
+
+def _same_answer(
+    conn: Connection,
+    hold: Any,
+    *,
+    connector_id: str,
+    verdict: str,
+    body: str | None,
+    message_id: str | None,
+) -> bool:
+    if hold["answer_comment_id"] is None:
+        return body is None and hold["verdict"] == verdict
+    return message_id is not None and (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM issue_connector_messages WHERE connector_id = :c AND external_message_id = :m "
+                "AND comment_id = :k"
+            ),
+            {"c": connector_id, "m": message_id, "k": hold["answer_comment_id"]},
+        ).first()
+        is not None
+    )
+
+
+def _touch_activity(conn: Connection, issue_id: str) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE issue_reports SET last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+        ),
+        {"id": issue_id},
+    )
 
 
 class IssueReportsPgRepository:
@@ -653,6 +801,20 @@ class IssueReportsPgRepository:
             self._insert_participant(conn, issue_id, user_id, added_by=added_by)
         return True
 
+    def join_participant(self, conn: Any, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
+        owner = conn.execute(sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
+        if owner is None or owner == user_id:
+            return False
+        present = set(
+            conn.execute(
+                sa.text("SELECT user_id FROM issue_participants WHERE issue_id = :id"), {"id": issue_id}
+            ).scalars()
+        )
+        if user_id in present or len(present) >= cap:
+            return False
+        self._insert_participant(conn, issue_id, user_id, added_by=added_by)
+        return True
+
     @classmethod
     def _insert_participant(cls, conn: Any, issue_id: str, user_id: str, *, added_by: str) -> None:
         conn.execute(
@@ -687,7 +849,6 @@ class IssueReportsPgRepository:
         resolved_by: str,
         version: int,
         default_responder: Responder,
-        allow_withdraw: bool,
         cap: int = MAX_PARTICIPANTS,
     ) -> MarkedDuplicate:
         if issue_id == original_id:
@@ -744,8 +905,9 @@ class IssueReportsPgRepository:
             )
             withdraws = key is not None and not released
             on_tracker = current["responder_kind"] == "support_tracker"
-            if withdraws and not (allow_withdraw and on_tracker):
+            if withdraws and not on_tracker:
                 raise DuplicateRefused(REFUSED_WITHDRAW)
+            end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             target = (
                 default_responder
                 if on_tracker
@@ -768,7 +930,7 @@ class IssueReportsPgRepository:
             if withdraws:
                 release_for_withdraw(conn, issue_id, str(key), move_id)
             conn.execute(
-                sa.text(f"UPDATE issue_reports SET {_RESOLVED_SET_SQL} WHERE id = :id"),
+                sa.text(f"UPDATE issue_reports SET {RESOLVED_SET_SQL} WHERE id = :id"),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note(int(original["number"]))},
             )
             conn.execute(
@@ -1296,6 +1458,35 @@ class IssueReportsPgRepository:
                 ).scalar()
             )
 
+    @contextmanager
+    def locked_reply_state(self, issue_id: str) -> Iterator[tuple[Connection, dict[str, Any] | None]]:
+        with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            if locked is None:
+                yield conn, None
+                return
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.status, "
+                        "(SELECT c.author_kind FROM issue_comments c WHERE c.issue_id = r.id "
+                        "AND c.author_kind <> 'support' ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_word, "
+                        "(SELECT max(c.created_at) FROM issue_comments c WHERE c.issue_id = r.id "
+                        "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
+                        "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
+                        "AND m.move = :awaited) AS awaited_at, "
+                        f"t.responder_id, t.responder_kind, t.version, {ANSWER_HELD_SQL} AS answer_held "
+                        "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
+                    ),
+                    {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
+                )
+                .mappings()
+                .first()
+            )
+            yield conn, None if row is None else dict(row)
+
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
         """One thread, each comment carrying the files uploaded onto it.
 
@@ -1319,7 +1510,10 @@ class IssueReportsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM issue_comments WHERE issue_id = :id ORDER BY created_at, id"),
+                    sa.text(
+                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated FROM issue_comments c "
+                        "WHERE c.issue_id = :id ORDER BY c.created_at, c.id"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -1400,6 +1594,7 @@ class IssueReportsPgRepository:
         page_url: str | None,
         context: dict[str, Any] | None,
         screenshot_expected: bool = False,
+        in_transaction: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """File one report.
 
@@ -1410,6 +1605,7 @@ class IssueReportsPgRepository:
         an ordinary queued one and files the ticket without the screenshot —
         permanently, because the attachment rides the file operation.
         """
+        from src.issue_connectors import requests_threads
         from src.issue_triage import initial_triage
 
         issue_id = f"iss_{uuid4().hex[:16]}"
@@ -1447,6 +1643,12 @@ class IssueReportsPgRepository:
             )
             if triage is not None:
                 write_initial_triage(conn, issue_id, triage)
+            if requests_threads(source_surface=source_surface, page_url=page_url):
+                from src.repositories.issue_connectors_pg import request_threads as request_connector_threads
+
+                request_connector_threads(conn, issue_id)
+            if in_transaction is not None:
+                in_transaction(conn, issue_id)
         if triage is not None and triage.state == "waiting":
             from src.repositories.jobs_pg import notify_job_waiters
 
@@ -1467,9 +1669,13 @@ class IssueReportsPgRepository:
         author_kind: str,
         body: str,
         author_team: str | None = None,
+        author_display_name: str | None = None,
         attachments_expected: int = 0,
         replies_on_closed: bool = False,
         reopens_awaiting: bool = False,
+        in_transaction: Callable[[Connection, str], None] | None = None,
+        verdict: str | None = None,
+        thanks: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -1506,39 +1712,37 @@ class IssueReportsPgRepository:
                 follow_up=replies_on_closed,
             ):
                 raise IssueRepliesClosed(issue_id)
-            owner = report["created_by"]
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
-                                                author_team, body, attachments_expected, created_at)
-                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
-                            :attachments_expected, current_timestamp)
-                    """
-                ),
+            replying = author_kind in ("reporter", "participant")
+            hold_state = _reply_hold_state(conn, issue_id) if replying else None
+            ruled = hold_state in REPLY_RULE_STATES
+            if verdict is not None and not ruled:
+                raise VerdictNotExpected(issue_id)
+            _insert_comment(
+                conn,
                 {
                     "id": comment_id,
                     "issue_id": issue_id,
-                    "owner": owner,
+                    "owner": report["created_by"],
                     "author_id": author_id,
                     "author_email": author_email,
                     "author_kind": author_kind,
                     "author_team": author_team,
+                    "author_display_name": author_display_name,
                     "body": body,
                     "attachments_expected": int(attachments_expected),
                 },
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_reports SET last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"id": issue_id},
-            )
-            if (
-                reopens_awaiting
-                and author_kind in ("reporter", "participant")
-                and report["status"] == "awaiting_customer"
-            ):
+            if in_transaction is not None:
+                in_transaction(conn, comment_id)
+            if author_kind == "admin":
+                end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
+            _touch_activity(conn, issue_id)
+            effect = None
+            if ruled:
+                effect = _apply_reply_rule(
+                    conn, issue_id, str(hold_state), verdict=verdict, thanks=thanks, author_id=author_id
+                )
+            elif reopens_awaiting and replying and report["status"] == "awaiting_customer":
                 reopened = conn.execute(
                     sa.text(
                         "UPDATE issue_reports r SET status = 'open' "
@@ -1553,7 +1757,140 @@ class IssueReportsPgRepository:
                 .mappings()
                 .first()
             )
-        return dict(row)
+        return {**dict(row), "hold_effect": effect}
+
+    def record_answer(
+        self,
+        issue_id: str,
+        *,
+        connector_id: str,
+        connector_name: str,
+        author_id: str,
+        verdict: str,
+        body: str | None,
+        message_id: str | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            report = conn.execute(
+                sa.text("SELECT created_by FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            if report is None:
+                raise KeyError(issue_id)
+            current = lock_triage(conn, issue_id)
+            hold = (
+                conn.execute(
+                    sa.text("SELECT * FROM issue_answer_holds WHERE issue_id = :id FOR UPDATE"), {"id": issue_id}
+                )
+                .mappings()
+                .first()
+            )
+            if hold is None or hold["connector_id"] != connector_id:
+                raise AnswerRefused("not_held")
+            if hold["verdict"] is not None:
+                if _same_answer(
+                    conn, hold, connector_id=connector_id, verdict=verdict, body=body, message_id=message_id
+                ):
+                    return {"comment_id": hold["answer_comment_id"], "verdict": hold["verdict"], "replayed": True}
+                raise AnswerRefused("already_answered")
+            if hold["state"] != "answering" or current is None or current["responder_id"] is None:
+                raise AnswerRefused("not_held", hold["outcome"])
+            answered_at = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+            if answered_at >= hold["answer_by"]:
+                raise AnswerRefused("not_held", OUTCOME_TIMED_OUT)
+            comment_id = None
+            if body is not None:
+                comment_id = f"isc_{uuid4().hex[:16]}"
+                _insert_comment(
+                    conn,
+                    {
+                        "id": comment_id,
+                        "issue_id": issue_id,
+                        "owner": report[0],
+                        "author_id": author_id,
+                        "author_email": None,
+                        "author_kind": "admin",
+                        "author_team": None,
+                        "author_display_name": connector_name,
+                        "body": body,
+                        "attachments_expected": 0,
+                    },
+                )
+                from src.repositories import issue_connectors_repo
+
+                issue_connectors_repo().insert_inbound_message(
+                    conn, connector_id=connector_id, message_id=message_id, issue_id=issue_id, comment_id=comment_id
+                )
+                _touch_activity(conn, issue_id)
+            solved = verdict == VERDICT_SOLVED
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_answer_holds SET verdict = :verdict, answered_at = :at, answer_comment_id = :k, "
+                    "state = :state, resolve_after = :resolve_after WHERE issue_id = :id"
+                ),
+                {
+                    "id": issue_id,
+                    "verdict": verdict,
+                    "at": answered_at,
+                    "k": comment_id,
+                    "state": "solved" if solved else "answering",
+                    "resolve_after": resolve_after(answered_at) if solved else None,
+                },
+            )
+            if solved:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET status = 'awaiting_customer', updated_at = current_timestamp, "
+                        "last_activity_at = current_timestamp WHERE id = :id AND status = 'open'"
+                    ),
+                    {"id": issue_id},
+                )
+                insert_move(
+                    conn,
+                    issue_id,
+                    move=MOVE_ANSWER_SOLVED,
+                    from_responder_id=None,
+                    to_id=current["responder_id"],
+                    to_kind=current["responder_kind"],
+                    confidence=None,
+                    reason=None,
+                    actor_id=None,
+                    actor_name=connector_name,
+                )
+            else:
+                end_hold(
+                    conn,
+                    issue_id,
+                    outcome=OUTCOME_ESCALATED,
+                    route=True,
+                    states=("answering",),
+                    actor_name=connector_name,
+                )
+        return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
+
+    def ask_for_person(self, issue_id: str) -> bool:
+        with self._engine.begin() as conn:
+            if (
+                conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}).first()
+                is None
+            ):
+                raise KeyError(issue_id)
+            hold = conn.execute(
+                sa.text("SELECT state, outcome FROM issue_answer_holds WHERE issue_id = :id"), {"id": issue_id}
+            ).first()
+            if hold is None or hold[0] not in ACTIVE_STATES:
+                raise AnswerRefused("not_held", hold[1] if hold else None)
+            return _ask_for_person(conn, issue_id)
+
+    def resolve_unanswered(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id})
+            due = conn.execute(
+                sa.text(f"SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND {RESOLVE_DUE_SQL}"),
+                {"id": issue_id},
+            ).first()
+            if due is None or not resolve_held(conn, issue_id, outcome=OUTCOME_NO_REPLY, note=SILENCE_NOTE):
+                return None
+        return self.get(issue_id)
 
     def resolve(
         self,
@@ -1594,7 +1931,7 @@ class IssueReportsPgRepository:
                 sa.text(
                     f"""
                     UPDATE issue_reports r
-                       SET {_RESOLVED_SET_SQL}
+                       SET {RESOLVED_SET_SQL}
                      WHERE id = :id AND status <> 'resolved'
                        AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
                        AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id
@@ -1627,6 +1964,7 @@ class IssueReportsPgRepository:
                 if row["relinking"] and row["status"] != "resolved":
                     raise IssueExternallyManaged(row["relinking"])
                 raise IssueAlreadyResolved(issue_id)
+            end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
                 raise IssueChangedMeanwhile(issue_id)
         return self.get(issue_id)
@@ -1678,9 +2016,12 @@ class IssueReportsPgRepository:
                 if row["held"]:
                     raise IssueExternallyManaged(row["external_key"] or "")
                 raise IssueStatusNotMovable(issue_id, status=row["status"])
-            move = MOVE_AWAIT_REPORTER if waiting else MOVE_AWAIT_UNDONE
-            if not record_status_move(conn, issue_id, move=move, actor_id=actor_id, version=triage_version):
+            current = lock_triage(conn, issue_id)
+            if triage_version is not None and (current is None or current["version"] != triage_version):
                 raise IssueChangedMeanwhile(issue_id)
+            end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
+            move = MOVE_AWAIT_REPORTER if waiting else MOVE_AWAIT_UNDONE
+            record_status_move(conn, issue_id, move=move, actor_id=actor_id)
         return self.get(issue_id)
 
     def apply_external_change(
@@ -1736,6 +2077,7 @@ class IssueReportsPgRepository:
         ``external_updated_at`` is compared, never ``updated_at`` — see the
         column's note in ``src/models/issue_reports.py``.
         """
+        declined_version: int | None = None
         with self._engine.begin() as conn:
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
@@ -1884,7 +2226,7 @@ class IssueReportsPgRepository:
                     "current": current,
                     "declined": False,
                 }
-                if participants is not None and released_key is not None and participants_on():
+                if participants is not None and released_key is not None:
                     outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
                         conn, issue_id, str(released_key), participants
                     )
@@ -1897,13 +2239,15 @@ class IssueReportsPgRepository:
                 )
             if applied and decline is not None and released_key is not None:
                 self._detach(conn, issue_id, history_key=released_key)
-                record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
+                declined_version = record_decline(
+                    conn, issue_id, released_key, decline, from_responder_id=from_responder_id
+                )
                 outcome["declined"] = True
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
-        if outcome["declined"] and decline is not None:
-            self._announce_decline(issue_id, decline)
+        if outcome["declined"] and decline is not None and declined_version is not None:
+            self._announce_decline(issue_id, decline, declined_version)
         elif (outcome.get("current") or {}).get("status") == "resolved":
             from app.services.issue_responders import RESOLVED, close_items
 
@@ -1924,13 +2268,12 @@ class IssueReportsPgRepository:
             is not None
         )
 
-    def _announce_decline(self, issue_id: str, decline: Decline) -> None:
+    def _announce_decline(self, issue_id: str, decline: Decline, version: int) -> None:
         from app.services.issue_responders import announce_assignment
-        from src.repositories import issue_triage_repo
 
-        row, triage = self.get(issue_id), issue_triage_repo().get(issue_id)
-        if row is not None and triage is not None:
-            announce_assignment(row, decline.responder, int(triage["version"]))
+        row = self.get(issue_id)
+        if row is not None:
+            announce_assignment(row, decline.responder, version)
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
@@ -2290,7 +2633,6 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
-        replies_on_closed: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -2330,7 +2672,7 @@ class IssueReportsPgRepository:
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
-                follow_up=replies_on_closed,
+                follow_up=True,
             ):
                 raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
@@ -2577,6 +2919,25 @@ class IssueReportsPgRepository:
     #: left by a crashed delivery stops blocking. Released as soon as the
     #: delivery ends, so it is only ever waited out after a crash.
     _DELIVERY_LEASE_SECONDS = 600
+
+    @contextmanager
+    def exclusive_sync_run(self) -> Iterator[bool]:
+        conn = self._engine.connect()
+        try:
+            acquired = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext('support-sync'))")).scalar())
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    try:
+                        conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext('support-sync'))"))
+                        conn.commit()
+                    except Exception:
+                        conn.invalidate()
+                        raise
+        finally:
+            conn.close()
 
     @contextmanager
     def claim_comment_delivery(self, comment_id: str) -> Iterator[bool]:

@@ -143,6 +143,7 @@ html[data-look="next"][data-ui-layout="rail"] .rail-admin-nav__label {
     text-transform: none;
     letter-spacing: 0;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     font-weight: var(--fw-500, 500);
     color: var(--shell-label);
 }
@@ -180,7 +181,7 @@ html[data-look="next"] .site-footer.rail-help-foot {
     border-top: 0;
     padding: 6px 10px 4px;
     font-size: var(--fs-12, 12px);
-    line-height: 1.5;
+    line-height: var(--lhr-12, 1.5);
     text-align: left;
     color: var(--ds-text-muted);
     overflow-wrap: anywhere;
@@ -269,4 +270,20 @@ html[data-look="next"] .rail-help-foot a:hover {
     html[data-look="next"][data-ui-layout="rail"][data-side-panel-open]:not(:has([role='dialog'][data-state='open']:not([data-side-panel]), [role='alertdialog'][data-state='open'], .modal-backdrop.is-open)) .rail {
         background: var(--shell-canvas);
     }
+}
+
+.artifact-open {
+    position: relative;
+    z-index: 1;
+    height: 0;
+}
+
+.artifact-open > iframe {
+    position: absolute;
+    top: var(--record-bar-height);
+    left: var(--artifact-open-lead, 0px);
+    width: calc(100% - var(--artifact-open-lead, 0px));
+    height: calc(100dvh - var(--app-header-height, 0px) - var(--record-bar-height));
+    border: 0;
+    background: var(--ds-surface);
 }

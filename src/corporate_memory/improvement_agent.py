@@ -44,7 +44,6 @@ from src.corporate_memory.knowledge_scope import (
     TEAM_HINT_GROUP_KEY,
     AuthorScope,
     author_scope,
-    listed_group_names,
     load_knowledge_groups,
     outside_team_reason,
     team_hint_scope_on,
@@ -74,6 +73,8 @@ from src.corporate_memory.proposal_combine import (
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
+from src.corporate_memory.team_pick import pick_team
+from src.corporate_memory.evidence_attach import attach_evidence
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
     GAP_KNOWLEDGE,
@@ -266,7 +267,6 @@ class _Run:
         self.definitions_unreadable = loaded_terms is None
         self.knowledge_groups = load_knowledge_groups()
         self.team_hint_scope = self.knowledge_groups is None and team_hint_scope_on()
-        self.team_pool = listed_group_names() if self.team_hint_scope else frozenset()
         self.active_people: frozenset[str] | None = None
         self.universal_groups: dict[str, bool] = {}
         self.stats = {
@@ -285,6 +285,7 @@ class _Run:
             "matched_rejected": 0,
             "reopened_rejected": 0,
             "auto_applied": 0,
+            "teams_picked": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
             "stopped_early": False,
@@ -308,6 +309,8 @@ class _Run:
             self.touched.append(proposal_id)
 
     def _after_write(self, proposal_id: str) -> None:
+        if pick_team(proposal_id):
+            self.stats["teams_picked"] += 1
         if auto_apply_if_allowed(proposal_id) is not None:
             self.stats["auto_applied"] += 1
             return
@@ -395,7 +398,7 @@ class _Run:
             self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
         self._bring_definition_hold(proposal_id, signal)
         try:
-            self.proposals.add_evidence(proposal_id, [_evidence(signal)])
+            attach_evidence(proposal_id, [_evidence(signal)])
         except ValueError as exc:
             if str(exc) != PROPOSAL_NOT_OPEN:
                 raise
@@ -442,11 +445,7 @@ class _Run:
         return self.universal_groups[group_id]
 
     def _team_groups_of(self, user_id: str | None) -> dict[str, str]:
-        named = {
-            name: self.group_ids[name]
-            for name in self._groups_of(user_id)
-            if name in self.group_ids and (not self.team_pool or name in self.team_pool)
-        }
+        named = {name: self.group_ids[name] for name in self._groups_of(user_id) if name in self.group_ids}
         return {name: group_id for name, group_id in named.items() if not self._reaches_everyone(group_id)}
 
     def _team_hinted(self, signal: dict) -> bool:
@@ -464,20 +463,32 @@ class _Run:
             return author_scope(self._groups_of(signal.get("user_id")), self.knowledge_groups)
         return team_scope(self._team_groups_of(signal.get("user_id")))
 
-    def _receivable(self, signal: dict) -> Callable[[Candidate], bool] | None:
+    def _receivable(self, signal: dict, *, any_choice: bool = True) -> Callable[[Candidate], bool] | None:
         if not self._scoped(signal):
             return None
         author = self._author_scope(signal)
+        scopes = author.matching_scopes() if any_choice else (ALL, author.scope)
         groups = set(self._groups_of(signal.get("user_id")))
         readable = {d["id"] for d in self.domains if EVERYONE in d["readers"] or groups & set(d["readers"])}
-        return lambda candidate: author.receives(candidate.scope) and (
+
+        def in_scope(candidate: Candidate) -> bool:
+            return candidate.scope in scopes or candidate.scope == self._picked_scope(author, candidate.domain_ids)
+
+        return lambda candidate: in_scope(candidate) and (
             not candidate.domain_ids or bool(readable & set(candidate.domain_ids))
         )
+
+    def _picked_scope(self, author: AuthorScope, domain_ids: tuple[str, ...]) -> str | None:
+        if len(domain_ids) != 1 or not author.choices:
+            return None
+        readers = next((set(d["readers"]) for d in self.domains if d["id"] == domain_ids[0]), set())
+        fitting = [group_id for group_id, name in author.choices if name in readers]
+        return f"group:{fitting[0]}" if len(fitting) == 1 else None
 
     def _matching_scopes(self, signal: dict) -> tuple[str, ...] | None:
         if not self._scoped(signal):
             return None
-        return tuple(dict.fromkeys((ALL, self._author_scope(signal).scope)))
+        return self._author_scope(signal).matching_scopes()
 
     def _offered_to(self, author: AuthorScope) -> list[dict[str, Any]]:
         if author.group is None:
@@ -693,7 +704,8 @@ class _Run:
         ranked, ranked_embedded = self.index.rank_scored(query, admits=admits)
         reopen = None
         rivals = ranked if key[0] == TARGET_KIND_MEMORY else []
-        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded, admits)
+        own_scope = self._receivable(signal, any_choice=False)
+        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded, own_scope)
         if rejected is not None:
             candidate, score = rejected
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))

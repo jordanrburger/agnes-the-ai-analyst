@@ -1,4 +1,5 @@
-import { Avatar, Badge, Button } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   IndexBody,
   Note,
@@ -24,7 +25,7 @@ export function PersonCell({ user }: { user: AdminUser }) {
   return (
     <span className="tw:flex tw:items-center tw:gap-2">
       <span aria-hidden="true">
-        <PersonAvatar user={user} />
+        <PersonAvatar user={{ name: user.name, email: user.email }} size={32} />
       </span>
       <span className="tw:flex tw:min-w-0 tw:flex-col">
         <strong>{personName(user)}</strong>
@@ -32,10 +33,6 @@ export function PersonCell({ user }: { user: AdminUser }) {
       </span>
     </span>
   )
-}
-
-export function PersonAvatar({ user }: { user: AdminUser }) {
-  return <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
 }
 
 export function PersonStatus({ user }: { user: AdminUser }) {

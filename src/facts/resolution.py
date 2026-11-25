@@ -71,6 +71,8 @@ LEGAL_FORM_TOKENS: frozenset = frozenset(
         "holding",
         "holdings",
         "gmbh",
+        "gesellschaft",
+        "aktiengesellschaft",
         "ag",
         "sa",
         "sas",
@@ -87,6 +89,10 @@ LEGAL_FORM_TOKENS: frozenset = frozenset(
         "kft",
         "sro",
         "zoo",
+        "sarl",
+        "ltda",
+        "pte",
+        "bhd",
     }
 )
 

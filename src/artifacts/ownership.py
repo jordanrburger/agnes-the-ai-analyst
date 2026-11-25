@@ -84,17 +84,34 @@ def transfer_ownership(
                 raise HTTPException(status_code=exc.status, detail=exc.as_dict())
             repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
             repo.remove_user_grant(conn, artifact_id, new_owner)
+            _drop_user_access_end(conn, artifact_id, new_owner)
             if previous_owner_role and previous_owner and previous_owner != new_owner:
                 repo.upsert_user_grant_in(
                     conn, artifact_id, previous_owner, previous_owner_role, actor_id=previous_owner
                 )
+                _drop_user_access_end(conn, artifact_id, previous_owner)
             repo.bump_share_generation(conn, artifact_id)
-            artifact_ownership_transfers_repo().supersede_pending_in(conn, artifact_id, None, OWNER_CHANGED_REASON)
+            superseded = artifact_ownership_transfers_repo().supersede_pending_in(
+                conn, artifact_id, None, OWNER_CHANGED_REASON
+            )
             if previous_owner and previous_owner != new_owner:
                 artifact_agent_content_grants_repo().delete_granted_by_in(conn, artifact_id, previous_owner)
             from src.workflows.lifecycle import handover_in
 
             handover = handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
+    if superseded:
+        from src.artifacts.ownership_offers import settle_closed
+
+        settle_closed(superseded, OWNER_CHANGED_REASON, artifact_id=artifact_id)
     return OwnershipTransferResult(
         applied=True, previous_owner_id=previous_owner or None, handover=handover, hook_result=hook_result
     )
+
+
+def _drop_user_access_end(conn: Connection, artifact_id: str, user_id: str) -> None:
+    from src.artifacts.access_ends import USER
+    from src.repositories import artifact_access_ends_repo
+
+    ends = artifact_access_ends_repo()
+    ends.record_ended_in(conn, artifact_id, USER, user_id)
+    ends.delete_in(conn, artifact_id, USER, user_id)

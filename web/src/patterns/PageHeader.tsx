@@ -5,7 +5,9 @@ import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
 import { useLogoPlate } from './logoPlate'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
-import { usePaneHost, usePaneTitleTag } from './PaneHost'
+import { initialsAvatarsOn, PersonAvatar } from './PersonAvatar'
+import { usePaneHost } from './PaneHost'
+import { RecordTitle } from './RecordTitle'
 import { SignInStatus } from './SignInStatus'
 import { StatusMark } from './StatusMark'
 import { type SignInState, type StatusTone } from './statusWords'
@@ -92,6 +94,17 @@ function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia
       </span>
     )
   }
+  if (shape === 'avatar' && initialsAvatarsOn()) {
+    return (
+      <span className="page-header__media" data-media="avatar" data-shape={shape} aria-hidden>
+        <PersonAvatar
+          aria-hidden
+          user={{ name, email: seed?.includes('@') ? seed : undefined }}
+          size={48}
+        />
+      </span>
+    )
+  }
   const hue = hueFor(seed || name)
   return (
     <span
@@ -153,7 +166,6 @@ export function PageHeader({
   menuLabel,
 }: PageHeaderProps) {
   const host = usePaneHost()
-  const TitleTag = usePaneTitleTag()
   const slotted = secondaryAction || primaryAction || (menu && menu.length > 0)
   const actionNodes =
     actions || slotted ? (
@@ -182,7 +194,7 @@ export function PageHeader({
       </>
     ) : null
   const heading = (
-    <TitleTag className="page-header__title">
+    <RecordTitle className="page-header__title">
       {title}
       {count !== undefined && count !== null && (
         <>
@@ -190,7 +202,7 @@ export function PageHeader({
           <span className="page-header__count">{count}</span>
         </>
       )}
-    </TitleTag>
+    </RecordTitle>
   )
   const text = (
     <>

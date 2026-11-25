@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from src.ops_export import change_events
@@ -19,6 +19,7 @@ IMPACT_PROPOSAL_COUNTS = (
 )
 ROUTES_WINDOW_DAYS = 30
 ROUTE_FIELDS = ("model", "cascade_model", "source", "escalations", "format_failures")
+GRAPH_READS_WINDOW_DAYS = 90
 NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
 
 
@@ -114,6 +115,88 @@ def _routes_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _listed(tiers + routes)
 
 
+def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.chat.copilot_policy import copilot_enabled
+    from app.chat.tool_runtime import chat_config
+
+    config = chat_config()
+    row = {
+        "harness": config.harness,
+        "provider": config.provider,
+        "llm_provider": config.llm_provider,
+        "daily_spend_cap_usd": config.daily_anthropic_spend_usd,
+        "rate_messages_per_hour": config.rate_messages_per_hour,
+        "copilot_enabled": copilot_enabled(config),
+    }
+    return _columns(row), [row]
+
+
+def _ontology_summary() -> dict[str, Any]:
+    from connectors.sharepoint.facts_extraction import _ontology_models
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_prompt import (
+        attribute_detail_enabled,
+        prompt_fingerprint,
+        resolve_extraction_prompt,
+        system_prompt_in_force,
+    )
+
+    models = _ontology_models()
+    if not models:
+        return {"ontology_models": 0, "ontology_node_types": 0, "ontology_edge_types": 0, "ontology_fingerprint": ""}
+    node_types, edge_types = ontology_vocabulary(models)
+    prompt_text, _origin = resolve_extraction_prompt()
+    system_prompt = system_prompt_in_force(
+        prompt_text, render_ontology(models, attribute_detail=attribute_detail_enabled())
+    )
+    return {
+        "ontology_models": len(models),
+        "ontology_node_types": len(node_types),
+        "ontology_edge_types": len(edge_types),
+        "ontology_fingerprint": prompt_fingerprint(system_prompt),
+    }
+
+
+def _graph_size_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.switches import switch_value
+    from src.repositories import ops_export_repo
+
+    enabled = bool(switch_value("graph"))
+    totals = ops_export_repo().graph_size_totals() if enabled else {}
+    row = {
+        **dict.fromkeys(("nodes", "edges", "claims", "documents_with_claims"), 0),
+        **totals,
+        "graph_enabled": enabled,
+        **_ontology_summary(),
+    }
+    return _columns(row), [row]
+
+
+def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.ingest.embeddings import embedding_dimension, embedding_model_name
+    from src.repositories import ops_export_repo
+
+    stats = ops_export_repo().search_index_stats()
+    row = {
+        "pgvector_installed": stats["pgvector_installed"],
+        "postgres_major": stats["postgres_major"],
+        "embedding_model": embedding_model_name(),
+        "embedding_dimension": embedding_dimension(),
+        "chunks_total_estimate": stats["chunks_total_estimate"],
+        "chunks_embedded_estimate": stats["chunks_embedded_estimate"],
+        "artifact_sections_embedded_percent": stats["artifact_sections_embedded_percent"],
+    }
+    return _columns(row), [row]
+
+
+def _graph_reads_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.repositories import ops_export_repo
+
+    first_day = datetime.now(UTC).date() - timedelta(days=GRAPH_READS_WINDOW_DAYS - 1)
+    since = datetime.combine(first_day, time.min, tzinfo=UTC)
+    return _listed(ops_export_repo().graph_search_daily(since=since))
+
+
 def _export_status(selected: frozenset[str]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
@@ -145,6 +228,14 @@ def read_instance_table(
         return _impact_table(table)
     if table == "llm_routes":
         return _routes_table()
+    if table == "instance_chat":
+        return _chat_table()
+    if table == "graph_size":
+        return _graph_size_table()
+    if table == "graph_reads_daily":
+        return _graph_reads_table()
+    if table == "search_index":
+        return _search_index_table()
     if table in change_events.TABLES:
         return _listed(change_events.read_rows(table))
     if table == "export_status":

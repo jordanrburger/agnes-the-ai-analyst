@@ -17,24 +17,10 @@ from src.semantic.certified_query import (
     parse_template,
 )
 
-SWITCH = "artifact_reader_parameters"
 RANGE_NAMES = ("from", "to")
 MAX_DAYS_AGO = 36_500
 MAX_ENCODED_BYTES = 4096
 _RELATIVE_KEYS = ("default", "min", "max")
-
-
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
-def require_enabled(status: int = 422) -> None:
-    if not enabled():
-        raise ArtifactError(
-            "feature_disabled", status, "reader parameters for artifact queries are turned off on this instance"
-        )
 
 
 def today() -> date:
@@ -169,15 +155,12 @@ def projection(query: Any, day: date | None = None) -> list[dict[str, Any]] | No
 
 __all__ = [
     "RANGE_NAMES",
-    "SWITCH",
     "Bound",
     "bind_entry",
     "declaration_error",
     "decode",
     "default_sql",
-    "enabled",
     "projection",
-    "require_enabled",
     "specs",
     "table_sql",
 ]

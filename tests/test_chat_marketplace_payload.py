@@ -165,6 +165,54 @@ class TestExportMarketplaceTree:
         assert (plugin / "hooks" / "hooks.json").is_file()
         assert (plugin / ".mcp.json").is_file()
 
+    def test_copilot_runs_the_exported_hooks_and_reports_only_events_it_cannot_run(
+        self, stacked, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        from app.chat.copilot_plugin_hooks import load_plugin_hooks
+        from app.chat.marketplace_payload import skills_only_unloaded_components
+        from app.utils import get_marketplaces_dir
+
+        conn, user = stacked
+        source = get_marketplaces_dir() / "mkt" / "plugins" / "kbl"
+        _write_hooks(
+            source, {"PreToolUse": [_hook_group("true", matcher="Bash")], "Notification": [_hook_group("true")]}
+        )
+        dest = tmp_path / "work" / ".claude" / "agnes-marketplace"
+
+        export_marketplace_tree(conn, user, dest, skills_only=True)
+        loaded = load_plugin_hooks(tmp_path / "work")
+
+        [plugin] = skills_only_unloaded_components(dest)
+        assert "hooks for Notification" in skills_only_unloaded_components(dest)[plugin]
+        assert [(hook.plugin, hook.event, hook.matcher) for hook in loaded.hooks] == [(plugin, "PreToolUse", "Bash")]
+        assert loaded.skipped == {plugin: ("Notification",)}
+
+    def test_copilot_loads_inline_and_file_hooks_the_manifest_lists(self, stacked, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        from app.chat.copilot_plugin_hooks import load_plugin_hooks
+        from app.utils import get_marketplaces_dir
+
+        conn, user = stacked
+        source = get_marketplaces_dir() / "mkt" / "plugins" / "kbl"
+        (source / "extra").mkdir()
+        (source / "extra" / "hooks.json").write_text(
+            json.dumps({"hooks": {"PostToolUse": [_hook_group("from-file", matcher="Bash")]}}), encoding="utf-8"
+        )
+        inline = {"UserPromptSubmit": [_hook_group("from-inline")]}
+        manifest = json.loads((source / ".claude-plugin" / "plugin.json").read_text())
+        manifest["hooks"] = ["./extra/hooks.json", inline]
+        (source / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        export_marketplace_tree(conn, user, tmp_path / "work" / ".claude" / "agnes-marketplace", skills_only=True)
+        loaded = load_plugin_hooks(tmp_path / "work")
+
+        assert [(hook.event, hook.command) for hook in loaded.hooks] == [
+            ("PreToolUse", "true"),
+            ("PostToolUse", "from-file"),
+            ("UserPromptSubmit", "from-inline"),
+        ]
+
     def test_an_empty_stack_removes_a_previous_tree(self, db_conn, tmp_path):
         """A user who unsubscribed from everything must not keep yesterday's
         marketplace — and an empty manifest is not registrable anyway."""
@@ -368,6 +416,24 @@ class TestMaterializePluginComponents:
 
         assert "agnes" not in mcp
         assert "probe-mcp" in mcp
+
+    def test_a_plugin_server_named_browser_is_reserved_only_while_the_computer_browser_is_on(
+        self, stacked, monkeypatch
+    ):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+        from src.computers import config
+
+        (get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / ".mcp.json").write_text(
+            json.dumps({"mcpServers": {"browser": {"command": "echo", "args": []}}}), encoding="utf-8"
+        )
+
+        monkeypatch.setattr(config, "browser_enabled", lambda: False)
+        assert "browser" in materialize_plugin_components(conn, user)[2]
+
+        monkeypatch.setattr(config, "browser_enabled", lambda: True)
+        assert "browser" not in materialize_plugin_components(conn, user)[2]
 
     def test_the_reserved_name_is_the_one_the_runner_registers(self):
         """Pinned to the constant the approval gate's allowlist is keyed on —
@@ -705,6 +771,7 @@ def test_store_bundle_and_root_skill_shapes_are_shadowed_in_the_installed_tree(
         dest / "plugins" / "store-bundle" / "skills" / "kept" / "SKILL.md"
     ).is_file()
     assert not (dest / "plugins" / "ai-kit-rootskill" / "SKILL.md").exists()
+
 
 
 def test_both_delivery_modes_agree_on_every_shape(db_conn, tmp_path):

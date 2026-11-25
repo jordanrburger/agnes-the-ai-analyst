@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from dataclasses import dataclass, field
+from functools import partial
 
 from app.auth.group_sources import okta_config
-from app.auth.group_sources.apply import admin_report_from_member_groups
-from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
+from app.auth.group_sources.apply import admin_report_from_member_groups, owned_ensure
+from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaMember, OktaNotFound, OktaUnavailable
+from app.auth.group_sources.okta_client import SCOPE as USERS_SCOPE
 from app.auth.group_sources.okta_config import OktaConfig
+from app.auth.group_sources.group_labels import OKTA_ADDED_BY as ADDED_BY
 from app.auth.group_sources.types import (
     AdminGroupReport,
     ExternalGroup,
@@ -17,15 +22,20 @@ from app.auth.group_sources.types import (
     Unavailable,
     UserGone,
 )
+from src.directory.sync import ListedUser, ListingError, people_wanted
 
 SOURCE = "okta_sync"
-ADDED_BY = "system:okta-sync"
 GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
+LISTED_GROUPS_SWITCH = "okta_groups_upfront"
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
-_clients: dict[tuple[str, str, str, bool], OktaClient] = {}
+_clients: dict[tuple, OktaClient] = {}
 _retired: list[OktaClient] = []
+_directory_clients: dict[tuple, OktaClient] = {}
+_directory_retired: list[OktaClient] = []
 _RETRY_SECONDS = 60
 
 
@@ -40,6 +50,7 @@ class _GroupData:
     read_at: float = 0.0
     error: str = ""
     member_count: int = 0
+    people: dict[str, ListedUser] | None = None
 
 
 _membership: dict[str, _GroupData] = {}
@@ -75,18 +86,27 @@ class ProbeResult:
     admin_group: AdminGroupReport | None = None
 
 
-def _discard_clients() -> None:
-    for client in _retired:
+def _retire(clients: dict[tuple, OktaClient], retired: list[OktaClient]) -> None:
+    for client in retired:
         client.close()
-    _retired[:] = _clients.values()
-    _clients.clear()
+    retired[:] = clients.values()
+    clients.clear()
+
+
+def _discard_clients() -> None:
+    _retire(_clients, _retired)
     _membership.clear()
     _listing.clear()
 
 
+def _discard_every_client() -> None:
+    _discard_clients()
+    _retire(_directory_clients, _directory_retired)
+
+
 def _close_all_clients() -> None:
-    _discard_clients()
-    _discard_clients()
+    _discard_every_client()
+    _discard_every_client()
 
 
 def set_client_factory(factory: Callable[[str, str, str], OktaClient] | None) -> None:
@@ -98,7 +118,7 @@ def set_client_factory(factory: Callable[[str, str, str], OktaClient] | None) ->
 
 def reset_clients() -> None:
     with _lock:
-        _discard_clients()
+        _discard_every_client()
 
 
 def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
@@ -117,6 +137,27 @@ def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
         return client
 
 
+def directory_client(cfg: OktaConfig, signing_key: str) -> OktaClient:
+    from app.auth.group_sources import okta_keys
+    from src.directory.sync import source_settings
+
+    base_url = source_settings("okta").base_url
+    if not cfg.group_centric and not base_url:
+        return _client(cfg, signing_key)
+    key = (cfg.domain, cfg.client_id, okta_keys.public_jwk(signing_key)["kid"], base_url)
+    with _lock:
+        client = _directory_clients.get(key)
+        if client is None:
+            _retire(_directory_clients, _directory_retired)
+            build = _factory or OktaClient
+            client = build(cfg.domain, cfg.client_id, signing_key)
+            if base_url:
+                client.set_base_url(base_url)
+            client.set_scope(USERS_SCOPE)
+            _directory_clients[key] = client
+        return client
+
+
 def configured() -> bool:
     cfg = okta_config.load()
     return cfg.enabled and cfg.complete
@@ -126,7 +167,7 @@ def _mirrored(cfg: OktaConfig, name: str, group_type: str) -> bool:
     return group_type != "BUILT_IN" and name.lower().startswith(cfg.group_prefix.lower())
 
 
-def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
+def _read_group(client: OktaClient, group_id: str, name: str, *, people: bool = False) -> _GroupData:
     data = _membership.setdefault(group_id, _GroupData())
     data.attempted_at = time.monotonic()
     try:
@@ -145,6 +186,7 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     data.ids = frozenset(m.id for m in active)
     data.gone = frozenset(m.id for m in members if m.status in GONE_STATUSES)
     data.member_count = len(active)
+    data.people = _profiles(members) if people else None
     data.read_at = data.attempted_at
     data.loaded = True
     data.error = ""
@@ -158,12 +200,19 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     return data
 
 
+def _profiles(members: list[OktaMember]) -> dict[str, ListedUser]:
+    from app.auth.group_sources import okta_people
+
+    return {m.id: okta_people.listed_from(m.raw) for m in members}
+
+
 def _refuse(data: _GroupData, code: str) -> None:
     data.loaded = False
     data.by_address = {}
     data.ids = frozenset()
     data.gone = frozenset()
     data.member_count = 0
+    data.people = None
     data.error = code
 
 
@@ -194,7 +243,9 @@ def _discover(cfg: OktaConfig, client: OktaClient, now: float, force: bool) -> N
     _listing.update(error="", path="discovery", groups={g.id: g.name for g in found})
 
 
-def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> list[tuple[str, _GroupData]]:
+def _group_data(
+    cfg: OktaConfig, client: OktaClient, *, force: bool = False, people: bool = False
+) -> list[tuple[str, _GroupData]]:
     from app.auth.group_resync import RESYNC_INTERVAL_SECONDS
 
     now = time.monotonic()
@@ -206,10 +257,43 @@ def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> 
         for group_id, name in _listing["groups"].items():
             data = _membership.get(group_id)
             wait = RESYNC_INTERVAL_SECONDS if data is not None and data.loaded and not data.error else _RETRY_SECONDS
-            if force or data is None or now - data.attempted_at >= wait:
-                data = _read_group(client, group_id, name)
+            unread = people and data is not None and data.loaded and not data.error and data.people is None
+            if force or data is None or unread or now - data.attempted_at >= wait:
+                data = _read_group(client, group_id, name, people=people)
             rows.append((group_id, data))
         return rows
+
+
+def mirrored_people(cfg: OktaConfig, signing_key: str) -> list[ListedUser]:
+    rows = _group_data(cfg, _client(cfg, signing_key), people=True)
+    read = [data.people for _, data in rows if data.loaded and data.people is not None]
+    if not read:
+        raise OktaUnavailable(next((data.error for _, data in rows if data.error), "no_groups_found"))
+    found: dict[str, ListedUser] = {}
+    for profiles in read:
+        for okta_id, person in profiles.items():
+            found.setdefault(okta_id, person)
+    return list(found.values())
+
+
+def _create_listed_groups(rows: list[tuple[str, _GroupData]]) -> None:
+    from app.switches import switch_value
+
+    if switch_value(LISTED_GROUPS_SWITCH) is not True:
+        return
+    with _lock:
+        listed_at = _listing.get("at")
+        if listed_at is None or _listing.get("created_at") == listed_at:
+            return
+        _listing["created_at"] = listed_at
+    ensure = owned_ensure(SOURCE, ADDED_BY)
+    for gid, data in rows:
+        if not data.loaded:
+            continue
+        try:
+            ensure(ExternalGroup(key=f"okta:{gid}", label=data.name or gid))
+        except Exception:
+            logger.warning("okta: listed group %s could not be created", gid, exc_info=True)
 
 
 def _held_groups(user_id: str) -> dict[str, str]:
@@ -232,10 +316,13 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
     from src.repositories import group_sync_state_repo
     from src.repositories.group_sync_state_pg import BindingConflictError
 
+    wanted = people_wanted("okta")
+    since = time.monotonic()
     try:
-        rows = _group_data(cfg, _client(cfg, signing_key))
+        rows = _group_data(cfg, _client(cfg, signing_key), people=wanted)
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
+    _create_listed_groups(rows)
     repo = group_sync_state_repo()
     state = repo.get(user_id, SOURCE) or {}
     bound_id = state.get("external_id") if state.get("external_tenant") == cfg.domain else None
@@ -264,7 +351,33 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 groups.append(ExternalGroup(key=key, label=data.name or gid))
         elif key in held:
             groups.append(ExternalGroup(key=key, label=held[key] or data.name or gid))
-    return Groups(tuple(groups))
+    if not wanted:
+        return Groups(tuple(groups))
+    listed, age = _group_person(rows, okta_id, since)
+    return Groups(tuple(groups), person=listed, person_age=age)
+
+
+def _group_person(
+    rows: list[tuple[str, _GroupData]], okta_id: str | None, since: float
+) -> tuple[ListedUser | None, float]:
+    if okta_id is None:
+        return None, 0.0
+    found = [data for _, data in rows if data.loaded and data.people is not None and okta_id in data.ids]
+    if not found:
+        return None, 0.0
+    newest = max(found, key=lambda data: data.read_at)
+    return (newest.people or {}).get(okta_id), max(0.0, since - newest.read_at)
+
+
+def _user_groups(groups: tuple[ExternalGroup, ...], raw: dict | None) -> Groups:
+    from app.auth.group_sources import okta_people
+
+    if raw is None:
+        return Groups(groups)
+    try:
+        return Groups(groups, person=okta_people.listed_from(raw))
+    except (KeyError, TypeError):
+        return Groups(groups, person_error=ListingError("bad_response"))
 
 
 def fetch(user_id: str, email: str) -> FetchResult:
@@ -314,19 +427,34 @@ def fetch(user_id: str, email: str) -> FetchResult:
             return UserGone() if client.can_see_users() else Unavailable("role_missing")
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
-    return Groups(
-        tuple(ExternalGroup(key=f"okta:{g.id}", label=g.name) for g in groups if _mirrored(cfg, g.name, g.type))
+    return _user_groups(
+        tuple(ExternalGroup(key=f"okta:{g.id}", label=g.name) for g in groups if _mirrored(cfg, g.name, g.type)),
+        okta_user.raw if people_wanted("okta") else None,
     )
 
 
 def _apply(user_id: str, email: str) -> str:
+    from app.auth.directory_sync import person
     from app.auth.group_sources.apply import apply_fetch
     from src.repositories import group_sync_state_repo
 
     cfg = okta_config.load()
     started = group_sync_state_repo().db_now()
     admin_key = f"okta:{cfg.admin_group}" if cfg.admin_group else None
-    return apply_fetch(SOURCE, ADDED_BY, user_id, fetch(user_id, email), started, admin_key=admin_key)
+    result = fetch(user_id, email)
+    outcome = apply_fetch(SOURCE, ADDED_BY, user_id, result, started, admin_key=admin_key)
+    if (
+        outcome == "applied"
+        and isinstance(result, Groups)
+        and (result.person is not None or result.person_error is not None)
+    ):
+        person.hand_over(
+            "okta",
+            partial(person.known, result),
+            proves_permission=not cfg.group_centric,
+            read_at=started - timedelta(seconds=result.person_age),
+        )
+    return outcome
 
 
 def _synced_names(user_id: str) -> set[str]:

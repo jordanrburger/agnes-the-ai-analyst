@@ -30,7 +30,7 @@ cleared after a save; `pinned` renders it read-only because an environment
 variable outranks it. A `file` field takes one file within `accept` and
 `maxSize`, names the `current` one and sends the `File` only when chosen.
 Text and multiline fields take `maxLength` (a live "N / max" counter) and a
-`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; any field can take `visibleWhen` (a hidden field
+`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; a `select` option with `unavailable` shows disabled with that reason; any field can take `visibleWhen` (a hidden field
 is neither validated nor sent), and `help` or a read-only `value` can be a
 function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
@@ -53,8 +53,10 @@ rows are edited in place and saved together (a mode per row, a name, a
 schedule only some rows use) is `EditableRows` from the barrel: `choice`
 (a few options as a toggle group), `select` (a filterable option list, whose
 options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
-and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
-`select` columns that sees every row so a clash between rows is caught before
+and `text` columns, plus `multi` (several options picked by label, stored one
+value per line and read back with `multiValues`; `allowCreate` takes a typed
+value that names no option), `enabledWhen` per cell, and a `validate` on `text`,
+`select` and `multi` columns that sees every row so a clash between rows is caught before
 `onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
 `rowActions={{ quick?, menu, label? }}` adds independent quiet open/manage actions without enabling disabled edit cells; `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
@@ -81,7 +83,8 @@ Import
 a Markdown block inside another archetype (a README in a `DetailPage`
 section body, for instance) goes through `ProseBlock`, never a second
 `Markdown` call or a sanitiser of its own. Home imports `LandingPage` from `patterns/LandingPage` so other
-pages never load its stylesheet. `FlowDiagram` (steps drawn as cards with decisions, groups and a run status per step) brings React Flow and the layout engine, so a page loads it only through `React.lazy(() => import('.../patterns/FlowDiagram'))`, never a static import and never the barrel (`flowDiagram-guard.test.ts`). Petr approved it as a shared pattern on 2026-10-27 (“ano, schvaluju ho jako sdílený vzor”); its second consumer is the status overlay in run detail. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+pages never load its stylesheet. Every page of the way in (sign in, log out, reset or set up a password,
+confirm an email link) is `SignInPage`, imported from `patterns/SignInPage` for the same reason (D90). Renat approved it as a shared archetype on 2026-11-21 (“Ano, vytvoř ho”), replacing seven bespoke sign-in screens. `FlowDiagram` (steps drawn as cards with decisions, groups and a run status per step) brings React Flow and the layout engine, so a page loads it only through `React.lazy(() => import('.../patterns/FlowDiagram'))`, never a static import and never the barrel (`flowDiagram-guard.test.ts`). Petr approved it as a shared pattern on 2026-10-27 (“ano, schvaluju ho jako sdílený vzor”); its second consumer is the status overlay in run detail. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
 areas. `SettingsOverview` is the front page: what needs attention, setup progress,
 recent changes, and search
 across every area that can answer a question with a link to the right setting
@@ -168,8 +171,8 @@ A page need is met by the first of these that works:
 
 A local component that re-implements what a pattern does (its own table,
 dialog, status, filter bar, row or empty state) is none of these and is never
-right. An approved new pattern lands in `web/src/patterns/` in its own PR;
-a new pattern or an extension comes with its own story and a row in the
+right. Ship an approved new pattern in `web/src/patterns/` with its first consumer.
+A new pattern or an extension comes with its own story and a row in the
 catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
@@ -191,7 +194,7 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **Status by urgency.** Needs you, then failed, then running, then ready; a run in progress shows beside a more urgent status, never instead of it.
 - **A feed of runs or events** is `ActivityList` `layout="feed"` (D36): sticky period headers, one `ListRow` per event, consecutive identical items folded into one danger row, a listbox with one Tab stop and ↑/↓. Never a page's own grouping, fold or period code.
 - **A time or a date** is formatted by `web/src/patterns/moment.ts` (D35): `momentText`, `relativeAgo`, `periodLabel`, `groupByPeriod`; never `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat` outside the patterns (`ux-dates.test.ts` enforces it).
-- **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet.
+- **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet. The workflow designer's dock is the one exception (D93).
 - **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
 - **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
 - **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
@@ -255,10 +258,11 @@ that layout, as `/admin/server-config` does.
 
 Do not fix a page's spacing in the page: no `tw:` margin, padding or gap to
 undo a gap, no wrapper `div` around `IndexBody` or `StateView`. A box inside a
-box, an oversized empty state or a default-blue link is a pattern defect —
-fix it in `web/src/patterns/patterns.css` so every page gets it.
-`web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) fails on all three
-on every React page (`docs/frontend-spa.md` → *Spacing and frames*).
+box, an oversized empty state, a default-blue link or a heading glued to the
+text under it is a pattern defect — fix it in `web/src/patterns/patterns.css`
+so every page gets it. `web/gates/layout.spec.ts` (`pnpm --dir web
+gates:layout`) fails on all four on every React page (`docs/frontend-spa.md` →
+*Spacing and frames*, `heading-typography` in `.claude/rules/ux-principles.md`).
 
 ## Bespoke is rare
 

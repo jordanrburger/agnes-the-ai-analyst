@@ -6,6 +6,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 PROMPT_FREE_TOOLS = frozenset({"artifact_create", "artifact_update"})
+AGENT_HANDOFF_TOOL = "agent_ask"
 
 
 def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
@@ -20,6 +21,33 @@ def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
         return False
 
 
+def skips_working_copy_edit(arguments: dict | None, user: Any, bound_ref: str | None) -> bool:
+    if not isinstance(arguments, dict) or arguments.get("to") != "working_copy" or not bound_ref:
+        return False
+    try:
+        from app.artifacts import access
+        from src.artifacts import agnes_working_copy
+        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+        ref = arguments.get("artifact_id")
+        if not isinstance(ref, str) or not ref.strip():
+            return False
+        _kind, token = parse_artifact_ref(ref)
+        _bound_kind, bound_token = parse_artifact_ref(bound_ref)
+        artifact = access.resolve_agent_artifact(token)
+        bound = access.resolve_agent_artifact(bound_token)
+        if not artifact or not bound or artifact.get("id") != bound.get("id"):
+            return False
+        if artifact.get("status") == "trashed" or not agnes_working_copy.enabled(artifact):
+            return False
+        return access.at_least(access.effective_level(user, artifact), "manage")
+    except ArtifactRefError:
+        return False
+    except Exception:
+        logger.debug("working copy approval lookup failed; keeping the approval card", exc_info=True)
+        return False
+
+
 def _creates_private_artifact(arguments: dict) -> bool:
     from app.instance_config import artifacts_config
 
@@ -31,13 +59,13 @@ def _creates_private_artifact(arguments: dict) -> bool:
 
 def _updates_own_private_artifact(arguments: dict, user: dict) -> bool:
     from app.artifacts import access
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError
 
     ref = arguments.get("artifact_id")
     if not isinstance(ref, str) or not ref.strip():
         return False
     try:
-        _kind, token = parse_artifact_ref(ref)
+        token = access.ref_token(ref, user)
     except ArtifactRefError:
         return False
     artifact = access.resolve_agent_artifact(token)
@@ -59,4 +87,25 @@ def _shared_with_anyone(artifact_id: str) -> bool:
     return any(g.get("resource_id") == artifact_id for g in resource_grants_repo().list_all(resource_type="artifact"))
 
 
-__all__ = ["PROMPT_FREE_TOOLS", "skips_prompt"]
+def agent_handoff_apps(
+    tool: str | None, arguments: dict | None, user: Any, source_agent_id: str | None, app_slug: str | None
+) -> list[str]:
+    if tool != AGENT_HANDOFF_TOOL or not isinstance(arguments, dict) or not isinstance(user, dict):
+        return []
+    target_ref = arguments.get("slug")
+    if not source_agent_id or not app_slug or not isinstance(target_ref, str) or not target_ref.strip():
+        return []
+    try:
+        from src.data_apps import views_service
+        from src.repositories import agents_repo
+
+        target = agents_repo().get_runnable_by_slug(str(user["id"]), target_ref.strip())
+        if not target or target.get("deleted_at") is not None:
+            return []
+        return views_service.handoff_apps_for(user, source_agent_id, str(target["id"]), app_slug)
+    except Exception:
+        logger.debug("agent handoff policy lookup failed; keeping the approval card", exc_info=True)
+        return []
+
+
+__all__ = ["AGENT_HANDOFF_TOOL", "PROMPT_FREE_TOOLS", "agent_handoff_apps", "skips_prompt", "skips_working_copy_edit"]

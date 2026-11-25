@@ -20,14 +20,44 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 _SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
 _ARTIFACT_ASSET_TOKEN = re.compile(r"(/p/[^/?#\s]+/assets/[0-9a-f]{64})\?[^\s#]*")
 _ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\s]*/)[^/?#\s]+")
+_TOKEN = re.compile(r"\S+")
+_QUERY_START = re.compile(r"\?|%(?:25)*3f", re.IGNORECASE)
+_GUEST_LINK_SEGMENT = re.compile(r"guest/+link")
+_EMBED_PATH = re.compile(r"(?:/p/[^/?#\s]+(?:/pages/[^/?#\s]+)?/v/[^/?#\s]+/embed|/w/[^/?#\s]+/preview|/_handoff)/*\?")
+_EMBED_TICKET = re.compile(r"(\?|&|%(?:25)*(?:3f|26))(g|c|%(?:25)*6[37])(=|%(?:25)*3d)[^&#\s]*", re.IGNORECASE)
+
+
+def _decoded(path: str) -> str:
+    for _ in range(3):
+        decoded = unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    return path.casefold()
+
+
+def _guest_link_query(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if not _GUEST_LINK_SEGMENT.search(_decoded(token)):
+        return token
+    start = _QUERY_START.search(token)
+    return token[: start.start()] + "?{secret}" if start else token
+
+
+def _embed_tickets(match: re.Match[str]) -> str:
+    token = match.group(0)
+    return _EMBED_TICKET.sub(r"\1\2\3{token}", token) if _EMBED_PATH.search(_decoded(token)) else token
 
 
 def redact_secret_path(path: str) -> str:
     path = _ARTIFACT_ASSET_TOKEN.sub(r"\1?t={token}", path)
+    path = _TOKEN.sub(_embed_tickets, path)
+    path = _TOKEN.sub(_guest_link_query, path)
     path = _ISSUE_LINK_SIGNATURE.sub(r"\1{signature}", path)
     return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
 
@@ -90,12 +120,19 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     """
 
     CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
+    PRIVATE_PREFIXES = ("/api/me/recent-artifacts",)
+
+    def _query_dropped(self, path: str) -> bool:
+        bare = path.rstrip("/") or "/"
+        if bare in self.CALLBACK_PATHS:
+            return True
+        return any(bare == prefix or bare.startswith(prefix + "/") for prefix in self.PRIVATE_PREFIXES)
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2].split("?", 1)[0]
-            redacted = redact_secret_path(path if path in self.CALLBACK_PATHS else args[2])
+            redacted = redact_secret_path(path if self._query_dropped(path) else args[2])
             if redacted != args[2]:
                 new_args = list(args)
                 new_args[2] = redacted

@@ -86,7 +86,10 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Request
@@ -502,11 +505,14 @@ def _rejection(index: int, raw: Any, exc: _Invalid) -> dict[str, Any]:
     }
 
 
-def _parse(body: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], bool]:
+def _load(body: bytes) -> Any:
     try:
-        payload = json.loads(body)
+        return json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
         raise _Invalid("body must be JSON") from exc
+
+
+def _parse(payload: Any) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], bool]:
     if not isinstance(payload, dict):
         raise _Invalid("body must be a JSON object")
     version = payload.get("contract_version")
@@ -535,6 +541,14 @@ def _parse(body: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str
     return valid, rejected, per_change
 
 
+@dataclass
+class AppliedChanges:
+    status: int
+    body: dict[str, Any]
+    followups: list[Callable[[], Any]] = field(default_factory=list)
+    applied: list[dict[str, Any]] = field(default_factory=list)
+
+
 @router.post("/api/support/changes")
 async def receive_support_changes(request: Request, background: BackgroundTasks) -> JSONResponse:
     """Apply a batch of external-tracker changes; 200 only once durable."""
@@ -561,10 +575,22 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         return _error(413, "payload_too_large", f"Body must be under {_MAX_BODY_BYTES // (1024 * 1024)} MiB.")
 
     try:
-        changes, rejected, per_change = _parse(body)
+        payload = _load(body)
+    except _Invalid as exc:
+        return _error(400, "invalid_payload", str(exc))
+
+    outcome = await run_in_threadpool(apply_support_changes, payload)
+    for task in outcome.followups:
+        background.add_task(task)
+    return JSONResponse(outcome.body, status_code=outcome.status)
+
+
+def apply_support_changes(payload: Any, *, fetch_attachments: bool = True) -> AppliedChanges:
+    try:
+        changes, rejected, per_change = _parse(payload)
     except _Invalid as exc:
         code = "unsupported_version" if exc.code == "unsupported_version" else "invalid_payload"
-        return _error(400, code, str(exc))
+        return AppliedChanges(400, {"ok": False, "error": code, "message": str(exc)})
 
     from app.services.issue_reply_notify import notify_report_updates, record_report_update
     from src.issue_triage import decline_plan, decline_responder
@@ -576,6 +602,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     ignored: list[dict[str, Any]] = []
     skipped_participants: list[dict[str, Any]] = []
     joined: list[tuple[str, str]] = []
+    applied_changes: list[dict[str, Any]] = []
     responder = decline_responder() if any(change["declined"] for _, change in changes) else None
     for index, change in changes:
         try:
@@ -620,6 +647,13 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
             record_report_update(report_updates, change["issue_id"], result)
+            applied_changes.append(
+                {
+                    "issue_id": change["issue_id"],
+                    "issue_key": change["external_key"],
+                    "updated_at": change["external_updated_at"],
+                }
+            )
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
@@ -636,9 +670,9 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
                 )
 
     if applied:
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
 
-        await run_in_threadpool(request_linked_report_refresh)
+        request_refresh()
     if rejected:
         logger.warning(
             "support change push: %d change(s) rejected: %s",
@@ -671,14 +705,15 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         },
     )
 
+    followups: list[Callable[[], Any]] = []
     if report_updates:
-        background.add_task(notify_report_updates, report_updates)
+        followups.append(partial(notify_report_updates, report_updates))
     if joined:
         from app.services.issue_reply_notify import notify_participants_joined
 
-        background.add_task(notify_participants_joined, joined)
+        followups.append(partial(notify_participants_joined, joined))
 
-    if attachments_added:
+    if attachments_added and fetch_attachments:
         # **After the response, never inside it.** The push is 200 once the
         # refs are durable; the bytes are a second, slower conversation with
         # the tracker, and making the sender wait for it would put a file
@@ -702,11 +737,13 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         # tracker would hold one of those threads for minutes. A short budget
         # takes the files this push is most likely waiting on and leaves the
         # rest to the worker, which exists for exactly that.
-        background.add_task(
-            fetch_pending_attachments,
-            limit=min(attachments_added, 3),
-            deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
-            first_row_always=False,
+        followups.append(
+            partial(
+                fetch_pending_attachments,
+                limit=min(attachments_added, 3),
+                deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
+                first_row_always=False,
+            )
         )
     summary: dict[str, Any] = {
         "ok": not conflicts and not rejected,
@@ -731,5 +768,5 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         # changes this batch lost — the one failure mode this endpoint is
         # built to avoid.
         summary["error"] = "apply_conflict"
-        return JSONResponse(summary, status_code=409)
-    return JSONResponse(summary)
+        return AppliedChanges(409, summary, followups, applied_changes)
+    return AppliedChanges(200, summary, followups, applied_changes)

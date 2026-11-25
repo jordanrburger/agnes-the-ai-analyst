@@ -66,7 +66,7 @@ import typer
 from typer.core import TyperGroup
 
 from cli.chat_cost_format import format_chat_cost
-from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put, error_detail
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.lib.user_input import read_user_text
@@ -160,6 +160,26 @@ agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS
 from cli.commands.agent_exchange import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_handoff import handoff_app  # noqa: E402
+
+agent_app.add_typer(handoff_app, name="handoff", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_handoff_permission import handoff_permission_app  # noqa: E402
+
+agent_app.add_typer(handoff_permission_app, name="handoff-permission", rich_help_panel=_SECTION_ACCESS)
+
+from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
+
+agent_app.add_typer(approval_level_app, name="approval-level", rich_help_panel=_SECTION_ACCESS)
+
+from cli.commands.agent_settings_change import settings_change_app  # noqa: E402
+
+agent_app.add_typer(settings_change_app, name="settings-change", rich_help_panel=_SECTION_AGENTS)
+
+from cli.commands.agent_connection import connection_app  # noqa: E402
+
+agent_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_ACCESS)
 
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
@@ -528,10 +548,12 @@ def duplicate_agent(
 ):
     """Make your own copy of an agent you can use, including one shared with you.
 
-    Keeps the role, instructions, tone, greeting and the data you have access to.
+    Keeps the role, instructions, tone, greeting, the data you have access to and
+    the plugins, connections, tables and memory scope modes (`all` reaches what you can).
     Schedules and sharing are never copied. Works with your own personal token
     when the instance has chat agent setup on; otherwise it needs an
-    interactive (web) sign-in.
+    interactive (web) sign-in. An agent with an `all` mode needs a full-surface
+    personal token or the web UI.
     """
     agent_ref = _resolve_runtime_ref(slug)
     rows = _list_accessible_agents() or []
@@ -742,6 +764,49 @@ def _scope_lists(knowledge: list[str], plugins: list[str], connections: list[str
     return out
 
 
+def _place_changes(
+    parent_agent: str | None,
+    clear_parent_agent: bool,
+    unit: str | None,
+    clear_unit: bool,
+    backup: str | None,
+    clear_backup: bool,
+    leads_unit: str | None,
+    clear_leads_unit: bool,
+) -> dict:
+    changes: dict = {}
+    if parent_agent is not None:
+        if not parent_agent.strip():
+            typer.echo("Error: --parent-agent needs an agent id or name; --clear-parent-agent clears it.", err=True)
+            raise typer.Exit(2)
+        changes["parent_agent_id"] = parent_agent.strip()
+    if unit is not None:
+        path = [part.strip() for part in unit.split("/") if part.strip()]
+        if not path:
+            typer.echo("Error: --unit needs a unit path; --clear-unit clears it.", err=True)
+            raise typer.Exit(2)
+        changes["unit_path"] = path
+    if backup is not None:
+        if not backup.strip():
+            typer.echo("Error: --backup needs an account id; --clear-backup clears it.", err=True)
+            raise typer.Exit(2)
+        changes["backup_user_id"] = backup.strip()
+    if leads_unit is not None:
+        if not leads_unit.strip():
+            typer.echo("Error: --leads-unit needs a unit name; --clear-leads-unit removes the unit.", err=True)
+            raise typer.Exit(2)
+        changes["leads_unit"] = leads_unit.strip()
+    for clear, key in (
+        (clear_parent_agent, "parent_agent_id"),
+        (clear_unit, "unit_path"),
+        (clear_backup, "backup_user_id"),
+        (clear_leads_unit, "leads_unit"),
+    ):
+        if clear:
+            changes[key] = None
+    return changes
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -874,6 +939,24 @@ def update_agent(
     clear_knowledge: bool = typer.Option(False, "--clear-knowledge", help="Remove all knowledge"),
     clear_plugins: bool = typer.Option(False, "--clear-plugins", help="Remove all plugins"),
     clear_connections: bool = typer.Option(False, "--clear-connections", help="Remove all connections"),
+    parent_agent: str | None = typer.Option(
+        None, "--parent-agent", help="Put the agent under another agent of yours, by its id or exact name"
+    ),
+    clear_parent_agent: bool = typer.Option(
+        False, "--clear-parent-agent", help="Take the agent out from under its parent agent"
+    ),
+    unit: str | None = typer.Option(
+        None, "--unit", help='Place the agent in a directory unit, e.g. "Finance / Treasury"'
+    ),
+    clear_unit: bool = typer.Option(False, "--clear-unit", help="Clear the unit the agent is placed in"),
+    backup: str | None = typer.Option(None, "--backup", help="Account id of the colleague who backs the agent up"),
+    clear_backup: bool = typer.Option(False, "--clear-backup", help="Remove the agent's backup"),
+    leads_unit: str | None = typer.Option(
+        None, "--leads-unit", help="Make the agent lead an agent-led unit of this name"
+    ),
+    clear_leads_unit: bool = typer.Option(
+        False, "--clear-leads-unit", help="Remove the agent-led unit the agent leads"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings. Changes save at once.
@@ -881,8 +964,20 @@ def update_agent(
     Works with an interactive session or your own personal token.
     Sign-in modes and the action policy have their own commands:
     `agnes agent sign-ins` and `agnes agent action-policy`.
+
+    Where the agent sits (--parent-agent, --unit, --backup, --leads-unit and
+    their --clear- forms) is changed only by its owner and only while the
+    People section is on. An agent under another agent follows that agent's
+    unit. `agnes directory person EMAIL --json` shows a colleague's account id.
     """
-    for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
+    for value, clear, option in (
+        (model, clear_model, "model"),
+        (budget, clear_budget, "budget"),
+        (parent_agent, clear_parent_agent, "parent-agent"),
+        (unit, clear_unit, "unit"),
+        (backup, clear_backup, "backup"),
+        (leads_unit, clear_leads_unit, "leads-unit"),
+    ):
         if value is not None and clear:
             typer.echo(f"Error: --{option} and --clear-{option} cannot be used together.", err=True)
             raise typer.Exit(2)
@@ -925,13 +1020,19 @@ def update_agent(
         payload["token_budget_monthly"] = None
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
+    payload.update(
+        _place_changes(
+            parent_agent, clear_parent_agent, unit, clear_unit, backup, clear_backup, leads_unit, clear_leads_unit
+        )
+    )
     if not payload and not surface:
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
             "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review, "
             "--instructions, --knowledge, --plugin, --connection, --surface, --clear-knowledge, --clear-plugins, "
-            "--clear-connections.",
+            "--clear-connections, --parent-agent, --clear-parent-agent, --unit, --clear-unit, --backup, "
+            "--clear-backup, --leads-unit, --clear-leads-unit.",
             err=True,
         )
         raise typer.Exit(2)
@@ -969,7 +1070,8 @@ def delete_agent(
     """Delete an agent and revoke its access tokens.
 
     The default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`.
+    `default_agent_undeletable` — and neither can your personal agent
+    (`chief_of_staff_undeletable` or `personal_agent_undeletable`).
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -3420,3 +3522,119 @@ def agent_instruction_artifact(
         typer.echo(json.dumps(body, indent=2))
         return
     _print_instruction_artifact(slug, body)
+
+
+class _ComputerGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:  # type: ignore[override]
+        if args and args[0] not in self.commands and not args[0].startswith("-"):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
+computer_app = typer.Typer(cls=_ComputerGroup, help="Show, start, hibernate or assign the computer an agent works on.")
+agent_app.add_typer(computer_app, name="computer", rich_help_panel=_SECTION_RUNS)
+
+_COMPUTER_SOURCES = {
+    "own": "its own computer",
+    "shared": "shared with other agents of yours",
+    "owner_default": "your My computer, shared with your other agents",
+    "none": "none",
+}
+
+
+def _agent_computer_path(slug: str) -> str:
+    return f"/api/v1/agents/{_segment(slug, 'agent slug')}/computer"
+
+
+def _fail_computer(resp) -> None:
+    detail = error_detail(resp)
+    if resp.status_code == 404 and "computers_disabled" in detail:
+        typer.echo("Computers are not turned on for this server.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 501:
+        typer.echo("This server keeps no computers (they need the Postgres app-state backend).", err=True)
+        raise typer.Exit(1)
+    _fail(resp, agent_not_found_hint=True)
+
+
+def _emit_agent_computer(body: dict, as_json: bool, headline: str = "") -> None:
+    if as_json:
+        typer.echo(json.dumps({"source": "server", "data": body}, indent=2, default=str))
+        return
+    if headline:
+        typer.echo(headline)
+    computer = body.get("computer")
+    source = _COMPUTER_SOURCES.get(body.get("source") or "", body.get("source"))
+    if computer is None:
+        typer.echo(f"No computer yet ({source}).")
+    else:
+        typer.echo(f"{computer.get('name')}  {computer.get('status')}  ({source})")
+        typer.echo(f"  id      {computer.get('id')}")
+        typer.echo(f"  screen  {body.get('view_path')}")
+    typer.echo("source: server")
+
+
+@computer_app.command("show")
+def agent_computer_show(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the computer an agent works on, its state and its screen.
+
+    Server-only: computers are server app-state and are never pulled locally.
+    """
+    resp = api_get(_agent_computer_path(slug))
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    _emit_agent_computer(resp.json(), as_json)
+
+
+@computer_app.command("start")
+def agent_computer_start(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Start the computer an agent works on, or your My computer when it has none."""
+    resp = api_post(f"{_agent_computer_path(slug)}/start", timeout=180.0)
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    _emit_agent_computer(resp.json(), as_json, "Started.")
+
+
+@computer_app.command("hibernate")
+def agent_computer_hibernate(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Hibernate the computer an agent works on, keeping its files."""
+    resp = api_post(f"{_agent_computer_path(slug)}/hibernate", timeout=120.0)
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    _emit_agent_computer(resp.json(), as_json, "Hibernated.")
+
+
+@computer_app.command("assign")
+def agent_computer_assign(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    computer: str | None = typer.Option(
+        None, "--computer", help="A computer of yours, as `agnes computer list` prints it"
+    ),
+    own: bool = typer.Option(False, "--own", help="The agent's own computer, created when it has none"),
+    none: bool = typer.Option(False, "--none", help="No assignment: the agent works on your My computer"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Choose the computer an agent works on."""
+    if sum((computer is not None, own, none)) != 1:
+        typer.echo("Pass exactly one of --computer <id>, --own or --none.", err=True)
+        raise typer.Exit(2)
+    value = "own" if own else "" if none else str(computer).strip()
+    agent = _resolve_agent(slug)
+    resp = api_put(f"/api/v1/agents/{_segment(str(agent['id']), 'agent id')}", json={"computer": value})
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({"computer": body.get("computer")}, indent=2, default=str))
+        return
+    assigned = body.get("computer")
+    typer.echo(f"{agent.get('name') or slug} works on computer {assigned}." if assigned else "No computer assigned.")

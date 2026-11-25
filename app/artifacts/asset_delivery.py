@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -14,6 +15,7 @@ from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
 from app.artifacts import reader_auth
+from app.artifacts.access import public_link_active
 from app.artifacts.headers import apply_asset_headers
 from app.artifacts.reader_auth import ReaderChallenge, ReaderContext
 from src.artifacts import asset_refs
@@ -44,6 +46,7 @@ def mint(
     user_id: str | None,
     binding: dict | None,
     read_only: bool = False,
+    guest: dict | None = None,
 ) -> str:
     from app.auth.jwt import create_access_token
 
@@ -60,11 +63,30 @@ def mint(
     if binding:
         claims["bnd"] = dict(binding)
         ttl_s = reader_auth.data_token_ttl(binding, ttl_s)
+    elif guest:
+        claims["gst"] = dict(guest)
     if read_only:
         claims["vas"] = True
     return create_access_token(
         str(user_id or ""), "", timedelta(seconds=ttl_s), typ=ASSET_TOKEN_TYPE, extra_claims=claims
     )
+
+
+def guest_binding(principal: Any) -> dict:
+    return {
+        "gid": str(principal.guest_id),
+        "gsid": str(principal.session_id),
+        "gen": int(principal.generation),
+        "gep": int(principal.epoch),
+        "sexp": int(principal.session_expires_s or 0),
+        "iexp": int(principal.expires_at.timestamp()),
+    }
+
+
+def anonymously_readable(artifact: dict) -> bool:
+    from app.instance_config import artifacts_config
+
+    return public_link_active(artifact) and artifacts_config().get("external_access") != "deny"
 
 
 def delivery_url(share_id: str, sha256: str, token: str) -> str:
@@ -82,6 +104,7 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
     if ctx.actor is not None and not binding:
         return stream
     user_id = str(ctx.actor["id"]) if ctx.actor is not None and ctx.actor.get("id") else None
+    guest = guest_binding(ctx.guest) if ctx.actor is None and ctx.guest is not None else None
     cache: dict[str, str] = {}
 
     def resolve(sha256: str) -> str | None:
@@ -96,6 +119,7 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
                 user_id=user_id,
                 binding=binding,
                 read_only=ctx.read_only,
+                guest=guest,
             )
             cache[sha256] = delivery_url(ctx.share_id, sha256, token)
         return cache[sha256]
@@ -140,9 +164,41 @@ def _by_session(request: Request, share_id: str, sha256: str) -> dict | None:
     return ctx.artifact
 
 
+def _guest_holds(request: Request, artifact: dict, guest: Any) -> bool:
+    from app.artifacts.access import at_least
+    from app.artifacts.guest_auth import guest_claims
+    from src.artifacts.guests import live_principal
+
+    if not isinstance(guest, dict):
+        return False
+    guest_id, session_id = guest.get("gid"), guest.get("gsid")
+    if not (isinstance(guest_id, str) and guest_id and isinstance(session_id, str) and session_id):
+        return False
+    try:
+        generation, epoch = int(guest["gen"]), int(guest["gep"])
+        ends = [int(guest.get(key) or 0) for key in ("sexp", "iexp")]
+    except (KeyError, TypeError, ValueError):
+        return False
+    if any(moment and time.time() >= moment for moment in ends):
+        return False
+    held = guest_claims(request)
+    if held is not None and (held.guest_id != guest_id or held.session_id != session_id):
+        return False
+    if reader_auth.reader_session_ended(session_id):
+        return False
+    principal = live_principal(
+        artifact,
+        guest_id=guest_id,
+        artifact_id=str(artifact["id"]),
+        generation=generation,
+        epoch=epoch,
+        session_id=session_id,
+    )
+    return principal is not None and at_least(principal.level, "read")
+
+
 def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict | None:
     from app.artifacts.access import at_least
-    from app.instance_config import artifacts_config
     from src.repositories import artifact_assets_repo, artifacts_repo
 
     claims = read_asset_token(token, reader_auth._artifacts_host())
@@ -163,13 +219,26 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
             return None
         if not reader_auth._binding_holds(claims, subject):
             return None
-        level = reader_auth.reader_level(user, artifact)
+        binding = claims.get("bnd")
+        if isinstance(binding, dict) and binding.get("sb") == "render":
+            from app.render.grants import binding_level
+
+            level = binding_level(str(binding.get("job") or ""), subject, artifact)
+        else:
+            level = reader_auth.reader_level(user, artifact)
         if not at_least(level, "read"):
+            return None
+    elif isinstance(claims.get("bnd"), dict) and claims["bnd"].get("sb") == "preview":
+        from app.render.grants import preview_binding_holds
+
+        if not preview_binding_holds(claims["bnd"], artifact):
             return None
     else:
         if claims.get("bnd") is not None:
             return None
-        if artifact.get("visibility") != "public" or artifacts_config().get("external_access") == "deny":
+        public = anonymously_readable(artifact)
+        guest = claims.get("gst")
+        if not public and (guest is None or not _guest_holds(request, artifact, guest)):
             return None
     if not at_least(level, "manage") and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0):
         return None

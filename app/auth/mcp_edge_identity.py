@@ -366,7 +366,7 @@ def user_for_claims(claims: dict[str, Any], cfg: EdgeIdentityConfig) -> dict[str
 
 def mint_edge_token(user: dict[str, Any]) -> str:
     from app.auth.jwt import create_access_token
-    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from app.auth.pat_resolver import session_revoked
     from app.auth.public_url import mcp_issuer_url
     from src.repositories import oauth_clients_repo
 
@@ -378,6 +378,7 @@ def mint_edge_token(user: dict[str, Any]) -> str:
         if (
             cached
             and cached[1] - TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - TOKEN_TTL_SECONDS)
             and oauth_clients_repo().get_access_token(cached[0]) is not None
         ):
             return cached[0]
@@ -388,7 +389,7 @@ def mint_edge_token(user: dict[str, Any]) -> str:
             expires_delta=timedelta(seconds=TOKEN_TTL_SECONDS),
             token_id=uuid.uuid4().hex,
             typ="session",
-            extra_claims={"scope": "mcp-oauth", ADMIN_GATE_CLOSED_CLAIM: True},
+            extra_claims={"scope": "mcp-oauth"},
         )
         oauth_clients_repo().save_access_token(
             token=token,
@@ -423,7 +424,9 @@ def refusal_is_due(reason: str, who: str) -> bool:
         return True
 
 
-def audit_refusal(scope: Any, reason: str, subject: str, request_id: str, client_ip: str = "") -> None:
+def audit_refusal(
+    scope: Any, reason: str, subject: str, request_id: str, client_ip: str = "", email: str = ""
+) -> None:
     from starlette.requests import Request
 
     from app.auth.client_ip import trusted_client_ip
@@ -440,6 +443,7 @@ def audit_refusal(scope: Any, reason: str, subject: str, request_id: str, client
         client_kind="mcp",
         result=reason,
         edge_subject=subject or None,
+        edge_email=email or None,
         edge_request_id=request_id or None,
         edge_client_ip=client_ip or None,
     )

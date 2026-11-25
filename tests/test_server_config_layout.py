@@ -3,7 +3,7 @@ from __future__ import annotations
 import yaml
 
 from app.api import admin
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 from app.api.server_config_settings import ServerConfigUpdateResponse
 from app.instance_config import reset_cache
 from app.secrets import _state_dir
@@ -149,7 +149,7 @@ def test_only_when_folds_by_a_switch_in_another_area():
 
 def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
-    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
+    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS if card_shown(c["card_id"])]
     for card in body["cards"]:
         assert card["href"].startswith(("/admin/server-config/", "/admin/initial-workspace"))
     assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
@@ -375,3 +375,37 @@ def test_operator_area_lists_its_own_groups_before_moved_ones_in_menu_order(seed
     moved = [g for g in groups if g in area_names]
     assert groups[: len(groups) - len(moved)] == [g for g in groups if g not in area_names]
     assert moved == sorted(moved, key=area_names.index)
+
+
+def test_people_group_lists_offer_each_group_by_its_exact_name(seeded_app):
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12", description="Mixed case", created_by="test")
+    try:
+        rows = _settings(seeded_app)
+        for key in ("people.unlisted_groups", "people.hidden_groups"):
+            labels = rows[key]["option_labels"] or {}
+            assert labels.get("Payroll Leads W12", [None])[0] == "Payroll Leads W12", key
+            assert "payroll leads w12" not in labels, key
+    finally:
+        groups.delete(group["id"])
+
+
+def test_people_group_lists_recognise_a_stored_group_id(seeded_app):
+    from app.api.server_config_settings import _with_stored_group_ids
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12b", description="By id", created_by="test")
+    try:
+        labels = _with_stored_group_ids({"Other": ["Other", ""]}, [group["id"], "nope"])
+        assert labels[group["id"]][0] == "Payroll Leads W12b"
+        assert "nope" not in labels
+    finally:
+        groups.delete(group["id"])
+
+
+def test_directory_sync_settings_are_shown_with_the_people_switch():
+    for key in ("directory.sync.enabled", "directory.sync.departure_grace_days", "directory.sources"):
+        assert only_when(key) == {"key": "features.people", "values": [True]}

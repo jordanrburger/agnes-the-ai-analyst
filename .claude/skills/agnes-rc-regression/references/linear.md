@@ -26,8 +26,8 @@ read the newest one before filing, and match it where it has moved on.
   parent with that title already exists, a second run of the same day files
   into it rather than creating another, and adds its own section to the
   description (below); labels `Bug` and `QA` (the `QA` label is how the next run finds it);
-  no priority (the children carry it); the current cycle; project `Agnes Development`; assigned to
-  the operator; state In Progress.
+  no priority (the children carry it); the current cycle; project `Agnes Development`; no
+  assignee (never the operator; the children get their owners); state In Progress.
 - The description has one section per run: the stage (pre-RC trial or RC),
   the candidate (version or build, commit, image) and the baseline (version, commit), the release issue, a class table (count and
   issue links per class), the clusters (one PR each) and the issues already

@@ -27,6 +27,7 @@ import {
 } from './facets'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { StatusMark } from './StatusMark'
+import { StateView } from './StateView'
 import type { StatusTone } from './statusWords'
 import { Segmented } from './Segmented'
 
@@ -84,6 +85,8 @@ export interface FacetFilterProps<T> {
   /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
   menu?: FacetMenu
   counts?: boolean
+  loading?: boolean
+  onOptionsRetry?: () => void
   trigger?: 'filter' | 'add' | 'icon'
   disabled?: boolean
 }
@@ -136,8 +139,11 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
     { w: pop.offsetWidth, h: pop.offsetHeight },
     { w: window.innerWidth, h: window.innerHeight },
   )
-  pop.style.left = `${left}px`
-  pop.style.top = `${top}px`
+  pop.style.left = '0px'
+  pop.style.top = '0px'
+  const origin = pop.getBoundingClientRect()
+  pop.style.left = `${Math.round(left - origin.left)}px`
+  pop.style.top = `${Math.round(top - origin.top)}px`
 }
 
 const BOX = '[role=checkbox], [role=radio]'
@@ -337,6 +343,8 @@ export function FacetFilter<T>({
   onChange,
   menu,
   counts = false,
+  loading = false,
+  onOptionsRetry,
   trigger = 'filter',
   disabled = false,
 }: FacetFilterProps<T>) {
@@ -356,6 +364,7 @@ export function FacetFilter<T>({
   const pointer = usePointerOpen()
   const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
+  const optionsFailed = onOptionsRetry !== undefined
 
   const cssMax = useRef<number | null>(null)
   const place = useCallback(() => placeSubmenu(menuEl.current, popEl.current), [])
@@ -384,7 +393,7 @@ export function FacetFilter<T>({
       window.removeEventListener('scroll', onScroll, true)
       node?.removeEventListener('scroll', place)
     }
-  }, [open, openCat, place, selection])
+  }, [open, openCat, place, selection, loading, optionsFailed])
 
   // A chip edit lands on the category's search field, else its first option,
   // as `openCategory` does.
@@ -531,9 +540,19 @@ export function FacetFilter<T>({
           data-single-cat={single ? (openCat ?? undefined) : undefined}
           role="menu"
           aria-label={label}
+          aria-busy={loading || undefined}
           ref={menuEl}
           onKeyDown={onMenuKey}
         >
+          {loading ? (
+            <StateView state="loading" message="Loading filter options…" />
+          ) : optionsFailed ? (
+            <StateView
+              state="failed"
+              message="Filter options couldn’t be loaded."
+              action={<ButtonInline onClick={onOptionsRetry}>Try again</ButtonInline>}
+            />
+          ) : null}
           {facets.map((f) => {
             const picked = selection[f.key] ?? []
             const optionCounts = f.counts

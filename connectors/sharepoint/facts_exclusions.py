@@ -241,6 +241,7 @@ def _has_kept_copy(selection: ExcludedSelection) -> str:
         f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE "
         "AND (k.processing_status = 'indexed' OR EXISTS (SELECT 1 FROM sharepoint_connection_state s "
         "WHERE s.kind = 'facts' AND s.payload -> 'docs' -> k.id ->> 'status' = 'done') "
+        "OR EXISTS (SELECT 1 FROM sharepoint_facts_docs d WHERE d.doc_key = k.id AND d.entry ->> 'status' = 'done') "
         "OR k.id = ANY(:legacy_done)))"
     )
 

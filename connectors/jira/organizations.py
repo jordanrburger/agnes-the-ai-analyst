@@ -402,12 +402,6 @@ def refresh_organizations(
     table = apply_schema(pd.DataFrame(records), organizations_schema())
     # Write-then-replace so a reader never observes a truncated parquet: the extract
     # views glob this directory on every query, including mid-write.
-    #
-    # Why the helper's per-process temp name matters specifically HERE: the nightly job
-    # and the documented manual run overlap by design, since `--force` exists precisely
-    # for when the guard is refusing on the scheduled path. The job queue's idempotency
-    # key serialises job rows against each other, but nothing serialises the CLI against
-    # the worker.
     write_parquet_atomic(table, table_dir / "data.parquet")
 
     # Refresh the catalog row + rebuild the view so the new column set is visible.

@@ -77,6 +77,9 @@ def test_second_undecided_wake_closes_the_batch_as_unimportant(world, pg_engine,
     done = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]
     assert set(done["dispositions"].values()) == {"unimportant"}
     assert _checkpoint(pg_engine) == batch["to_position"]
+    last = rows(pg_engine, "SELECT summary, CAST(outcome_json AS JSONB) AS outcome FROM agent_runs WHERE job_id = 'job_2'")[0]
+    assert last["outcome"]["not_judged"] == 1
+    assert last["summary"].endswith("(1 not judged after 2 wakes)")
 
 
 def test_an_event_already_messaged_in_the_wake_is_not_messaged_again(world, pg_engine, monkeypatch):

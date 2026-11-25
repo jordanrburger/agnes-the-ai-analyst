@@ -1,14 +1,29 @@
 import type { FacetSelection } from '../../patterns/facets'
+import { APP, LEGACY_KINDS, PAGE, SPACE } from './appRows'
 import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
 import { searchFlag } from '../../searchParams'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'systems'
+export type Place =
+  | 'all'
+  | 'mine'
+  | 'shared'
+  | 'watching'
+  | 'recent'
+  | 'trash'
+  | 'instance'
+  | 'systems'
 
 export const SYSTEMS_VIEW = 'systems'
 const LEGACY_SYSTEMS_VIEWS = ['design-systems', 'content-systems'] as const
 type LibraryView = typeof SYSTEMS_VIEW
+export const RECENT_VIEW = 'recent'
+type RecentView = typeof RECENT_VIEW
+
+export function isRecentView(view: unknown): view is RecentView {
+  return view === RECENT_VIEW
+}
 
 export function isLibraryView(view: unknown): view is LibraryView {
   return view === SYSTEMS_VIEW
@@ -28,6 +43,7 @@ function legacySel(view: unknown, sel: string | undefined): string | undefined {
 export const FACET_KEYS = [
   'kind',
   'hosting',
+  'type',
   'tags',
   'state',
   'data',
@@ -38,11 +54,12 @@ export const FACET_KEYS = [
   'access',
   'edited',
   'comments',
+  'space',
 ] as const
 export type FacetKey = (typeof FACET_KEYS)[number]
 
 export type FiltersSearch = {
-  view?: Exclude<Scope, 'all'> | LibraryView
+  view?: Exclude<Scope, 'all'> | LibraryView | RecentView
   status?: 'trashed'
   q?: string
   watching?: boolean
@@ -54,10 +71,11 @@ export type FiltersSearch = {
 } & Partial<Record<FacetKey, string>>
 
 export const PLACE_TITLES: Record<Place, string> = {
-  all: 'All I can see',
-  mine: 'My work',
-  shared: 'Sent to me',
+  all: 'All',
+  mine: 'Mine',
+  shared: 'Shared with me',
   watching: 'Watching',
+  recent: 'Recent',
   trash: 'Trash',
   instance: 'All on instance',
   systems: 'Systems',
@@ -68,6 +86,7 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   mine: 'Artifacts you own, including the ones your agents made for you.',
   shared: 'Artifacts sent to you or to one of your groups.',
   watching: 'Artifacts you hear about when they get a new version or a comment.',
+  recent: 'Artifacts you opened in the browser, newest first. Only you see this list.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance:
     'Every artifact on this instance, private ones included. Only admins see this, and only super admins while super admin mode is on.',
@@ -102,6 +121,14 @@ export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
 export const STATIC_DATA = 'Static'
 export const REPORT = 'Report'
+
+function canonicalKind(value: string): string {
+  const legacy = Object.keys(LEGACY_KINDS).find((key) => key.toLowerCase() === value.toLowerCase())
+  const named = legacy ? (LEGACY_KINDS[legacy] ?? value) : value
+  return (
+    [PAGE, SPACE, APP, REPORT].find((kind) => kind.toLowerCase() === named.toLowerCase()) ?? named
+  )
+}
 export const DRAFT = 'Draft'
 export const FINAL = 'Final'
 
@@ -172,6 +199,10 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const sel = legacySel(raw.view, text(raw.sel))
     return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
+  if (isRecentView(raw.view)) {
+    const q = text(raw.q)
+    return { view: RECENT_VIEW, ...(q ? { q } : {}) }
+  }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view
@@ -195,6 +226,13 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               ? topicOf(raw.keyword)
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
+    if (key === 'kind') values.splice(0, values.length, ...new Set(values.map(canonicalKind)))
+    if (key === 'access')
+      values.splice(
+        0,
+        values.length,
+        ...new Set(values.map((v) => (v === 'Selected' ? 'People and groups' : v))),
+      )
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
@@ -232,11 +270,12 @@ export function nextSearch(next: FiltersSearch): FiltersSearch {
 }
 
 export function scopeOf(search: FiltersSearch): Scope {
-  return isLibraryView(search.view) ? 'all' : (search.view ?? 'all')
+  return isLibraryView(search.view) || isRecentView(search.view) ? 'all' : (search.view ?? 'all')
 }
 
 export function placeOf(search: FiltersSearch): Place {
   if (isLibraryView(search.view)) return search.view
+  if (isRecentView(search.view)) return 'recent'
   const scope = scopeOf(search)
   if (search.status === 'trashed') return 'trash'
   if (scope !== 'all') return scope
@@ -250,6 +289,7 @@ export function placeSearch(place: Place): FiltersSearch {
     case 'shared':
     case 'instance':
     case 'systems':
+    case 'recent':
       return { view: place }
     case 'watching':
       return { watching: true }
@@ -302,13 +342,29 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   const kinds = splitValues(search.kind)
-  if (kinds.includes(REPORT) && !kinds.includes('Page')) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === REPORT)) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === SPACE)) query.is_space = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
   const origins = splitValues(search.origin)
   if (origins.length === 1 && origins[0]) query.origin = origins[0]
+  const spaces = splitValues(search.space)
+  if (spaces.length === 1 && spaces[0]) query.space = spaces[0]
   return query
+}
+
+export const ARTIFACT_LIST_PAGE_SIZE = 50
+export const ARTIFACT_DISPLAY_STORAGE_KEY = 'agnes.artifacts-filters.display'
+
+export function pagedListQuery(search: FiltersSearch, spacesFirst: boolean): ListQuery {
+  const query = listQuery(search)
+  if (isFiltered(search)) return query
+  return {
+    ...query,
+    limit: ARTIFACT_LIST_PAGE_SIZE,
+    sort: spacesFirst ? 'spaces_first' : query.sort,
+  }
 }
 
 export function originFacetQuery(query: ListQuery): FacetQuery {
@@ -317,6 +373,12 @@ export function originFacetQuery(query: ListQuery): FacetQuery {
   delete (facetQuery as Partial<ListQuery>).limit
   delete (facetQuery as Partial<ListQuery>).offset
   delete (facetQuery as Partial<ListQuery>).sort
+  return facetQuery
+}
+
+export function spaceFacetQuery(query: ListQuery): FacetQuery {
+  const facetQuery = originFacetQuery(query)
+  if (query.origin) facetQuery.origin = query.origin
   return facetQuery
 }
 

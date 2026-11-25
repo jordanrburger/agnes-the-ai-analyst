@@ -19,6 +19,10 @@ CLI, MCP) the role names are accepted too, case-insensitively —
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, HTTPException, Path, Request
@@ -71,33 +75,46 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
-    if isinstance(user, SessionPrincipal):
-        return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
 def require_person(user: Any) -> str:
     """The signed-in person's id, or ``403 principal_not_supported`` for a
-    restricted principal (agent / co-session / data-app viewer credential).
+    restricted principal (agent / data-app viewer credential).
 
     For the surfaces that act as, or on the private state of, the PERSON —
-    their design systems, their private tags, publishing on behalf of a
-    co-session — which a principal's intersection cannot express."""
+    their design systems, their private tags — which a principal's intersection cannot express."""
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "principal_not_supported",
-                "message": "this action needs a person's own credential, not an agent or shared-session one",
+                "message": "this action needs a person's own credential, not an agent one",
             },
         )
     return human_id(user)
+
+
+def real_person(user: Any) -> str | None:
+    return None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
+
+
+UNKNOWN_PERSON = "Unknown author"
+
+
+def person_label(person: dict | None, *, signed_in: bool, fallback: str | None = UNKNOWN_PERSON) -> str | None:
+    row = person or {}
+    if row.get("name"):
+        return str(row["name"])
+    if signed_in and row.get("email"):
+        return str(row["email"])
+    return fallback
 
 
 def artifacts_enabled() -> bool:
@@ -131,12 +148,67 @@ def _reaches_everyone(user_id: str) -> bool:
     return _reaches_everyone_scope(user_id)
 
 
-def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
-    from src.repositories import artifacts_repo, resource_grants_repo
+def _instant_passed(value: Any) -> bool:
+    from datetime import UTC, datetime
 
-    if not include_everyone:
-        return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=False)
-    return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
+    if value is None:
+        return False
+    moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment <= datetime.now(UTC)
+
+
+def _target_ended(artifact: dict, flag: str, at_key: str, kind: str) -> bool:
+    if artifact.get(flag) is True:
+        return True
+    if _instant_passed(artifact.get(at_key)):
+        return True
+    if artifact.get(flag) is False and at_key in artifact:
+        return False
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    if not artifact.get("id"):
+        return False
+    try:
+        return bool(artifact_access_ends_repo().is_ended(str(artifact["id"]), kind))
+    except RequiresPostgresBackend:
+        return False
+
+
+def access_end_rows(artifact_id: str) -> list[dict]:
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    try:
+        return artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return []
+
+
+def public_link_ended(artifact: dict) -> bool:
+    return _target_ended(artifact, "public_link_ended", "public_link_ends_at", "public_link")
+
+
+def everyone_ended(artifact: dict) -> bool:
+    return _target_ended(artifact, "everyone_ended", "everyone_ends_at", "everyone")
+
+
+def public_link_active(artifact: dict) -> bool:
+    return artifact.get("visibility") == "public" and not public_link_ended(artifact)
+
+
+def everyone_column_active(artifact: dict) -> bool:
+    return (
+        artifact.get("visibility") == "instance"
+        and artifact.get("instance_audience") == "everyone"
+        and not everyone_ended(artifact)
+    )
+
+
+def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=include_everyone)
 
 
 def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
@@ -226,12 +298,41 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
         elif artifact.get("status") == "trashed":
             levels[key] = None
         else:
-            levels[key] = grants.get(key) or (
-                "read"
-                if reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone"
-                else None
-            )
+            levels[key] = grants.get(key) or ("read" if reach and everyone_column_active(artifact) else None)
     return levels
+
+
+def locked_level_reader(user: Any) -> Callable[[dict, Any], str | None]:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return lambda artifact, conn: effective_level(user, artifact)
+    if admin_sees_every_artifact(user):
+        return lambda artifact, conn: None if artifact.get("import_state") else "admin"
+    uid = human_id(user)
+
+    def level(artifact: dict, conn: Any) -> str | None:
+        if artifact.get("import_state"):
+            return None
+        if artifact["owner_user_id"] == uid:
+            return "owner"
+        if artifact.get("status") == "trashed":
+            return None
+        from app.auth.access import reaches_everyone_from_row
+        from src.repositories import artifacts_repo
+
+        facts = artifacts_repo().grant_facts_in(conn, artifact["id"], uid)
+        reach = reaches_everyone_from_row(facts["user_row"])
+        granted = facts["group_level"]
+        if not granted and (facts["read_by_group"] or (reach and facts["read_by_everyone"])):
+            granted = "read"
+        if not granted and reach and everyone_column_active(artifact):
+            granted = "read"
+        if granted == "manage":
+            return granted
+        if _rank(facts["user_level"]) > _rank(granted):
+            return facts["user_level"]
+        return granted
+
+    return level
 
 
 def readable_artifact_ids(user: Any) -> frozenset[str] | None:
@@ -270,7 +371,11 @@ def admin_level_narrowed(user: Any) -> bool:
     return _is_admin(user) and _credential_surface(user) != "all"
 
 
-def _insufficient_level(user: Any, required: str) -> HTTPException:
+_OWNER_ONLY_MESSAGE = "Only the artifact's owner can do this."
+_OWNER_ONLY_HINT = "Ask the artifact's owner to do it."
+
+
+def _insufficient_level(user: Any, required: str, message: str | None = None, hint: str | None = None) -> HTTPException:
     if admin_level_withheld(user):
         from app.auth.super_admin import super_admin_refusal
 
@@ -284,7 +389,14 @@ def _insufficient_level(user: Any, required: str) -> HTTPException:
             status_code=403,
             detail={"error": "insufficient_level", "required": required, "message": NARROWED_ADMIN_MESSAGE},
         )
-    return HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+    if required == "owner":
+        message, hint = message or _OWNER_ONLY_MESSAGE, hint or _OWNER_ONLY_HINT
+    detail: dict[str, Any] = {"error": "insufficient_level", "required": required}
+    if message:
+        detail["message"] = message
+    if hint:
+        detail["hint"] = hint
+    return HTTPException(status_code=403, detail=detail)
 
 
 def _live_level(user: Any, artifact: dict) -> str | None:
@@ -304,7 +416,7 @@ def _person_level(user: Any, artifact: dict) -> str | None:
     granted = _level_for_groups(artifact["id"], groups)
     if not granted and _read_grant_matches(artifact["id"], groups, include_everyone=reach):
         granted = "read"
-    if not granted and reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+    if not granted and reach and everyone_column_active(artifact):
         granted = "read"
     if granted == "manage":
         # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/
@@ -344,7 +456,7 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
       the id outlives a link rotation (it is in URLs, data tokens,
       responses), and "Rotate link" must cut every link-holder off here as
       it does on the reader host;
-    - a restricted principal (agent / co-session / data-app viewer) keeps
+    - a restricted principal (agent / data-app viewer) keeps
       :func:`effective_level` alone — its authority is its intersection,
       never the open web's;
     - a trashed artifact is served by no reader route, so it opens nothing;
@@ -358,12 +470,66 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
         return None
     from src.artifacts.secrets import password_active
 
-    if artifact.get("visibility") == "public" and artifact.get("status") != "trashed" and not password_active(artifact):
+    if public_link_active(artifact) and artifact.get("status") != "trashed" and not password_active(artifact):
         from app.instance_config import artifacts_config
 
         if artifacts_config().get("external_access") != "deny":
             return "read"
     return None
+
+
+_RESOLVED_WORDS_TTL_S = 600.0
+_RESOLVED_WORDS_MAX = 4096
+_resolved_words: OrderedDict[tuple[str, str], tuple[float, str]] = OrderedDict()
+_resolved_words_lock = threading.Lock()
+
+
+def _remembered_share_id(key: tuple[str, str]) -> str | None:
+    with _resolved_words_lock:
+        hit = _resolved_words.get(key)
+        if hit is None:
+            return None
+        if hit[0] <= time.monotonic():
+            _resolved_words.pop(key, None)
+            return None
+        _resolved_words.move_to_end(key)
+        return hit[1]
+
+
+def _remember_share_id(key: tuple[str, str], share_id: str) -> None:
+    with _resolved_words_lock:
+        _resolved_words[key] = (time.monotonic() + _RESOLVED_WORDS_TTL_S, share_id)
+        _resolved_words.move_to_end(key)
+        while len(_resolved_words) > _RESOLVED_WORDS_MAX:
+            _resolved_words.popitem(last=False)
+
+
+def ref_token(ref: str, user: Any, *, client_ip: str | None = None) -> str:
+    from src.artifacts.refs import ArtifactRefError, link_origin, parse_artifact_ref
+
+    kind, token = parse_artifact_ref(ref)
+    if kind != "words":
+        return token
+    from app.artifacts import link_throttle
+    from app.auth.public_url import shareable_origin
+    from src.repositories import artifacts_repo
+
+    if link_origin(ref) != link_origin(shareable_origin() or ""):
+        raise ArtifactRefError(f"{ref!r} is a readable link of another instance")
+    if user is None:
+        raise ArtifactRefError(f"{ref!r} needs a signed-in caller")
+    key = (human_id(user), token)
+    remembered = _remembered_share_id(key)
+    if remembered is not None:
+        return remembered
+    if not link_throttle.admit_now(user, client_ip):
+        raise ArtifactRefError(f"{ref!r} was not looked up: too many readable link lookups")
+    pub = artifacts_repo().get_by_link_words(token)
+    if pub is None:
+        raise ArtifactRefError(f"{ref!r} is not a readable link of an artifact")
+    share_id = str(pub["share_id"])
+    _remember_share_id(key, share_id)
+    return share_id
 
 
 def sandbox_read_level(user: Any, artifact: dict, ref: str) -> str | None:
@@ -429,7 +595,7 @@ def audience_ok(artifact: dict, group_ids: list[str] | None = None, user_ids: li
     return audience_covers(artifact, group_ids, grant_user_ids=user_ids)
 
 
-def require_artifact_level(required: str):
+def require_artifact_level(required: str, *, message: str | None = None, hint: str | None = None):
     """Dependency factory: ``(user, artifact, level)`` or 404/403.
 
     404 (never 403) when the caller cannot see the artifact at all — the
@@ -443,7 +609,7 @@ def require_artifact_level(required: str):
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if not at_least(level, required):
-            raise _insufficient_level(user, required)
+            raise _insufficient_level(user, required, message, hint)
         return user, pub, level
 
     _dep.__qualname__ = f"require_artifact_level.<locals>._dep[{required}]"

@@ -2,22 +2,18 @@ import { FileSpreadsheet, FileText, History, Image, Puzzle } from '@keboola/desi
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AskBar } from '../../patterns/AskBar'
+import { RAIL_SESSIONS_KEY } from '../../chrome/history/RailHistory'
 import { askInChat, openChatTool, type ChatTool } from '../../patterns/askHandoff'
 import { toast } from '../../patterns/toast'
 
 export { askInChat }
 import { type HomeSummary, type homeDashboardApi } from './api'
 import { useLivePins } from './livePins'
-import { agentResults, type DaySignals } from './model'
-import {
-  pickStarters,
-  PROMPTS_SHOWN,
-  RECENT_CHATS_KEY,
-  recentChats,
-  type Starter,
-} from './starters'
+import { agentResults, isResumableChat, type DaySignals } from './model'
+import { usePreparedChat, type ChatPreparation } from '../chat/preparedChat'
+import { pickStarters, PROMPTS_SHOWN } from './starters'
 
-export { PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats }
+export { PROMPTS_SHOWN }
 
 const MAX_FILES = 8
 
@@ -56,22 +52,23 @@ const TOOLS: { id: ChatTool; label: string; hint: string; icon: ReactNode }[] = 
   },
 ]
 
-const DAY_WAIT_MS = 4_000
-
 export function Composer({
   brand,
   client,
   summary,
   day,
   draft,
+  preparation = null,
 }: {
   brand: string
   client: ReturnType<typeof homeDashboardApi>
   summary: HomeSummary
   day?: DaySignals
   draft?: { text: string; caret: number; at: number } | null
+  preparation?: ChatPreparation | null
 }) {
   const [value, setValue] = useState('')
+  const prepared = usePreparedChat(preparation)
   const box = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!draft) return
@@ -125,13 +122,20 @@ export function Composer({
   }
   const send = (text: string) => {
     setAsking(true)
-    void askInChat(
-      text,
-      files.map((item) => item.file),
-      shown?.find((starter) => starter.label === text)?.about,
-    ).then((sent) => {
-      if (!sent) setAsking(false)
-    })
+    void prepared
+      .claim()
+      .then((session) =>
+        askInChat(
+          text,
+          files.map((item) => item.file),
+          shown?.find((starter) => starter.label === text)?.about,
+          false,
+          session,
+        ),
+      )
+      .then((sent) => {
+        if (!sent) setAsking(false)
+      })
   }
   const generic = useQuery({
     queryKey: ['home-dashboard', 'suggestions'],
@@ -139,12 +143,11 @@ export function Composer({
     staleTime: 5 * 60_000,
   })
   const pins = useLivePins(client)
-  const [patience, setPatience] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setPatience(true), DAY_WAIT_MS)
-    return () => clearTimeout(timer)
-  }, [])
-  const chats = useQuery({ queryKey: RECENT_CHATS_KEY, queryFn: recentChats })
+  const chats = useQuery({
+    queryKey: RAIL_SESSIONS_KEY,
+    queryFn: client.recentChats,
+    select: (rows) => rows.filter(isResumableChat),
+  })
   const starters = pickStarters({
     pins: pins.pins,
     results: agentResults(summary.schedules),
@@ -153,19 +156,18 @@ export function Composer({
     generic: generic.data ?? [],
   })
   const waiting =
-    !pins.settled ||
-    chats.isPending ||
-    (generic.isPending && starters.length < PROMPTS_SHOWN) ||
-    (!!day?.pending && !patience)
-  const [shown, setShown] = useState<Starter[] | null>(null)
-  if (!shown && !waiting) setShown(starters)
+    !pins.listed || chats.isPending || (generic.isPending && starters.length < PROMPTS_SHOWN)
+  const shown = waiting ? null : starters
   return (
     <div ref={box} className="tw:contents">
       <AskBar
         label={`Ask ${brand}`}
         placeholder={`Ask ${brand} anything…`}
         value={value}
-        onChange={setValue}
+        onChange={(next) => {
+          setValue(next)
+          if (next.trim()) prepared.warm()
+        }}
         onSend={send}
         asking={asking}
         suggestions={shown ?? []}

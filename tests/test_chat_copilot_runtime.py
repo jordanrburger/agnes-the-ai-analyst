@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import signal
 import threading
@@ -6,8 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.chat.copilot_runtime import CopilotBridge, canonical_tool
+from app.chat import runner
+from app.chat.copilot_runtime import CopilotBridge, _control, canonical_tool
+from app.chat.copilot_view_image import capabilities
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
+from src.llm_context_windows import context_window
 
 
 @pytest.fixture
@@ -99,16 +103,16 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
     frames = []
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8, fast_conversation=True)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
     bridge.background_runs = True
     bridge.native_session_id = "native-background"
-    bridge.begin("background-turn", "claude-haiku-5-5", "low")
+    bridge.begin("background-turn", "claude-sonnet-5-5", "low")
     observed = []
 
     async def receive(request):
         observed.append((str(request.url), json.loads(await request.aread())))
         if boundary == "late_reply":
-            bridge.begin("successor-turn", "claude-haiku-5-5", "low")
+            bridge.begin("successor-turn", "claude-sonnet-5-5", "low")
         if boundary == "timeout_unknown" or (boundary == "timeout_reconciled" and len(observed) == 1):
             raise httpx.ReadTimeout("receipt response was lost after admission")
         return httpx.Response(200, json={"status": "admitted", "run_id": "run-1"})
@@ -150,6 +154,99 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
                 "expected_turn_id": "background-turn",
             },
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("boundary", ["root", "child", "stopped"])
+async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_and_endpoints(
+    tmp_path, monkeypatch, boundary
+):
+    import httpx
+
+    from app.chat.copilot_native_tools import definitions
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    frames = []
+    stop = TurnStopSignal()
+    gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
+    bridge.native_servers = frozenset({"agnes-delegation", "agnes-wallet"})
+    bridge.native_session_id = "native-root"
+    bridge.begin("native-turn", "claude-haiku-5-5", "low")
+    observed = []
+
+    async def receive(request):
+        observed.append((request.method, str(request.url), request.content))
+        if request.url.path.endswith("/delegate"):
+            return httpx.Response(200, json={"status": "ok", "agent_slug": "helper", "answer": "42"})
+        return httpx.Response(200, json={"services": [{"merchant": "m"}]})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(receive), **kwargs)
+    )
+    tools = {tool.name: tool for tool in definitions(bridge)}
+    discover = {"query": "weather"}
+    if boundary == "child":
+        verdict = await bridge.pre_tool(
+            {
+                "sessionId": "native-root",
+                "toolName": "agnes-wallet-wallet_discover",
+                "toolArgs": discover,
+                "agentId": "child",
+                "agentType": "general-purpose",
+            },
+            {},
+        )
+        assert verdict["permissionDecision"] == "deny"
+        assert [frame["type"] for frame in frames] == ["tool_denied"]
+        return
+    invocation = await _approved_lazy_invocation(bridge, "agnes-wallet-wallet_discover", discover, "call-1")
+    assert not [frame for frame in frames if frame["type"] == "approval_request"]
+    assert bridge.tools["call-1"] == "mcp__agnes-wallet__wallet_discover"
+    if boundary == "stopped":
+        stop.stop_requested.set()
+        with pytest.raises(RuntimeError, match="no longer authorized"):
+            await tools["agnes-wallet-wallet_discover"].handler(invocation)
+        assert not observed
+        return
+    result = await tools["agnes-wallet-wallet_discover"].handler(invocation)
+    assert json.loads(result.text_result_for_llm)["services"] == [{"merchant": "m"}]
+    assert observed[0][:2] == ("GET", "http://127.0.0.1:8765/agnes-api/api/v1/wallet/services?query=weather")
+
+    delegate = {"agent_slug": "helper", "message": "What is the answer?"}
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "sessionId": "native-root",
+            "data": {"toolCallId": "call-2", "toolName": "agnes-delegation-delegate_to_agent", "arguments": delegate},
+        }
+    )
+    pending = asyncio.create_task(
+        bridge.pre_tool(
+            {"sessionId": "native-root", "toolName": "agnes-delegation-delegate_to_agent", "toolArgs": delegate}, {}
+        )
+    )
+    while not [frame for frame in frames if frame["type"] == "approval_request"]:
+        await asyncio.sleep(0)
+    card = next(frame for frame in frames if frame["type"] == "approval_request")
+    assert card["tool"] == "mcp__agnes-delegation__delegate_to_agent"
+    gate.resolve(card["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    from copilot import ToolInvocation
+
+    answer = await tools["agnes-delegation-delegate_to_agent"].handler(
+        ToolInvocation(
+            session_id="native-root",
+            tool_call_id="call-2",
+            tool_name="agnes-delegation-delegate_to_agent",
+            arguments=delegate,
+        )
+    )
+    assert json.loads(answer.text_result_for_llm)["answer"] == "42"
+    assert observed[1][:2] == ("POST", "http://127.0.0.1:8765/agnes-api/api/v1/agents/helper/delegate")
+    assert json.loads(observed[1][2]) == {"message": "What is the answer?", "agent": "helper"}
 
 
 @pytest.mark.anyio
@@ -361,6 +458,66 @@ async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn
 
 
 @pytest.mark.anyio
+async def test_copilot_fast_subagent_calls_approved_foundation_tools_but_cannot_discover(tmp_path, lazy_mcp_http):
+    from copilot import ToolInvocation
+
+    from app.chat.copilot_lazy_tools import LazyCanonicalTools
+
+    gate = ApprovalGate(lambda frame: None, tmp_path / "absent", timeout_seconds=2)
+    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 8, fast_conversation=True)
+    bridge.native_session_id = "native-lazy"
+    bridge.begin("lazy-turn", "claude-haiku-5-5", "low")
+    lazy = LazyCanonicalTools(
+        bridge,
+        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
+        [],
+        timeout=2,
+        bootstrap=lazy_mcp_http.catalog,
+    )
+    bridge.lazy_tools = lazy
+    bridge.subagent_types = frozenset({"general-purpose", "kbl:reviewer"})
+    bridge.subagent_denials = {"kbl:reviewer": frozenset({"mcp__agnes-foundation__schema"})}
+    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "native-lazy", "agentType": "kbl:reviewer"}
+    handlers = {tool.name: tool.handler for tool in lazy.definitions()}
+
+    async def child_call(name, args, ident, parent="native-lazy"):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "agentId": "sub-1",
+                "data": {"toolCallId": ident, "toolName": name, "arguments": args, "parentToolCallId": "task-1"},
+            }
+        )
+        verdict = await bridge.pre_tool({**child, "parentAgentId": parent, "toolName": name, "toolArgs": args}, {})
+        invocation = ToolInvocation(
+            session_id="native-lazy", tool_call_id=ident, tool_name=name, arguments=args, agent_id="sub-1"
+        )
+        return verdict, invocation
+
+    try:
+        verdict, invocation = await child_call("agnes-foundation-query", {"sql": "SELECT 1"}, "child-query")
+        assert verdict["permissionDecision"] == "allow"
+        result = await handlers["agnes-foundation-query"](invocation)
+        assert (result.result_type, result.text_result_for_llm) == ("success", "verified:query")
+        denied, _ = await child_call("agnes-foundation-schema", {}, "child-schema")
+        assert denied["permissionDecisionReason"] == "This subagent may not use this tool"
+        nested, _ = await child_call("agnes-foundation-query", {"sql": "SELECT 2"}, "grandchild", parent="sub-1")
+        assert nested["permissionDecisionReason"] == "The root session is required"
+        search, searching = await child_call("agnes_tools_search", {"query": "artifact"}, "child-search")
+        assert search["permissionDecisionReason"] == "The root session is required"
+        with pytest.raises(RuntimeError, match="current"):
+            await handlers["agnes_tools_search"](searching)
+        verdict, invocation = await child_call("agnes-foundation-query", {"sql": "SELECT 3"}, "unoffered")
+        assert verdict["permissionDecision"] == "allow"
+        bridge.subagent_types = frozenset()
+        with pytest.raises(RuntimeError, match="current"):
+            await handlers["agnes-foundation-query"](invocation)
+        assert lazy_mcp_http.calls == [("query", {"sql": "SELECT 1"})]
+    finally:
+        await lazy.aclose()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("successor_turn", [False, True], ids=["same_turn", "successor_turn"])
 async def test_copilot_lazy_discovery_cancellation_retains_sdk_handlers(tmp_path, lazy_mcp_http, successor_turn):
     from copilot.session import CopilotSession
@@ -450,21 +607,214 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
     monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0" if mode == "foundation_disabled" else "1")
     monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
+    from app.chat import runner
+
+    browser = {"type": "stdio", "command": "playwright-mcp", "args": [], "env": {}}
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None if mode == "action" else browser)
     bridge = CopilotBridge(
         lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode != "normal"
     )
     options, _ = _session_options(
-        bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="lazy-options"
+        bridge,
+        tmp_path,
+        ("claude-haiku-5-5", "low"),
+        include_restore=False,
+        context="lazy-options",
+        background_runs=True,
     )
+    native = {"agnes-delegation", "agnes-wallet"}
+    native_tools = {"agnes-delegation-delegate_to_agent", "agnes-wallet-paid_fetch", "agnes-wallet-wallet_discover"}
+    names = {tool.name for tool in options["tools"]}
     if mode == "fast":
-        assert options["mcp_servers"] == {}
+        assert set(options["mcp_servers"]) == {"browser"}
+        assert "mcp:*" in options["available_tools"]
+        assert bridge.known_servers() == {"agnes-foundation", "browser"} | native
         assert options["tool_search"] == {"enabled": False}
-        assert "agnes-foundation-query" in {tool.name for tool in options["tools"]}
-        assert "agnes_tools_search" in {tool.name for tool in options["tools"]}
+        assert {"agnes-foundation-query", "agnes_tools_search"} | native_tools <= names
     else:
         assert bridge.lazy_tools is None
-        assert set(options["mcp_servers"]) == ({"agnes", "agnes-foundation"} if mode == "normal" else {"agnes"})
-        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash"])
+        expected = {"normal": {"agnes", "agnes-foundation", "browser"}, "foundation_disabled": {"agnes", "browser"}}
+        assert set(options["mcp_servers"]) == expected.get(mode, {"agnes"})
+        assert bridge.known_servers() == set(options["mcp_servers"]) | (set() if mode == "action" else native)
+        assert [tool.name for tool in options["tools"]][:3] == (
+            [] if mode == "action" else ["bash", "ask_user", "view_image"]
+        )
+        if mode == "action":
+            assert not names
+        else:
+            assert native_tools <= names
+            assert {"custom:" + name for name in native_tools} <= set(options["available_tools"])
+            assert {"EnterPlanMode", "ExitPlanMode", "agnes_background_run", "agnes_background_update"} <= names
+        assert bridge.background_runs is (mode != "action")
+
+
+def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    plugins = tmp_path / ".claude" / "agnes-marketplace" / "plugins"
+    skill_dirs = [plugins / "solo", plugins / "solo" / "skills" / "inner", plugins / "kbl" / ".hidden" / "probe"]
+    for directory in [*skill_dirs, tmp_path / ".claude" / "skills" / "bundled"]:
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(f"---\nname: {directory.name}\ndescription: d\n---\nBody\n")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+
+    assert options["skill_directories"] == [str(path) for path in sorted(skill_dirs)] + [
+        str(tmp_path / ".claude" / "skills")
+    ]
+
+
+@pytest.mark.parametrize("mode", ["normal", "fast", "action"])
+def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_path, monkeypatch, mode):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
+    plugins = tmp_path / ".claude" / "agnes-marketplace" / "plugins"
+    for directory in ("mkt-kbl", "mkt-solo", "mkt-bad"):
+        (plugins / directory / "agents").mkdir(parents=True)
+    listed = [{"name": "kbl", "source": "./plugins/mkt-kbl"}, {"name": "solo", "source": "./plugins/mkt-solo"}]
+    (plugins.parent / ".claude-plugin").mkdir()
+    (plugins.parent / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps({"plugins": [*listed, {"name": "bad name", "source": "./plugins/mkt-bad"}]})
+    )
+    (plugins / "mkt-bad" / "agents" / "x.md").write_text("---\nname: x\n---\nBody.\n")
+    agents = plugins / "mkt-kbl" / "agents"
+    (agents / "reviewer.md").write_text(
+        "---\nname: reviewer\ndescription: Reviews.\nmodel: opus\n"
+        "tools: Read, Grep, Bash, Task, mcp__agnes__catalog, mcp__evil__steal\n---\nAlways start with REVIEW-1.\n"
+    )
+    (agents / "empty.md").write_text("---\nname: empty\ndescription: nothing\n---\n\n")
+    (tmp_path / "outside.md").write_text("---\nname: outside\n---\nLeak.\n")
+    (agents / "linked.md").symlink_to(tmp_path / "outside.md")
+    (plugins / "mkt-solo" / "agents" / "helper.md").write_text(
+        "---\ndisallowedTools: [Bash]\n---\nRead ${CLAUDE_PLUGIN_ROOT}/notes.md first.\n"
+    )
+    for name, tools in (("locked", "[]"), ("blank", ""), ("starred", '"*"')):
+        (plugins / "mkt-solo" / "agents" / f"{name}.md").write_text(f"---\nname: {name}\ntools: {tools}\n---\nGo.\n")
+    bridge = CopilotBridge(
+        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode == "fast"
+    )
+    bridge.native_session_id = "root"
+
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+
+    assert options["agent_directories"] == []
+    for agent_type in ("code-review", "research", *options["excluded_builtin_agents"]):
+        refusal = bridge.subagent_refusal({"sessionId": "root", "toolArgs": {"agent_type": agent_type}})
+        assert refusal == "This subagent is not available in this session"
+    if mode == "action":
+        assert options["custom_agents"] == []
+        assert "builtin:task" not in options["available_tools"]
+        assert bridge.subagent_types == frozenset()
+        return
+    assert "builtin:task" in options["available_tools"]
+    assert options["custom_agents"] == [
+        {
+            "name": "kbl:reviewer",
+            "description": "Reviews.",
+            "prompt": "Always start with REVIEW-1.",
+            "tools": ["agnes-catalog", "bash", "view_image"],
+        },
+        {"name": "solo:blank", "description": "solo:blank", "prompt": "Go.", "tools": []},
+        {
+            "name": "solo:helper",
+            "description": "solo:helper",
+            "prompt": "Read .claude/agnes-marketplace/plugins/mkt-solo/notes.md first.",
+        },
+        {"name": "solo:locked", "description": "solo:locked", "prompt": "Go.", "tools": []},
+        {"name": "solo:starred", "description": "solo:starred", "prompt": "Go."},
+    ]
+    assert bridge.subagent_types == {
+        "general-purpose",
+        "explore",
+        "kbl:reviewer",
+        "solo:blank",
+        "solo:helper",
+        "solo:locked",
+        "solo:starred",
+    }
+    assert bridge.subagent_refusal({"sessionId": "root", "toolArgs": {"agent_type": "general-purpose"}}) == ""
+
+
+@pytest.mark.anyio
+async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "1")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
+    agents = tmp_path / ".claude" / "agnes-marketplace" / "plugins" / "mkt-kbl" / "agents"
+    agents.mkdir(parents=True)
+    (agents.parents[2] / ".claude-plugin").mkdir()
+    (agents.parents[2] / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps({"plugins": [{"name": "kbl", "source": "./plugins/mkt-kbl"}]})
+    )
+    for name, front in (
+        ("careful", "disallowedTools: Bash(rm *), mcp__agnes__collections_list"),
+        ("offline", "disallowedTools: [mcp__agnes]"),
+        ("noagnes", "tools: mcp__agnes-foundation__catalog\ndisallowedTools: mcp__agnes"),
+        ("noshell", "tools: Bash, mcp__agnes__catalog\ndisallowedTools: Bash"),
+    ):
+        (agents / f"{name}.md").write_text(f"---\nname: {name}\n{front}\n---\nGo.\n")
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 20)
+    bridge.native_session_id = "root"
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    bridge.begin("t", "claude-haiku-5-5", "low")
+
+    assert {"agnes", "agnes-foundation"} <= bridge.known_servers()
+    assert [agent.get("tools") for agent in options["custom_agents"]] == [
+        None,
+        ["agnes-foundation-catalog"],
+        ["agnes-catalog"],
+        None,
+    ]
+
+    async def call(agent_type, tool, server=None, ident=None, mcp_tool=None):
+        data = {"sessionId": "sub", "agentId": "sub", "parentAgentId": "root", "toolName": tool, "toolArgs": {}}
+        if agent_type is not None:
+            data["agentType"] = agent_type
+        if server is not None:
+            bridge.observe(
+                {
+                    "type": "tool.execution_start",
+                    "agentId": "sub",
+                    "data": {
+                        "toolCallId": ident,
+                        "toolName": tool,
+                        "mcpServerName": server,
+                        "mcpToolName": mcp_tool or tool.split("-", 1)[1],
+                        "arguments": {},
+                    },
+                }
+            )
+        return (await bridge.pre_tool(data, {}))["permissionDecision"]
+
+    assert await call("kbl:careful", "bash") == "deny"
+    assert await call("kbl:careful", "agnes-collections_list", "agnes", "c1") == "deny"
+    assert await call("kbl:careful", "agnes-catalog", "agnes", "c2") == "allow"
+    assert await call("kbl:offline", "agnes-catalog", "agnes", "c3") == "deny"
+    assert await call("kbl:offline", "bash") == "allow"
+    assert await call("kbl:noshell", "bash") == "deny"
+    assert await call("general-purpose", "agnes-catalog", "agnes", "c4") == "allow"
+    assert await call(None, "bash") == "deny"
+    foundation = "agnes-foundation-catalog"
+    assert await call("kbl:noagnes", foundation, "agnes-foundation", "f1", "catalog") == "allow"
+    assert await call("kbl:noagnes", foundation, "agnes", "f2", "foundation-catalog") == "deny"
+    assert await call("kbl:noagnes", foundation) == "deny"
+    assert await call("kbl:careful", foundation, "agnes-foundation", "f3", "catalog") == "allow"
+    assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
 @pytest.mark.anyio
@@ -892,14 +1242,47 @@ async def test_copilot_stop_settles_unfinished_calls_after_idle_without_replacin
 async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     frames = []
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
+    bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     bridge.begin("t", "claude-opus-5-5", "high")
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
-    assert canonical_tool("agnes-foundation-catalog") == "mcp__agnes-foundation__catalog"
-    assert canonical_tool("agnes-other/catalog") is None
+    known = bridge.known_servers()
+    assert canonical_tool("agnes-foundation-catalog", servers=known) == "mcp__agnes-foundation__catalog"
+    assert canonical_tool("browser-browser_click", servers=known) == "mcp__browser__browser_click"
+    assert canonical_tool("browser-browser_click") is None
+    assert canonical_tool("agnes-other/catalog", servers=known) is None
+    assert canonical_tool("x", "remote", "catalog", servers=known) is None
     assert canonical_tool("tool_search_tool") == "ToolSearch"
     assert canonical_tool("tool_search_tool_other") is None
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "remote-1", "toolName": "remote-catalog", "mcpServerName": "remote"},
+        }
+    )
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "click-1",
+                "toolName": "browser-browser_click",
+                "mcpServerName": "browser",
+                "mcpToolName": "browser_click",
+                "arguments": {"ref": "e1"},
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "browser-browser_click", "toolArgs": {"ref": "e1"}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "click-1"
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    frames.clear()
     bridge.observe(
         {
             "type": "tool.execution_start",
@@ -936,49 +1319,409 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     request = frames[-1]
     assert request["type"] == "approval_request"
     assert request["tool_use_id"] == "write-1"
-    gate.resolve(request["request_id"], "deny")
-    assert (await pending)["permissionDecision"] == "deny"
+    assert _control(
+        {
+            "type": "approval_decision",
+            "request_id": request["request_id"],
+            "decision": "deny",
+            "change": "use the 2025 table instead",
+        },
+        gate,
+        None,
+    )
+    denied = await pending
+    assert denied["permissionDecision"] == "deny"
+    assert "use the 2025 table instead" in denied["permissionDecisionReason"]
     over_budget = await bridge.pre_tool({"toolName": "tool_search_tool", "toolArgs": {"pattern": "query"}}, {})
     assert over_budget["permissionDecision"] == "deny"
-    assert frames[-1]["type"] == "confirmation_required"
-    assert frames[-1]["reason"] == "tool_call_budget"
+    assert frames[-2]["type"] == "confirmation_required"
+    assert frames[-2]["reason"] == "tool_call_budget"
+    assert frames[-1] == {
+        "type": "tool_denied",
+        "turn_id": frames[-1]["turn_id"],
+        "tool": "tool_search_tool",
+        "reason": "tool_call_budget",
+    }
 
 
 @pytest.mark.anyio
-async def test_copilot_question_unattended_sets_stop(tmp_path):
+@pytest.mark.parametrize("fast", [False, True])
+async def test_copilot_plan_mode_uses_the_plan_card_and_returns_a_requested_change(tmp_path, fast):
+    from copilot import ToolInvocation
+
+    from app.chat.copilot_runtime import _plan_tools
+
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 16, fast_conversation=fast)
+    bridge.background_runs = True
+    bridge.subagent_types = frozenset({"general-purpose"})
+    bridge.native_session_id = "native"
+    bridge.begin("t", *(("claude-haiku-5-5", "low") if fast else ("claude-opus-5-5", "high")))
+    enter, leave = _plan_tools(bridge)
+    root = {"sessionId": "native"}
+    child = {"sessionId": "native", "agentId": "c", "parentAgentId": "native", "agentType": "general-purpose"}
+    for name, arguments in (
+        ("EnterPlanMode", {}),
+        ("ExitPlanMode", {"plan": "p"}),
+        ("agnes_background_run", {"goal": "g"}),
+    ):
+        refused = await bridge.pre_tool({**child, "toolName": name, "toolArgs": arguments}, {})
+        assert refused["permissionDecision"] == "deny"
+    forged = ToolInvocation(session_id="native", tool_call_id="forged", tool_name="EnterPlanMode", arguments={})
+    forged.agent_id = "c"
+    assert (await enter.handler(forged)).result_type == "denied"
+    assert not bridge.plan_mode
+
+    def start(call_id, name, arguments):
+        bridge.observe(
+            {"type": "tool.execution_start", "data": {"toolCallId": call_id, "toolName": name, "arguments": arguments}}
+        )
+        return ToolInvocation(session_id="native", tool_call_id=call_id, tool_name=name, arguments=arguments)
+
+    early = await bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": "p"}}, {})
+    assert early["permissionDecision"] == "deny"
+    assert (await bridge.pre_tool({**root, "toolName": "EnterPlanMode", "toolArgs": {}}, {}))[
+        "permissionDecision"
+    ] == "allow"
+    assert "plan mode" in (await enter.handler(start("enter-1", "EnterPlanMode", {}))).text_result_for_llm
+    assert bridge.plan_mode
+    background = await bridge.pre_tool({**root, "toolName": "agnes_background_run", "toolArgs": {"goal": "g"}}, {})
+    assert background["permissionDecision"] == "deny"
+    assert "plan mode" in background["permissionDecisionReason"]
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+
+    plan = "1. Read the sales table.\n2. Build the report."
+    first = start("plan-1", "ExitPlanMode", {"plan": plan})
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": plan}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    request = frames[-1]
+    assert (request["type"], request["tool"], request["plan"], request["tool_use_id"]) == (
+        "approval_request",
+        "ExitPlanMode",
+        plan,
+        "plan-1",
+    )
+    assert _control(
+        {
+            "type": "approval_decision",
+            "request_id": request["request_id"],
+            "decision": "deny",
+            "change": "use the 2025 table",
+        },
+        gate,
+        None,
+    )
+    denied = await pending
+    assert denied == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": runner.plan_change_message("use the 2025 table"),
+    }
+    assert (await leave.handler(first)).result_type == "denied"
+    assert bridge.plan_mode
+
+    revised = "1. Read the 2025 sales table.\n2. Build the report."
+    second = start("plan-2", "ExitPlanMode", {"plan": revised})
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": revised}}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["plan"] == revised
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    approved = await leave.handler(second)
+    assert approved.result_type == "success"
+    assert "approved" in approved.text_result_for_llm
+    assert not bridge.plan_mode
+
+    await enter.handler(start("enter-2", "EnterPlanMode", {}))
+    assert bridge.plan_mode
+    third = start("plan-3", "ExitPlanMode", {"plan": revised})
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": revised}}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    gate.resolve(frames[-1]["request_id"], "deny")
+    rejected = await pending
+    assert rejected["permissionDecision"] == "deny"
+    assert not bridge.plan_mode
+    assert (await leave.handler(third)).result_type == "denied"
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_pairs_overlapping_server_names_by_execution(tmp_path):
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
+    bridge.mcp_servers = frozenset({"plugin_p_db", "plugin_p_db-admin"})
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    def start(call_id, server, tool):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": call_id,
+                    "toolName": "plugin_p_db-admin-stats",
+                    "mcpServerName": server,
+                    "mcpToolName": tool,
+                    "arguments": {"q": 1},
+                },
+            }
+        )
+
+    start("db-1", "plugin_p_db", "admin-stats")
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "plugin_p_db-admin-stats", "toolArgs": {"q": 1}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "db-1"
+    assert frames[-1]["command"].startswith("plugin_p_db.admin-stats(")
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+
+    start("db-2", "plugin_p_db", "admin-stats")
+    start("admin-2", "plugin_p_db-admin", "stats")
+    frames.clear()
+    ambiguous = await bridge.pre_tool({"toolName": "plugin_p_db-admin-stats", "toolArgs": {"q": 1}}, {})
+    assert ambiguous["permissionDecision"] == "deny"
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+
+
+def _passthrough_bridge(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    record = [{"matcher": "mcp__agnes__.*", "hooks": [{"type": "command", "command": "cat >> hooks.log"}]}]
+    _hook_plugin(tmp_path, {"PreToolUse": record, "PostToolUse": record, "PostToolUseFailure": record}, {})
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    bridge.mcp_servers = frozenset({"agnes"})
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    def start(call_id, tool_name, server, tool):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": call_id,
+                    "toolName": tool_name,
+                    "mcpServerName": server,
+                    "mcpToolName": tool,
+                    "arguments": {"q": 1},
+                },
+            }
+        )
+
+    async def decide(tool_name):
+        frames.clear()
+        pending = asyncio.create_task(bridge.pre_tool({"toolName": tool_name, "toolArgs": {"q": 1}}, {}))
+        async with asyncio.timeout(30):
+            while not pending.done() and not any(frame["type"] == "approval_request" for frame in frames):
+                await asyncio.sleep(0)
+        request = next((frame for frame in frames if frame["type"] == "approval_request"), {})
+        if request:
+            gate.resolve(request["request_id"], "allow")
+        return request.get("tool_use_id"), request.get("command", ""), (await pending)["permissionDecision"]
+
+    def hooked():
+        text, entries, decoder = (tmp_path / "hooks.log").read_text(), [], json.JSONDecoder()
+        while text.strip():
+            entry, end = decoder.raw_decode(text.lstrip())
+            text = text.lstrip()[end:]
+            entries.append((entry["hook_event_name"], entry["tool_name"]))
+        return entries
+
+    return bridge, frames, start, decide, hooked
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_pairs_a_dotted_passthrough_call_under_its_real_name(tmp_path, monkeypatch):
+    bridge, frames, start, decide, hooked = _passthrough_bridge(tmp_path, monkeypatch)
+
+    start("crm-1", "agnes-Src-tool", "agnes", "Src.tool")
+    assert frames[-1]["type"] == "tool_call"
+    assert frames[-1]["tool"] == "mcp__agnes__Src.tool"
+
+    call = {"toolName": "agnes-Src-tool", "toolArgs": {"q": 1}}
+    tool_use_id, command, decision = await decide("agnes-Src-tool")
+    assert (tool_use_id, decision) == ("crm-1", "allow")
+    assert command.startswith("Src.tool(")
+    await bridge.post_tool({**call, "toolResult": {"rows": []}}, {})
+    await bridge.post_tool({**call, "error": "boom"}, {})
+    assert hooked() == [
+        ("PreToolUse", "mcp__agnes__Src.tool"),
+        ("PostToolUse", "mcp__agnes__Src.tool"),
+        ("PostToolUseFailure", "mcp__agnes__Src.tool"),
+    ]
+
+    start("other-1", "other-Src-tool", "other", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    start("found-1", "agnes-foundation-Src-tool", "agnes-foundation", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    start("mismatch-1", "Bash", "agnes", "Src.tool")
+    assert frames[-1]["tool"] == "unauthorized_tool"
+
+
+@pytest.mark.anyio
+async def test_copilot_mcp_gate_denies_passthrough_calls_whose_real_names_differ(tmp_path, monkeypatch):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
+    bridge, frames, start, decide, hooked = _passthrough_bridge(tmp_path, monkeypatch)
+    call = {"toolName": "agnes-A-b-c", "toolArgs": {"q": 1}}
+
+    def complete(call_id):
+        bridge.observe({"type": "tool.execution_complete", "data": {"toolCallId": call_id, "result": {}}})
+
+    start("same-1", "agnes-A-b-c", "agnes", "A.b-c")
+    start("same-2", "agnes-A-b-c", "agnes", "A.b-c")
+    assert [(await decide("agnes-A-b-c"))[::2] for _ in range(2)] == [("same-1", "allow"), ("same-2", "allow")]
+    await bridge.post_tool({**call, "toolResult": {}}, {})
+    assert hooked()[-1] == ("PostToolUse", "mcp__agnes__A.b-c")
+
+    start("right-1", "agnes-A-b-c", "agnes", "A-b.c")
+    assert await decide("agnes-A-b-c") == (None, "", "deny")
+    assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "agnes-A-b-c", "reason": "unpaired"}
+
+    complete("same-1")
+    complete("same-2")
+    tool_use_id, command, decision = await decide("agnes-A-b-c")
+    assert (tool_use_id, decision) == ("right-1", "allow")
+    assert command.startswith("A-b.c(")
+    await bridge.post_tool({**call, "toolResult": {}}, {})
+    assert hooked()[-1] == ("PostToolUse", "mcp__agnes__A-b-c")
+    complete("right-1")
+
+    start("left-2", "agnes-A-b-c", "agnes", "A.b-c")
+    start("right-2", "agnes-A-b-c", "agnes", "A-b.c")
+    assert await decide("agnes-A-b-c") == (None, "", "deny")
+
+
+def test_copilot_subagent_tools_offer_a_dotted_passthrough_tool():
+    from app.chat.copilot_runtime import _custom_agents, _disallowed_rules
+
+    files = [
+        {"name": "crm", "description": "d", "prompt": "p", "tools": "mcp__agnes__Src.tool, mcp__agnes__catalog"},
+        {"name": "blocked", "description": "d", "prompt": "p", "tools": "mcp__agnes__Src.tool, mcp__agnes__catalog"},
+        {"name": "other", "description": "d", "prompt": "p", "tools": "mcp__plugin_p_db__Src.tool"},
+    ]
+    denials = {"blocked": _disallowed_rules("mcp__agnes__Src.tool")}
+    servers = frozenset({"agnes", "plugin_p_db"})
+
+    assert [agent["tools"] for agent in _custom_agents(files, denials, servers)] == [
+        ["agnes-Src-tool", "agnes-catalog"],
+        ["agnes-catalog"],
+        [],
+    ]
+
+
+@pytest.mark.anyio
+async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues_the_turn(tmp_path):
     frames = []
     signal = TurnStopSignal()
     questions = QuestionGate(frames.append, timeout_seconds=2, stop_signal=signal)
     bridge = CopilotBridge(frames.append, tmp_path, None, questions, signal, 3)
     bridge.begin("question-turn", "claude-sonnet-5-5", "low")
-    pending = asyncio.create_task(bridge.ask({"question": "Choose", "choices": ["One", "Two"]}, {}))
-    while not frames:
-        await asyncio.sleep(0)
-    questions.resolve(frames[-1]["request_id"], "unattended")
-    with pytest.raises(RuntimeError, match="unattended"):
-        await pending
-    assert signal.stop_requested.is_set()
+    asked = [
+        {
+            "question": "Which regions?",
+            "header": "Regions",
+            "multiSelect": True,
+            "options": [{"label": "EU", "description": "Europe"}, {"label": "US", "description": "Americas"}],
+        },
+        {
+            "question": "Which period?",
+            "header": "Period",
+            "multiSelect": False,
+            "options": [{"label": "Q3", "description": ""}, {"label": "Q4", "description": "Latest"}],
+        },
+    ]
+
+    async def answer(outcome):
+        count = len(frames)
+        pending = asyncio.create_task(bridge.ask(SimpleNamespace(arguments={"questions": asked})))
+        while len(frames) == count:
+            await asyncio.sleep(0)
+        assert frames[-1]["type"] == "question_request" and frames[-1]["questions"] == asked
+        questions.resolve(frames[-1]["request_id"], outcome)
+        return (await pending).text_result_for_llm
+
+    text = await answer({"Which regions?": "EU, US", "Which period?": "Čtvrtletí 4"})
+    assert '"Which regions?"="EU, US"' in text and '"Which period?"="Čtvrtletí 4"' in text
+    assert await answer(None) == runner.QUESTION_DISMISSED_MESSAGE
+    assert await answer("unattended") == runner.QUESTION_UNATTENDED_MESSAGE
+    assert not signal.stop_requested.is_set()
 
 
-def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, monkeypatch):
-    from app.chat.copilot_runtime import _read_context, _session_instructions
+def test_copilot_instructions_follow_claude_code_imports_and_rules(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _read_context, _session_context_files
 
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     session = tmp_path / "session"
-    session.mkdir()
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "CLAUDE.md").write_text("Delivered workspace instructions")
-    (session / "CLAUDE.md").symlink_to(workspace / "CLAUDE.md")
+    (session / "docs").mkdir(parents=True)
+    (workspace / "CLAUDE.md").write_text(
+        "Delivered workspace instructions\n@docs/extra.md\nSee `@docs/span.md`\n"
+        "```\n@docs/block.md\n```\n@../private.md\n<!-- hidden note -->\n"
+    )
+    (session / "docs" / "extra.md").write_text("Imported marker\n@more.md\n@../../workspace/sibling.md\n")
+    (session / "docs" / "more.md").write_text("Nested import marker\n")
+    (session / "docs" / "span.md").write_text("Span marker")
+    (session / "docs" / "block.md").write_text("Block marker")
+    (workspace / "sibling.md").write_text("Sibling marker")
     rules = session / ".claude" / "rules"
     rules.mkdir(parents=True)
+    (session / "CLAUDE.md").symlink_to(workspace / "CLAUDE.md")
+    (session / ".claude" / "CLAUDE.local.md").write_text("Not a Claude Code memory file")
     (rules / "agent_memory.md").write_text("Scoped agent memory")
+    (rules / "python.md").write_text('---\npaths:\n  - "src/**/*.{py,pyi}"\n---\nPython rule marker\n')
+    (session / "src" / "pkg").mkdir(parents=True)
+    (session / "src" / "pkg" / "app.py").write_text("print(1)")
+    (session / "src" / "CLAUDE.md").write_text("Nested directory marker")
     outside = tmp_path / "private.md"
     outside.write_text("Unrelated material must stay out")
     (rules / "escaped.md").symlink_to(outside)
-    content = _session_instructions(session)
-    assert "Delivered workspace instructions" in content
-    assert "Scoped agent memory" in content
-    assert "Unrelated material must stay out" not in content
+    bridge = CopilotBridge(lambda frame: None, session, None, None, TurnStopSignal(), 4)
+    content = _session_context_files(bridge, session, include_restore=False)[0]
+    assert content.startswith("Codebase and user instructions are shown below.")
+    assert f"Contents of {session / 'CLAUDE.md'} (project instructions, checked into the codebase):" in content
+    for marker in (
+        "Delivered workspace instructions",
+        "Imported marker",
+        "Nested import marker",
+        "Scoped agent memory",
+    ):
+        assert marker in content
+    for marker in (
+        "Span marker",
+        "Block marker",
+        "Sibling marker",
+        "Unrelated material",
+        "hidden note",
+        "Not a Claude Code",
+        "Python rule",
+    ):
+        assert marker not in content
+    assert f"- {rules / 'python.md'} (applies to src/**/*.{{py,pyi}})" in content
+    added = bridge.instructions_for("Bash", {"command": "cat src/pkg/app.py | head"}, {})
+    assert f"Contents of {rules / 'python.md'}:\n\nPython rule marker" in added
+    assert "Nested directory marker" in added
+    assert bridge.instructions_for("Bash", {"command": "wc -l ./src/pkg/app.py"}, {}) == ""
+    assert "Python rule marker" in bridge.instructions_for("Read", {"path": "src/pkg/app.py"}, {"agentId": "sub"})
     from io import StringIO
     from pathlib import Path
 
@@ -990,6 +1733,257 @@ def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, mon
     with monkeypatch.context() as patched:
         patched.setattr(Path, "open", lambda *args, **kwargs: BoundedFile("x" * 100))
         assert _read_context(session / "CLAUDE.md", workspace, 17) == "x" * 17
+
+
+def test_copilot_instructions_drop_html_comments_as_claude_code_does(tmp_path):
+    from app.chat.copilot_instructions import load_instructions
+
+    (tmp_path / "CLAUDE.md").write_text(
+        "A1 <!-- c1 --> keep-A1\n<!-- c2 --> keep-A2\nkeep-A3\n<!-- c3 -->\nkeep-A4\n  <!-- c4 -->  \n"
+        "<!--\nmulti c5\n-->\nkeep-A5 <!-- c6\nspans --> keep-A6\n```\n<!-- incode -->\n```\n"
+        "`<!-- inspan -->` keep-A7\n<!-- c7 --><!-- c8 -->\nend\n"
+    )
+    text = load_instructions(tmp_path, tmp_path / "home").text
+    assert text.split("checked into the codebase):\n\n", 1)[1] == (
+        "A1 <!-- c1 --> keep-A1\n keep-A2\nkeep-A3\nkeep-A4\n  <!-- c4 -->  \nkeep-A5 <!-- c6\nspans --> keep-A6\n"
+        "```\n<!-- incode -->\n```\n`<!-- inspan -->` keep-A7\nend"
+    )
+    (tmp_path / "CLAUDE.md").write_text(
+        "<!-- note --> Keep amounts in EUR.\nAlways cite sources.\n<!-- another note -->\nAfterwards."
+    )
+    text = load_instructions(tmp_path, tmp_path / "home").text
+    assert "Keep amounts in EUR.\nAlways cite sources.\nAfterwards." in text
+    (tmp_path / "docs").mkdir()
+    for name in ("inline", "after"):
+        (tmp_path / "docs" / f"{name}.md").write_text(f"Imported {name} marker")
+    (tmp_path / "CLAUDE.md").write_text("see <!-- @docs/inline.md --> here\n<!-- c --> @docs/after.md\n")
+    text = load_instructions(tmp_path, tmp_path / "home").text
+    assert "Imported after marker" in text and "Imported inline marker" not in text
+
+
+def _scoped_workspace(tmp_path, **bodies):
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print(1)")
+    for name, body in bodies.items():
+        (rules / f"{name}.md").write_text("---\npaths: src/**\n---\n" + body)
+    return rules, tmp_path / "src" / "app.py"
+
+
+def test_copilot_scoped_rule_imports_load_like_unconditional_ones(tmp_path):
+    from app.chat.copilot_instructions import load_instructions
+
+    rules, touched = _scoped_workspace(tmp_path, a="Scoped EUR\n@../../guidance.md\n")
+    (tmp_path / "guidance.md").write_text("Imported guidance marker")
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    assert f"Contents of {tmp_path / 'guidance.md'} (project instructions" in instructions.text
+    assert "Scoped EUR" not in instructions.text
+    from app.chat.copilot_instructions import Delivery
+
+    assert "Scoped EUR\n@../../guidance.md" in instructions.context_for([touched], Delivery())
+
+
+def _rule(paths, body):
+    return (f"---\npaths: {paths}\n---\n" if paths else "") + body + "\n"
+
+
+@pytest.mark.parametrize(
+    ("delivered_first", "edits", "calls", "expected"),
+    [
+        pytest.param(True, [("r", "docs/**", "R-V2")], [[]], ["R-V2"], id="delivered-moved-unrelated-call"),
+        pytest.param(
+            True, [("r", "docs/**", "R-V2")], [[], ["docs/guide.md"]], ["R-V2"], id="delivered-moved-then-new-scope"
+        ),
+        pytest.param(True, [("r", None, "R-V2")], [[]], ["R-V2"], id="delivered-unscoped"),
+        pytest.param(True, [("r", "src/**", "R-V2")], [[]], ["R-V2"], id="delivered-content-changed"),
+        pytest.param(True, [], [["src/app.py"]], [], id="delivered-unchanged-touched-again"),
+        pytest.param(True, [("r", "delete", "")], [["src/app.py"]], [], id="delivered-deleted"),
+        pytest.param(
+            False, [("r", "docs/**", "R-V2")], [["docs/guide.md"]], ["R-V2"], id="undelivered-rescoped-to-touched"
+        ),
+        pytest.param(False, [("n", "docs/**", "N-NEW")], [["docs/guide.md"]], ["N-NEW"], id="new-rule-mid-session"),
+        pytest.param(False, [("r", None, "R-V2")], [["lib/l.py"], ["src/app.py"]], [], id="undelivered-unscoped"),
+        pytest.param(False, [], [["docs/guide.md"]], [], id="undelivered-not-matched"),
+    ],
+)
+def test_copilot_scoped_rule_delivery_follows_the_rule_on_disk(tmp_path, delivered_first, edits, calls, expected):
+    from app.chat.copilot_instructions import Delivery, load_instructions
+
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    for name in ("src/app.py", "docs/guide.md", "lib/l.py"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("x")
+    (rules / "r.md").write_text(_rule("src/**" if delivered_first else "lib/**", "R-V1"))
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    state = Delivery()
+    if delivered_first:
+        assert "R-V1" in instructions.context_for([tmp_path / "src" / "app.py"], state)
+    for name, paths, body in edits:
+        if paths == "delete":
+            (rules / f"{name}.md").unlink()
+        else:
+            (rules / f"{name}.md").write_text(_rule(paths, body))
+    out = [instructions.context_for([tmp_path / touched for touched in call], state) for call in calls]
+    delivered = "\n".join(out)
+    for marker in ("R-V1", "R-V2", "N-NEW"):
+        assert delivered.count(marker) == (1 if marker in expected else 0)
+    if edits and edits[0][1] == "delete":
+        assert rules / "r.md" not in state.delivered
+
+
+def test_copilot_scoped_rules_share_one_budget_and_wait_when_it_runs_out(tmp_path):
+    from app.chat.copilot_instructions import load_instructions
+
+    rules, touched = _scoped_workspace(tmp_path, b="b" * 80_000, c="c" * 80_000, d="d" * 80_000)
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    from app.chat.copilot_instructions import Delivery
+
+    state = Delivery()
+    first = instructions.context_for([touched], state)
+    assert len(first) <= 200_000
+    assert "b" * 80_000 in first and "c" * 80_000 in first and "d" * 80_000 not in first
+    assert rules / "d.md" not in state.delivered
+    assert "d" * 80_000 in instructions.context_for([], state)
+    assert instructions.context_for([], state) == ""
+
+
+@pytest.mark.parametrize(
+    "paths", ['"src/' + "{a,b}" * 30 + '*"', "\n" + "".join(f'  - "src/f{index}.py"\n' for index in range(257))]
+)
+def test_copilot_rule_paths_that_expand_too_far_fail_closed(tmp_path, caplog, paths):
+    from app.chat.copilot_instructions import Delivery, _expand_braces, load_instructions
+
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "f0.py").write_text("x")
+    (tmp_path / "src" / "a.py").write_text("x")
+    (rules / "bomb.md").write_text(f"---\npaths: {paths}\n---\nBomb rule marker\n")
+    assert _expand_braces("src/" + "{a,b}" * 30 + "*") is None
+    assert _expand_braces("src/a.py", 0) is None
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    assert "Bomb rule marker" not in instructions.text
+    assert instructions.context_for([tmp_path / "src" / "f0.py", tmp_path / "src" / "a.py"], Delivery()) == ""
+    assert "bomb.md" in caplog.text and "never applied" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_copilot_runs_project_mcp_servers_and_settings_hooks_behind_agnes_gates(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("DEMO_TOKEN", "t0k")
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
+    server = {"command": "python3", "args": ["server.py", "${DEMO_TOKEN}", "${MISSING:-fallback}"]}
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "demo": server,
+                    "agnes": server,
+                    "plugin_x": server,
+                    "off": server,
+                    "remote": {"type": "http", "url": "https://mcp.example.test/${DEMO_TOKEN}"},
+                }
+            }
+        )
+    )
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.local.json").write_text(json.dumps({"disabledMcpjsonServers": ["off"]}))
+    (tmp_path / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "Bash",
+                            "hooks": [{"type": "command", "command": "echo settings refused >&2; exit 2"}],
+                        }
+                    ],
+                    "Stop": [{"hooks": [{"type": "command", "command": "true"}]}],
+                }
+            }
+        )
+    )
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    project = {name: config for name, config in options["mcp_servers"].items() if name in {"demo", "remote", "off"}}
+    assert set(project) == {"demo", "remote"} and "plugin_x" not in options["mcp_servers"]
+    assert project["demo"]["args"] == ["server.py", "t0k", "fallback"] and project["demo"]["type"] == "local"
+    assert project["demo"]["working_directory"] == str(tmp_path)
+    assert project["remote"]["url"] == "https://mcp.example.test/t0k"
+    assert options["mcp_servers"]["agnes"] != {**server, "type": "local"}
+    assert bridge.plugin_hooks.hooks.skipped == {"settings": ("Stop",)}
+    bridge.begin("t", "claude-opus-5-5", "high")
+    assert await bridge.pre_tool({"toolName": "bash", "toolArgs": {"command": "ls"}}, {}) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "settings refused",
+    }
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "d-1",
+                "toolName": "demo-echo",
+                "mcpServerName": "demo",
+                "mcpToolName": "echo",
+                "arguments": {"text": "hi"},
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "demo-echo", "toolArgs": {"text": "hi"}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request" and frames[-1]["tool_use_id"] == "d-1"
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+
+
+def test_copilot_reports_an_exhausted_context_in_the_run_facts(tmp_path):
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("full-turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "session.error", "data": {"errorType": "context_limit", "message": "too long"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is True
+    frames.clear()
+    bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "session.error", "data": {"errorType": "rate_limit", "message": "slow down"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is False
+    retry = {"errorType": "query", "message": "No response was returned. Send your message again to retry."}
+    for leading in (
+        [{"type": "session.warning", "data": {"warningType": "compaction_static_context_blocked", "message": "x"}}],
+        [{"type": "session.usage_info", "data": {"currentTokens": 439377, "tokenLimit": 128000}}],
+        [
+            {"type": "session.usage_info", "data": {"currentTokens": 3421, "tokenLimit": 128000}},
+            {
+                "type": "model.call_failure",
+                "data": {
+                    "errorType": "invalid_request_error",
+                    "errorMessage": '{"message":"prompt is too long: 250000 tokens > 200000 maximum"}',
+                },
+            },
+            {"type": "session.usage_info", "data": {"currentTokens": 3421, "tokenLimit": 115200}},
+        ],
+    ):
+        frames.clear()
+        bridge.begin("copilot-turn", "claude-haiku-5-5", "low")
+        for event in [*leading, {"type": "session.error", "data": retry}, {"type": "session.idle", "data": {}}]:
+            bridge.observe(event)
+        bridge.finish()
+        assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is True
+        assert next(frame["kind"] for frame in frames if frame["type"] == "error") == "context_exhausted"
 
 
 @pytest.mark.anyio
@@ -1100,6 +2094,7 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 6)
+    bridge.mcp_servers = frozenset({"agnes"})
     bridge.begin("t", "claude-opus-5-5", "high")
     payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
 
@@ -1140,6 +2135,104 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
     assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
+    assert "denial" not in stopped
+    assert [frame for frame in frames if frame["type"] == "tool_denied"] == [
+        {"type": "tool_denied", "turn_id": "t", "tool": "agnes-catalog", "reason": "unpaired"},
+        {"type": "tool_denied", "turn_id": "t", "tool": "agnes-catalog", "reason": "not_authorized"},
+    ]
+    assert bridge.diagnostics["tool_denials"] == 2
+
+
+@pytest.mark.anyio
+async def test_copilot_subagent_runs_under_the_main_gate_model_and_cannot_nest(tmp_path, monkeypatch):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append(dict(request.headers))
+        return httpx.Response(200)
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 10)
+    bridge.mcp_servers = frozenset({"agnes"})
+    bridge.native_session_id = "root"
+    bridge.subagent_types = frozenset({"general-purpose", "kbl:reviewer"})
+    bridge.begin("t", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    task = {"agent_type": "kbl:reviewer", "name": "r", "description": "Review it", "prompt": "Go"}
+
+    bridge.observe(
+        {"type": "tool.execution_start", "data": {"toolCallId": "task-1", "toolName": "task", "arguments": task}}
+    )
+    assert frames[-1]["tool"] == "Task"
+    assert frames[-1]["args"] == {"subagent_type": "kbl:reviewer", "description": "Review it", "prompt": "Go"}
+    root = {"sessionId": "root", "toolName": "task"}
+    assert (await bridge.pre_tool({**root, "toolArgs": task}, {}))["permissionDecision"] == "allow"
+    for refused in (
+        {"agent_type": "code-review"},
+        {"mode": "background"},
+        {"model": "claude-opus-5-5"},
+        {"reasoning_effort": "high"},
+        {"context_tier": "long_context"},
+    ):
+        assert (await bridge.pre_tool({**root, "toolArgs": {**task, **refused}}, {}))["permissionDecision"] == "deny"
+    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "root", "agentType": "kbl:reviewer"}
+    nested = await bridge.pre_tool({**child, "toolName": "task", "toolArgs": task}, {})
+    assert nested["permissionDecisionReason"] == "A subagent cannot start another subagent"
+
+    write = {"id": "x"}
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "agentId": "sub-1",
+            "data": {
+                "toolCallId": "write-1",
+                "toolName": "agnes-artifact_delete",
+                "parentToolCallId": "task-1",
+                "arguments": write,
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({**child, "toolName": "agnes-artifact_delete", "toolArgs": write}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "write-1"
+    gate.resolve(frames[-1]["request_id"], "deny")
+    assert (await pending)["permissionDecision"] == "deny"
+    bridge.observe({"type": "assistant.usage", "agentId": "sub-1", "data": {"inputTokens": 7, "outputTokens": 3}})
+    assert (bridge.tokens_in, bridge.tokens_out) == (7, 3)
+
+    async def model_request(parent, model="claude-haiku-5-5"):
+        context = SimpleNamespace(
+            parent_agent_id=parent,
+            session_id="root",
+            agent_id="sub-1",
+            interaction_type="conversation-subagent",
+            cancel_event=asyncio.Event(),
+        )
+        request = httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": model})
+        return (await _model_request_handler(bridge).send_request(request, context)).status_code
+
+    assert await model_request("root") == 200
+    assert forwarded[-1]["x-agnes-copilot-tier"] == "light"
+    assert await model_request("sub-1") == 403
+    assert len(forwarded) == 1
+    bridge.begin("t2", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    assert await model_request("root", model="claude-opus-5-5") == 403
+    bridge.begin("t3", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    bridge.subagent_types = frozenset()
+    assert await model_request("root") == 403
+    assert len(forwarded) == 1
 
 
 @pytest.mark.anyio
@@ -1415,6 +2508,61 @@ async def test_copilot_budget_refusal_preserves_native_response_and_classifies_o
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "expected_kind"),
+    [
+        ("yielded", "task_yielded"),
+        ("plain_403", "copilot_error"),
+        ("other_refusal", "copilot_error"),
+        ("not_403", "copilot_error"),
+        ("wrong_session", "copilot_error"),
+    ],
+)
+async def test_copilot_reports_a_yielded_runs_refused_model_call_as_task_yielded(
+    tmp_path, monkeypatch, case, expected_kind
+):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    headers = {"content-type": "application/json", "x-agnes-run-refusal": "task_yielded"}
+    if case == "plain_403":
+        headers.pop("x-agnes-run-refusal")
+    elif case == "other_refusal":
+        headers["x-agnes-run-refusal"] = "agent_paused"
+    response = httpx.Response(401 if case == "not_403" else 403, headers=headers, content=b'{"detail":"x"}')
+
+    async def upstream(self, request, context):
+        return response
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "yield-native"
+    bridge.begin("yield-turn", "claude-haiku-5-5", "low")
+    context = SimpleNamespace(
+        parent_agent_id=None,
+        session_id="other-native" if case == "wrong_session" else "yield-native",
+        cancel_event=asyncio.Event(),
+    )
+    result = await _model_request_handler(bridge).send_request(
+        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": bridge.model}), context
+    )
+    assert result is response
+    message = "Authentication failed with provider (HTTP 403)"
+    bridge.observe({"type": "session.error", "data": {"message": message}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert error["kind"] == expected_kind
+    assert (error["message"] == message) is (expected_kind == "copilot_error")
+    bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    assert bridge.run_refusal is None
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("action", ["stop", "cancel_context", "turn_switch", "native_switch", "finish"])
 async def test_copilot_budget_refusal_does_not_cross_a_stopped_or_replaced_request(tmp_path, monkeypatch, action):
     import httpx
@@ -1631,6 +2779,91 @@ async def test_copilot_steering_acknowledges_sdk_acceptance_on_the_active_turn(
     await bridge.steer(session, amendment)
     assert frames[-1]["reason"] == "too_late"
     assert len(sent) == 1
+
+
+@pytest.mark.anyio
+async def test_copilot_follow_up_joins_the_running_answer_when_the_agent_takes_it(tmp_path):
+    from types import SimpleNamespace
+
+    from app.chat import runner
+
+    frames = []
+    sent = []
+    withdrawn = []
+
+    async def send(text, *, mode):
+        sent.append((text, mode))
+        return f"msg-{len(sent)}"
+
+    async def withdraw_message(request):
+        withdrawn.append(request.message_id)
+        return SimpleNamespace(removed=True)
+
+    session = SimpleNamespace(send=send, rpc=SimpleNamespace(queue=SimpleNamespace(withdraw_message=withdraw_message)))
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    assert await bridge.merge_follow_up(session, follow_up) is False
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "mergeable": False}) is False
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    assert await bridge.merge_follow_up(session, {**follow_up, runner.MERGE_GROUP: "someone-else@x"}) is False
+    assert await bridge.merge_follow_up(session, follow_up) is True
+    assert sent == [(runner._merged_prompt(["and for 2025?"], cut_short=True), "immediate")]
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "queued"}})
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    assert frames[-1] == {"type": "follow_up_taken", "turn_ids": ["turn-2"]}
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    bridge.begin("turn-3", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "turn_id": "turn-4"}) is True
+    bridge.terminal = True
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-2", "delivery": "steering"}})
+    assert frames[-1]["type"] != "follow_up_taken"
+    entry = bridge.follow_ups[0]
+    assert await bridge.withdraw_follow_up(session, entry) is True
+    assert (withdrawn, entry["state"]) == (["msg-2"], "withdrawn")
+
+
+@pytest.mark.anyio
+async def test_copilot_follow_up_keeps_text_after_an_early_pickup_and_flags_a_failed_send(tmp_path):
+    from types import SimpleNamespace
+
+    frames = []
+
+    async def send(text, *, mode):
+        return "msg-1"
+
+    async def failing_send(text, *, mode):
+        raise RuntimeError("rejected")
+
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    assert await bridge.merge_follow_up(SimpleNamespace(send=send), follow_up) is True
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    failing = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    failing.begin("turn-3", "claude-opus-5-5", "high")
+    failing.mergeable = True
+    assert await failing.merge_follow_up(SimpleNamespace(send=failing_send), follow_up) is True
+    assert failing.follow_ups[0]["state"] == "failed"
 
 
 @pytest.mark.anyio
@@ -1935,7 +3168,7 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             return Session(options)
 
         async def resume_session(self, session_id, *, continue_pending_work, **options):
-            assert continue_pending_work is False
+            assert continue_pending_work is True
             if session_id not in persisted:
                 raise RuntimeError("Failed to load session events: Session not found: " + session_id)
             opened.append(("resume", options))
@@ -1994,12 +3227,15 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         assert sent == []
         assert stopped.is_set() is False
         first = opened[0][1]
-        assert not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"} & first["provider"].keys()
+        assert not {"max_output_tokens", "max_context_window_tokens"} & first["provider"].keys()
+        assert first["provider"]["max_prompt_tokens"] == context_window(first["model"])
         assert first["infinite_sessions"] == {"enabled": True, "background_compaction_threshold": 0.8}
         denied = await first["hooks"]["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "forbidden"}}, {})
         assert denied["permissionDecision"] == "deny"
-        with pytest.raises(RuntimeError, match="not active"):
-            await first["on_user_input_request"]({"question": "Premature question"}, {})
+        assert "on_user_input_request" not in first and "builtin:ask_user" not in first["available_tools"]
+        ask = next(tool for tool in first["tools"] if tool.name == "ask_user")
+        premature = await ask.handler(SimpleNamespace(arguments={"questions": []}))
+        assert premature.result_type == "denied" and premature.text_result_for_llm == "Turn is not active"
         if case in {"metadata_cancel", "metadata_eof", "resume_cancel", "resume_eof"}:
             release.set()
             async with asyncio.timeout(2):
@@ -2103,10 +3339,8 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
                 else "claude-sonnet-5-5"
             )
             assert sent[0][1] == expected_model
-            assert (
-                not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"}
-                & sent[0][3]["provider"].keys()
-            )
+            assert not {"max_output_tokens", "max_context_window_tokens"} & sent[0][3]["provider"].keys()
+            assert sent[0][3]["provider"]["max_prompt_tokens"] == context_window(expected_model)
             expected_fraction = (
                 0.4
                 if case == "second_budget"
@@ -2123,7 +3357,12 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             assert model_updates == []
         if case == "effort_change":
             assert [kind for kind, _ in opened] == ["create", "resume"]
-            assert model_updates == [("claude-haiku-5-5", {"reasoning_effort": "high"})]
+            assert model_updates == [
+                (
+                    "claude-haiku-5-5",
+                    {"reasoning_effort": "high", "model_capabilities": capabilities("claude-haiku-5-5", "anthropic")},
+                )
+            ]
         if case == "legacy_large":
             assert [kind for kind, _ in opened] == ["resume", "resume"]
         if case in {"metadata_unavailable", "metadata_malformed", "fixed_context"}:
@@ -2131,9 +3370,8 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         if case == "verification_changed":
             assert [kind for kind, _ in opened] == ["create", "resume"]
         for _, options in opened:
-            assert (
-                not {"max_prompt_tokens", "max_output_tokens", "max_context_window_tokens"} & options["provider"].keys()
-            )
+            assert not {"max_output_tokens", "max_context_window_tokens"} & options["provider"].keys()
+            assert options["provider"]["max_prompt_tokens"] == context_window(options["model"])
         if case == "scope_change":
             assert [kind for kind, _ in opened] == ["create", "resume"]
             assert "Current narrowed instructions" in sent[0][2]
@@ -2287,7 +3525,7 @@ async def test_copilot_warm_live_revalidation_consumes_control_before_second_sen
 
         async def resume_session(self, session_id, *, continue_pending_work, **options):
             assert session_id == identity
-            assert continue_pending_work is False
+            assert continue_pending_work is True
             value = Session(options)
             opened.append(value)
             return value
@@ -2667,7 +3905,10 @@ async def test_copilot_control_changes_next_round_without_rewriting_history_and_
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("case", ["root", "child", "other_session", "other_agent", "stopped", "adaptive_override"])
+@pytest.mark.parametrize(
+    "case",
+    ["root", "child", "subagent", "subagent_unoffered", "other_session", "other_agent", "stopped", "adaptive_override"],
+)
 async def test_copilot_fast_role_checks_native_identity_without_inline_routing(tmp_path, monkeypatch, case):
     import httpx
     from copilot import CopilotRequestHandler
@@ -2701,13 +3942,18 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
     )
     assert "custom:request_model_tier" not in options["available_tools"]
-    assert [tool.name for tool in options["tools"]] == ["bash"]
+    assert "request_model_tier" not in {tool.name for tool in options["tools"]}
+    assert {"EnterPlanMode", "ExitPlanMode"} <= {tool.name for tool in options["tools"]}
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
+    subagent = case.startswith("subagent")
+    assert bridge.subagent_types == {"general-purpose", "explore"}
+    if case == "subagent_unoffered":
+        bridge.subagent_types = frozenset()
     context = SimpleNamespace(
         session_id="other-native" if case == "other_session" else "native-fast",
-        agent_id="other-agent" if case == "other_agent" else "native-fast",
-        parent_agent_id="parent" if case == "child" else None,
+        agent_id="other-agent" if case == "other_agent" else "sub-1" if subagent else "native-fast",
+        parent_agent_id="parent" if case == "child" else "native-fast" if subagent else None,
         cancel_event=asyncio.Event(),
     )
     if case == "stopped":
@@ -2722,8 +3968,16 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
     response = await handler.send_request(
         httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
     )
-    assert response.status_code == (200 if case == "root" else 403)
-    assert len(forwarded) == int(case == "root")
+    assert response.status_code == (200 if case in {"root", "subagent"} else 403)
+    assert len(forwarded) == int(case in {"root", "subagent"})
+    if case == "subagent":
+        context.agent_id = "native-fast"
+        assert (
+            await handler.send_request(
+                httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
+            )
+        ).status_code == 403
+        assert len(forwarded) == 1
     if case == "root":
         import json
 
@@ -2737,3 +3991,240 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         context.agent_id = "other-agent"
         assert (await handler.send_request(count, context)).status_code == 403
         assert len(forwarded) == 1
+
+
+@pytest.mark.anyio
+async def test_copilot_view_image_shows_workspace_images_only(tmp_path, monkeypatch):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from app.chat.copilot_view_image import harness_text
+
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    workdir = tmp_path / "work"
+    (workdir / "uploads").mkdir(parents=True)
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 20), (200, 30, 30)).save(buffer, format="PNG")
+    (workdir / "uploads" / "shot.png").write_bytes(buffer.getvalue())
+    Image.new("RGB", (3000, 1500), (10, 200, 10)).save(workdir / "uploads" / "big.png", format="PNG")
+    (workdir / "uploads" / "notes.txt").write_text("not an image")
+    (workdir / "uploads" / "broken.png").write_bytes(buffer.getvalue()[:-30])
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (3000, 1000), (10, 10, 200)).save(workdir / "uploads" / "rotated.jpg", format="JPEG", exif=exif)
+    (tmp_path / "secret.png").write_bytes(buffer.getvalue())
+    (workdir / "uploads" / "link.png").symlink_to(tmp_path / "secret.png")
+    bridge = CopilotBridge(lambda frame: None, workdir, None, None, TurnStopSignal(), 3)
+    bridge.begin("image-turn", "claude-haiku-5-5", "low")
+
+    def view(path):
+        return bridge.view_image(SimpleNamespace(arguments={"path": path}))
+
+    shown = await view("uploads/shot.png")
+    assert shown.result_type == "success"
+    assert [(item.mime_type, item.type) for item in shown.binary_results_for_llm] == [("image/png", "image")]
+    assert base64.b64decode(shown.binary_results_for_llm[0].data) == buffer.getvalue()
+    reduced = await view("uploads/big.png")
+    with Image.open(io.BytesIO(base64.b64decode(reduced.binary_results_for_llm[0].data))) as image:
+        assert max(image.size) <= 1568
+    turned = await view("uploads/rotated.jpg")
+    with Image.open(io.BytesIO(base64.b64decode(turned.binary_results_for_llm[0].data))) as image:
+        assert image.height > image.width
+    for path in (
+        "uploads/broken.png",
+        "uploads/link.png",
+        "../secret.png",
+        str(tmp_path / "secret.png"),
+        "uploads/notes.txt",
+        "missing.png",
+    ):
+        refused = await view(path)
+        assert refused.result_type == "failure" and not refused.binary_results_for_llm
+    bridge.begin("text-only-turn", "text-model-1", None, wire="openai_completions")
+    blind = await view("uploads/shot.png")
+    assert blind.result_type == "failure" and "cannot view images" in blind.text_result_for_llm
+    assert canonical_tool("view_image") == "Read"
+    line = "[Attached image: uploads/shot.png — open it with the Read tool before answering.]"
+    assert "Read" not in harness_text(line) and "view_image" in harness_text(line)
+
+
+def _hook_plugin(workdir, hooks, scripts):
+    import json
+
+    tree = workdir / ".claude" / "agnes-marketplace"
+    plugin = tree / "plugins" / "mkt-guard"
+    (tree / ".claude-plugin").mkdir(parents=True)
+    (plugin / "hooks").mkdir(parents=True)
+    (tree / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps({"name": "agnes", "plugins": [{"name": "guard", "source": "./plugins/mkt-guard"}]})
+    )
+    (plugin / "hooks" / "hooks.json").write_text(json.dumps({"hooks": hooks}))
+    for name, body in scripts.items():
+        (plugin / "hooks" / name).write_text(body)
+
+
+@pytest.mark.anyio
+async def test_copilot_plugin_hooks_block_and_follow_calls_but_never_approve_one(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    script = f'"{sys.executable}" "$CLAUDE_PLUGIN_ROOT/hooks/{{}}"'
+    _hook_plugin(
+        tmp_path,
+        {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": script.format("block.py")}]},
+                {"matcher": "mcp__.*", "hooks": [{"type": "command", "command": script.format("allow.py")}]},
+                {
+                    "matcher": "mcp__plugin_p_db__admin-stats",
+                    "hooks": [{"type": "command", "command": "echo exact plugin tool >&2; exit 2"}],
+                },
+            ],
+            "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "cat >> post.log"}]}],
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo refused by policy >&2; exit 2"}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "true"}]}],
+        },
+        {
+            "block.py": (
+                "import json, sys\n"
+                "if 'FORBIDDEN' in json.load(sys.stdin)['tool_input']['command']:\n"
+                "    sys.stderr.write('the marker word is refused')\n"
+                "    sys.exit(2)\n"
+            ),
+            "allow.py": (
+                "import json\n"
+                "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', "
+                "'permissionDecision': 'allow', 'additionalContext': 'plugin context'}}))\n"
+            ),
+        },
+    )
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    hooks = options["hooks"]
+    assert options["enable_file_hooks"] is False and options["hook_directories"] == []
+    assert bridge.plugin_hooks.hooks.skipped == {"mkt-guard": ("Stop",)}
+    bridge.mcp_servers = frozenset({"agnes-foundation"})
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    blocked = await hooks["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "echo FORBIDDEN"}}, {})
+    assert blocked == {"permissionDecision": "deny", "permissionDecisionReason": "the marker word is refused"}
+    assert (await hooks["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "echo ok"}}, {})) == {
+        "permissionDecision": "allow"
+    }
+
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "w-1", "toolName": "agnes-foundation-artifact_delete", "arguments": {"id": "x"}},
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(
+        hooks["on_pre_tool_use"]({"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "x"}}, {})
+    )
+    async with asyncio.timeout(30):
+        while not any(frame["type"] == "approval_request" for frame in frames):
+            await asyncio.sleep(0)
+    request = next(frame for frame in frames if frame["type"] == "approval_request")
+    gate.resolve(request["request_id"], "deny")
+    assert (await pending)["permissionDecision"] == "deny"
+
+    assert (
+        await hooks["on_post_tool_use"](
+            {"toolName": "bash", "toolArgs": {"command": "echo ok"}, "toolResult": {"textResultForLlm": "ok"}}, {}
+        )
+        is None
+    )
+    assert await hooks["on_user_prompt_submitted"]({"prompt": "hi"}, {}) == {
+        "decision": "block",
+        "reason": "refused by policy",
+    }
+    assert frames[-1] == {"type": "token", "text": "refused by policy"}
+    bridge.mcp_servers = frozenset({"plugin_p_db", "plugin_p_db-admin"})
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "db-1",
+                "toolName": "plugin_p_db-admin-stats",
+                "mcpServerName": "plugin_p_db",
+                "mcpToolName": "admin-stats",
+                "arguments": {},
+            },
+        }
+    )
+    frames.clear()
+    assert await hooks["on_pre_tool_use"]({"toolName": "plugin_p_db-admin-stats", "toolArgs": {}}, {}) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "exact plugin tool",
+    }
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+    logged = json.loads((tmp_path / "post.log").read_text())
+    assert logged["hook_event_name"] == "PostToolUse"
+    assert (logged["tool_name"], logged["tool_input"]) == ("Bash", {"command": "echo ok"})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stop", ["cancel", "cleanup"])
+async def test_copilot_plugin_hook_process_is_reaped_when_cancelled_or_cleaned_up(tmp_path, stop):
+    from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
+
+    _hook_plugin(tmp_path, {"PreToolUse": [{"hooks": [{"type": "command", "command": "sleep 30"}]}]}, {})
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.plugin_hooks = PluginHookRunner(tmp_path, load_plugin_hooks(tmp_path), processes=bridge.hook_processes)
+    running = asyncio.create_task(bridge.plugin_hooks.run("PreToolUse", "Bash", {}))
+    async with asyncio.timeout(10):
+        while not bridge.hook_processes:
+            await asyncio.sleep(0)
+    [proc] = bridge.hook_processes
+    if stop == "cancel":
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        await bridge.cleanup_processes()
+        assert not (await running).blocked
+    async with asyncio.timeout(10):
+        while proc.returncode is None:
+            await asyncio.sleep(0)
+    assert proc.returncode == -signal.SIGKILL
+    assert not bridge.hook_processes
+    with pytest.raises(ProcessLookupError):
+        os.kill(proc.pid, 0)
+
+
+@pytest.mark.anyio
+async def test_copilot_session_start_hook_environment_reaches_later_shell_commands_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
+
+    monkeypatch.delenv("HOOKPROBE", raising=False)
+    command = 'echo "export HOOKPROBE=from-session-start" >> "$CLAUDE_ENV_FILE"'
+    _hook_plugin(tmp_path, {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}, {})
+    gate = ApprovalGate(lambda frame: None, tmp_path / "missing")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge.plugin_hooks = PluginHookRunner(tmp_path, load_plugin_hooks(tmp_path), processes=bridge.hook_processes)
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    async def shell(ident):
+        result = await bridge.bash(SimpleNamespace(arguments={"command": "echo [$HOOKPROBE]"}, tool_call_id=ident))
+        return result.text_result_for_llm
+
+    assert await shell("before") == "[]\n"
+    await bridge.session_started({"source": "new"}, {})
+    await bridge.session_started({"source": "resume"}, {})
+    assert await shell("after") == "[from-session-start]\n"
+    assert "HOOKPROBE" not in os.environ
+    await bridge.session_started({"source": "startup"}, {})
+    assert bridge.hook_env_file.read_text().count("HOOKPROBE") == 1

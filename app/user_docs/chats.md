@@ -7,7 +7,11 @@ order: 30
 
 ## Starting a new chat
 
-Open [New chat](/chat) and type your question. Press **Enter** to send and
+Open [New chat](/chat) and type your question. A new chat opens on the same
+screen as Home: a greeting, the message box, a few suggested questions as
+cards, and **Pick up where you left off** with your three latest chats and a
+link to all of them. On an instance with nothing connected yet, admins see how
+to set it up in a note under the message box. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
 each step it takes; press **Stop** to end a turn early. When a step takes a
 while to start, the waiting dots carry a short word saying what {{ brand }} is
@@ -63,8 +67,10 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. See
-  [Agents](/documentation/agents).
+  that agent for its whole life. To switch agents, start a new chat. With
+  agent conversations on there is no picker: a new chat is always with
+  {{ brand }}, and you talk to another agent in its conversation on
+  [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
@@ -115,8 +121,52 @@ conversations and topics with an agent you own use a lightweight conversation.
 These conversations keep the smaller model throughout an answer, including
 follow-up questions; they do not switch
 to a stronger tier within that answer. An explicitly chosen agent model takes
-precedence. Shared conversations and unattended work use their existing model
-selection.
+precedence. You can keep working in the same lightweight conversation past
+one hour, including while an answer is in progress. Shared conversations and
+unattended work use their existing model selection.
+
+With the Copilot engine enabled, the assistant can hand a piece of work to a
+subagent, as it does on the default engine, including the agents the plugins
+in your stack ship. The step shows as **Delegating to a subagent**, the
+subagent's own steps show below it, and a step that needs your approval asks
+you the same way. **Stop** ends the subagent too. A subagent runs on the
+conversation's model. This works in your own private chat too, where the
+subagent uses the same smaller model as the rest of the conversation; longer
+work still goes to a background task.
+
+With the Copilot engine enabled, the assistant reads your workspace's
+instructions the way it does on the default engine: `CLAUDE.md` and the files
+it names with `@path`, the rules in `.claude/rules/` (a rule limited to some
+files with `paths:` joins when the assistant first works with such a file),
+and `CLAUDE.local.md`. The servers in your workspace's `.mcp.json` are
+available too, and each call to one of their tools asks for your approval
+first.
+
+### Choosing the model yourself
+
+When your administrator allows a model choice, the message box shows the
+model next to the Send button. Open it to hold the conversation to a model
+from the list your administrator set, or pick **Automatic** to let
+{{ brand }} pick the model again. You can choose before your first message
+and change between messages; a change applies to your next message, and you
+cannot change the model while an answer is being written. A conversation
+held to a model answers on it, without automatic model choice, until you
+clear the choice.
+
+An agent with an explicitly chosen model always uses that model, so its
+conversations offer no choice. Slack and Telegram conversations offer none
+either.
+
+Changing the model in the middle of a conversation can cost more. For a few
+minutes after an answer the provider keeps the conversation ready for the
+next message at a reduced price; another model cannot use that, so the first
+message after a change sends the whole conversation again at full price.
+When you change the model inside that time, {{ brand }} asks first and you
+can keep the current model.
+
+From a terminal, `agnes chat sessions model <chat_id>` lists the models you
+may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
+`agnes chat sessions model <chat_id> --auto` clears the choice.
 
 Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory
@@ -165,6 +215,18 @@ the step in plain words while it runs, such as "Querying orders…", and folds
 into a one-line summary such as "Queried data 3 times · 2 more steps" when the
 answer is done. It does not open into a list of steps.
 
+Your administrator can also have {{ brand }} talk the way a colleague texts.
+It then writes short messages, each in its own bubble: a line when it finds
+something worth telling you, such as the table it picked, and a short answer
+last, with a card, chart or view under it when a number says it best. Each
+message arrives whole, not word by word. While it works, one pulsing line in
+its own words says what it is doing, such as "Calculating MRR", and changes
+with each step; it disappears when the answer arrives, and the steps are not
+listed afterwards. When the work ended on a step that failed, or a
+step came back with a warning about a definition, a line with the reason or
+warning stays. Sources, questions and requests for permission show as
+before.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -176,6 +238,17 @@ its saved snapshots or scripts. A command that merely contains a web address
 to such a host is refused too. If a refusal stands in the way of something
 you need, say what you want to achieve rather than which command to run;
 there is usually another route.
+
+### When {{ brand }} asks you a question
+
+When {{ brand }} needs a decision from you, it can ask up to four questions in
+one card. Pick an option for each, or several where the question allows it,
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
+for your reply: the chat says you didn't answer in time. Reply with your answer, or type
+"continue", and it picks up from there. Answers you already picked in a card with several questions stay picked
+if you leave the chat and come back before sending.
 
 ### When {{ brand }} asks for permission
 
@@ -189,6 +262,16 @@ question, with buttons named for what happens: **Share** /
 **Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
 planning** for a proposed plan. Read what it wants to do before approving.
 Saying no is always safe: {{ brand }} stops that action and tells you.
+
+Where chat runs on the Copilot engine, a request waits until you answer
+it. {{ brand }}'s reply ends at the request and the conversation shows that
+it needs you; you can close the chat and answer hours or days later, and
+{{ brand }} carries on from there in a new reply. Sending a new message
+instead of answering counts as not answering: that action is not done,
+{{ brand }} handles your message, and asks again at the end of its reply if
+the action is still needed. Elsewhere a request you do not answer within a
+few minutes expires and nothing is done.
+
 Creating something only you can see, or a new version of your own private
 artifact, doesn't ask: the result appears in the conversation with **Open**
 and **Undo**. In a conversation about an artifact, every write asks.
@@ -310,6 +393,14 @@ keeps arriving below. Press **Retry** to load the earlier messages again; if
 an answer is still being written, they load once it finishes. {{ brand }} also
 tries again by itself after each answer finishes.
 
+### If the model for a chat can't be confirmed
+
+When the model a chat uses cannot be confirmed at the moment you send a
+message, {{ brand }} may check once more. If it still cannot be confirmed, that
+message is not run: the chat shows that the answer could not be finished, and
+you can send the message again. The chat itself keeps working, and the next
+message tries the model again.
+
 ### If the server restarts while an answer is being written
 
 On an instance with durable answers on, which is the default when {{ brand }} runs on
@@ -324,6 +415,20 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### If your plugins change while a conversation waits
+
+A conversation you come back to after a while keeps working when the plugins
+you have were updated or changed in the meantime: {{ brand }} starts it on a
+fresh sandbox with your current plugins, and it continues where you left off.
+Files the conversation wrote are kept; software it installed may have to be
+installed again. A conversation whose agent works on a computer continues on that
+computer: {{ brand }} removes the plugins it installed in the computer's home folder
+and starts the conversation there again with your current plugins, keeping the
+computer's files. If that cleanup cannot be confirmed, your message is not answered
+and the chat says so; send it again in a minute. A conversation stops and asks you to start a new one when its
+plugins cannot be matched to your current plugin access, for example when they
+change while it is still active.
+
 ### If the sandbox stops while an answer is being written
 
 If the sandbox running an answer stops partway through, {{ brand }} starts a
@@ -332,6 +437,10 @@ keeps what the stopped sandbox had done, marked "The sandbox stopped at this
 point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
+
+With durable answers on, an answer whose sandbox stops does not continue by
+itself: it ends as interrupted, the text written before the stop may not be
+kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
@@ -345,7 +454,8 @@ or lose the connection. {{ brand }} first says "Stop requested" and keeps checki
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
-the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+the stopped answer are marked "Not answered", with **Send again** to send the
+question once more. If {{ brand }} cannot
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
@@ -370,11 +480,15 @@ While an answer is being written, the send button is **Stop**, and you send
 your next message once the answer is done. When your administrator has turned
 on answering follow-up messages together, you can send while {{ brand }} is
 answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer stops that answer
-at the next safe point, never in the middle of a step that is running. The
-unfinished answer disappears, and {{ brand }} answers your earlier and your new
-message together in one reply. Several messages sent during one answer are
-answered together too. This works in the web chat only.
+button still stops the answer. A message you send mid-answer shows as
+**Waiting** until {{ brand }} takes it at the next safe point, never in the
+middle of a step that is running. The unfinished answer then disappears, and
+{{ brand }} answers your earlier and your new message together in one reply.
+Several messages sent during one answer are answered together too. When they
+are separate tasks, the reply answers each in its own part. This works in the
+web chat, in conversations with agents too. Stop still stops the answer. In a
+chat shared with other people, only your own messages join your answer; a
+message someone else sends waits for its own turn and is answered as them.
 
 ### If you send messages very quickly
 
@@ -401,7 +515,10 @@ time. Only conversations that are genuinely doing something count against
 it — one that has finished, or is waiting on your answer to a question,
 does not hold a slot even if you leave it open in a tab. If you reach the
 limit, {{ brand }} tells you and lets you either wait for one of your running
-conversations to finish or delete one to free a slot.
+conversations to finish or delete one to free a slot. If the limit is reached
+just as you send a message, the message stays in the conversation and
+{{ brand }} says it was not sent; once one of your other conversations finishes,
+or you stop it, **Ask again** sends it again.
 
 The limit is yours, not the conversation's: web chat, Slack, `agnes chat`,
 `agnes agent ask` and the agent API all count against the same number, so a
@@ -419,7 +536,19 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text.
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
+
+### An answer you can work with
+
+Where your administrator has turned on interactive chat answers, an answer you will work with can come as a view inside the answer instead of a long list: key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A short question still gets a short answer.
+
+- **Charts and tables** have **Expand** to open them larger, **Copy** and **Download CSV**. A filter and the chart or table switch sit in the card they change. On a phone a table becomes a list of cards with its own **Sort by**.
+- **Ask about this row** puts that row into the message box as a quoted chip and leaves the box empty for your question.
+- **Ticks, picks and filters** are kept in this browser for that chat. They don't change any record, and the view says so.
+- **Your next message carries what you selected.** It shows above the message box as a chip you can remove before sending, and on your sent message, so "compare the second and third" works without repeating yourself. Looking at another day or tab is browsing and is never sent.
+- **Buttons** in a view only send a message, open a link or copy text. **Choose** in a comparison sends your choice as your message. Anything that changes data still goes through {{ brand }}'s usual steps and approvals.
+
+Slack and Microsoft Teams show the same answer as headings, tables and charts.
 
 ### What the answer rests on
 
@@ -436,10 +565,12 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
-- **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief.
-- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 - The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+- **Save as artifact** opens the new artifact form with the answer, titled with your question.
+- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+
+With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
 
 ### Pointing at a table, artifact or person
 
@@ -453,7 +584,7 @@ up.
 
 - **Search** by title, agent name or where the conversation happened.
 - **Tabs** pick which conversations you see: **Active** (the default),
-  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  **Pinned** once you have some, **Archived**, or **All**.
   Search looks inside the open tab and offers to show matches from All.
 - **Filter** narrows by agent or by where the conversation happened, when
   there is more than one.
@@ -477,8 +608,6 @@ Labels on a row tell you more about it:
 | Label | Meaning |
 |---|---|
 | Archived | Put away; restore it from the archived view. |
-| Shared with you | A shared (co-drive) conversation someone else owns and invited you into. Only its owner can pin, rename, archive or delete it. |
-| Shared | A shared conversation of yours that other people have joined. |
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
@@ -499,7 +628,7 @@ Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
@@ -533,6 +662,11 @@ Good to know:
   Agents page, the agent panel's **Files** tab). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- With the Copilot engine enabled, the assistant looks at an attached image,
+  and at the chart images of an artifact region you select, the same way it
+  does on the default engine. A model your administrator added from another
+  provider that cannot see images says so and asks you to describe the
+  picture instead of guessing.
 - A file you attach before sending your first message stays on the message
   when you start a new chat from that empty conversation, and when you switch
   agent before sending. It is only left behind if you open a conversation that
@@ -587,7 +721,14 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 - **In the answer:** text, tables, charts and diagrams appear directly in
   the conversation. A diagram can be expanded, its source copied, or
-  downloaded as an SVG image.
+  downloaded as an SVG image. Where your administrator has turned on
+  full-screen diagrams, the diagram's toolbar (it shows when you point at
+  the diagram) offers **Open full screen** instead: the diagram fills the
+  screen, fitted to it, and **Zoom in**, **Zoom out** and **Fit to view**
+  change its size. Drag it, or scroll, to move it; hold Ctrl (⌘ on a Mac)
+  while you scroll to zoom where the pointer is. On the keyboard, `+` and
+  `-` zoom, `0` fits it again and the arrow keys move it. Esc goes back
+  to the conversation.
 - **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
   PDFs appear as a file chip under the answer that made them, with
   **Download** and **Save to Library** (so you keep it after the
@@ -611,10 +752,13 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   image. A thumbnail that fails to load says so and can be retried by clicking
   it; an animated GIF shows **Animated** and opens in the preview instead.
   The thumbnails are reduced copies; **Download** gives you the original.
-- **As slides:** a PowerPoint deck opens by itself in a pane next to the
-  conversation, showing the slides. Click a slide to enlarge it, use the
+- **As slides:** a PowerPoint deck shows as a chip in the answer. In the
+  new look, click it to open the slides in a pane next to the conversation; a
+  deck pane you already have open updates to the new deck. In the classic
+  look the deck opens by itself in that pane. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If
-  you close the pane, that deck stays closed, but the next deck still opens.
+  you close the pane in the classic look, that deck stays closed, but the
+  next deck still opens.
   Reopen a deck any time by clicking its name in the chip. When a
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
@@ -629,6 +773,10 @@ own. A chart {{ brand }} draws always appears as a picture, even when it
 writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
+
+To open an existing report or dashboard, ask for it by title or by a few
+words you remember. {{ brand }} searches the artifacts you can read and
+links to the match. If several titles fit, you can choose one in the chat.
 
 If your instance has [Artifacts](/documentation/artifacts) turned on,
 {{ brand }} can read a published document in a chat, query its live data,
@@ -679,16 +827,12 @@ in two places:
   page the same artifacts head the agent panel's **Files** tab, above the
   conversation's files and the files from its runs.
 
-Both only ever show an artifact you are allowed to open. In a shared
-(co-drive) conversation an artifact appears only if everyone in it can read
-it; otherwise nothing about it — not even its title — is shown.
+Both only ever show an artifact you are allowed to open; otherwise nothing
+about it — not even its title — is shown.
 
 ## Sharing a conversation
 
-Other users cannot open your conversations. A shared (co-drive)
-conversation is a new, separate conversation that everyone in it can see;
-it carries over only the original conversation's title, not its messages.
-Admins, or on an instance that uses super admin mode only the people given
+Other users cannot open your conversations. Admins, or on an instance that uses super admin mode only the people given
 Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
@@ -731,7 +875,7 @@ questions there too:
 
 ### Answers as cards in Slack
 
-Where your admin turned on rich replies in Slack, an answer arrives as a
+In Slack, an answer arrives as a
 card instead of plain text, and it fills in while {{ brand }} writes it:
 
 - Headings, bold text and links look the way they do on the web.
@@ -747,6 +891,10 @@ card instead of plain text, and it fills in while {{ brand }} writes it:
   still being written you see Slack's own chart in its place. Where the
   Slack app cannot upload images, the chart stays Slack's own chart. Open the
   conversation on the web for the interactive chart.
+- Where the answer card is turned on, an answer whose result is one number
+  shows the number large, with its period and its change, and a **Based on**
+  line at the end, as on the web. A bullet that names its source links to
+  that source in {{ brand }} on the web.
 - Only the final answer is shown in the card. What {{ brand }} wrote while it
   was still looking things up is in the web chat.
 - The suggested next steps are buttons. Clicking one sends that step as your
@@ -772,4 +920,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Past the limit the message box says how long the message is and does not send it; shorten it, or attach the long text as a file instead. A message the server still refuses is not added to the conversation: the chat shows why and puts the text back in the message box. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+
+## When a conversation is too long
+
+Every AI model reads a conversation up to a fixed size, its context window. When a conversation, together with the files and instructions that come with it, no longer fits, the answer stops and the chat says so instead of offering Try again, which would fail the same way. Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.

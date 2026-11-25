@@ -101,6 +101,7 @@ export function editApi(api: ApiClient) {
   return {
     bigqueryDatasets: explained(discovery.bigqueryDatasets),
     bigqueryTables: explained(discovery.bigqueryTables),
+    connections: discovery.connections,
     update: (table_id: string, payload: EditPayload, confirm_widen = false) =>
       unwrap(
         api.PUT('/api/admin/registry/{table_id}', {

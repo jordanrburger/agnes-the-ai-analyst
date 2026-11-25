@@ -14,7 +14,7 @@ Gates (spec §7 table, ``app.artifacts.access``):
 - ``GET/POST /api/artifacts`` — any signed-in caller. A restricted
   ``AgentPrincipal`` may publish (``human_id()`` makes its person the owner,
   ``created_by_agent_id`` records the agent, and that agent alone then owns
-  it); a co-session or data-app viewer credential may not. A restricted
+  it); a data-app viewer credential may not. A restricted
   principal's list is narrowed to its live intersection plus what it
   published (``app.artifacts.access.restricted_principal_scope``).
 - Everything under ``/{artifact_id}`` — ``require_artifact_level(...)``,
@@ -36,8 +36,11 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
@@ -66,6 +69,7 @@ from app.api.artifacts_models import (
     ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
+    ArtifactNearbyResponse,
     ArtifactOut,
     ArtifactPageContext,
     ArtifactPeopleSearchResponse,
@@ -73,6 +77,9 @@ from app.api.artifacts_models import (
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
     ArtifactRelatedCreated,
+    ArtifactReviewResponse,
+    ArtifactReviewTrashRequest,
+    ArtifactReviewTrashResponse,
     ArtifactSummarySuggestion,
     ArtifactTagsResponse,
     ArtifactTagsUpdateResponse,
@@ -88,19 +95,26 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.artifacts.export_response import TempFileResponse
+from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
-from app.cursor import MAX_OFFSET
+from app.cursor import MAX_INT4, MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
+from app.observability.metrics import record_artifact_search
 from app import instance_config
-from src.artifacts import covers, page_tree, semantic_search
+from src.artifacts import covers, page_tree, previews, semantic_search
+from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
-from src.artifacts.service import RefChange, public_webhook
+from src.artifacts.service import RefChange, TrashRefused, public_webhook
 from src.artifacts.topics import row_topics
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+
+log = logging.getLogger(__name__)
+
+REVIEW_TRASH_RESULTS = ("trashed", "would_trash", "already_trashed", "forbidden", "not_found", "error")
 
 router = APIRouter(
     prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(pub_access.require_artifacts_enabled)]
@@ -151,7 +165,7 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
     service skip a second group/grant lookup — see
     ``ArtifactsService._level``.
 
-    A restricted principal (agent / co-session / data-app viewer) also
+    A restricted principal (agent / data-app viewer) also
     carries ``principal`` — the principal itself. The service then never
     applies the PERSON's authorship exceptions (their own hidden comments,
     their own version's summary) to it, and derives a missing ``level`` from
@@ -186,10 +200,27 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
-class DataSettingsUpdate(BaseModel):
+class ArtifactErrorDetail(BaseModel):
+    error: str
+    message: str
+    hint: str | None = None
+
+
+class ArtifactErrorResponse(BaseModel):
+    detail: ArtifactErrorDetail
+
+
+class _DataSettingsFields(BaseModel):
     data_mode: Literal["none", "shared", "viewer"] | None = None
     data_identity_user_id: str | None = None
-    refresh_min_interval_s: int | None = None
+    refresh_min_interval_s: int | None = Field(
+        default=None,
+        le=MAX_INT4,
+        description=(
+            "Minimum seconds between refreshes. Must be at least the instance floor "
+            "`artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`."
+        ),
+    )
     remote_allowed: bool | None = None
     public_snapshot_allowed: bool | None = None
 
@@ -197,7 +228,19 @@ class DataSettingsUpdate(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
-class CreateDataSettings(DataSettingsUpdate):
+class DataSettingsUpdate(_DataSettingsFields):
+    certified_locks: dict[str, bool] | None = Field(
+        default=None,
+        description=(
+            "Version locks of certified query entries, by query name: true keeps the entry on the version of its query "
+            "that is certified now (already locked: no change), false removes the lock kept under that name, so the "
+            "entry follows the newest certified version again. Names you leave out keep their state. A name the "
+            "current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`)."
+        ),
+    )
+
+
+class CreateDataSettings(_DataSettingsFields):
     model_config = ConfigDict(extra="forbid")
 
 
@@ -235,7 +278,13 @@ class ArtifactCreate(BaseModel):
             "Must be a writing style; a document type goes in content_system."
         ),
     )
-    queries: list[dict] | None = None
+    queries: list[dict] | dict | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this first version: a list of queries, or the object "
+            '{"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.'
+        ),
+    )
     data_settings: CreateDataSettings | None = Field(
         default=None,
         description=(
@@ -279,6 +328,15 @@ class ArtifactCreate(BaseModel):
             "Omitted, the cover is extracted from the document or generated."
         ),
     )
+    parts: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: "
+            "{...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block "
+            "ids, compiles one page and derives the Markdown reading representation. Needs the "
+            "artifact_content_and_design_separation switch."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -314,11 +372,12 @@ class VersionSubmit(BaseModel):
             "null removes it; a value replaces it. Must be a writing style."
         ),
     )
-    queries: list[dict] | None = Field(
+    queries: list[dict] | dict | None = Field(
         default=None,
         description=(
             "Live-data bundle for this version. Omitted or null keeps the base "
-            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "version's bundle (carried forward unchanged); [] removes it; a list, "
+            'or the object {"schema": 1, "fetches": [...], "queries": [...]}, '
             "replaces it."
         ),
     )
@@ -351,6 +410,15 @@ class VersionSubmit(BaseModel):
             "overwritten. On by default; send false to publish on purpose from an older base."
         ),
     )
+    parts: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: "
+            "{...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block "
+            "ids, compiles one page and derives the Markdown reading representation. Needs the "
+            "artifact_content_and_design_separation switch."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -377,14 +445,24 @@ class SettingsUpdate(BaseModel):
     # it back to the full menu; an omitted key leaves it untouched.
     reader_menu_hidden: list[str] | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
+    everyone_ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When the Everyone audience's access ends (owner or Admin only): an ISO 8601 instant with an offset, "
+            "in the future. Omitted leaves the stored end untouched, null removes it. 422 invalid_access_end, "
+            "access_end_in_past or access_end_without_access."
+        ),
+    )
     comments_open: bool | None = None
     comments_visible: bool | None = None
     form_responses: bool | None = None
     readership_enabled: bool | None = None
+    live_cursors: bool | None = None
     # Not a ``Literal`` (unlike ``status``/``instance_audience``): an invalid
     # value must reach the service so it comes back as the cataloged
     # ``422 invalid_presentation``, not FastAPI's generic validation error.
     presentation: str | None = None
+    open_as: str | None = None
     # Only settable field where ``null`` and "omitted" differ (spec §2): an
     # explicit ``expires_at: null`` clears the status-bar expiry, an omitted
     # key leaves it untouched. Every other field already treats ``null`` as
@@ -428,6 +506,8 @@ class SettingsUpdate(BaseModel):
             result["chat_agent_id"] = None
         if "chat_suggested_questions" in self.model_fields_set and self.chat_suggested_questions is None:
             result["chat_suggested_questions"] = None
+        if "everyone_ends_at" in self.model_fields_set and self.everyone_ends_at is None:
+            result["everyone_ends_at"] = None
         return result
 
 
@@ -453,6 +533,14 @@ class VisibilityUpdate(BaseModel):
         default=None,
         description="Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
     )
+    ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When the public link's access ends: an ISO 8601 instant with an offset, in the future. Omitted leaves "
+            "the stored end untouched, null removes it; it is removed too when the artifact stops being public. "
+            "422 invalid_access_end, access_end_in_past or access_end_without_access."
+        ),
+    )
 
 
 class PasswordUpdate(BaseModel):
@@ -476,7 +564,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance", "spaces_first"]
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
@@ -611,6 +699,7 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 
 
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def list_artifacts(
     background: BackgroundTasks,
     response: Response,
@@ -628,6 +717,8 @@ def list_artifacts(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -647,9 +738,19 @@ def list_artifacts(
     a search ranked by relevance, the response adds ``search_mode``:
     ``semantic`` when the configured embedding model ranked the results by
     meaning (each row may then carry ``best_section``
-    ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
+    ``{heading, snippet, page_id, page_title, section_id, revision,
+    section_sha256, address_unavailable}``, ``page_id`` null for the home
+    document; the section address (``section_id`` at ``revision``, read through
+    the Page section routes with page ``home`` for the home document) is set only
+    when the caller may read the retained source and the index matches the
+    current revision, else ``address_unavailable`` names the reason; for the
+    first five results the re-ranking model picks the best section among up to
+    eight matching passages;
     paging covers at most 200 results and ``reranked`` says whether the
-    re-ranking model reordered them), ``degraded`` when it fell back to
+    re-ranking model reordered them and ``search_stats`` what the search did:
+    ``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,
+    ``vectors_compared`` rounded down to two significant digits and
+    ``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or
     skipped a stage (re-ranking, snippets, or the meaning ranking itself),
     and an admin's response carries a ``Server-Timing`` header with the time
@@ -678,6 +779,15 @@ def list_artifacts(
     for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
     origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
+    With Spaces on, ``space`` keeps the members of one space (each still under
+    its own access) and ``is_space`` keeps or drops spaces; each row adds
+    ``is_space``, ``space_member_count`` (every member that isn't trashed,
+    including the ones the caller can't open), ``space_locked_count`` (how many
+    of those the caller can't open), ``space_preview`` (the titles of a space's
+    first three members the caller can read, in the space's order),
+    ``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``
+    set under the same rules as a row's own) and
+    ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
@@ -685,12 +795,16 @@ def list_artifacts(
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
+    if sort == "spaces_first" and not _spaces_on():
+        sort = "updated"
     semantic = semantic_search.applies(q, sort)
     if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        return {"data": [], "total": 0, "limit": limit, "offset": offset, "view": view}
     governed = instance_config.get_metric_governance_enabled()
     from app.switches import switch_value
 
@@ -704,12 +818,14 @@ def list_artifacts(
         "owner": owner,
         "agent": agent,
         "artifact_id": id,
+        "space": space if _spaces_on() else None,
+        "is_space": is_space if _spaces_on() else None,
         **filters,
     }
     outcome = None
     before_ms = (time.perf_counter() - route_wall) * 1000
     if semantic:
-        outcome = semantic_search.search(svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
+        outcome = semantic_search.search(svc, user, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
         rows, total = outcome.rows, outcome.total
         if outcome.refresh_index:
             background.add_task(semantic_search.refresh_stale_index, svc.repo)
@@ -720,11 +836,12 @@ def list_artifacts(
     is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
+    _prefetch_audience(rows)
     for row in rows:
         signed_in_label = row.pop("signed_in_access_label", None)
         if not public_links and row.get("access_label") == "public" and signed_in_label:
             row["access_label"] = signed_in_label
-        row.update(covers.cover_fields(row))
+        row.update(covers.cover_fields(previews.apply_rendered(dict(row), audience=previews.MEMBER)))
         row["verifiable_numbers"] = int(row.get("verifiable_numbers") or 0) if governed else 0
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
@@ -743,6 +860,11 @@ def list_artifacts(
         }
         if not edits:
             _drop_manager_only(row)
+    if _spaces_on():
+        _add_space_fields(user, rows, svc)
+    _add_thumbs(user, rows, svc)
+    for row in rows:
+        previews.drop_fields(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -755,8 +877,10 @@ def list_artifacts(
     if outcome is not None:
         body["search_mode"] = outcome.mode
         body["partial"] = outcome.partial
+        record_artifact_search(outcome.mode, outcome.partial)
         if outcome.mode == semantic_search.SEMANTIC:
             body["reranked"] = outcome.reranked
+            body["search_stats"] = outcome.stats
         if is_admin:
             response.headers["Server-Timing"] = semantic_search.server_timing(
                 {
@@ -767,6 +891,114 @@ def list_artifacts(
                 }
             )
     return body
+
+
+def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.artifacts import thumbs
+
+    for row in rows:
+        row["thumb"] = None
+    if not rows or not thumbs.enabled():
+        return
+    stored = [row for row in rows if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    if not stored:
+        return
+    levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)
+    thumbs.thumb_fields(user, stored, levels)
+
+
+def _spaces_on() -> bool:
+    from src.artifacts.spaces import reader_enabled
+
+    return reader_enabled()
+
+
+SPACE_PREVIEW_SIZE = 3
+
+
+def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    summary = artifact_spaces_repo().list_summaries([row["id"] for row in rows])
+    parent_ids = {space for ids in summary["memberships"].values() for space in ids}
+    member_ids = {member for ids in summary["counts"].values() for member in ids}
+    related = svc.repo.get_many(sorted(parent_ids | member_ids)) if parent_ids or member_ids else {}
+    live = {key: row for key, row in related.items() if row.get("status") != "trashed"}
+    keys = sorted(live)
+    levels: dict[str, str | None] = {}
+    for start in range(0, len(keys), 1000):
+        chunk = {key: live[key] for key in keys[start : start + 1000]}
+        levels.update(effective_levels(user, chunk, repo=svc.repo))
+
+    def readable(artifact_id: str) -> bool:
+        return artifact_id in live and levels.get(artifact_id) is not None
+
+    for row in rows:
+        row["is_space"] = row["id"] in summary["spaces"]
+        members = [member for member in summary["counts"].get(row["id"], []) if member in live]
+        opened = [member for member in members if readable(member)]
+        row["space_member_count"] = len(members) if row["is_space"] else None
+        row["space_locked_count"] = len(members) - len(opened) if row["is_space"] else None
+        row["space_preview"] = (
+            [str(live[member].get("title") or "Untitled artifact") for member in opened[:SPACE_PREVIEW_SIZE]]
+            if row["is_space"]
+            else None
+        )
+        row["space_preview_items"] = (
+            [
+                {"id": member, "title": str(live[member].get("title") or "Untitled artifact"), "thumb": None}
+                for member in opened[:SPACE_PREVIEW_SIZE]
+            ]
+            if row["is_space"]
+            else None
+        )
+        row["spaces"] = [
+            {"id": space, "title": str(live[space].get("title") or "Untitled space")}
+            for space in summary["memberships"].get(row["id"], [])
+            if readable(space)
+        ]
+    _add_member_thumbs(user, [item for row in rows for item in row["space_preview_items"] or []], svc, levels)
+
+
+def _prefetch_audience(rows: list[dict]) -> None:
+    from src.artifacts.audience import prefetch_ended_targets
+
+    prefetch_ended_targets(str(row["id"]) for row in rows if row.get("data_mode") == "shared")
+
+
+def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str, str | None]) -> None:
+    from src.artifacts import thumbs
+
+    if not items or not thumbs.enabled():
+        return
+    summaries = thumbs.summaries_for(item["id"] for item in items)
+    ids = sorted(summaries)
+    if not ids:
+        return
+    heads: dict[str, dict] = {}
+    for start in range(0, len(ids), 1000):
+        heads.update(svc.repo.get_many_with_heads(ids[start : start + 1000]))
+    _prefetch_audience(list(heads.values()))
+    covered = [thumbs.index_cover_row(row) for row in heads.values()]
+    stored = [row for row in covered if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    thumbs.thumb_fields(user, stored, levels, summaries=summaries)
+    found = {row["id"]: row.get("thumb") for row in stored}
+    for item in items:
+        item["thumb"] = found.get(item["id"])
+
+
+def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
+    if not space:
+        return True
+    from app.artifacts.access import effective_level
+    from src.repositories import artifact_spaces_repo
+
+    artifact = svc.repo.get(space)
+    if artifact is None or artifact.get("status") == "trashed" or artifact_spaces_repo().get(space) is None:
+        return False
+    return effective_level(user, artifact) is not None
 
 
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
@@ -784,6 +1016,8 @@ def list_facets(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -797,12 +1031,16 @@ def list_facets(
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
     only reports, as on the list. ``origins`` counts each origin over the same
     rows except that it ignores ``origin``; it is absent while the
-    ``confluence_import`` switch is off.
+    ``confluence_import`` switch is off. ``spaces`` does the same for
+    ``space``: rows per space the caller can read, as ``{space, title, count}``,
+    absent while Spaces are off.
     """
     uid = human_id(user)
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        space = "-unreadable-"
     facets = svc.repo.list_view_facets(
         uid,
         report=report and instance_config.get_metric_governance_enabled(),
@@ -812,11 +1050,45 @@ def list_facets(
         has_live_data=has_live_data,
         owner=owner,
         agent=agent,
+        space=space if _spaces_on() else None,
+        is_space=is_space if _spaces_on() else None,
+        count_spaces=_spaces_on(),
         **filters,
     )
     if not page_tree.enabled():
         facets.pop("origins", None)
+    space_counts = facets.pop("spaces", [])
+    if _spaces_on():
+        facets["spaces"] = _readable_space_counts(user, svc, _with_chosen_space(space_counts, space))
     return facets
+
+
+def _with_chosen_space(counts: list[dict], space: str | None) -> list[dict]:
+    if not space or space == "-unreadable-" or any(row["space"] == space for row in counts):
+        return counts
+    return [*counts, {"space": space, "count": 0}]
+
+
+def _readable_space_counts(user: Any, svc: Any, counts: list[dict]) -> list[dict]:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    ids = sorted({row["space"] for row in counts})
+    if not ids:
+        return []
+    spaces = artifact_spaces_repo().list_summaries(ids)["spaces"]
+    live = {key: row for key, row in svc.repo.get_many(ids).items() if row.get("status") != "trashed" and key in spaces}
+    levels = effective_levels(user, live, repo=svc.repo) if live else {}
+    shown = [
+        {
+            "space": row["space"],
+            "title": str(live[row["space"]].get("title") or "Untitled space"),
+            "count": row["count"],
+        }
+        for row in counts
+        if levels.get(row["space"]) is not None
+    ]
+    return sorted(shown, key=lambda x: (-x["count"], x["title"].lower(), x["space"]))
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)
@@ -859,6 +1131,223 @@ def search_people(
     return {"data": find_people("artifact-people-search", uid, q, limit)}
 
 
+def _review_scope(user: Any) -> dict:
+    uid = human_id(user)
+    out: dict = {
+        "group_ids": pub_access._group_ids(uid),
+        "include_everyone": pub_access._reaches_everyone(uid),
+        "is_admin": pub_access.admin_sees_every_artifact(user),
+    }
+    scope = pub_access.restricted_principal_scope(user)
+    if scope is not None:
+        out["principal_ids"], out["principal_agent_id"] = scope
+    return out
+
+
+def _review_service() -> Any:
+    _require_better_search("Content review is off on this instance")
+    return _service()
+
+
+@router.get("/review", response_model=ArtifactReviewResponse, response_model_exclude_unset=True)
+def review_artifacts(
+    origin: str | None = Query(default=None, min_length=1, max_length=32),
+    space: str | None = Query(default=None, min_length=1, max_length=200),
+    owner_inactive: bool | None = None,
+    older_than_days: int | None = Query(default=None, ge=0, le=36500),
+    max_inbound_links: int | None = Query(default=None, ge=0, le=100000),
+    q: str | None = Query(default=None, min_length=1, max_length=200),
+    sort: Literal["oldest", "newest", "inbound", "opens", "title"] = "oldest",
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    cursor: str | None = Query(default=None, max_length=200),
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_review_service),
+) -> dict:
+    """Content review: the artifacts you may read, with the signals that help decide what to keep.
+
+    Every row carries ``origin``, ``owner`` ``{id, name, active}``, the readable
+    ``spaces`` it is in, ``original_updated_at`` (imports),
+    ``last_edit_in_agnes`` (null for an untouched import; for an artifact made
+    here the latest of the home document and its Pages),
+    ``effective_updated_at`` and its ``age_bucket``, ``inbound_references``
+    (references found in the home documents of other artifacts you may read;
+    Pages are not scanned, so zero does not prove nothing links here),
+    ``related_links``, ``opens_180d`` ``{total, unique}`` (null where you may
+    not see the readership), ``same_title`` ``{count, ids, truncated}`` (other
+    readable artifacts with the same title) and ``can_trash``. Filters:
+    ``origin`` (read from the artifact, without needing the Confluence import),
+    ``space`` (a Space you may read; any other id gives an empty result),
+    ``owner_inactive``, ``older_than_days`` (artifacts of unknown age are left
+    out), ``max_inbound_links`` and ``q`` (title only). Counts always use every
+    artifact you may read, whatever the filters. ``summary`` counts every
+    filtered row, also when ``offset`` is past the end; ``sort`` is
+    ``oldest`` (default), ``newest``, ``inbound`` (fewest first), ``opens``
+    (fewest first, hidden counts last) or ``title``, each ending on the id.
+    ``has_more`` says whether more rows follow; pass ``next_cursor`` back as
+    ``cursor`` for the next page (it takes the place of ``offset``; a cursor
+    this route did not issue answers ``400 invalid_cursor``). Answers ``404 better_search_disabled`` while the ``better_search`` switch is
+    off and ``422 invalid_origin`` for an origin that is not a lowercase slug.
+    """
+    from app.switches import switch_value
+
+    if origin is not None and not re.fullmatch(ORIGIN_PATTERN, origin):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_origin", "message": "origin is a lowercase slug such as person or agent"},
+        )
+    if cursor is not None:
+        try:
+            offset = decode_cursor(cursor)
+        except ValueError:
+            raise_invalid_cursor()
+        if offset > MAX_OFFSET:
+            raise_invalid_cursor()
+    rows, summary = svc.repo.review_view(
+        human_id(user),
+        opens_for_all=bool(switch_value("open_counts")),
+        origin=origin,
+        space=space,
+        owner_inactive=owner_inactive,
+        older_than_days=older_than_days,
+        max_inbound=max_inbound_links,
+        q=q,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+        **_review_scope(user),
+    )
+    has_more = offset + len(rows) < summary["total"]
+    return {
+        "data": rows,
+        "total": summary["total"],
+        "limit": limit,
+        "offset": offset,
+        "has_more": has_more,
+        "next_cursor": encode_cursor(offset + len(rows)) if has_more else None,
+        "sort": sort,
+        "summary": summary,
+    }
+
+
+def _review_error(artifact_id: str, code: str, retryable: bool) -> dict:
+    return {"id": artifact_id, "result": "error", "code": code, "retryable": retryable}
+
+
+def _review_moved(user: Any, artifact_id: str) -> dict:
+    log_safe(user_id=human_id(user), action="artifact.trash", resource=artifact_id, params={"via": "review"})
+    return {"id": artifact_id, "result": "trashed"}
+
+
+def _still_manages(user: Any) -> Any:
+    level_of = pub_access.locked_level_reader(user)
+
+    def check(locked: dict, conn: Any) -> None:
+        level = level_of(locked, conn)
+        if level is None:
+            raise TrashRefused(readable=False)
+        if not pub_access.at_least(level, "manage"):
+            raise TrashRefused(readable=True)
+
+    return check
+
+
+def _review_trash_step(svc: Any, user: Any, artifact_id: str, *, dry_run: bool) -> dict:
+    pub = svc.repo.get(artifact_id)
+    level = pub_access.effective_level(user, pub) if pub else None
+    if pub is None or level is None:
+        return {"id": artifact_id, "result": "not_found"}
+    if pub.get("status") == "trashed":
+        return {"id": artifact_id, "result": "already_trashed"}
+    if not pub_access.at_least(level, "manage"):
+        return {"id": artifact_id, "result": "forbidden"}
+    if dry_run:
+        return {"id": artifact_id, "result": "would_trash"}
+    try:
+        result = svc.trash_result(
+            actor=_actor(user, level=level), artifact_id=artifact_id, authorize=_still_manages(user)
+        )
+    except TrashRefused as exc:
+        return {"id": artifact_id, "result": "forbidden" if exc.readable else "not_found"}
+    except ArtifactError as exc:
+        return _review_error(artifact_id, exc.code, False)
+    except Exception:
+        log.exception("content review: trashing %s failed", artifact_id)
+        return _review_error(artifact_id, "trash_failed", True)
+    if not result.moved:
+        return {"id": artifact_id, "result": "already_trashed"}
+    if result.failure is not None:
+        log.error("content review: %s was trashed but later work failed: %r", artifact_id, result.failure)
+    return _review_moved(user, artifact_id)
+
+
+def _review_trash_one(svc: Any, user: Any, artifact_id: str, *, dry_run: bool) -> dict:
+    try:
+        return _review_trash_step(svc, user, artifact_id, dry_run=dry_run)
+    except Exception:
+        log.exception("content review: checking %s failed", artifact_id)
+        return _review_error(artifact_id, "trash_failed", True)
+
+
+def _add_linked_from(svc: Any, user: Any, items: list[dict]) -> None:
+    movable = [item for item in items if item["result"] == "would_trash"]
+    if not movable:
+        return
+    try:
+        linked = svc.repo.review_linked_from(human_id(user), [item["id"] for item in movable], **_review_scope(user))
+    except Exception:
+        log.exception("content review: reading the links to %d artifacts failed", len(movable))
+        for item in movable:
+            item["linked_from"] = None
+            item["linked_from_error"] = True
+        return
+    for item in movable:
+        entry = linked[item["id"]]
+        item["linked_from"] = entry["items"]
+        item["linked_from_truncated"] = entry["total"] > len(entry["items"])
+
+
+@router.post("/review/trash", response_model=ArtifactReviewTrashResponse, response_model_exclude_unset=True)
+def review_trash(
+    body: ArtifactReviewTrashRequest, user: Any = Depends(get_current_user), svc: Any = Depends(_review_service)
+) -> dict:
+    """Move up to 100 artifacts to the trash at once, or with ``dry_run`` see what would happen.
+
+    Authorization is per artifact, checked again right before each one moves:
+    each item answers ``trashed``, ``would_trash`` (dry run, with
+    ``linked_from``: up to 10 artifacts you may read that link to it, and
+    ``linked_from_truncated``; when the links could not be read,
+    ``linked_from`` is null and ``linked_from_error`` true), ``already_trashed`` (it is in the trash and you
+    may still see it, or it was moved by someone else just before this call), ``forbidden`` (you may read it but not edit it) or
+    ``not_found`` (missing or not readable by you, never told apart), or
+    ``error`` with ``code`` and ``retryable`` (``trash_failed`` when the move
+    failed unexpectedly; the other items still run). A retry is safe: what was
+    already moved answers ``already_trashed`` to its owner and admins, and
+    ``not_found`` to an Editor, who no longer sees a trashed artifact. Only an
+    actual move writes ``artifact.trash`` to the audit log; the request itself
+    is logged as ``artifact.review.trash`` with counts. ``ids`` holds 1-100
+    unique ids (``422 duplicate_ids`` otherwise). Answers
+    ``404 better_search_disabled`` while the ``better_search`` switch is off.
+    """
+    if len(set(body.ids)) != len(body.ids):
+        raise HTTPException(
+            status_code=422, detail={"error": "duplicate_ids", "message": "each artifact id may appear only once"}
+        )
+    items = [_review_trash_one(svc, user, artifact_id, dry_run=body.dry_run) for artifact_id in body.ids]
+    if body.dry_run:
+        _add_linked_from(svc, user, items)
+    counts = {result: 0 for result in REVIEW_TRASH_RESULTS}
+    for item in items:
+        counts[item["result"]] += 1
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.review.trash",
+        resource=None,
+        params={"dry_run": body.dry_run, "requested": len(items), **counts},
+    )
+    return {"dry_run": body.dry_run, "data": items, "counts": counts}
+
+
 class TagsUpdate(BaseModel):
     """``tags`` replaces the caller's set; ``add``/``remove`` apply on top."""
 
@@ -869,18 +1358,28 @@ class TagsUpdate(BaseModel):
 
 def _guard_widening(
     request: Request, user: Any, *, visibility: str | None, audience: str | None, current: dict
-) -> None:
+) -> bool:
     from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 
     resource = f"artifact:{current.get('id') or 'new'}"
     if visibility == "public" and current.get("visibility") != "public":
         require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
-    elif (
+        return True
+    if (
         audience == "everyone"
         and current.get("instance_audience") != "everyone"
         and current.get("visibility") != "public"
     ):
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+        return True
+    return False
+
+
+def _require_end_step_up(request: Request, user: Any, wants_end: bool, current: dict, what: str) -> bool:
+    if not wants_end:
+        return False
+    require_person_ok(request, user, what=what, resource=f"artifact:{current.get('id') or 'new'}")
+    return True
 
 
 @router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
@@ -909,6 +1408,8 @@ def create_artifact(
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
     try:
+        if body.parts is not None:
+            return _create_composed(body, actor, user, cfg, data_settings, svc)
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
@@ -949,22 +1450,134 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            **data_settings,
+            **_lock_params(body.queries),
+        },
     )
-    return {**pub, "notices": publish_notices(body.html, pub)}
+    return {**pub, "notices": publish_notices(pub, pub)}
+
+
+def _lock_params(queries: Any) -> dict[str, Any]:
+    from src.artifacts.queries import lock_choices_of
+
+    choices = lock_choices_of(queries)
+    return {"certified_locks": choices} if choices else {}
+
+
+def _refuse_mixed_parts(body: Any) -> None:
+    sent = [
+        name
+        for name in ("html", "markdown", "markdown_source", "design_system", "starter")
+        if name in body.model_fields_set
+    ]
+    if sent:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "invalid_content",
+                "message": f"send parts alone, without {', '.join(sent)}",
+                "hint": "a composed version names its design system in parts.design.system",
+            },
+        )
+
+
+def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+
+    require_enabled()
+    _refuse_mixed_parts(body)
+    pub = ComposedArtifacts(svc).create(
+        actor=actor,
+        raw_parts=body.parts,
+        title=body.title,
+        visibility=body.visibility or cfg["default_visibility"],
+        instance_audience=body.instance_audience or "shared",
+        comments_open=True if body.comments_open is None else body.comments_open,
+        comments_visible=True if body.comments_visible is None else body.comments_visible,
+        reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
+        reader_menu_hidden=body.reader_menu_hidden,
+        password=body.password,
+        content_system_ref=body.content_system,
+        writing_style_ref=body.writing_style,
+        queries=body.queries,
+        actions=body.actions,
+        summary=body.summary,
+        keywords=body.keywords,
+        properties=body.properties,
+        cover=body.cover,
+        data_settings=data_settings,
+    )
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.create",
+        resource=pub["id"],
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            "composed": True,
+            "datasets": len((pub.get("composed") or {}).get("data") or {}),
+            **data_settings,
+            **_lock_params(body.queries),
+        },
+    )
+    return {**pub, "notices": publish_notices(pub, pub)}
 
 
 # ---------------------------------------------------------------------------
 # one artifact
 # ---------------------------------------------------------------------------
 @router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
-def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
-    _user, pub, level = ctx
-    out = {**svc._decorated(pub), **svc.head_summary(pub)}
-    out.update(svc.cover_view(out))
+def get_artifact(
+    request: Request,
+    include: Literal["viewer", "settings"] | None = Query(
+        default=None,
+        description=(
+            "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that "
+            "plus what an Editor's settings sheet needs."
+        ),
+    ),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    from app.switches import switch_value
+    from src.artifacts.code_review import as_seen_at
+
+    user, pub, level = ctx
+    seen = as_seen_at(pub, level)
+    out = {**svc._decorated(seen), **svc.head_summary(seen)}
+    out.update(svc.cover_view({**out, "password_hash": seen.get("password_hash")}, audience=previews.MEMBER))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    out["offline_copies"] = bool(switch_value("artifact_offline_copies"))
+    _add_ownership_transfer(out, pub, user)
+    if include in ("viewer", "settings"):
+        out["viewer"] = _viewer_context(request, user, pub, seen, level, svc)
+    if include == "settings":
+        from app.web.artifact_page_state import artifact_settings_context
+
+        out["settings"] = artifact_settings_context(user, pub, level, svc)
     return out
+
+
+def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
+    import logging
+
+    from src.artifacts import ownership_offers
+
+    try:
+        transfer = ownership_offers.detail_for(pub, user)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "artifacts: could not read the ownership offer of %s", pub.get("id"), exc_info=True
+        )
+        return
+    if transfer is not None:
+        out["ownership_transfer"] = transfer
 
 
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
@@ -994,30 +1607,209 @@ def get_artifact_ask_context(
     return artifact_ask_refusal(request, user, pub)
 
 
+def _ai_available() -> bool:
+    from src.artifacts.summaries import model_info
+
+    return bool(model_info()["configured"])
+
+
+def viewer_last_read(svc: Any, user: Any, pub: dict) -> dict | None:
+    person = pub_access.real_person(user)
+    if person is None or not pub.get("readership_enabled"):
+        return None
+    try:
+        mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == person), None)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if not mine or not mine.get("last_read_at") or mine.get("version_number") is None:
+        return None
+    return {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+
+
+def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: str, svc: Any) -> dict:
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.auth.elevation import admin_reach
+    from app.instance_config import artifact_chat_enabled
+    from src.repositories import users_repo
+    from src.source_access.principal import is_view_as
+
+    person = pub_access.real_person(user)
+    owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
+    may_chat = (
+        user_may_start_chat(request.app, user)
+        and not is_view_as(user)
+        and bool(pub.get("share_id"))
+        and pub_access.at_least(level, "read")
+    )
+    ask_url = None
+    if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
+        ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    last_read = viewer_last_read(svc, user, pub)
+    head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == seen.get("head_version")), None)
+    my_tags = None
+    if person is not None and pub.get("status") != "trashed":
+        try:
+            from src.repositories import artifact_user_tags_repo
+
+            my_tags = artifact_user_tags_repo().tags_on(person, pub["id"])
+        except RequiresPostgresBackend:
+            my_tags = None
+        except Exception:
+            log.exception("viewer tag lookup failed for artifact=%s", pub.get("id"))
+            my_tags = None
+    return {
+        "can_edit_summary": bool(head)
+        and (
+            pub_access.at_least(level, "manage")
+            or (person is not None and (head or {}).get("author_user_id") == person)
+        ),
+        "my_tags": my_tags,
+        "ai_available": _ai_available(),
+        "level": level,
+        "is_admin": admin_reach(user, rolling_out=True),
+        "owner_name": pub_access.person_label(owner, signed_in=True, fallback=None),
+        "ask_url": ask_url,
+        "agnes_panel": _viewer_agnes_panel(pub, level, may_chat),
+        "may_start_chat": may_chat,
+        "last_read": last_read,
+        "edit": _viewer_edit_entry(request, user, pub, level),
+        "numbers": _viewer_numbers(seen),
+        **_viewer_systems(pub, head, user),
+        "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+        "status_bars": _viewer_status_bars(),
+    }
+
+
+def _viewer_status_bars() -> dict:
+    config = artifacts_config()
+    return {
+        "draft_mode": config.get("status_bars_draft_mode", "badge"),
+        "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
+    }
+
+
+def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
+    from app.web.artifact_page_state import artifact_shared_with
+    from src.repositories import artifacts_repo
+
+    if pub_access.public_link_active(pub) and artifacts_config().get("external_access") != "deny":
+        return {"level": "public"}
+    if pub_access.everyone_column_active(pub):
+        return {"level": "everyone"}
+    try:
+        shared = [g for g in artifact_shared_with(svc.repo, pub["id"]) if not g.get("ended")]
+        groups = [g for g in shared if not g.get("is_everyone")]
+        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        log.exception("viewer sharing lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if any(g.get("is_everyone") for g in shared):
+        return {"level": "everyone"}
+    if not groups and not people:
+        return {"level": "private"}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
+
+
+def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
+    from app.artifacts.page_context import _head_content_system, _head_design_system
+
+    if not head:
+        return {}
+    out: dict = {}
+    try:
+        content = _head_content_system(head.get("content_system_ref"), user)
+        design = _head_design_system(head.get("design_system_ref"), head.get("design_system_ref_state"))
+    except Exception:
+        log.exception("viewer system lookup failed for artifact=%s", pub.get("id"))
+        return {}
+    if content:
+        out["content_system"] = content
+    if design:
+        out["design_system"] = design
+    return out
+
+
+def _viewer_numbers(pub: dict) -> bool:
+    from app.api.artifacts_reader import verifiable_numbers_capability
+
+    try:
+        return verifiable_numbers_capability(pub, signed_in=True)
+    except Exception:
+        log.exception("viewer numbers check failed for artifact=%s", pub.get("id"))
+        return False
+
+
+def _viewer_agnes_panel(pub: dict, level: str | None, may_chat: bool) -> bool:
+    from app.instance_config import artifact_chat_enabled
+    from src.artifacts import agnes_working_copy
+
+    if not may_chat or pub.get("status") == "trashed" or not agnes_working_copy.enabled(pub):
+        return False
+    if pub_access.at_least(level, "manage"):
+        return True
+    return bool(artifact_chat_enabled() and pub.get("chat_enabled"))
+
+
+def _viewer_edit_entry(request: Request, user: Any, pub: dict, level: str) -> dict | None:
+    from dataclasses import asdict
+
+    from app.artifacts.edit_entry import edit_entry
+
+    try:
+        entry = edit_entry(request.app, user, pub, level)
+    except Exception:
+        log.exception("viewer edit entry failed for artifact=%s", pub.get("id"))
+        return None
+    return asdict(entry) if entry else None
+
+
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
 def get_cover(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
     w: int | None = Query(
-        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+        default=None,
+        description="480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width "
+        "(the widths in render.previews.sizes); any other value serves the 1200 one.",
     ),
 ) -> Response:
-    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630 (1200x900 for the screenshot), or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
-    _user, pub, _level = ctx
+    user, pub, level = ctx
+    from src.artifacts import thumbs
+
+    stored = thumbs.stored_copy(user, pub, w, level=level) if w is not None else None
     try:
-        data, content_type = svc.cover_bytes(pub)
+        row = svc.cover_row(pub, audience=previews.MEMBER)
+        if stored is not None:
+            data, content_type = stored, "image/webp"
+        else:
+            data, content_type = svc.cover_bytes(row, audience=previews.MEMBER)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    if w == covers.THUMBNAIL_WIDTH:
+    if stored is None and w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
+    from app.artifacts.access import access_end_rows
+
+    if access_end_rows(str(pub["id"])):
+        cache = "private, no-store"
+    elif covers.cover_source_of(row) == "rendered":
+        cache = "private, no-cache"
+    else:
+        cache = "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,
         headers={
-            "cache-control": "private, max-age=300",
+            "cache-control": cache,
             "x-content-type-options": "nosniff",
             "content-security-policy": "default-src 'none'; sandbox",
         },
@@ -1050,14 +1842,35 @@ def update_artifact_settings(
     body: SettingsUpdate, request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
+    approved = _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
+    cleared = approved or _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
+    end_changes: list[dict] = []
     try:
-        updated = svc.update_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
+        updated = svc.update_settings(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            end_changes=end_changes,
+            widening_cleared=cleared,
+            **fields,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="artifact.settings.update", resource=pub["id"], params=fields)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.settings.update",
+        resource=pub["id"],
+        params={**fields, **({"end_changes": end_changes} if end_changes else {})},
+    )
+    if "instance_audience" in fields:
+        _reconcile_access_requests(pub["id"])
     return updated
+
+
+def _reconcile_access_requests(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1065,10 +1878,19 @@ def set_visibility(
     body: VisibilityUpdate, request: Request, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    approved = _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    wants_end = "ends_at" in body.model_fields_set
+    cleared = approved or _require_end_step_up(request, user, wants_end, pub, MAKE_PUBLIC)
+    end_changes: list[dict] = []
     try:
         updated = svc.set_visibility(
-            actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            visibility=body.visibility,
+            password=body.password,
+            ends_at=body.ends_at if wants_end else UNSET,
+            end_changes=end_changes,
+            widening_cleared=cleared,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1076,8 +1898,13 @@ def set_visibility(
         user_id=human_id(user),
         action="artifact.visibility.update",
         resource=pub["id"],
-        params={"visibility": body.visibility, "password_set": body.password is not None},
+        params={
+            "visibility": body.visibility,
+            "password_set": body.password is not None,
+            **({"end_changes": end_changes} if end_changes else {}),
+        },
     )
+    _reconcile_access_requests(pub["id"])
     return updated
 
 
@@ -1117,7 +1944,11 @@ def rotate_link(ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
 def trash_artifact(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
     user, pub, level = ctx
     try:
-        svc.trash(actor=_actor(user, level=level), artifact_id=pub["id"])
+        svc.trash(actor=_actor(user, level=level), artifact_id=pub["id"], authorize=_still_manages(user))
+    except TrashRefused as exc:
+        if not exc.readable:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"}) from exc
+        raise pub_access._insufficient_level(user, "manage") from exc
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(user_id=human_id(user), action="artifact.trash", resource=pub["id"], params={})
@@ -1158,6 +1989,8 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
+        if body.parts is not None:
+            return _submit_composed(body, user, pub, level, svc)
         v = svc.submit_version(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
@@ -1181,7 +2014,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"]},
+        params={"number": v["number"], "state": v["state"], **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -1189,7 +2022,44 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         **svc.reader_urls(pub),
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
-        "notices": publish_notices(body.html, fresh),
+        "notices": publish_notices(v, fresh),
+    }
+
+
+def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+
+    require_enabled()
+    _refuse_mixed_parts(body)
+    v = ComposedArtifacts(svc).update(
+        actor=_actor(user, level=level),
+        artifact_id=pub["id"],
+        raw_parts=body.parts,
+        note=body.note,
+        base_version=body.base_version,
+        title=body.title,
+        content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
+        writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
+        queries=body.queries,
+        actions=body.actions,
+        summary=body.summary,
+        keywords=body.keywords,
+        properties=body.properties,
+        require_head=body.require_head,
+    )
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.version.submit",
+        resource=pub["id"],
+        params={"number": v["number"], "state": v["state"], "composed": True, **_lock_params(body.queries)},
+    )
+    fresh = svc.repo.get(pub["id"]) or pub
+    return {
+        **v,
+        **svc.reader_urls(pub),
+        "head_version": fresh.get("head_version"),
+        "head_pinned": fresh.get("head_mode") == "pinned",
+        "notices": publish_notices(v, fresh),
     }
 
 
@@ -1206,8 +2076,37 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
+    from src.artifacts.code_review import reader_version_if_behind
+
     versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
-    return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
+    names = _author_names(versions)
+    data = [
+        {**v, "author_name": names.get(v.get("author_user_id") or f"agent:{v.get('author_agent_id')}")}
+        for v in versions
+    ]
+    return {
+        "data": data,
+        "head_version": pub.get("head_version"),
+        "reader_version": reader_version_if_behind(pub),
+        "may_publish": at_least(level, "manage"),
+    }
+
+
+def _author_names(versions: list[dict]) -> dict[str, str]:
+    from src.repositories import agents_repo, users_repo
+
+    names: dict[str, str] = {}
+    for v in versions:
+        uid, aid = v.get("author_user_id"), v.get("author_agent_id")
+        key = uid or (f"agent:{aid}" if aid else "")
+        if not key or key in names:
+            continue
+        if uid:
+            names[key] = pub_access.person_label(users_repo().get_by_id(uid), signed_in=True, fallback=uid) or uid
+        else:
+            found = agents_repo().get_by_id(aid) or {}
+            names[key] = found.get("name") or "An agent"
+    return names
 
 
 @router.get("/{artifact_id}/versions/{number}", response_model=ArtifactVersion, response_model_exclude_unset=True)
@@ -1219,6 +2118,50 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     if version is None:
         raise _translate(NotFound(f"no such version: v{number}"))
     return _hide_properties_when_off(version)
+
+
+@router.get(
+    "/{artifact_id}/markdown",
+    response_class=Response,
+    responses={200: {"content": {"text/markdown": {}}}},
+)
+def export_markdown(
+    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Download one live version as Markdown from the app, without a reader-host sign-in.
+
+    The author's own Markdown when it was kept, else a conversion; the head version when
+    ``version`` is omitted. Same body, filename and hourly export counter as the reader
+    host's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security
+    check is refused to readers, as everywhere else.
+    """
+    from fastapi.responses import PlainTextResponse
+
+    from src.artifacts import page_links
+    from src.artifacts.code_review import as_seen_at
+    from src.artifacts.errors import NotFound
+
+    user, pub, level = ctx
+    seen = as_seen_at(pub, level)
+    held = seen.get("head_version") != pub.get("head_version")
+    if version is None:
+        version = seen.get("head_version")
+    if version is None or (held and version > int(seen["head_version"])):
+        raise _translate(NotFound("no such version"))
+    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
+        raise _translate(NotFound(f"no such version: v{version}"))
+    try:
+        filename, content_type, body, kind = svc.export_markdown(pub["id"], version, client_key=human_id(user))
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if kind == "original":
+        body = page_links.rewrite_for_reader(body, seen, svc)
+    response = PlainTextResponse(body, media_type=content_type)
+    response.headers["content-disposition"] = f'attachment; filename="{filename}"'
+    response.headers["x-artifact-markdown-source"] = kind
+    return response
 
 
 @router.patch(
@@ -1346,6 +2289,79 @@ def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -
     return links_view.public_links(links_view.visible_links(svc.repo, user, pub["id"]))
 
 
+def _require_better_search(message: str = "Nearby artifacts are off on this instance") -> None:
+    from app.switches import switch_value
+
+    if not switch_value("better_search"):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "better_search_disabled", "message": message},
+        )
+
+
+@router.get(
+    "/{artifact_id}/nearby",
+    response_model=ArtifactNearbyResponse,
+    response_model_exclude_unset=True,
+)
+def get_nearby(
+    background: BackgroundTasks,
+    page_id: str | None = Query(default=None, max_length=200),
+    heading: str | None = Query(default=None, max_length=2000),
+    limit: int = Query(default=10, ge=1, le=25),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.
+
+    Computed from the stored section index, never by calling a model; a ``pending`` or
+    ``model_changed`` answer queues the normal index job, which does call the embedding model. Without
+    ``page_id`` or ``heading`` it compares the whole artifact (home document
+    first, then its Pages); ``page_id`` compares one Page; ``heading`` (a
+    heading path such as ``Plan > Risks``, ``""`` for text without a heading;
+    the last part of a path such as ``Risks`` is enough when only one section
+    path ends with it) compares one section, of that Page with ``page_id`` or
+    of the home document without it. Only artifacts the caller may read are compared, and
+    the source artifact itself is never a result. Each result names up to three
+    matched section pairs with a snippet and the read tool that opens the
+    place. ``index.status`` is ``ok``, ``not_configured``, ``pending``,
+    ``model_changed``, ``not_indexable``, ``deadline`` or ``unavailable``; any
+    status but ``ok`` comes with empty ``data`` and a one-sentence ``reason``.
+    Answers ``404 better_search_disabled`` while the ``better_search`` switch is
+    off, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages
+    are off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown
+    Page or heading, ``409 ambiguous_heading`` with ``candidates`` (the full
+    paths) when several section paths end with the heading, and
+    ``422 invalid_page_id`` for an empty ``page_id``.
+    """
+    from app.artifacts.knowledge import enabled as pages_enabled
+    from src.artifacts import nearby
+    from src.repositories import artifact_search_sections_repo
+
+    _require_better_search()
+    user, pub, _level = ctx
+    filters = _list_filters(user, view="all", tag=None, keyword=None, watching=False, made_by_agents=False)
+    try:
+        body = nearby.find(
+            svc.repo,
+            artifact_search_sections_repo(),
+            uid=human_id(user),
+            scope=filters,
+            artifact=pub,
+            page_id=page_id,
+            heading=heading,
+            limit=limit,
+            pages_on=pages_enabled(),
+        )
+        if body["index"]["status"] in ("pending", "model_changed"):
+            from src.artifacts import links
+
+            background.add_task(links.enqueue_index, str(pub["id"]))
+        return body
+    except nearby.NearbyError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
+
+
 @router.get("/{artifact_id}/context", response_model=ArtifactContextResponse, response_model_exclude_unset=True)
 def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """One-hop graph around the artifact: nodes and edges over the links the caller may read."""
@@ -1378,8 +2394,10 @@ def get_knowledge(
 ) -> dict:
     """Everything a reader may see about one artifact, in one read, for an agent.
 
-    The artifact's metadata, the outline of its current version (each heading
-    with the character offset ``GET .../content`` starts it at), its current
+    The artifact's metadata, the outline of its current version from its
+    section map (each heading as plain text with the character offset
+    ``GET .../content`` starts it at, plus its section ``id`` and
+    ``parent_id`` when the caller may read the source), its current
     decisions, its comments (all open threads and the most recent closed ones,
     as the caller may see them), its links, its latest versions and its live
     data queries. ``max_chars`` bounds the JSON size: sections are filled in
@@ -1389,6 +2407,7 @@ def get_knowledge(
     switch is off.
     """
     from app.artifacts import knowledge
+    from src.artifacts.code_review import as_seen_at
 
     user, pub, level = ctx
     try:
@@ -1396,7 +2415,7 @@ def get_knowledge(
         return knowledge.build(
             svc,
             user,
-            pub,
+            as_seen_at(pub, level),
             level,
             actor,
             max_chars=max_chars,
@@ -1626,7 +2645,8 @@ class EmbedCodesBody(BaseModel):
     #: read-only preview; ``ask`` is the companion page's frame, which the
     #: reader host renders like the reading page (live-data token, selection
     #: helper) when — and only when — the URL also says ``ask=1``.
-    purpose: Literal["embed", "ask"] = "embed"
+    purpose: Literal["embed", "ask", "view"] = "embed"
+    page_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
 
 
 def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
@@ -1674,6 +2694,24 @@ def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tupl
     return user, pub, level
 
 
+def _require_live_page_versions(pub: dict, page_id: str, numbers: list[int]) -> None:
+    from app.artifacts.reader_auth import space_reader_enabled
+    from src.artifacts.pages import home_page_id
+    from src.repositories import artifact_pages_repo
+
+    not_found = HTTPException(status_code=404, detail={"error": "page_not_found"})
+    if not space_reader_enabled() or page_id == home_page_id(str(pub["id"])):
+        raise not_found
+    pages = artifact_pages_repo()
+    page = pages.get(str(pub["id"]), page_id)
+    if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
+        raise not_found
+    for number in numbers:
+        row = pages.version(page_id, number)
+        if row is None or row.get("state") != "live":
+            raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
+
+
 @router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)
 def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, user: Any = Depends(get_current_user)):
     """One-time codes that let this origin frame ``/v/{n}/embed``.
@@ -1710,19 +2748,59 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
 
     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
     be the current share id (``_embed_read_ctx``).
-    """
-    import json as _json
 
+    ``page_id`` mints for one Page instead (the viewer's compare on a Page,
+    or its canvas reading a Page): each number must be a live version of
+    that live Page, the code is bound to the Page as well, and ``purpose``
+    is ``embed`` or ``view`` (a ``view`` code needs the same switch as a
+    home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
+    it is minted without ``page_id``; an unknown, moved or trashed Page, or
+    Pages switched off, is ``404 page_not_found``.
+
+    A ``view`` code also comes with a frame ticket per version (``frames``):
+    signed, bound to the caller, the version and the same credential binding
+    as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
+    the frame opened with that code still has live data.
+    """
     from fastapi.responses import JSONResponse
+
+    minted = authorize_and_mint_embed_codes(
+        request, user, artifact_id, lambda _pub, _level: body.versions, purpose=body.purpose, page_id=body.page_id
+    )
+    out: dict[str, Any] = {"codes": minted.codes, "expires_in": minted.expires_in}
+    if minted.frames:
+        out["frames"] = minted.frames
+    return JSONResponse(out, headers={"cache-control": "no-store"})
+
+
+@dataclass(frozen=True)
+class MintedEmbedCodes:
+    artifact: dict
+    codes: dict[str, str]
+    frames: dict[str, str]
+    expires_in: int
+
+
+def authorize_and_mint_embed_codes(
+    request: Request,
+    user: Any,
+    artifact_id: str,
+    versions: Callable[[dict, str], Iterable[int]],
+    *,
+    purpose: Literal["embed", "ask", "view"],
+    page_id: str | None = None,
+) -> MintedEmbedCodes:
+    import json as _json
 
     from app import instance_config
     from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.coordination.factory import coordination
-    from src.artifacts.secrets import embed_code_key, new_handoff_code
+    from src.artifacts.reader_data_status import frame_ticket_claims
+    from src.artifacts.secrets import embed_code_key, mint_frame_ticket, new_handoff_code
     from src.repositories import artifacts_repo
 
-    user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
+    user, pub, level = _embed_read_ctx(request, user, artifact_id, purpose)
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -1739,18 +2817,29 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     if binding is None:
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
-    numbers = list(dict.fromkeys(int(n) for n in body.versions))
-    if body.purpose == "ask":
+    numbers = list(dict.fromkeys(int(n) for n in versions(pub, level)))
+    if page_id is not None and purpose == "ask":
+        raise HTTPException(status_code=422, detail={"error": "page_embed_plain_only"})
+    if purpose == "ask":
         if len(numbers) != 1:
             raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
         if not _ask_embed_allowed(pub, user):
             raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
-    for number in numbers:
-        version = repo.get_version(pub["id"], number)
-        if version is None or version["state"] != "live":
-            raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
+    if purpose == "view":
+        from app.switches import switch_value
+
+        if not switch_value("artifact_viewer"):
+            raise HTTPException(status_code=409, detail={"error": "artifact_viewer_disabled"})
+    if page_id is not None:
+        _require_live_page_versions(pub, page_id, numbers)
+    else:
+        for number in numbers:
+            version = repo.get_version(pub["id"], number)
+            if version is None or version["state"] != "live":
+                raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
 
     codes: dict[str, str] = {}
+    frames: dict[str, str] = {}
     backend = coordination()
     for number in numbers:
         code = new_handoff_code()
@@ -1762,11 +2851,17 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             "host": host,
             "read_only": True,
             "binding": binding,
-            "purpose": body.purpose,
+            "purpose": purpose,
         }
+        if page_id is not None:
+            payload["page_id"] = page_id
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
-    return JSONResponse({"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})
+        if purpose == "view":
+            frames[str(number)] = mint_frame_ticket(
+                frame_ticket_claims(pub, user_id=uid, number=number, page_id=page_id, binding=binding)
+            )
+    return MintedEmbedCodes(artifact=pub, codes=codes, frames=frames, expires_in=EMBED_CODE_TTL_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -1930,7 +3025,29 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
     return svc.data_settings(pub["id"])
 
 
-@router.put("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
+@router.put(
+    "/{artifact_id}/data-settings",
+    response_model=ArtifactDataSettings,
+    response_model_exclude_unset=True,
+    responses={
+        400: {
+            "model": ArtifactErrorResponse,
+            "description": (
+                "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
+                "instance floor `artifacts.limits.min_refresh_interval_s`."
+            ),
+        },
+        409: {
+            "model": ArtifactErrorResponse,
+            "description": (
+                "The data mode is refused (`audience_exceeded`, `identity_cannot_read`, `input_needs_viewer_mode`), or "
+                "`certified_locks` is: `certified_query_not_certified` (the query has no current certification), "
+                "`parameters_incompatible` or `inputs_invalid` (its current version does not fit the entry), "
+                "`too_many_certified_locks`."
+            ),
+        },
+    },
+)
 def set_data_settings(
     body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
@@ -1946,7 +3063,15 @@ def set_data_settings(
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
 @read_once_per_request
-def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_data(
+    request: Request = None,  # type: ignore[assignment]
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+    rows: bool = Query(
+        default=True,
+        description="false: each snapshot without its rows (refresh time, row count, verification only).",
+    ),
+) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
@@ -1955,30 +3080,59 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
 
     A ``shared`` artifact answers only while its backing account's audience
     covers the artifact's current audience — the same rule the reader host's
-    data token enforces (``409 audience_exceeded`` otherwise)."""
+    data token enforces (``409 audience_exceeded`` otherwise; with
+    ``artifact_data_approvals`` on, ``reason`` says ``reader`` or
+    ``artifact``)."""
+    from app.artifacts.reader_auth import browser_reader
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
+    from src.artifacts.certified_entries import version_locks
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.live_data import live_data_service
 
     user, pub, level = ctx
+    pub = as_seen_at(pub, level)
+    disclosed_to = browser_reader(request, user)
     try:
-        require_audience(pub)
+        require_audience(pub, reader=disclosed_to)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
+    from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
+
+    parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
+    has_fetches = bool(getattr(parsed, "fetches", None))
     manifest = live.manifest_for(pub)
+    runs_as_reader = has_fetches or any(entry.get("own_sign_in") for entry in manifest["queries"])
+    reader = user if runs_as_reader and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    if reader is not None and _may_see_own_viewer_data(live, pub, reader, request):
+        manifest = live.manifest_for(pub, viewer=reader)
+    for entry in manifest["queries"]:
+        entry.pop("own_sign_in", None)
+    if has_fetches:
+        from src.artifacts.fetch_live import manifest_fetches
+
+        manifest["fetches"] = manifest_fetches(parsed)
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
         sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
+        locks = version_locks(live.manifest(pub))
+        for entry in manifest["queries"]:
+            entry.update(locks.get(entry["name"], {}))
     snapshots = {
-        entry["name"]: live.snapshot(pub, entry["name"])
+        entry["name"]: live.snapshot(pub, entry["name"], include_rows=rows)
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    from src.artifacts.data_approvals import open_manifest, result_closed
+
+    manifest = open_manifest(pub, disclosed_to, manifest)
     for name, snapshot in snapshots.items():
+        if snapshot is not None and result_closed(pub, disclosed_to, name, snapshot.get("generation")):
+            snapshots[name] = snapshot = None
         if snapshot is not None:
             snapshot["verification_detail"] = live.verification_detail(
                 pub,
@@ -1989,13 +3143,36 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     return {**manifest, "snapshots": snapshots}
 
 
+def _may_see_own_viewer_data(live: Any, pub: dict, reader: dict, request: Request | None) -> bool:
+    from src.artifacts.code_review import viewer_hold
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        if viewer_hold(pub, pub.get("head_version"), schedule=False) is not None:
+            return False
+        live.require_person_session(pub, reader, request)
+    except (ArtifactError, SourceAccessRefusal):
+        return False
+    return True
+
+
+def _plain_person(user: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    from src.source_access.principal import is_view_as
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+        return False
+    return not is_view_as(user)
+
+
 @router.post(
     "/{artifact_id}/data/refresh",
     status_code=202,
     response_model=ArtifactRefreshQueued,
     response_model_exclude_unset=True,
 )
-def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def refresh_data(request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Enqueue a ``shared`` refresh under the backing account.
 
     Same gate as the reader host's refresh: the audience rule (``409
@@ -2003,13 +3180,14 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
     ``data_mode_mismatch``) and the author-set cadence — inside it the answer
     is ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has
     no last-result panel to render instead."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service, shared_refresh_pending
 
     user, pub, _level = ctx
     live = live_data_service()
     try:
-        require_audience(pub)
+        require_audience(pub, reader=browser_reader(request, user))
         pending = shared_refresh_pending(live, pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -2110,7 +3288,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
         return
     if not access.at_least(reader_auth.reader_level(user, pub), "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    audience.require_audience(pub, status_code=403)
+    audience.require_audience(pub, reader=user, status_code=403)
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
@@ -2136,12 +3314,15 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     carries a failed or entitlement-denied query's message — such a query
     still answers ``200`` with its rows emptied out, which without ``error``
     would read indistinguishably from "the query ran and found nothing"."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.agent_access import read_query
 
     user, pub, level = ctx
     try:
         _require_reader_data_parity(user, pub)
-        return read_query(pub, name, level=level, viewer=user, http_request=request)
+        return read_query(
+            pub, name, level=level, viewer=user, http_request=request, reader=browser_reader(request, user)
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -2193,9 +3374,12 @@ def create_filtered_run(
     the data identity's hourly filtered-run budgets and the daily refresh cap
     (`429`); a cache hit or a wait on an in-flight run costs nothing.
     """
+    from app.artifacts.reader_auth import browser_reader
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
-    user, pub, _level = ctx
+    user, pub, level = ctx
+    pub = as_seen_at(pub, level)
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
@@ -2208,6 +3392,7 @@ def create_filtered_run(
             requested_by=human_id(user),
             http_request=request,
             raw_params=body.params,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -2247,14 +3432,22 @@ def get_filtered_run(
     principal that started the run can read it; an expired run is
     `404 run_not_found`. Every serve re-checks the artifact's access, the
     approval, the owner's live policy and the identity's table grants."""
+    from app.artifacts.reader_auth import browser_reader
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
-    user, pub, _level = ctx
+    user, pub, level = ctx
+    pub = as_seen_at(pub, level)
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
         payload = filtered_runs().result(
-            pub, name, run_key, viewer=user if isinstance(user, dict) else None, http_request=request
+            pub,
+            name,
+            run_key,
+            viewer=user if isinstance(user, dict) else None,
+            http_request=request,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

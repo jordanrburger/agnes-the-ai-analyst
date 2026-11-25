@@ -44,6 +44,7 @@ function question(overrides: Partial<OpenQuestion> = {}): OpenQuestion {
     domain: null,
     suggested_merges: [],
     domain_suggested: false,
+    domain_confident: false,
     is_question: true,
     linked_gaps: [],
     wordings: [wording('q1', subject)],

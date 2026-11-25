@@ -1,15 +1,16 @@
 import { Button } from '@keboola/design'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { IndexBody, Note, relativeAgo, StateView, StatusMark, type Column } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { READINESS_ALL, READINESS_KEY } from './keys'
 import { checkStats, checkStatus, checkTitle } from './present'
 import { CheckFix } from './ReadinessFix'
-import { isDisclosureRow, readinessBanner } from './readiness'
+import { isDisclosureRow, readinessBanner, waitsForLender } from './readiness'
 import type { WorkflowCheck, WorkflowShow } from './types'
 import { useNow } from './useNow'
 import { pluralize } from '../../patterns/pluralize'
@@ -37,11 +38,13 @@ export function ReadinessTab({
   show,
   reduced = false,
   versionOverride = null,
+  isOwner = false,
 }: {
   api: ApiClient
   show: WorkflowShow
   reduced?: boolean
   versionOverride?: number | null
+  isOwner?: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -66,6 +69,16 @@ export function ReadinessTab({
   const pending = local.isPending || (live && probed.isFetching)
   const error =
     (live && probed.isError ? probed.error : null) ?? (local.isError ? local.error : null)
+  const askLenders = useMutation({
+    mutationFn: () => client.askLenders(id, report?.version_number ?? version),
+    onSuccess: (result) =>
+      toast.success(
+        result.asked > 0
+          ? `Asked ${pluralize(result.asked, 'person', 'people')} to lend what this version needs.`
+          : 'Nobody to ask: this version waits for no consent or lent agent.',
+      ),
+    onError: (failure: unknown) => toast.error(workflowError(failure)),
+  })
 
   if (local.isError && isForbidden(local.error)) {
     return (
@@ -101,6 +114,17 @@ export function ReadinessTab({
         }
         actions={
           <>
+            {isOwner && !reduced && checks.some(waitsForLender) && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={askLenders.isPending}
+                onClick={() => askLenders.mutate()}
+              >
+                {askLenders.isPending ? 'Asking…' : 'Ask lenders'}
+              </Button>
+            )}
             {!reduced && (
               <Button
                 type="button"

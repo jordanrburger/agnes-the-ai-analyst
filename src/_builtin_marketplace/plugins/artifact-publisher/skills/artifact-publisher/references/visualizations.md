@@ -356,12 +356,14 @@ bundle uses Mermaid already does this.
 - **A plain HTML `<table>` styled with `--ds-*` tokens** is usually the right
   answer for tabular data that doesn't need sorting/filtering — simpler than
   reaching for Tabulator.
-- **Fonts.** Prefer the bundled families:
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans, served from the reader host. Any
-  other font must be embedded as a `data:` URI `@font-face`. A Google Fonts
-  `<link>` (which a design-system bundle may list) does NOT load — the
-  policy refuses external stylesheets — so the font stack's fallback
-  family is used instead.
+- **Fonts.** Fonts are local:
+  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` loads Archivo, Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito and Source Serif 4 on
+  every instance, plus DM Sans, Lato, Lora, Merriweather, Montserrat, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3 and Work Sans where the instance has the browser editor on,
+  served from the reader host; use them by family name. Any other font must
+  be embedded as a `data:` URI `@font-face`. A Google Fonts (or any other
+  external) `<link>` does NOT load: the reader blocks it so a reader's IP
+  address is not sent to a third party, and the font stack's fallback family
+  is used instead.
 - **Images** as `data:` URIs (or `blob:` URLs you create in script);
   `img-src` accepts nothing else, not even the reader host, apart from this
   artifact's own stored files (`agnes-asset:` markers).

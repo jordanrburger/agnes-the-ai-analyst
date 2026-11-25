@@ -55,13 +55,6 @@
  * still exists so Agnes-owned chrome pages on the host can '<link>' the same
  * look, and so the rules are reviewable as CSS rather than as a JS string.
  *
- * Every background is written 'var(--token, #hex)': the reader menu lands in a
- * document that has none of Agnes's design tokens (a self-contained
- * artifact, possibly with its own '--*' names), so a working fallback is
- * mandatory — and the fallback form is also what keeps the raw-hex design
- * guard satisfied. Dark values live under 'prefers-color-scheme', which is the
- * only theme signal available inside somebody else's document.
- *
  * Class prefix 'pubmenu-' and a z-index just under the 32-bit ceiling: the
  * document this is injected into is author-controlled and may itself stack
  * things high.
@@ -76,6 +69,22 @@
  * 'max-height' + 'overflow: auto' below stay only as a safety net.
  */
 
+:where(:root) {
+  --pubmenu-accent: #1442e0;
+  --pubmenu-on-accent: #ffffff;
+  --pubmenu-danger: #c62828;
+  --pubmenu-on-danger: #ffffff;
+  --pubmenu-accent-ink: #1442e0;
+  --pubmenu-ink: #0d1622;
+  --pubmenu-ink-2: #38455a;
+  --pubmenu-muted: #697687;
+  --pubmenu-line: #d8e0ea;
+  --pubmenu-grid: #e6ecf3;
+  --pubmenu-panel: #ffffff;
+  --pubmenu-paper: #f6f8fb;
+  --pubmenu-lift: rgba(13, 22, 34, .22);
+  --pubmenu-lift-panel: rgba(13, 22, 34, .22);
+}
 .pubmenu-btn {
   position: fixed;
   right: 1rem;
@@ -85,25 +94,25 @@
   height: 44px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--pubmenu-accent, #1442e0);
-  background: var(--pubmenu-accent, #1442e0);
-  color: var(--pubmenu-on-accent, #ffffff);
+  border: 1px solid var(--pubmenu-accent);
+  background: var(--pubmenu-accent);
+  color: var(--pubmenu-on-accent);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+  box-shadow: 0 6px 22px var(--pubmenu-lift);
 }
 .pubmenu-btn:hover { opacity: .9; }
-.pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+.pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 2px; }
 .pubmenu-bar {
   display: block;
   width: 18px;
   height: 2px;
   border-radius: 1px;
-  background: var(--pubmenu-on-accent, #ffffff);
+  background: var(--pubmenu-on-accent);
 }
 
 /* Presenting (spec §3): the presenter toolbar's own controls (including its
@@ -124,11 +133,11 @@ html.agnes-presenting .pubmenu { display: none; }
   width: min(23rem, calc(100vw - 2rem));
   max-height: min(34rem, calc(100dvh - 6rem));
   overflow: auto;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border: 1px solid var(--pubmenu-line);
   border-radius: 10px;
-  background: var(--pubmenu-panel, #ffffff);
-  color: var(--pubmenu-ink, #0d1622);
-  box-shadow: 0 10px 34px rgba(13, 22, 34, .22);
+  background: var(--pubmenu-panel);
+  color: var(--pubmenu-ink);
+  box-shadow: 0 10px 34px var(--pubmenu-lift-panel);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .82rem;
   line-height: 1.45;
@@ -147,7 +156,7 @@ html.agnes-presenting .pubmenu { display: none; }
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: var(--pubmenu-ink, #0d1622);
+  color: var(--pubmenu-ink);
 }
 .pubmenu-close {
   flex: none;
@@ -158,14 +167,14 @@ html.agnes-presenting .pubmenu { display: none; }
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--pubmenu-muted, #697687);
+  color: var(--pubmenu-muted);
   cursor: pointer;
 }
-.pubmenu-close:hover { color: var(--pubmenu-ink, #0d1622); }
-.pubmenu-close:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 1px; }
+.pubmenu-close:hover { color: var(--pubmenu-ink); }
+.pubmenu-close:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 1px; }
 
-.pubmenu-status { padding-bottom: .6rem; border-bottom: 1px solid var(--pubmenu-grid, #e6ecf3); }
-.pubmenu-status p { margin: .18rem 0; color: var(--pubmenu-ink-2, #38455a); }
+.pubmenu-status { padding-bottom: .6rem; border-bottom: 1px solid var(--pubmenu-grid); }
+.pubmenu-status p { margin: .18rem 0; color: var(--pubmenu-ink-2); }
 .pubmenu-status p[hidden] { display: none; }
 
 .pubmenu-actions { display: flex; gap: .5rem; margin: .7rem 0; }
@@ -181,21 +190,21 @@ html.agnes-presenting .pubmenu { display: none; }
   cursor: pointer;
   padding: .45rem .55rem;
   border-radius: 6px;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink, #0d1622);
+  border: 1px solid var(--pubmenu-line);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
   text-decoration: none;
 }
-.pubmenu-action:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-action:hover { border-color: var(--pubmenu-accent); }
 
-.pubmenu-group { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid, #e6ecf3); }
+.pubmenu-group { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid); }
 .pubmenu-group-label {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .66rem;
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
-  color: var(--pubmenu-muted, #697687);
+  color: var(--pubmenu-muted);
   margin-bottom: .3rem;
 }
 .pubmenu-row { padding: .3rem 0; }
@@ -207,12 +216,12 @@ html.agnes-presenting .pubmenu { display: none; }
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--pubmenu-accent-ink, #1442e0);
+  color: var(--pubmenu-accent-ink);
   text-decoration: none;
   cursor: pointer;
 }
 .pubmenu-row-title:hover { text-decoration: underline; }
-.pubmenu-row-note { margin: .1rem 0 0; color: var(--pubmenu-ink-2, #38455a); font-size: .74rem; }
+.pubmenu-row-note { margin: .1rem 0 0; color: var(--pubmenu-ink-2); font-size: .74rem; }
 
 .pubmenu-copy {
   font: inherit;
@@ -221,22 +230,25 @@ html.agnes-presenting .pubmenu { display: none; }
   margin-top: .3rem;
   padding: .25rem .55rem;
   border-radius: 6px;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink, #0d1622);
+  border: 1px solid var(--pubmenu-line);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
 }
-.pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-copy:hover { border-color: var(--pubmenu-accent); }
 .pubmenu-copy[hidden] { display: none; }
 .pubmenu-copy[aria-disabled="true"] { cursor: not-allowed; opacity: .6; }
+.pubmenu-copy:disabled { cursor: progress; opacity: .6; }
+a.pubmenu-copy { display: inline-block; text-decoration: none; }
+a.pubmenu-copy[hidden] { display: none; }
 .pubmenu-url {
   display: block;
   width: 100%;
   margin-top: .35rem;
   padding: .3rem .4rem;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border: 1px solid var(--pubmenu-line);
   border-radius: 6px;
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink-2, #38455a);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink-2);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .72rem;
   box-sizing: border-box;
@@ -245,13 +257,13 @@ html.agnes-presenting .pubmenu { display: none; }
 .pubmenu-foot {
   margin: .3rem -.95rem 0;
   padding: .55rem .95rem;
-  border-top: 1px solid var(--pubmenu-grid, #e6ecf3);
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-muted, #697687);
+  border-top: 1px solid var(--pubmenu-grid);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-muted);
   font-size: .72rem;
   border-radius: 0 0 9px 9px;
 }
-.pubmenu-foot a { color: var(--pubmenu-muted, #697687); text-decoration: underline; }
+.pubmenu-foot a { color: var(--pubmenu-muted); text-decoration: underline; }
 
 /* Mobile (spec §8.5 v2): a bottom sheet rather than a floating card, full
    width, anchored to the viewport's bottom edge, with 44px minimum touch
@@ -276,37 +288,20 @@ html.agnes-presenting .pubmenu { display: none; }
 }
 
 @media (prefers-color-scheme: dark) {
-  .pubmenu-btn {
-    border-color: #7aa2ff;
-    background: #7aa2ff;
-    color: #0b1119;
-    box-shadow: 0 6px 22px rgba(0, 0, 0, .55);
+  :where(:root) {
+    --pubmenu-accent: #7aa2ff;
+    --pubmenu-on-accent: #0b1119;
+    --pubmenu-accent-ink: #9dbaff;
+    --pubmenu-ink: #e7edf5;
+    --pubmenu-ink-2: #b3c0d1;
+    --pubmenu-muted: #8e9cae;
+    --pubmenu-line: #22303f;
+    --pubmenu-grid: #141e2b;
+    --pubmenu-panel: #111a25;
+    --pubmenu-paper: #0b1119;
+    --pubmenu-lift: rgba(0, 0, 0, .55);
+    --pubmenu-lift-panel: rgba(0, 0, 0, .6);
   }
-  .pubmenu-btn:focus-visible { outline-color: #e7edf5; }
-  .pubmenu-bar { background: #0b1119; }
-  .pubmenu {
-    border-color: #22303f;
-    background: #111a25;
-    color: #e7edf5;
-    box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
-  }
-  .pubmenu-head h2 { color: #e7edf5; }
-  .pubmenu-close { color: #8e9cae; }
-  .pubmenu-close:hover { color: #e7edf5; }
-  .pubmenu-close:focus-visible { outline-color: #e7edf5; }
-  .pubmenu-status { border-top-color: #141e2b; border-bottom-color: #141e2b; }
-  .pubmenu-status p { color: #b3c0d1; }
-  .pubmenu-action { border-color: #22303f; background: #0b1119; color: #e7edf5; }
-  .pubmenu-action:hover { border-color: #7aa2ff; }
-  .pubmenu-group { border-top-color: #141e2b; }
-  .pubmenu-group-label { color: #8e9cae; }
-  .pubmenu-row-title { color: #9dbaff; }
-  .pubmenu-row-note { color: #b3c0d1; }
-  .pubmenu-copy { border-color: #22303f; background: #0b1119; color: #e7edf5; }
-  .pubmenu-copy:hover { border-color: #7aa2ff; }
-  .pubmenu-url { border-color: #22303f; background: #0b1119; color: #b3c0d1; }
-  .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
-  .pubmenu-foot a { color: #8e9cae; }
 }
 
 .pubspace-return .pubmenu-btn {
@@ -332,9 +327,9 @@ html.agnes-presenting .pubspace-return { display: none; }
   min-height: 36px;
   padding: .35rem .85rem;
   border-radius: 999px;
-  border: 1px solid var(--pubmenu-accent, #1442e0);
-  background: var(--pubmenu-accent, #1442e0);
-  color: var(--pubmenu-on-accent, #ffffff);
+  border: 1px solid var(--pubmenu-accent);
+  background: var(--pubmenu-accent);
+  color: var(--pubmenu-on-accent);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .82rem;
   font-weight: 600;
@@ -347,14 +342,84 @@ html.agnes-presenting .pubspace-return { display: none; }
 }
 .pubchip[hidden] { display: none; }
 .pubchip:hover { opacity: .9; }
-.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 2px; }
 html.agnes-presenting .pubchip { display: none; }
+.pubchips {
+  position: fixed;
+  z-index: 2147483101;
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 1rem);
+  gap: .4rem;
+}
+.pubchips[hidden] { display: none; }
+.pubchips .pubchip { position: static; }
+html.agnes-presenting .pubchips { display: none; }
 @media (max-width: 600px) {
   .pubchip { min-height: 44px; padding: .5rem 1rem; }
 }
 @media (prefers-color-scheme: dark) {
   .pubchip { border-color: #7aa2ff; background: #7aa2ff; color: #0b1119; }
   .pubchip:focus-visible { outline-color: #e7edf5; }
+}
+
+.pubmenu-presence[hidden] { display: none; }
+.pubmenu-presence p[hidden] { display: none; }
+.pubmenu-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.pubmenu-faces { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .1rem 0 .15rem; }
+.pubmenu-faces:empty { display: none; }
+.pubmenu-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 .3rem;
+  border-radius: 999px;
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
+  font-size: .66rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.pubmenu-face-more { color: var(--pubmenu-ink-2); }
+
+.pubmenu-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  z-index: 2147483098;
+  box-sizing: border-box;
+  width: min(24rem, calc(100vw - 2rem));
+  transform: translateX(-50%);
+  padding: .65rem .8rem;
+  border: 1px solid var(--pubmenu-line);
+  border-radius: 10px;
+  background: var(--pubmenu-panel);
+  color: var(--pubmenu-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .78rem;
+  line-height: 1.4;
+  box-shadow: 0 6px 22px var(--pubmenu-lift-panel);
+}
+.pubmenu-notice p { margin: 0; }
+.pubmenu-notice p[hidden] { display: none; }
+.pubmenu-notice .pubmenu-actions { margin: .5rem 0 0; }
+.pubmenu-notice .pubmenu-action:disabled { cursor: progress; opacity: .6; }
+html.agnes-presenting .pubmenu-notice { display: none; }
+@media (max-width: 600px) {
+  .pubmenu-notice { bottom: 4.2rem; }
 }
 `;
   /* --- end menu.css --- */
@@ -425,6 +490,10 @@ html.agnes-presenting .pubchip { display: none; }
   if (manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0) {
     manageUrl = "";
   }
+  var sharingUrl = script.getAttribute("data-sharing") || "";
+  if (sharingUrl.indexOf("https:") !== 0 && sharingUrl.indexOf("http:") !== 0) {
+    sharingUrl = "";
+  }
   var editUrl = script.getAttribute("data-edit") || "";
   if (editUrl.indexOf("https:") !== 0 && editUrl.indexOf("http:") !== 0) {
     editUrl = "";
@@ -488,6 +557,11 @@ html.agnes-presenting .pubchip { display: none; }
       }
     } catch (_) {}
   }
+  var linkUrl = copyUrl;
+  var suppliedShareUrl = script.getAttribute("data-share-url") || "";
+  if (copyUrl === origin + base && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
+    linkUrl = suppliedShareUrl;
+  }
 
   var style = document.createElement("style");
   style.textContent = CSS;
@@ -512,7 +586,7 @@ html.agnes-presenting .pubchip { display: none; }
   if (openComments > 0 && !isHidden("comment")) {
     var countBadge = el("span", "pubmenu-count", openComments > 99 ? "99+" : String(openComments));
     countBadge.style.cssText = "position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;" +
-      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--pubmenu-danger,#c62828);color:var(--pubmenu-on-accent,#fff);" +
+      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--pubmenu-danger);color:var(--pubmenu-on-danger);" +
       "font:700 11px/20px system-ui,sans-serif;text-align:center;pointer-events:none";
     btn.appendChild(countBadge);
     btn.setAttribute("aria-label", btn.getAttribute("aria-label") + ", " + openComments +
@@ -685,7 +759,30 @@ html.agnes-presenting .pubchip { display: none; }
       (shownAt ? " (" + shownAt + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");
     var notes = [];
-    if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
+    var refusals = info.refusals || [];
+    for (var r = 0; r < refusals.length; r++) {
+      var refusal = refusals[r];
+      var source = refusal.source || "the source";
+      if (refusal.kind === "needs_connection") {
+        notes.push("Connect " + source + " to see these numbers.");
+      } else if (refusal.kind === "budget_exhausted") {
+        notes.push("Daily limit reached" + (refusal.refreshed_at ? "; showing numbers from " + refusal.refreshed_at : "") + ".");
+      } else if (refusal.kind === "forbidden" || refusal.kind === "unavailable") {
+        notes.push("No access to " + source + " for these numbers.");
+      }
+    }
+    if (info.incomplete) { notes.push("Numbers may be incomplete."); }
+    if (info.stale) { notes.push("Some numbers are from an earlier refresh."); }
+    var failed = null;
+    var listed = info.queries || [];
+    for (var k = 0; k < listed.length; k++) {
+      if (listed[k] && listed[k].last_error && !listed[k].refusal) { failed = listed[k]; break; }
+    }
+    if (failed) {
+      notes.push("Last refresh of " + (failed.name || "a query") + " reported: " + failed.last_error);
+    } else if (info.last_error && !refusals.length) {
+      notes.push("Last refresh reported: " + info.last_error);
+    }
     if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
@@ -726,28 +823,57 @@ html.agnes-presenting .pubchip { display: none; }
      menu -- everything else is a compact text row below. Omitted entirely
      when both are hidden/unavailable. */
   var actions = el("div", "pubmenu-actions");
+  var actionCount = 0;
   var copy = null;
   var field = null;
+  if (sharingUrl) {
+    var sharingLink = el("a", "pubmenu-action", "Share");
+    sharingLink.href = sharingUrl;
+    actions.appendChild(sharingLink);
+    actionCount += 1;
+  }
   if (!isHidden("copy_link")) {
     copy = el("button", "pubmenu-action", "Copy link");
     copy.type = "button";
     actions.appendChild(copy);
+    actionCount += 1;
     field = document.createElement("input");
     field.className = "pubmenu-url";
     field.readOnly = true;
     field.hidden = true;
     field.setAttribute("aria-label", "Link to this document");
-    field.value = copyUrl;
+    field.value = linkUrl;
   }
   var showCommentCount = openComments > 0 && !isHidden("comment");
   if ((mayComment || showCommentCount) && !isHidden("comment")) {
     var commentLink = el("a", "pubmenu-action", showCommentCount ? "Open comments (" + openComments + ")" : "Comment");
     commentLink.href = base + (pageId && /^[1-9][0-9]{0,8}$/.test(version) ? "/v/" + version : "") + "/review";
     actions.appendChild(commentLink);
+    actionCount += 1;
   }
-  if (actions.childNodes.length) {
+  if (actionCount) {
     panel.appendChild(actions);
     if (field) { panel.appendChild(field); }
+  }
+
+  var manualCopy = false;
+  function showManualCopy(url) {
+    if (!copy || !field) { return; }
+    field.value = url;
+    manualCopy = true;
+    setOpen(true);
+    field.hidden = false;
+    field.focus();
+    field.select();
+    copy.textContent = "Copy it from here";
+  }
+
+  function resetManualCopy() {
+    if (!manualCopy) { return; }
+    manualCopy = false;
+    field.value = linkUrl;
+    field.hidden = true;
+    copy.textContent = "Copy link";
   }
 
   if (copy) {
@@ -782,6 +908,202 @@ html.agnes-presenting .pubchip { display: none; }
     container.appendChild(r);
   }
 
+  var presenceGroup = group("Reading now");
+  presenceGroup.classList.add("pubmenu-presence");
+  presenceGroup.hidden = true;
+  var presenceFaces = el("div", "pubmenu-faces");
+  presenceFaces.setAttribute("aria-hidden", "true");
+  var presenceSummary = el("p", "pubmenu-row-note", "");
+  presenceSummary.setAttribute("aria-hidden", "true");
+  var presenceSpoken = el("p", "pubmenu-sr", "");
+  var presenceSelf = el("p", "pubmenu-row-note", "");
+  var presenceToggle = el("button", "pubmenu-copy", "Hide my cursor");
+  presenceToggle.type = "button";
+  presenceToggle.hidden = true;
+  var presenceShow = showLink("pubmenu-copy");
+  presenceShow.hidden = true;
+  var presenceError = el("p", "pubmenu-row-note", "");
+  presenceError.hidden = true;
+  presenceGroup.appendChild(presenceFaces);
+  presenceGroup.appendChild(presenceSummary);
+  presenceGroup.appendChild(presenceSpoken);
+  presenceGroup.appendChild(presenceSelf);
+  presenceGroup.appendChild(presenceToggle);
+  presenceGroup.appendChild(presenceShow);
+  presenceGroup.appendChild(presenceError);
+  panel.appendChild(presenceGroup);
+  var presenceBusy = false;
+  var presenceNotice = null;
+  var presenceNoticeDone = false;
+
+  function showLink(cls) {
+    var link = el("a", cls, "Show my cursor ↗");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.setAttribute("aria-label", "Show my cursor (opens in a new tab)");
+    return link;
+  }
+
+  function presenceApi() {
+    var api = window.AgnesPresence;
+    return api && typeof api.state === "function" && typeof api.setVisibility === "function" ? api : null;
+  }
+
+  function presenceState() {
+    var api = presenceApi();
+    if (!api) { return null; }
+    try { return api.state(); } catch (_) { return null; }
+  }
+
+  function initials(name) {
+    var words = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) { return "?"; }
+    var first = Array.from(words[0])[0] || "";
+    var last = words.length > 1 ? Array.from(words[words.length - 1])[0] || "" : "";
+    return (first + last).toUpperCase();
+  }
+
+  function faceInk(hex) {
+    var lum = [1, 3, 5].map(function (at) {
+      var c = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    var l = 0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2];
+    return (l + 0.05) / 0.058 >= 1.05 / (l + 0.05) ? "rgb(13, 22, 34)" : "rgb(255, 255, 255)";
+  }
+
+  function othersWord(n) {
+    return n + (n === 1 ? " other" : " others") + " reading now";
+  }
+
+  var CHOICE_FAILED = "Couldn't save your choice. Try again.";
+
+  function choosePresence(next) {
+    var api = presenceApi();
+    if (!api) { return Promise.resolve(false); }
+    var call;
+    try { call = api.setVisibility(next); } catch (_) { call = Promise.reject(_); }
+    return Promise.resolve(call).then(function () { return true; }, function () { return false; });
+  }
+
+  function closePresenceNotice(chosen) {
+    if (chosen) { presenceNoticeDone = true; }
+    if (presenceNotice && presenceNotice.contains(document.activeElement)) { btn.focus(); }
+    if (presenceNotice && presenceNotice.parentNode) { presenceNotice.parentNode.removeChild(presenceNotice); }
+    presenceNotice = null;
+  }
+
+  function openPresenceNotice(choiceUrl) {
+    if (presenceNotice || presenceNoticeDone || !choiceUrl) { return; }
+    if (!window.matchMedia || !window.matchMedia("(any-pointer: fine)").matches) { return; }
+    presenceNotice = el("div", "pubmenu-notice");
+    presenceNotice.setAttribute("role", "region");
+    presenceNotice.setAttribute("aria-labelledby", "pubmenu-notice-text");
+    presenceNotice.setAttribute("data-agnes-chrome", "");
+    var question = el("p", null, "Show your cursor and name to others reading the same page? This applies to every artifact you open.");
+    question.id = "pubmenu-notice-text";
+    presenceNotice.appendChild(question);
+    var choices = el("div", "pubmenu-actions");
+    var showBtn = showLink("pubmenu-action");
+    showBtn.href = choiceUrl;
+    var stayBtn = el("button", "pubmenu-action", "Hide my cursor");
+    stayBtn.type = "button";
+    choices.appendChild(showBtn);
+    choices.appendChild(stayBtn);
+    presenceNotice.appendChild(choices);
+    var noticeError = el("p", null, "");
+    noticeError.hidden = true;
+    presenceNotice.appendChild(noticeError);
+    function pick(next) {
+      stayBtn.disabled = true;
+      noticeError.hidden = true;
+      choosePresence(next).then(function (saved) {
+        if (saved) {
+          closePresenceNotice(true);
+          renderPresence();
+          return;
+        }
+        stayBtn.disabled = false;
+        noticeError.hidden = false;
+        noticeError.textContent = CHOICE_FAILED + " You can change it later in the " + menuLabel.toLowerCase() + ".";
+      });
+    }
+    stayBtn.addEventListener("click", function () { pick("hidden"); });
+    (document.body || document.documentElement).appendChild(presenceNotice);
+  }
+
+  function renderPresence() {
+    var info = presenceState();
+    if (!info || info.status === "off") {
+      presenceGroup.hidden = true;
+      closePresenceNotice(false);
+      return;
+    }
+    if (info.status !== "live") {
+      presenceGroup.hidden = true;
+      return;
+    }
+    presenceGroup.hidden = false;
+    var people = Array.isArray(info.people) ? info.people.filter(function (person) {
+      return person && typeof person.name === "string";
+    }) : [];
+    var shown = info.visibility === "visible";
+    var total = typeof info.count === "number" && isFinite(info.count) ? Math.floor(info.count) : 0;
+    var others = Math.max(people.length, total - (shown ? 1 : 0));
+    var faces = people.slice(0, 5);
+    presenceFaces.textContent = "";
+    faces.forEach(function (person) {
+      var face = el("span", "pubmenu-face", initials(person.name));
+      face.title = person.name;
+      if (typeof person.color === "string" && /^#[0-9a-fA-F]{6}$/.test(person.color)) {
+        face.style.backgroundColor = person.color;
+        face.style.color = faceInk(person.color);
+      }
+      presenceFaces.appendChild(face);
+    });
+    if (others > faces.length) {
+      presenceFaces.appendChild(el("span", "pubmenu-face pubmenu-face-more", "+" + (others - faces.length)));
+    }
+    var summary = others === 0 ? "No others reading now" : othersWord(others);
+    presenceSummary.textContent = summary;
+    var named = people.slice(0, 10).map(function (person) { return person.name; });
+    var spoken = summary;
+    if (named.length) {
+      spoken += ": " + named.join(", ") + (others > named.length ? " and " + (others - named.length) + " more" : "");
+    }
+    presenceSpoken.textContent = spoken;
+    presenceSelf.textContent = shown
+      ? "Others reading see your cursor and name"
+      : "Others reading don't see your cursor";
+    var choiceUrl = typeof info.choiceUrl === "string" && /^https?:/.test(info.choiceUrl) ? info.choiceUrl : "";
+    presenceToggle.hidden = !shown;
+    presenceShow.hidden = shown || !choiceUrl;
+    if (choiceUrl) { presenceShow.href = choiceUrl; } else { presenceShow.removeAttribute("href"); }
+    if (info.visibility === "unset") { openPresenceNotice(choiceUrl); } else { closePresenceNotice(true); }
+  }
+
+  presenceToggle.addEventListener("click", function () {
+    var info = presenceState();
+    if (!info || presenceBusy) { return; }
+    presenceBusy = true;
+    presenceToggle.disabled = true;
+    presenceError.hidden = true;
+    choosePresence("hidden").then(function (saved) {
+      presenceBusy = false;
+      presenceToggle.disabled = false;
+      if (saved) {
+        closePresenceNotice(true);
+      } else {
+        presenceError.hidden = false;
+        presenceError.textContent = CHOICE_FAILED;
+      }
+      renderPresence();
+      if (saved) { (presenceShow.hidden ? closeBtn : presenceShow).focus(); }
+    });
+  });
+  document.addEventListener("agnes:presence", renderPresence);
+  renderPresence();
+
   /* --- group: Read --------------------------------------------------------
      Omitted entirely (label included) when every row in it is hidden or
      unavailable. */
@@ -814,6 +1136,12 @@ html.agnes-presenting .pubchip { display: none; }
     var markdownLink = el("a", "pubmenu-row-title", "Download Markdown");
     markdownLink.href = base + "/export/markdown" + (version ? (pageId ? "?version=" : "?v=") + encodeURIComponent(version) : "");
     groupRow(readGroup, markdownLink);
+    readRows += 1;
+  }
+  if (script.getAttribute("data-xlsx") === "1" && !isHidden("xlsx")) {
+    var xlsxLink = el("a", "pubmenu-row-title", "Download xlsx");
+    xlsxLink.href = base + "/sheet.xlsx" + (version ? "?v=" + encodeURIComponent(version) : "");
+    groupRow(readGroup, xlsxLink);
     readRows += 1;
   }
   if (script.getAttribute("data-numbers") === "1") {
@@ -943,6 +1271,7 @@ html.agnes-presenting .pubchip { display: none; }
   }
 
   function setOpen(open) {
+    if (!open) { resetManualCopy(); }
     panel.hidden = !open;
     btn.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) {
@@ -983,89 +1312,49 @@ html.agnes-presenting .pubchip { display: none; }
     }
   });
 
-  if (script.getAttribute("data-selection-comment") === "1" && mayComment && !isHidden("comment") &&
-      !spaceHome && !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
+  var passageApi = window.AgnesPassage;
+  var chipComment = script.getAttribute("data-selection-comment") === "1" && mayComment && !isHidden("comment");
+  var chipCopy = !!copy && !!passageApi && typeof passageApi.linkFor === "function";
+  if ((chipComment || chipCopy) && passageApi && typeof passageApi.capture === "function" &&
+      !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
     (function () {
-      var CTX = 32;
       var MAX_EXACT = 2000;
       var DELAY_MS = 200;
       var BLOCKED = "[data-agnes-chrome], input, textarea, select, [contenteditable]:not([contenteditable=false])";
-      var chip = el("a", "pubchip", "Comment");
-      chip.setAttribute("data-agnes-chrome", "");
-      chip.hidden = true;
-      (document.body || document.documentElement).appendChild(chip);
+      var bar = el("div", "pubchips");
+      bar.setAttribute("data-agnes-chrome", "");
+      bar.hidden = true;
+      var chip = null;
+      if (chipComment) {
+        chip = el("a", "pubchip", "Comment");
+        bar.appendChild(chip);
+      }
+      var linkChip = null;
+      if (chipCopy) {
+        linkChip = el("button", "pubchip", "Copy link");
+        linkChip.type = "button";
+        bar.appendChild(linkChip);
+      }
+      (document.body || document.documentElement).appendChild(bar);
       var timer = null;
+      var picked = null;
+      var copiedTimer = null;
 
       function blocked(node) {
         var holder = node && node.nodeType === 1 ? node : node && node.parentNode;
         return !holder || !holder.closest || !!holder.closest(BLOCKED);
       }
 
-      function flatten() {
-        var parts = [];
-        var text = "";
-        var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
-        var node;
-        while ((node = walker.nextNode())) {
-          var tag = node.parentNode ? node.parentNode.nodeName : "";
-          if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") { continue; }
-          if (node.parentNode && node.parentNode.closest && node.parentNode.closest("[data-agnes-chrome]")) { continue; }
-          var value = node.nodeValue || "";
-          if (!value) { continue; }
-          parts.push({ node: node, start: text.length, end: text.length + value.length });
-          text += value;
-        }
-        return { text: text, parts: parts };
-      }
-
-      function offsetOf(flat, container, offset) {
-        for (var i = 0; i < flat.parts.length; i++) {
-          if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
-        }
-        if (!container || container.nodeType === 3) { return -1; }
-        try {
-          var boundary = document.createRange();
-          boundary.setStart(container, offset);
-          boundary.collapse(true);
-          for (var j = 0; j < flat.parts.length; j++) {
-            if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
-          }
-          return flat.text.length;
-        } catch (err) {
-          return -1;
-        }
-      }
-
       function read() {
         var selection = window.getSelection();
         if (!selection || selection.isCollapsed || selection.rangeCount === 0) { return null; }
         if (blocked(selection.anchorNode) || blocked(selection.focusNode)) { return null; }
-        var range = selection.getRangeAt(0);
-        var flat = flatten();
-        var start = offsetOf(flat, range.startContainer, range.startOffset);
-        var end = offsetOf(flat, range.endContainer, range.endOffset);
-        if (start < 0 || end <= start) { return null; }
-        var exact = flat.text.slice(start, end);
-        var lead = exact.length - exact.replace(/^\s+/, "").length;
-        var trail = exact.length - exact.replace(/\s+$/, "").length;
-        if (lead + trail >= exact.length) { return null; }
-        start += lead;
-        end -= trail;
-        exact = exact.slice(lead, exact.length - trail);
-        if (exact.length > MAX_EXACT) {
-          exact = exact.slice(0, MAX_EXACT);
-          end = start + exact.length;
-        }
-        var rects = range.getClientRects();
-        var rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
-        return {
-          rect: rect,
-          spec: {
-            exact: exact,
-            prefix: flat.text.slice(Math.max(0, start - CTX), start),
-            suffix: flat.text.slice(end, end + CTX)
-          }
-        };
+        var captured = passageApi.capture(selection);
+        if (!captured) { return null; }
+        var review = passageApi.selector(captured.text, captured.start, captured.end, MAX_EXACT);
+        var link = passageApi.selector(captured.text, captured.start, captured.end, passageApi.LINK_EXACT);
+        if (!review || !link) { return null; }
+        return { rect: captured.rect, review: review, link: link };
       }
 
       function reviewUrl(spec) {
@@ -1079,29 +1368,38 @@ html.agnes-presenting .pubchip { display: none; }
         var height = vv ? vv.height : window.innerHeight;
         var offsetX = vv ? vv.offsetLeft : 0;
         var offsetY = vv ? vv.offsetTop : 0;
-        chip.hidden = false;
-        var chipWidth = chip.offsetWidth || 80;
-        var chipHeight = chip.offsetHeight || 36;
-        var left = Math.min(Math.max(rect.left, offsetX + 8), offsetX + width - chipWidth - 8);
+        bar.hidden = false;
+        var barWidth = bar.offsetWidth || 160;
+        var barHeight = bar.offsetHeight || 36;
+        var left = Math.min(Math.max(rect.left, offsetX + 8), offsetX + width - barWidth - 8);
         var top = rect.bottom + 8;
-        if (top + chipHeight > offsetY + height - 8) { top = Math.max(offsetY + 8, rect.top - chipHeight - 8); }
-        chip.style.left = Math.max(0, left) + "px";
-        chip.style.top = Math.max(0, top) + "px";
+        if (top + barHeight > offsetY + height - 8) { top = Math.max(offsetY + 8, rect.top - barHeight - 8); }
+        bar.style.left = Math.max(0, left) + "px";
+        bar.style.top = Math.max(0, top) + "px";
+      }
+
+      function resetLinkChip() {
+        if (copiedTimer !== null) { window.clearTimeout(copiedTimer); copiedTimer = null; }
+        if (linkChip) { linkChip.textContent = "Copy link"; }
       }
 
       function hide() {
-        chip.hidden = true;
-        chip.removeAttribute("href");
+        bar.hidden = true;
+        picked = null;
+        if (chip) { chip.removeAttribute("href"); }
+        resetLinkChip();
       }
 
       function update() {
         timer = null;
-        if (document.activeElement === chip) { return; }
+        if (bar.contains(document.activeElement)) { return; }
         if (document.documentElement.classList.contains("agnes-presenting")) { hide(); return; }
-        var picked = read();
-        if (!picked) { hide(); return; }
-        chip.href = reviewUrl(picked.spec);
-        place(picked.rect);
+        var next = read();
+        if (!next) { hide(); return; }
+        picked = next;
+        if (chip) { chip.href = reviewUrl(next.review); }
+        resetLinkChip();
+        place(next.rect);
       }
 
       function schedule() {
@@ -1109,21 +1407,39 @@ html.agnes-presenting .pubchip { display: none; }
         timer = window.setTimeout(update, DELAY_MS);
       }
 
-      chip.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
-      chip.addEventListener("blur", schedule);
+      if (linkChip) {
+        linkChip.addEventListener("click", function () {
+          var url = picked ? passageApi.linkFor(copyUrl, base, version, window.location.hash, picked.link) : null;
+          if (!url) { return; }
+          function fallback() {
+            hide();
+            showManualCopy(url);
+          }
+          if (!navigator.clipboard || !navigator.clipboard.writeText) { window.setTimeout(fallback, 0); return; }
+          navigator.clipboard.writeText(url).then(function () {
+            linkChip.textContent = "Link copied";
+            if (copiedTimer !== null) { window.clearTimeout(copiedTimer); }
+            copiedTimer = window.setTimeout(resetLinkChip, 2000);
+          }, fallback);
+        });
+      }
+      Array.prototype.forEach.call(bar.children, function (action) {
+        action.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+        action.addEventListener("blur", schedule);
+      });
       document.addEventListener("selectionchange", schedule);
-      window.addEventListener("scroll", function () { if (!chip.hidden) { schedule(); } }, { passive: true });
-      window.addEventListener("resize", function () { if (!chip.hidden) { schedule(); } });
+      window.addEventListener("scroll", function () { if (!bar.hidden) { schedule(); } }, { passive: true });
+      window.addEventListener("resize", function () { if (!bar.hidden) { schedule(); } });
       if (window.visualViewport) {
-        window.visualViewport.addEventListener("resize", function () { if (!chip.hidden) { schedule(); } });
-        window.visualViewport.addEventListener("scroll", function () { if (!chip.hidden) { schedule(); } });
+        window.visualViewport.addEventListener("resize", function () { if (!bar.hidden) { schedule(); } });
+        window.visualViewport.addEventListener("scroll", function () { if (!bar.hidden) { schedule(); } });
       }
       document.addEventListener("keydown", function (ev) {
-        if (chip.hidden) { return; }
+        if (bar.hidden) { return; }
         if (ev.key === "Escape") { hide(); return; }
         if (ev.key === "Tab" && !ev.shiftKey && (!document.activeElement || document.activeElement === document.body)) {
           ev.preventDefault();
-          chip.focus();
+          bar.firstChild.focus();
         }
       });
     })();

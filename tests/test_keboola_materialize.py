@@ -677,9 +677,6 @@ def test_keboola_materialize_atomic_write_on_failure(tmp_path):
 
 
 def test_keboola_materialize_uses_tmp_path_during_copy(tmp_path, fake_storage_client_parquet):
-    """Atomic-write contract: parquet first lands at a per-process temp, then
-    is os.replaced into <id>.parquet on success. Verified by patching
-    os.replace to capture the (src, dst) pair."""
     output_dir = tmp_path / "data"
     output_dir.mkdir()
 

@@ -301,6 +301,51 @@ def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
     assert r.json()["detail"]["error"] == "invalid_presentation"
 
 
+def _viewer(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "artifact_viewer" else real(name))
+
+
+@pytest.mark.pg_only
+def test_api_open_as_defaults_to_viewer_and_round_trips(state_backend, seeded_app_both, monkeypatch):
+    _viewer(monkeypatch, True)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    assert pub["open_as"] == "viewer"
+
+    for mode in ("full_page", "viewer"):
+        updated = c.patch(base, json={"open_as": mode}, headers=tok)
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["open_as"] == mode
+        assert c.get(base, headers=tok).json()["open_as"] == mode
+
+
+@pytest.mark.pg_only
+def test_api_open_as_is_refused_while_the_viewer_is_off(state_backend, seeded_app_both, monkeypatch):
+    _viewer(monkeypatch, False)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+
+    r = c.patch(f"/api/artifacts/{pub['id']}", json={"open_as": "full_page"}, headers=tok)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_viewer_disabled"
+    assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["open_as"] == "viewer"
+
+
+@pytest.mark.pg_only
+def test_api_invalid_open_as_is_422(state_backend, seeded_app_both, monkeypatch):
+    _viewer(monkeypatch, True)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+
+    r = c.patch(f"/api/artifacts/{pub['id']}", json={"open_as": "sideways"}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_open_as"
+
+
 # -- Task 2: expiry-reminder settings (migration 0168, spec §1 Settings) --
 
 
@@ -690,6 +735,7 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
         "status": pub["status"],
         "head_version": 1,
         "url": pub["url"],
+        "share_url": pub["share_url"],
     }
 
     visibility = c.put(f"{base}/visibility", json={"visibility": "public"}, headers=tok)
@@ -979,6 +1025,9 @@ def test_knowledge_bundle_keeps_hidden_comments_from_a_reader(state_backend, see
     headings = bundle["outline"]["headings"]
     assert [(h["level"], h["text"]) for h in headings] == [(1, "Q3"), (2, "Revenue")]
     assert all(text[h["offset"] :].startswith("#" * h["level"] + " " + h["text"]) for h in headings)
+    assert all("id" not in h and "parent_id" not in h for h in headings)
+    assert all(h["id"].startswith("sec_") for h in owner_view["outline"]["headings"])
+    assert bundle["outline"]["status"] == "ok" and bundle["outline"]["revision"] == 1
     assert bundle["artifact"]["latest_version"] == 1 and bundle["as_of"]["head_version"] == 1
 
 
@@ -1017,28 +1066,24 @@ def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_a
 
 
 @pytest.mark.pg_only
-def test_creating_an_html_page_carries_the_publish_notices(state_backend, seeded_app_both, monkeypatch):
+def test_a_markdown_page_with_a_google_embed_on_a_form_artifact_gets_the_notice(
+    state_backend, seeded_app_both, monkeypatch
+):
     _skip_unless_pg(state_backend)
     from app import switches
 
     real = switches.switch_value
-    on = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    on = {"artifact_knowledge_spaces", "artifact_space_reader", "artifact_embeds"}
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
-    seen: list[tuple[str | None, str]] = []
-
-    def notices(html, artifact):
-        seen.append((html, artifact["id"]))
-        return [{"code": "embeds_google_hidden", "message": "hidden"}]
-
-    monkeypatch.setattr("app.api.artifact_pages.publish_notices", notices)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
-    html = "<html><body>page</body></html>"
-    created = c.post(
-        f"/api/artifacts/{pub['id']}/pages",
-        json={"title": "Page", "html": html, "markdown_source": "# Page\n\nThe page body."},
-        headers=tok,
-    )
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True}, headers=tok).status_code == 200
+    sheet = "https://docs.google.com/spreadsheets/d/" + "1" * 44 + "/edit"
+    page = {"title": "Page", "markdown": f"# Page\n\n[Budget]({sheet}){{embed}}\n"}
+    created = c.post(f"/api/artifacts/{pub['id']}/pages", json=page, headers=tok)
     assert created.status_code == 201, created.text
-    assert created.json()["notices"] == [{"code": "embeds_google_hidden", "message": "hidden"}]
-    assert seen == [(html, pub["id"])]
+    assert [notice["code"] for notice in created.json()["notices"]] == ["embeds_google_hidden"]
+    on.discard("artifact_embeds")
+    quiet = c.post(f"/api/artifacts/{pub['id']}/pages", json=page, headers=tok)
+    assert quiet.status_code == 201, quiet.text
+    assert quiet.json()["notices"] == []

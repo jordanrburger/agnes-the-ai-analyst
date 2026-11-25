@@ -41,7 +41,8 @@ user sees there, and when to send them.
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
   `/catalog/p/{slug}`, a recipe at `/catalog/r/{slug}`, a memory domain at
-  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}`.
+  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}` (opened inside Agnes at
+  `/apps/view/{slug}`).
   A collection's own page is also where its OWNER (or an admin) manages it:
   *Edit details* renames it and rewrites its description, *Delete* removes it,
   and each file row has its own delete. A collection fed by a source
@@ -53,6 +54,16 @@ user sees there, and when to send them.
   to date there, without an admin, while the background sync lags or is stuck.
   Pasting the folder's SharePoint link into that search box does the same for
   a brand-new folder the collection does not show yet.
+- `/apps/view/{slug}` — a hosted data app opened inside Agnes with the left
+  menu kept, from **Open in Agnes** in the app page's menu. An app with an app
+  address of its own opens there for anyone who can open it; an app on the
+  shared address opens inside Agnes only for its owner, and anyone else gets
+  **Open in a new tab**. An app that declares tabs shows them as tabs
+  (`?tab=`). The **...** menu pins the app or the tab to the left menu
+  (**Pinned** group, per person, at most 12). The **Ask** bar at the bottom
+  asks Agnes about the app and tab, and the answer opens in a side panel; it is
+  disabled, with the reason, until the app's agent access is on and synced.
+  Each part is behind its own switch and absent while it is off.
 - `/plugins` — what the agents can do, in three tabs: **Skills** (the
   default), **Plugins** (bundles of skills) and **Connections** (other tools;
   some need the user's own sign-in). Each row has one button: *Add* / *Added*
@@ -173,6 +184,18 @@ user sees there, and when to send them.
   version and its original quote shown as present, repeated or gone in the
   version being viewed. It exists only while the `artifact_knowledge_spaces`
   and `artifact_space_reader` switches are on.
+- `/artifacts/sheet/{id}` — the Sheet editor: a Sheet's one shared draft as a
+  spreadsheet with formulas, edited by everyone with edit access, then
+  *Publish* to make it the version readers see as a read-only table they can
+  download as xlsx. Reached from *Edit sheet* on the Sheet's page; a new Sheet
+  comes from *New → New sheet* on `/artifacts` (empty, or from an .xlsx file).
+  Only while the `artifact_sheets` switch is on.
+- `/artifacts/access-requests/{request_id}` — answering one access request:
+  who asks, their message, a Reader / Commenter / Editor choice and *Share* or
+  *Decline*. Opened from the owner's request email (*Share as …*, *Decline*),
+  the Inbox item or the chat message; opening it changes nothing, only the
+  button does. Only the artifact's owner or an Admin who can share it sees it,
+  and only while the `artifact_quick_share` switch is on (otherwise not found).
 - `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
   framed on the left, a companion chat grounded in it on the right. Opened
   from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only
@@ -192,6 +215,23 @@ user sees there, and when to send them.
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.
+- `/people` — **People**, one page with two tabs picked by `?view=`: `chart`
+  (the default, and the last tab is remembered; a phone opens the list) is the
+  reporting lines, who reports to whom across the company as a tree of cards,
+  from the top or from one lead (`?from=`), with an agent under the person who
+  answers for it and units an agent leads drawn as a frame; `list` is who is who,
+  what they answer for and the agents they run — search finds a colleague by name,
+  title or a line of their Job Description ("Who handles payouts?" → here). Both
+  tabs share the views (Everyone, My unit, Leads, Agents) and a Unit filter that
+  also lists *Not in the directory* on the list. Opening a person or an agent
+  on either tab shows a side panel (`?person=` / `?agent=`); Back closes it. An
+  old `/people/list`, `/people/units` or units link lands in the right tab. Only
+  on an instance with the People section on.
+- `/people/{id}` — a person's page: their title, whom they report to, what
+  they answer for, their team, the agents of theirs the user may run, and
+  *Report a correction* when something is wrong. Opened from a row on People.
+- `/people/groups` — **Groups**, in the People menu: the access groups the user may see, each with its origin and how many people are in it; a click opens the group. Groups that are protected, belong to service accounts or are kept out of the listing by the People settings do not appear, and an admin with admin rights active sees an unlisted group marked Unlisted. Only on an instance with the People section on.
+- `/people/groups/{id}` — one group's page: its label, origin and description and the people in it, searchable by name, email, title or unit. Reached from a group chip on a person's panel, profile or card preview; the org chart's **Group** view lights up the same people.
 
 ## Data & semantics
 
@@ -257,6 +297,7 @@ user sees there, and when to send them.
   most used skills with their author (only skills at least 3 people used in
   the period), and new and updated skills per week with the top contributors.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
+- `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (Help menu →
   *My reports*): status, replies and age at a glance, and a detail
@@ -264,7 +305,20 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/home` → **Set up your tools** — owns the "connect an AI client"
+- `/connect` — *Use <brand> in your AI tool*, when the admin has turned on
+  the `connect_page` switch: one short setup page with a tool picker at the
+  top (**Claude**, the recommended choice for claude.ai and the Claude
+  desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
+  ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
+  steps per tool, a picture of where to click, example questions and a
+  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  opens Terminal). With the switch on, the Help menu entry, the Getting
+  started step, a new person's first sign-in and old `/home#connect`,
+  `/home#cli`, `/home?tool=` and old connector links all lead here.
+  With it off, `/connect` sends people back to `/home#connect` and the
+  `/home` section below owns setup.
+- `/home` → **Set up your tools** (the setup place while `connect_page` is
+  off) — owns the "connect an AI client"
   walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
   URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
   where a user gets their login token onto a machine: step 1 mints one and

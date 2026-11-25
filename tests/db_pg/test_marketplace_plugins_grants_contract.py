@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timezone
 
 import pytest
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repos(tmp_path):
@@ -27,15 +28,12 @@ def _make_duckdb_repos(tmp_path):
     # the session timezone is pinned to UTC — `tests/test_duckdb_session_tz.py`
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # catches any new bare connect in `tests/db_pg/`.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.marketplace_plugins import (
         MarketplacePluginsRepository,
     )
     from src.repositories.user_groups import UserGroupsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "plugins": MarketplacePluginsRepository(conn),
         "groups": UserGroupsRepository(conn),

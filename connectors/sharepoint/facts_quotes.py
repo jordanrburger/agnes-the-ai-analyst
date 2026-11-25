@@ -79,3 +79,14 @@ def _fails_meaningfulness(fact: dict, quote: str) -> bool:
     if not isinstance(evidence, list) or not quote or _is_meaningful_quote(quote):
         return False
     return any(isinstance(entry, dict) and entry.get("quote") == quote for entry in evidence)
+
+
+def quote_length_bucket(length: int, edges: tuple[int, ...]) -> str:
+    for edge in edges:
+        if length <= edge:
+            return f"<={edge}"
+    return f">{edges[-1]}"
+
+
+def empty_quote_stats() -> dict:
+    return {"count": 0, "chars": 0, "max": 0, "buckets": {}}

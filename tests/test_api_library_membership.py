@@ -472,12 +472,10 @@ def test_dispatch_membership_refuses_a_frozen_principal_with_403_not_500():
     from fastapi import HTTPException
 
     from app.api.library import _dispatch_membership
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
     from app.auth_context import AuthContext
 
-    frozen = SessionPrincipal(
-        session_id="s1", participant_user_ids=["analyst1"], participant_emails=["analyst@test.com"], intersection={}
-    )
+    frozen = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={})
     auth = AuthContext(user=frozen, account_id="analyst1", email="analyst@test.com", credential="agent_pat")
     with pytest.raises(HTTPException) as excinfo:
         _dispatch_membership("files", "whatever", auth, conn=None, adding=True)

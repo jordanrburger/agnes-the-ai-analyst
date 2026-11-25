@@ -52,12 +52,13 @@ class ToolsetSnapshotFields(BaseModel):
     tools_unavailable: list[ToolsetUnavailableTool] | None = None
     tools_limited: list[ToolsetLimitedTool] | None = None
     tools_hidden_unavailable: int | None = None
+    tools_scope: Literal["all", "selected"] | None = None
 
 
 class SessionSubject(BaseModel):
     """What a profiled conversation is about, for its "Discussing: <title> (vN)" line."""
 
-    kind: Literal["artifact", "data_app"]
+    kind: Literal["artifact", "data_app", "data_app_ask"]
     title: str
     version: int | None = None
     url: str | None = None
@@ -128,6 +129,22 @@ class ChatSessionRow(BaseModel):
     agent_deleted: bool
     unattended: bool
     answered: bool | None = None
+    model: str | None = None
+    agent_model: str | None = None
+
+
+class ChatModelChoices(BaseModel):
+    """``GET /api/chat/models``: the models a person may choose for a conversation."""
+
+    models: list[str]
+    cache_seconds: int
+
+
+class SessionModelResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none."""
+
+    id: str
+    model: str | None = None
 
 
 class ChatSessionsPage(BaseModel):
@@ -361,7 +378,7 @@ class SessionRuntimeUnavailableDetail(BaseModel):
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
 
     detail: SessionRuntimeUnavailableDetail
 
@@ -383,6 +400,7 @@ class MessageToolPart(_StoredRecord):
     result: JsonValue = None
     is_error: bool | None = None
     approval: str | None = None
+    approval_action: str | None = None
 
 
 class MessageContextClearedPart(_StoredRecord):
@@ -509,6 +527,10 @@ class AgentQuestionCard(BaseModel):
     answered: bool
     answered_late: bool
     for_owner: bool = False
+    why: str | None = Field(
+        default=None,
+        description="Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.",
+    )
     exchange: AgentExchangeCard | None = None
 
 
@@ -518,6 +540,11 @@ class AgentHandoffPermission(BaseModel):
     state: str
     from_agent: str
     to_agent: str
+    other_owner: str | None = None
+    from_agent_owner: str | None = None
+    from_agent_id: str | None = None
+    to_agent_id: str | None = None
+    goal: str | None = None
 
 
 class AgentHandoffChainAgent(BaseModel):
@@ -528,6 +555,13 @@ class AgentHandoffChainAgent(BaseModel):
     openable: bool
 
 
+class AgentHandoffChainStep(BaseModel):
+    """Where one handoff in a chain stands, by the agent it was handed to."""
+
+    to_agent_id: str | None = None
+    status: str
+
+
 class AgentHandoffChain(BaseModel):
     """The agents a piece of work passed through, in order, and where it stands."""
 
@@ -535,6 +569,7 @@ class AgentHandoffChain(BaseModel):
     agents: list[AgentHandoffChainAgent]
     status: str
     stoppable: bool
+    steps: list[AgentHandoffChainStep] = []
 
 
 class AgentHandoffCard(BaseModel):

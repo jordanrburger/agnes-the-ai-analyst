@@ -31,9 +31,14 @@ export function adminAppsApi(api: ApiClient) {
             confirm: !dryRun,
             slugs: slugs ?? null,
             delete_tables: deleteTables,
+            trash: false,
           },
         }),
       ),
+    trash: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/trash', { params: { path: { slug } } })),
+    restore: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/restore', { params: { path: { slug } } })),
     remove: (slug: string, deleteTables: boolean) =>
       unwrap(
         api.DELETE('/api/data-apps/{slug}', {
@@ -51,6 +56,9 @@ export function readableError(error: unknown): string {
   }
   if (error instanceof ApiError && error.detail === 'already_owner') {
     return 'That person already owns this app.'
+  }
+  if (error instanceof ApiError && error.detail === 'credential_revocation_failed') {
+    return 'The transfer did not finish: an app credential could not be revoked. The app may be stopped. Try the transfer again.'
   }
   if (error instanceof ApiError && error.detail === 'linked_app_has_no_owner_to_transfer') {
     return 'A linked app has no owner to transfer.'

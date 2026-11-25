@@ -1,12 +1,20 @@
-import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
+import {
+  createRootRouteWithContext,
+  Outlet,
+  useLocation,
+  useRouterState,
+} from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
+import { useAskAnywhere } from '../chrome/askAnywhere/useAskAnywhere'
 import { ShellLayout } from '../chrome/ShellLayout'
 import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
 import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
+import { settleFrame } from '../afterFrame'
+import { leaveEarlyFrame } from '../artifactOpen'
 import type { Bootstrap, PageError } from '../bootstrap'
 import { useTellPaneUnavailable } from '../embeddedUnavailable'
 import { pageBootstrap } from '../pageData'
@@ -16,6 +24,18 @@ import { isServerPath, servedAsSpa, shellKey } from '../routePattern'
 export const Route = createRootRouteWithContext<RouterContext>()({
   beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
     const memory = (context.gateMemory ??= createGateMemory())
+    leaveEarlyFrame(location.pathname)
+    const early =
+      memory.firstLoad && !context.embedded
+        ? pageBootstrap(
+            context.bootstrap,
+            context.api,
+            memory.pageData,
+            location.pathname,
+            location.searchStr,
+          )
+        : null
+    early?.catch(() => undefined)
     const gate = context.embedded
       ? OPEN
       : await clientGate(
@@ -25,22 +45,31 @@ export const Route = createRootRouteWithContext<RouterContext>()({
           location.pathname,
           location.searchStr,
         )
+    if (gate.state !== 'open') {
+      leaveEarlyFrame(null)
+      settleFrame()
+    }
     if (gate.state === 'leave') {
       handoff.go(gate.href)
       return { gate, bootstrap: context.bootstrap }
     }
-    const bootstrap = await pageBootstrap(
-      context.bootstrap,
-      context.api,
-      memory.pageData,
-      location.pathname,
-      location.searchStr,
-    )
+    const bootstrap = await (early && gate.state === 'open'
+      ? early
+      : pageBootstrap(
+          context.bootstrap,
+          context.api,
+          memory.pageData,
+          location.pathname,
+          location.searchStr,
+        ))
     return { gate, bootstrap }
   },
   component: ServerGate,
   notFoundComponent: LegacyHandoff,
 })
+
+const renderedPath = (pathname: string) =>
+  pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname
 
 // Separated so a test can watch the handoff: jsdom's window.location is
 // unforgeable, so there is no way to spy on the navigation itself.
@@ -54,7 +83,10 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
-  const { pathname } = useLocation()
+  const pathname = useRouterState({
+    select: (state) => renderedPath(state.matches.at(-1)?.pathname ?? state.location.pathname),
+  })
+  useAskAnywhere(bootstrap.user.can_chat === true && !embedded)
   const page = !embedded ? (
     <ShellLayout bootstrap={bootstrap} pathname={pathname}>
       <GatedPage />
@@ -98,7 +130,7 @@ function GateState({ gate }: { gate: Gate }) {
         askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
       />
     )
-  if (gate.state === 'not_found') return <PageNotFound />
+  if (gate.state === 'not_found') return <ErrorState error={gate.error ?? NOT_FOUND} />
   if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }
@@ -153,7 +185,7 @@ function PageNotFound() {
 }
 
 function ErrorState({ error }: { error: PageError }) {
-  const { bootstrap } = Route.useRouteContext()
+  const { bootstrap, api } = Route.useRouteContext()
   const instance = bootstrap.instance.name
   useEffect(() => {
     const before = document.title
@@ -163,5 +195,5 @@ function ErrorState({ error }: { error: PageError }) {
       if (document.title === title) document.title = before
     }
   }, [error.code, instance])
-  return <ErrorPage error={error} />
+  return <ErrorPage error={error} api={api} />
 }

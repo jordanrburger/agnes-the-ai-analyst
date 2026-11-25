@@ -3173,3 +3173,172 @@ def test_a_candidate_does_not_keep_an_unevidenced_fact_alive(pg_env, repo):
         edges_left = conn.execute(sa.text("SELECT count(*) FROM edges")).scalar_one()
     assert facts_left == 0, "a proposal must not anchor a fact no document evidences"
     assert edges_left == 0, "the proposal dies with its endpoints (ON DELETE CASCADE)"
+
+
+def test_concurrent_alias_resolution_keeps_one_node(pg_env, repo):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    from tests._wait import wait_until
+
+    second_pid = Queue()
+
+    def resolve_second():
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("SET LOCAL statement_timeout = '5s'"))
+            second_pid.put(conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one())
+            return repo._resolve_alias(conn, "client:concurrent-company", "client")
+
+    first = pg_env.connect()
+    transaction = first.begin()
+    try:
+        first_result = repo._resolve_alias(first, "client:concurrent-company", "client")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(resolve_second)
+            pid = second_pid.get(timeout=5)
+
+            def waiting_on_first():
+                with pg_env.connect() as conn:
+                    return conn.execute(
+                        sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                        {"pid": pid},
+                    ).scalar()
+
+            try:
+                wait_until(waiting_on_first)
+            finally:
+                transaction.commit()
+            second_result = future.result(timeout=5)
+    finally:
+        first.close()
+    assert second_result["fact_id"] == first_result["fact_id"]
+    assert first_result["created"] is True
+    assert second_result["created"] is False
+    with pg_env.begin() as conn:
+        assert conn.execute(sa.text("SELECT id FROM nodes")).scalars().all() == [first_result["fact_id"]]
+        assert conn.execute(sa.text("SELECT fact_id FROM node_aliases")).scalars().all() == [first_result["fact_id"]]
+        assert repo._resolve_alias(conn, "client:concurrent-company", "client")["fact_id"] == first_result["fact_id"]
+        assert repo._resolve_alias(conn, "client:concurrent-company", "person")["error"] == "alias_type_conflict"
+
+
+def test_existing_alias_resolution_does_not_wait_on_creation_lock(pg_env, repo):
+    with pg_env.begin() as conn:
+        created = repo._resolve_alias(conn, "client:existing-company", "client")
+    with pg_env.begin() as blocker:
+        blocker.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:nk))"),
+            {"class_id": 0x4E414C49, "nk": "client:existing-company"},
+        )
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("SET LOCAL statement_timeout = '200ms'"))
+            existing = repo._resolve_alias(conn, "client:existing-company", "client")
+    assert existing["fact_id"] == created["fact_id"]
+    assert existing["created"] is False
+
+
+def test_opposite_edge_ingestions_share_missing_aliases_without_deadlock(pg_env, repo):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from threading import Event, local
+
+    from tests._wait import wait_until
+
+    worker = local()
+    first_created = Event()
+    release_first = Event()
+    second_pid = Queue()
+
+    def before_execute(conn, cursor, statement, parameters, context, executemany):
+        if getattr(worker, "name", None) == "second" and "pg_advisory_xact_lock" in statement:
+            if not getattr(worker, "pid_recorded", False):
+                worker.pid_recorded = True
+                second_pid.put(conn.exec_driver_sql("SELECT pg_backend_pid()").scalar_one())
+
+    def after_execute(conn, cursor, statement, parameters, context, executemany):
+        if getattr(worker, "name", None) == "first" and statement.startswith("INSERT INTO node_aliases"):
+            if parameters["nk"] == "client:alpha":
+                first_created.set()
+                assert release_first.wait(timeout=10)
+
+    def ingest(name, src, dst):
+        worker.name = name
+        return repo.ingest_batch(
+            edges=[{"src": src, "type": "possible_duplicate_of", "dst": dst}],
+            run_orphan_sweep=False,
+        )
+
+    sa.event.listen(repo._engine, "before_cursor_execute", before_execute)
+    sa.event.listen(repo._engine, "after_cursor_execute", after_execute)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(ingest, "first", "client:alpha", "client:beta")
+            try:
+                assert first_created.wait(timeout=10)
+                second = pool.submit(ingest, "second", "client:beta", "client:alpha")
+                pid = second_pid.get(timeout=10)
+
+                def waiting_on_first():
+                    with pg_env.connect() as conn:
+                        return conn.execute(
+                            sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                            {"pid": pid},
+                        ).scalar()
+
+                wait_until(waiting_on_first)
+            finally:
+                release_first.set()
+            reports = [first.result(timeout=10), second.result(timeout=10)]
+    finally:
+        sa.event.remove(repo._engine, "before_cursor_execute", before_execute)
+        sa.event.remove(repo._engine, "after_cursor_execute", after_execute)
+    assert sum(report["subjects_created"] for report in reports) == 2
+    assert all(report["claims_rejected"] == [] for report in reports)
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM nodes")).scalar_one() == 2
+        assert conn.execute(sa.text("SELECT natural_key FROM node_aliases ORDER BY natural_key")).scalars().all() == [
+            "client:alpha",
+            "client:beta",
+        ]
+        assert conn.execute(
+            sa.text(
+                "SELECT a.natural_key, b.natural_key FROM edges e "
+                "JOIN node_aliases a ON a.fact_id = e.src JOIN node_aliases b ON b.fact_id = e.dst "
+                "ORDER BY a.natural_key"
+            )
+        ).all() == [("client:alpha", "client:beta"), ("client:beta", "client:alpha")]
+
+
+def test_each_claim_keeps_its_documents_status_and_the_report_counts_the_route(pg_env, repo):
+    draft = _seed_ready_doc(pg_env, text="# Price list\nStatus: DRAFT, not approved.\nThe tent costs 400.")
+    final = _seed_second_doc(file_id="cf_a2", doc_id="doc2", text="# Price list\nThe stove costs 90.")
+    sourced = _seed_second_doc(file_id="cf_a3", doc_id="doc3", text="# Price list\nThe pack costs 120.")
+
+    report = repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A, "status": "proposed"}],
+        nodes=[
+            _node("product:tent", draft, "The tent costs 400.", {"price": 400}),
+            _node("product:stove", final, "The stove costs 90.", {"price": 90}),
+            _node("product:pack", sourced, "The pack costs 120.", {"price": 120}),
+        ],
+    )
+
+    with pg_env.connect() as conn:
+        stored = dict(conn.execute(sa.text("SELECT corpus_file_id, document_status FROM claims")).all())
+    assert stored == {"cf_a1": "DRAFT, not approved.", "cf_a2": None, "cf_a3": "proposed"}
+    assert report["document_status_routes"] == {"status_line": 1, "source": 1}
+
+    repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A, "status": "Final"}],
+        nodes=[_node("product:pack", sourced, "The pack costs 120.", {"price": 120})],
+    )
+    with pg_env.connect() as conn:
+        resent = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
+    assert resent == "Final"
+
+    repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A}],
+        nodes=[_node("product:pack", sourced, "The pack costs 120.", {"price": 120})],
+    )
+    with pg_env.connect() as conn:
+        cleared = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
+    assert cleared is None

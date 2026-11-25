@@ -711,11 +711,11 @@ def _call_workflow(svc, text):
 
 def test_a_draft_may_not_change_a_call_step_or_its_approval(svc, pg_engine, model):
     from src.repositories import workflows_repo
-    from tests.db_pg.test_workflows_engine_pg import APPROVED, BASIC
+    from tests.db_pg.test_workflows_engine_pg import BASIC
 
     for text, change in (
         (BASIC, lambda step: step["input"].update({"text": "something else"})),
-        (APPROVED, lambda step: step.update({"approval": "none"})),
+        (BASIC, lambda step: step.update({"approval": ["agent($bindings.reviewer)", "person"]})),
     ):
         saved, _ = _call_workflow(svc, text)
         _age_items(pg_engine)
@@ -1020,3 +1020,119 @@ def test_a_second_draft_for_the_same_workflow_is_announced_too(svc, pg_engine, m
     assert watcher.run_watch_job({"owner_user_id": OWNER}).get("pending") is None
     bodies = [n["body"] for n in _inbox(pg_engine, OWNER) if n["title"] == "A fix was drafted"]
     assert any("version 3" in b for b in bodies)
+
+
+AGNES = "agnes-instance"
+
+
+def _instance(svc, pg_engine):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id=AGNES, email="agnes@system.local", name="Agnes")
+    users_repo().mark_system_identity(AGNES)
+    admins = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member(OTHER, admins["id"], source="system_seed")
+    saved, activation = _workflow(svc)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET owner_user_id = :o WHERE artifact_id = :a"),
+            {"o": AGNES, "a": saved["artifact_id"]},
+        )
+    return saved["artifact_id"], activation
+
+
+def _alerts(pg_engine):
+    return _rows(
+        pg_engine,
+        "SELECT event_key, title FROM notifications WHERE user_id = :u AND kind = 'service_problem' "
+        "AND resolved_at IS NULL ORDER BY event_key",
+        u=OTHER,
+    )
+
+
+def test_a_transient_outage_keeps_an_instance_workflow_running_with_one_alert_then_escalates(svc, pg_engine):
+    artifact_id, activation = _instance(svc, pg_engine)
+    outage = Scripted(steps={"assess": [StepFailed("Upstream answered 503", error_code="job_failed")] * 40})
+    _count_runs(activation, 5, outage)
+    assert _paused(artifact_id) is None
+    assert [a["event_key"] for a in _alerts(pg_engine)] == [f"service_problem:workflow:{artifact_id}:outage"]
+    assert _inbox(pg_engine, OWNER) == []
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_activations SET activated_at = activated_at - interval '2 hours'"))
+    watcher.sweep(datetime.now(UTC))
+    assert len(_alerts(pg_engine)) == 2
+    assert _succeed(activation) == "succeeded"
+    watcher.sweep(datetime.now(UTC))
+    assert _alerts(pg_engine) == []
+
+
+def test_a_refused_grant_pauses_an_instance_workflow_at_once_and_resume_after_repair_works(
+    svc, pg_engine, monkeypatch
+):
+    from src.workflows import exposure, operators
+
+    monkeypatch.setattr(exposure, "is_instance_admin", lambda user, **kw: user == {"id": OTHER})
+
+    artifact_id, activation = _instance(svc, pg_engine)
+    revoked = Scripted(denied={"assess": "the grant was revoked"})
+    root = _root(activation, trigger_key=uuid.uuid4().hex)
+    assert _drive(root, revoked, limit=1).state == "blocked"
+    assert not [c for c in revoked.calls if c[0] == "run"]
+    assert _paused(artifact_id) == "failure_threshold"
+    assert [a["title"].split(": ", 1)[1][:6] for a in _alerts(pg_engine)] == ["Paused"]
+    assert operators.resume(user_id=OTHER, artifact_id=artifact_id, principal={"id": OTHER})["changed"] is True
+    watcher.sweep(datetime.now(UTC))
+    assert _paused(artifact_id) is None and len(_alerts(pg_engine)) == 1
+    _drive(root, revoked, limit=1)
+    assert _paused(artifact_id) == "failure_threshold"
+    assert operators.resume(user_id=OTHER, artifact_id=artifact_id, principal={"id": OTHER})["changed"] is True
+    assert _drive(root, Scripted(outputs={"assess": {"ok": True}})).state == "succeeded"
+    watcher.sweep(datetime.now(UTC))
+    assert _alerts(pg_engine) == []
+
+
+def test_an_uncoded_failure_pauses_an_instance_workflow_even_when_the_inline_check_is_lost(svc, pg_engine, monkeypatch):
+    artifact_id, activation = _instance(svc, pg_engine)
+    original = watcher.check_streak
+    monkeypatch.setattr(watcher, "check_streak", lambda artifact_id: (_ for _ in ()).throw(RuntimeError("down")))
+    _count_runs(activation, 1)
+    assert _paused(artifact_id) is None
+    _root(activation, trigger_key=uuid.uuid4().hex)
+    monkeypatch.setattr(watcher, "check_streak", original)
+    assert watcher.sweep(datetime.now(UTC))["paused"] == 1
+    assert _paused(artifact_id) == "failure_threshold"
+    assert len(_alerts(pg_engine)) == 1
+
+
+def test_trashing_an_instance_workflow_closes_its_alerts(svc, pg_engine):
+    artifact_id, activation = _instance(svc, pg_engine)
+    _count_runs(activation, 1, Scripted(steps={"assess": [StepFailed("503", error_code="job_failed")]}))
+    assert len(_alerts(pg_engine)) == 1
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :a"), {"a": artifact_id})
+    watcher.sweep(datetime.now(UTC))
+    assert _alerts(pg_engine) == []
+
+
+def test_an_older_run_that_succeeds_after_a_newer_failure_closes_the_alert(svc, pg_engine):
+    artifact_id, activation = _instance(svc, pg_engine)
+    slow = _root(activation, trigger_key=uuid.uuid4().hex)
+    _count_runs(activation, 1, Scripted(steps={"assess": [StepFailed("503", error_code="job_failed")]}))
+    assert len(_alerts(pg_engine)) == 1
+    assert _drive(slow, Scripted(outputs={"assess": {"ok": True}})).state == "succeeded"
+    watcher.sweep(datetime.now(UTC))
+    assert _alerts(pg_engine) == [] and _paused(artifact_id) is None
+
+
+def test_a_pause_whose_alert_could_not_be_sent_is_alerted_by_the_sweep(svc, pg_engine, monkeypatch):
+    from app.services import service_problems
+
+    artifact_id, activation = _instance(svc, pg_engine)
+    real = service_problems.report_problems
+    monkeypatch.setattr(service_problems, "report_problems", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    _count_runs(activation, 1)
+    assert _paused(artifact_id) == "failure_threshold" and _alerts(pg_engine) == []
+    monkeypatch.setattr(service_problems, "report_problems", real)
+    watcher.sweep(datetime.now(UTC))
+    assert [a["title"].split(": ", 1)[1][:6] for a in _alerts(pg_engine)] == ["Paused"]

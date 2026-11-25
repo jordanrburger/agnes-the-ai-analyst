@@ -41,6 +41,7 @@ export interface ToolPart {
   args: Record<string, JsonValue>
   result?: JsonValue
   approval?: ApprovalDecision | 'waiting'
+  approvalAction?: string
   startedAt?: number
   endedAt?: number
   stopped?: boolean
@@ -60,6 +61,7 @@ export type ApprovalDecision =
   | 'timeout'
   | 'cancelled'
   | 'unattended'
+  | 'superseded'
 
 export type ApprovalChoice = 'allow' | 'allow_session' | 'deny'
 
@@ -83,6 +85,7 @@ export interface ApprovalCard {
   requestId: string
   tool: string
   command: string
+  commandCut?: boolean
   plan: string
   preview: JsonValue | undefined
   toolUseId?: string
@@ -90,6 +93,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  durable?: boolean
 }
 
 export interface QuestionCard {
@@ -121,6 +125,7 @@ export interface ChatMessage {
   stopRequested?: boolean
   stopConfirmed?: boolean
   status?: DeliveryStatus
+  waiting?: boolean
   steering?: SteeringOutcome
   streaming?: boolean
   agentQuestion?: AgentQuestion
@@ -138,6 +143,7 @@ export interface ChatNotice {
   resumable?: boolean
   retry?: boolean
   resendId?: string
+  askAgainId?: string
   action?: { label: string; run: () => void }
 }
 
@@ -177,6 +183,7 @@ export interface TranscriptState {
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
   restartInterruptedTurn: boolean
+  computerStarting?: boolean
 }
 
 export const emptyTranscript: TranscriptState = {

@@ -1,0 +1,17 @@
+class rail-chip-hidden
+token --ds-map-accepted
+token --ds-map-current
+token --ds-map-deferred
+token --ds-map-draft
+token --ds-map-final
+token --ds-map-rejected
+token --ds-map-superseded
+token --ds-resource-agent-line
+token --ds-resource-app-line
+token --ds-resource-collection-line
+token --ds-resource-data-line
+token --ds-resource-file-line
+token --ds-resource-memory-line
+token --ds-resource-plugin-line
+token --ds-resource-recipe-line
+token --ds-resource-skill-line

@@ -82,7 +82,17 @@ def test_put_users_end_state(env):
     c, tok = env["c"], env["tok"]
     r = c.put(_url(env), json={"users": [{"email": "BOB@test.com", "level": "Editor"}]}, headers=tok)
     assert r.status_code == 200, r.text
-    assert r.json()["users"] == [{"user_id": "bob1", "email": "bob@test.com", "name": "Bob", "level": "manage"}]
+    assert r.json()["users"] == [
+        {
+            "user_id": "bob1",
+            "email": "bob@test.com",
+            "name": "Bob",
+            "level": "manage",
+            "ends_at": None,
+            "ended": False,
+            "data_approval": None,
+        }
+    ]
     assert _user_levels(env["pub"]["id"]) == {"bob1": "manage"}
 
     got = c.get(_url(env), headers=tok).json()

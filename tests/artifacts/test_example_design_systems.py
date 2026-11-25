@@ -61,8 +61,6 @@ def limits() -> DesignLimits:
         max_guidance_bytes=256 * 1024,
         max_palette=12,
         max_description_chars=500,
-        max_font_links=4,
-        font_hosts=("fonts.googleapis.com",),
     )
 
 

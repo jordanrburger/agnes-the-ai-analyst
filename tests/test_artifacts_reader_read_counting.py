@@ -114,6 +114,17 @@ def test_a_comment_link_to_a_deleted_version_lands_on_the_head_review_page(reade
     assert [r["version_number"] for r in reads] == [1]
 
 
+def test_a_link_to_a_deleted_version_keeps_its_language(reader_client, reader_state, reads):
+    from tests.artifacts.reader_fixtures import make_version
+
+    reader_state["repo"].versions.append(make_version(2))
+    reader_state["artifact"]["head_version"] = 2
+    gone = reader_client.get(f"/p/{SHARE}/review?v=7&lang=en", follow_redirects=False)
+    assert gone.status_code == 302 and gone.headers["location"] == f"/p/{SHARE}/review?lang=en"
+    bad = reader_client.get(f"/p/{SHARE}/review?v=7&lang=en&lang=cs", follow_redirects=False)
+    assert bad.headers["location"] == f"/p/{SHARE}/review"
+
+
 def test_the_primed_stream_still_closes_the_store_iterator(reader_client, reader_state):
     response = reader_client.get(f"/p/{SHARE}")
     assert response.status_code == 200

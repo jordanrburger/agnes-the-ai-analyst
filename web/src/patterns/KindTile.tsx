@@ -25,6 +25,23 @@ const TONE: Partial<Record<KindTileProps['kind'], string>> = {
   agent_template: 'agent',
 }
 
+const TINTED = new Set([
+  'agent',
+  'app',
+  'collection',
+  'connection',
+  'data',
+  'file',
+  'library',
+  'memory',
+  'metric',
+  'page',
+  'plugin',
+  'recipe',
+  'skill',
+  'table',
+])
+
 /** A kind's glyph on its soft tint — the way a resource row announces what it is.
     Decorative: the row's own text carries the meaning. */
 export function KindTile({
@@ -36,7 +53,7 @@ export function KindTile({
   badge,
 }: KindTileProps) {
   const tone = toneProp ?? TONE[kind] ?? kind
-  const group = kind === 'group' || tone === 'neutral'
+  const group = kind === 'group' || tone === 'neutral' || (!toneProp && !TINTED.has(tone))
   return (
     <GlassIcon
       dataKindTile={kind}
@@ -50,7 +67,16 @@ export function KindTile({
       }
       dimmed={dimmed}
     >
-      <span style={{ display: 'inline-flex', width: '58%', height: '58%' }}>
+      <span
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '58%',
+          height: '58%',
+          lineHeight: 0,
+        }}
+      >
         {children ?? <KindGlyph kind={kind} size={Math.round(size * 0.58)} />}
       </span>
       {badge ? (

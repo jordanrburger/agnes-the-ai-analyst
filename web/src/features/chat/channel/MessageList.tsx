@@ -6,10 +6,10 @@ import type { NewDivider } from './divider'
 import type { MentionKind } from './mentions'
 
 const DIVIDER_RULE: CSSProperties = {
-  backgroundColor: 'color-mix(in srgb, var(--ds-primary) 30%, transparent)',
+  backgroundColor: 'color-mix(in srgb, var(--ds-accent) 30%, transparent)',
 }
 const DIVIDER_HIGHLIGHT: CSSProperties = {
-  backgroundColor: 'color-mix(in srgb, var(--ds-primary) 5%, transparent)',
+  backgroundColor: 'color-mix(in srgb, var(--ds-accent) 5%, transparent)',
 }
 
 export const MessageList = ({

@@ -42,6 +42,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,12 @@ def _sources() -> dict[str, SourceSpec]:
 
     with _lock:
         registered = dict(_extra_sources)
-    return {GOOGLE_SOURCE: _google_spec(), okta.SOURCE: okta.spec(), entra.SOURCE: entra.spec(), **registered}
+    return {
+        GOOGLE_SOURCE: _google_spec(),
+        okta.SOURCE: okta.spec(),
+        entra.SOURCE: entra.spec(),
+        **registered,
+    }
 
 
 def _process_state(source: str) -> tuple[dict[str, float], set[str]]:
@@ -407,12 +413,22 @@ def _google_apply(user_id: str, email: str) -> str:
     if result.user_gone:
         return "user_gone"
     if result.applied:
+        _hand_over_google_profile(email)
         return "applied"
     if result.superseded:
         return "superseded"
     if result.denied:
         return "denied"
     return "soft_failed"
+
+
+def _hand_over_google_profile(email: str) -> None:
+    from app.auth.directory_sync import person
+    from app.auth.group_sources import google_people
+    from src.directory.sync import people_wanted
+
+    if people_wanted("google"):
+        person.hand_over("google", partial(google_people.read_for_group_sync, email))
 
 
 def _google_state() -> Any:

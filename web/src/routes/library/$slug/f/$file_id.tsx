@@ -1,30 +1,44 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../../bootstrap'
 import { humanError } from '../../../../api/errorMessages'
-import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../../patterns'
+import {
+  chatHref,
+  ConfirmAction,
+  DetailPage,
+  Note,
+  type OverflowMenuItem,
+} from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { toast } from '../../../../patterns/toast'
 import { copyText, publishedText } from '../../../../patterns/useCopy'
 import { FilePreviewDialog } from '../../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../../features/share-dialog/ShareDialog'
+import { AskButton } from '../../../../features/library-collection/AskButton'
+import { collectionApi } from '../../../../features/library-collection/api'
+import { pickFiles } from '../../../../features/library-collection/pickFiles'
+import { reopenIn } from '../../../../features/library-collection/words'
+import { EditDetailsDialog } from '../../../../features/library-collection/EditDetailsDialog'
 import { fileApi } from '../../../../features/library-file/api'
 import { headerActions } from '../../../../features/library-file/headerActions'
 import { PublishDialog } from '../../../../features/library-file/PublishDialog'
-import { asideSections, mainSections } from '../../../../features/library-file/sections'
+import {
+  asideSections,
+  collectionHref,
+  mainSections,
+} from '../../../../features/library-file/sections'
 import type { FilePage } from '../../../../features/library-file/types'
 import {
   askPrompt,
+  canReingest,
   formatLine,
+  indexingProse,
+  pageTitle,
   shareDialogNote,
-  subtitle,
 } from '../../../../features/library-file/words'
 
 const FALLBACK_BACK = { href: '/library?section=files', label: 'Library' }
-
-const withOpen = (href: string, collectionId: string) =>
-  `${href}${href.includes('?') ? '&' : '?'}open=${encodeURIComponent(collectionId)}`
 
 const validateSearch = (raw: Record<string, unknown>): { from?: string } =>
   typeof raw.from === 'string' && raw.from !== '' ? { from: raw.from } : {}
@@ -36,9 +50,10 @@ export const Route = createFileRoute('/library/$slug/f/$file_id')({
 
 function FileRoute() {
   const { slug, file_id: fileId } = Route.useParams()
-  const { from } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
+  const navigate = useNavigate()
   const client = useMemo(() => fileApi(api), [api])
+  const collections = useMemo(() => collectionApi(api), [api])
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const canChat = bootstrap.user.can_chat === true
 
@@ -55,25 +70,59 @@ function FileRoute() {
   })
 
   const [previewing, setPreviewing] = useState(false)
-  const [sharing, setSharing] = useState(false)
+  const [sharing, setSharing] = useState<'file' | 'collection' | null>(null)
+  const [editing, setEditing] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.filename} — ${query.data.collection_name} — ${bootstrap.instance.name}`
+      document.title = query.data.collection_single
+        ? `${pageTitle(query.data)} — Library — ${bootstrap.instance.name}`
+        : `${query.data.filename} — ${query.data.collection_name} — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
   const remove = useMutation({
-    mutationFn: (file: FilePage) => client.remove(file.collection_id, file.id),
+    mutationFn: (file: FilePage) =>
+      file.collection_single
+        ? collections.remove(file.collection_id)
+        : client.remove(file.collection_id, file.id),
     onSuccess: (_data, file) => {
-      window.location.assign(`/library/${encodeURIComponent(file.collection_slug)}`)
+      window.location.assign(
+        file.collection_single
+          ? '/library'
+          : `/library/${encodeURIComponent(file.collection_slug)}`,
+      )
     },
     onError: (error: Error) => {
       setDeleting(false)
       toast(humanError(error) || 'Could not delete this file', 'error')
     },
+  })
+
+  const reingest = useMutation({
+    mutationFn: (file: FilePage) => collections.reingest(file.collection_id, file.id),
+    onSuccess: () => {
+      toast('Re-ingest started', 'success')
+      return query.refetch()
+    },
+    onError: (error: Error) => toast(`Re-ingest failed: ${humanError(error)}`, 'error'),
+  })
+
+  const upload = useMutation({
+    mutationFn: (args: { file: FilePage; files: File[] }) =>
+      collections.upload(args.file.collection_id, args.files),
+    onSuccess: (result, args) => {
+      toast(
+        result.rejected
+          ? 'Uploaded, some files were rejected'
+          : `Uploaded. ${args.file.collection_name} now holds more than one file.`,
+        'success',
+      )
+      void navigate({ to: '/library/$slug', params: { slug: args.file.collection_slug } })
+    },
+    onError: (error: Error) => toast(`Upload failed: ${humanError(error)}`, 'error'),
   })
 
   const publish = useMutation({
@@ -90,23 +139,53 @@ function FileRoute() {
 
   const library = detailBackFor(bootstrap, `/library/${slug}/f/${fileId}`) ?? FALLBACK_BACK
   const trail = (file: FilePage) => {
-    const libraryCrumb = { href: withOpen(library.href, file.collection_id), label: library.label }
-    const collectionCrumb = {
-      href: `/library/${encodeURIComponent(file.collection_slug)}`,
-      label: file.collection_name,
+    const back = { href: reopenIn(library.href, file.collection_id), label: library.label }
+    if (file.collection_single) return { back }
+    const skip = file.folder_root ? file.folder_root.split('/').length : 0
+    const folders = file.folder_segments.slice(skip).map((name, index) => ({
+      href: collectionHref(file, file.folder_segments.slice(0, skip + index + 1).join('/')),
+      label: name,
+    }))
+    return {
+      back,
+      crumbs: [{ href: collectionHref(file), label: file.collection_name }, ...folders],
     }
-    return from === 'library'
-      ? { back: libraryCrumb, crumbs: [collectionCrumb] }
-      : { back: collectionCrumb, crumbs: [libraryCrumb] }
   }
 
   const menu = (file: FilePage): OverflowMenuItem[] => [
-    ...(canChat ? [{ label: `Ask ${brand}`, href: chatHref(askPrompt(file)) }] : []),
     ...(file.source_url
       ? [{ label: 'Open in source', href: file.source_url, external: true }]
       : []),
+    ...(file.can_share
+      ? [
+          {
+            label: file.collection_single ? 'Share…' : 'Share this file on its own…',
+            onSelect: () => setSharing(file.collection_single ? 'collection' : 'file'),
+          },
+        ]
+      : []),
+    ...(file.collection_single && file.can_delete
+      ? [
+          {
+            label: 'Add files',
+            onSelect: () => pickFiles((files) => upload.mutate({ file, files })),
+          },
+        ]
+      : []),
+    ...(file.collection_single && file.can_manage
+      ? [{ label: 'Edit details', onSelect: () => setEditing(true) }]
+      : []),
+    ...(canReingest(file)
+      ? [
+          {
+            label: 'Re-ingest',
+            disabled: reingest.isPending,
+            onSelect: () => reingest.mutate(file),
+          },
+        ]
+      : []),
     ...(file.publishable ? [{ label: 'Publish', onSelect: () => setPublishing(true) }] : []),
-    ...(file.can_delete
+    ...(file.can_delete || (file.collection_single && file.can_manage)
       ? [{ label: 'Delete file', danger: true, onSelect: () => setDeleting(true) }]
       : []),
   ]
@@ -118,25 +197,44 @@ function FileRoute() {
       query={query}
       header={(file) => ({
         eyebrow: 'File',
-        title: file.filename,
-        subtitle: (
-          <>
-            {subtitle(file)}
-            <span className="tw:block">{formatLine(file)}</span>
-            {file.created_at && (
-              <span className="tw:block">Added {file.created_at.slice(0, 10)}</span>
-            )}
-          </>
-        ),
+        title: pageTitle(file),
+        subtitle:
+          file.collection_single && file.collection_description ? (
+            <>
+              {file.collection_description}
+              <span className="tw:block">{formatLine(file)}</span>
+            </>
+          ) : (
+            formatLine(file)
+          ),
         ...trail(file),
         kind: 'doc',
-        ...headerActions(file, () => setPreviewing(true)),
+        ...headerActions(
+          file,
+          canChat ? <AskButton href={chatHref(askPrompt(file))} brand={brand} /> : null,
+        ),
         menu: menu(file),
       })}
-      sections={(file) =>
-        mainSections(file, { brand, graph: graph.data, graphPending: graph.isPending })
+      notes={(file) =>
+        file.processing_status === 'indexed' ? null : (
+          <Note tone={file.processing_status === 'rejected' ? 'danger' : 'warn'}>
+            {indexingProse(file, brand)}
+          </Note>
+        )
       }
-      aside={(file) => asideSections(file, () => setSharing(true))}
+      sections={(file) =>
+        mainSections(file, {
+          graph: graph.data,
+          graphPending: graph.isPending,
+          onFullScreen: () => setPreviewing(true),
+        })
+      }
+      aside={(file) =>
+        asideSections(file, {
+          onShareCollection: () => setSharing('collection'),
+          onShareFile: () => setSharing('file'),
+        })
+      }
       stickyAside
       loading="Loading file…"
       failed={<StateView state="failed" message="Failed to load this file." />}
@@ -157,17 +255,40 @@ function FileRoute() {
       {page && sharing && (
         <ShareDialog
           api={api}
-          request={{
-            resourceType: 'corpus_file',
-            resourceId: page.id,
-            title: page.filename,
-            note: shareDialogNote(page),
-          }}
-          onClose={() => setSharing(false)}
+          request={
+            sharing === 'collection'
+              ? {
+                  resourceType: 'collection',
+                  resourceId: page.collection_id,
+                  title: pageTitle(page),
+                }
+              : {
+                  resourceType: 'corpus_file',
+                  resourceId: page.id,
+                  title: page.filename,
+                  note: shareDialogNote(page),
+                }
+          }
+          onClose={() => setSharing(null)}
           onDeclinesSeen={() => undefined}
           onSaved={() => {
-            setSharing(false)
+            setSharing(null)
             void query.refetch()
+          }}
+        />
+      )}
+      {page && editing && (
+        <EditDetailsDialog
+          page={{
+            name: page.collection_name,
+            description: page.collection_description ?? null,
+            slug: page.collection_slug,
+          }}
+          onClose={() => setEditing(false)}
+          onSave={async (body) => {
+            await collections.update(page.collection_id, body)
+            toast('Changes saved', 'success')
+            await query.refetch()
           }}
         />
       )}
@@ -185,7 +306,11 @@ function FileRoute() {
         <ConfirmAction
           open={deleting}
           title={`Delete “${page.filename}”?`}
-          body="It stops being searchable immediately, and this cannot be undone."
+          body={
+            page.collection_single
+              ? `It’s the only file in ${page.collection_name}, so the collection goes too. It stops being searchable immediately, and this cannot be undone.`
+              : 'It stops being searchable immediately, and this cannot be undone.'
+          }
           confirmLabel="Delete"
           busyLabel="Deleting…"
           busy={remove.isPending}

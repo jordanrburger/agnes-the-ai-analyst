@@ -49,9 +49,6 @@ def _invalidate_remote_attach_cache() -> None:
         pass
 
 
-_KEEP = object()
-
-
 class TableRegistryPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -434,7 +431,6 @@ class TableRegistryPgRepository:
         sql: Optional[str],
         note: Optional[str],
         updated_by: str,
-        required_identity: str | None | object = _KEEP,
     ) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_access_policy``.
 
@@ -449,8 +445,7 @@ class TableRegistryPgRepository:
                            SET access_policy_sql = NULL,
                                access_policy_note = NULL,
                                access_policy_updated_at = NULL,
-                               access_policy_updated_by = NULL,
-                               access_policy_required_identity = NULL
+                               access_policy_updated_by = NULL
                            WHERE id = :id"""
                     ),
                     {"id": table_id},
@@ -462,16 +457,12 @@ class TableRegistryPgRepository:
                        SET access_policy_sql = :sql,
                            access_policy_note = :note,
                            access_policy_updated_at = :updated_at,
-                           access_policy_updated_by = :updated_by,
-                           access_policy_required_identity = CASE WHEN :keep_identity
-                               THEN access_policy_required_identity ELSE :required_identity END
+                           access_policy_updated_by = :updated_by
                        WHERE id = :id"""
                 ),
                 {
                     "sql": sql,
                     "note": note,
-                    "keep_identity": required_identity is _KEEP,
-                    "required_identity": None if required_identity is _KEEP else required_identity,
                     "updated_at": datetime.now(timezone.utc),
                     "updated_by": updated_by,
                     "id": table_id,

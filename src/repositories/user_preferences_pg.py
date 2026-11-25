@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.models.user_preferences import APPROVAL_LEVELS, ARTIFACT_COMMENT_EMAILS, PREFERRED_LANGUAGES
+from src.models.user_preferences import (
+    APPROVAL_LEVELS,
+    ARTIFACT_COMMENT_EMAILS,
+    ARTIFACT_LIVE_CURSORS,
+    PREFERRED_LANGUAGES,
+)
 
 
 class UserPreferencesPgRepository:
@@ -52,6 +57,85 @@ class UserPreferencesPgRepository:
                        VALUES (:u, :v, :now)
                        ON CONFLICT (user_id) DO UPDATE SET
                          artifact_comment_emails = EXCLUDED.artifact_comment_emails,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "v": value, "now": datetime.now(UTC)},
+            )
+        return value
+
+    def get_question_offers(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT question_offers FROM user_preferences WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return value is not False
+
+    def set_question_offers(self, user_id: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_preferences (user_id, question_offers, updated_at)
+                       VALUES (:u, :v, :now)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         question_offers = EXCLUDED.question_offers,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "v": enabled, "now": datetime.now(UTC)},
+            )
+        return enabled
+
+    def get_google_chat_notifications(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT google_chat_notifications FROM user_preferences WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return value is not False
+
+    def set_google_chat_notifications(self, user_id: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_preferences (user_id, google_chat_notifications, updated_at)
+                       VALUES (:u, :v, :now)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         google_chat_notifications = EXCLUDED.google_chat_notifications,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "v": bool(enabled), "now": datetime.now(UTC)},
+            )
+        return bool(enabled)
+
+    def get_artifact_live_cursors(self, user_id: str) -> str:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT artifact_live_cursors FROM user_preferences WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return value if value in ARTIFACT_LIVE_CURSORS else "unset"
+
+    def get_artifact_live_cursors_many(self, user_ids: list[str]) -> dict[str, str]:
+        if not user_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT user_id, artifact_live_cursors FROM user_preferences WHERE user_id = ANY(:u)"),
+                {"u": list(user_ids)},
+            ).all()
+        found = {str(row[0]): row[1] for row in rows}
+        return {
+            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset"
+            for user_id in user_ids
+        }
+
+    def set_artifact_live_cursors(self, user_id: str, value: str) -> str:
+        if value not in ARTIFACT_LIVE_CURSORS:
+            raise ValueError("unsupported_artifact_live_cursors")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_preferences (user_id, artifact_live_cursors, updated_at)
+                       VALUES (:u, :v, :now)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         artifact_live_cursors = EXCLUDED.artifact_live_cursors,
                          updated_at = EXCLUDED.updated_at"""
                 ),
                 {"u": user_id, "v": value, "now": datetime.now(UTC)},

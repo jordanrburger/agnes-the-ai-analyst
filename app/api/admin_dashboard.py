@@ -20,13 +20,21 @@ Resolution, per-signal error isolation, and the TTL cache all live in
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
-from app.services.admin_dashboard import nav_waiting, resolve_journey, resolve_needs_fixing, resolve_needs_you
+from app.services.admin_dashboard import (
+    nav_waiting,
+    resolve_journey,
+    resolve_needs_fixing,
+    resolve_needs_you,
+    tab_waiting,
+)
+from app.services.server_resources import collect_resources
 from app.web.admin_signals import ZONE_NEEDS_FIXING
 
 router = APIRouter(prefix="/api/admin/dashboard", tags=["admin-dashboard"])
@@ -97,34 +105,114 @@ class NavWaiting(BaseModel):
     label: str
 
 
+class TabWaiting(BaseModel):
+    href: str
+    count: int
+    label: str
+
+
 class DashboardOverviewResponse(BaseModel):
     needs_you: list[DashboardSignal]
     setup: Optional[SetupChain] = None
+    server_resources: bool = False
     nav: list[NavWaiting] = Field(
         default_factory=list,
         description="The admin menu's waiting badges: each section with something waiting, its count and the "
         "label that names what waits.",
     )
+    tabs: list[TabWaiting] = Field(
+        default_factory=list,
+        description="The admin section tabs' waiting counts: each tab with something waiting, its href, its count "
+        "and the label that names what waits. They add up to the section's badge in `nav`.",
+    )
+
+
+class DiskUsageModel(BaseModel):
+    path: str
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+    free_ratio: Optional[float] = None
+
+
+class DiskResources(BaseModel):
+    data: Optional[DiskUsageModel] = None
+    state: Optional[DiskUsageModel] = None
+    floor_bytes: Optional[int] = None
+    status: Optional[Literal["ok", "warning", "error"]] = None
+
+
+class ExtractSourceSize(BaseModel):
+    source: str
+    bytes: int
+    files: int
+
+
+class ExtractsResources(BaseModel):
+    total_bytes: Optional[int] = None
+    sources: list[ExtractSourceSize]
+
+
+class MemoryResources(BaseModel):
+    total_bytes: Optional[int] = None
+    available_bytes: Optional[int] = None
+    limit_bytes: Optional[int] = None
+    used_bytes: Optional[int] = None
+
+
+class CpuResources(BaseModel):
+    logical_count: Optional[int] = None
+    quota_cores: Optional[float] = None
+    load_1m: Optional[float] = None
+    load_5m: Optional[float] = None
+    load_15m: Optional[float] = None
+
+
+class ServerResourcesResponse(BaseModel):
+    disk: DiskResources
+    extracts: ExtractsResources
+    memory: MemoryResources
+    cpu: CpuResources
 
 
 @router.get("/overview", response_model=DashboardOverviewResponse)
-async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
-    """The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's waiting badges.
+def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
+    """The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's and tabs' waiting badges.
 
     Both are cheap repo counts, resolved on every call. ``setup`` is null only
     when the whole chain failed to build; a step whose area could not be read
     comes back with ``failed: true``.
     """
+    from app.switches import switch_value
+
     needs_you = resolve_needs_you()
     return {
         "needs_you": [r.as_dict() for r in needs_you],
         "setup": resolve_journey().get("setup"),
+        "server_resources": bool(switch_value("admin_server_resources")),
         "nav": nav_waiting(needs_you),
+        "tabs": tab_waiting(needs_you),
     }
 
 
+@router.get("/resources", response_model=ServerResourcesResponse)
+async def dashboard_resources(_admin: dict = Depends(require_admin)) -> dict:
+    """Server resources of this instance: the data disk, the size of the
+    synced extracts per source, memory and CPU.
+
+    Every field is best effort: what the host or container does not expose
+    comes back ``null``. The numbers are memoised for about 30 seconds.
+    Answers 404 while the ``admin_server_resources`` switch is off.
+    """
+    from app.switches import switch_value
+
+    if not switch_value("admin_server_resources"):
+        raise HTTPException(status_code=404)
+    return await asyncio.to_thread(collect_resources)
+
+
 @router.get("/signals", response_model=DashboardSignalsResponse)
-async def dashboard_signals(_admin: dict = Depends(require_admin)) -> dict:
+def dashboard_signals(_admin: dict = Depends(require_admin)) -> dict:
     """Signals in the "Needs fixing" zone that currently have something to say.
 
     Clear signals are omitted entirely rather than returned with ``count: 0``

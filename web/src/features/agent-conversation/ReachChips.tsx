@@ -10,11 +10,13 @@ export function ReachChips({
   missing,
   recipient,
   owner,
+  connectionMarks = false,
 }: {
   groups: ReturnType<typeof reachGroups>
   missing: number
   recipient: boolean
   owner: string
+  connectionMarks?: boolean
 }) {
   const actsAs = recipient ? owner : null
   return (
@@ -29,7 +31,7 @@ export function ReachChips({
                   key={`${item.type}:${item.id ?? item.name}`}
                   className="agent-panel-about__line"
                 >
-                  <ResourceChip size="sm" neutral {...reachChip(item, actsAs)} />
+                  <ResourceChip size="sm" neutral {...reachChip(item, actsAs, connectionMarks)} />
                   {trouble ? <span className="agent-panel-about__trouble">· {trouble}</span> : null}
                 </li>
               )

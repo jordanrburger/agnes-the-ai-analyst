@@ -4,6 +4,7 @@ from src.corporate_memory.knowledge_scope import author_scope, load_knowledge_gr
 from src.corporate_memory.policy import OUTSIDE_LISTED_GROUPS_KEY
 from src.corporate_memory.scope import MemoryReader
 
+import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,8 +14,11 @@ from src.corporate_memory.check_recovery import recovery_on
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
 from src.corporate_memory.policy import fair_scoring
+from src.corporate_memory.question_asks import loop_health as question_offer_health
 from src.corporate_memory.review import auto_apply_verdict, evidence_withdrawn
+from src.corporate_memory.withdrawal import keep_quoted_on
 from src.repositories import (
+    audit_repo,
     improvement_proposals_repo,
     jobs_repo,
     llm_calls_repo,
@@ -34,14 +38,13 @@ STUCK_UNCHECKED = "stuck_unchecked"
 STUCK_NEIGHBOUR = "stuck_on_neighbour_recheck"
 _MACHINE_KINDS = frozenset({"checking"})
 LEXICAL_FALLBACK = "lexical"
+QUESTION_ASK_WINDOW = timedelta(days=7)
 
 
 def _summary(result: Any) -> dict[str, int | str]:
     if not isinstance(result, Mapping):
         return {}
-    return {
-        str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)
-    }
+    return {str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)}
 
 
 def _in_window(job: Mapping, since: datetime) -> bool:
@@ -68,9 +71,9 @@ def _stage(kind: str, counts: Mapping[str, Mapping[str, int]], since: datetime) 
 
 
 def _embeddings() -> dict:
-    from src.ingest.embeddings import embedding_capability
+    from src.ingest.embeddings import builtin_capability
 
-    available = bool(embedding_capability())
+    available = bool(builtin_capability())
     return {"available": available, "fallback": None if available else LEXICAL_FALLBACK}
 
 
@@ -166,6 +169,40 @@ def review_work(config: Mapping | None = None) -> dict:
     }
 
 
+REREAD_ACTIONS = {"memory.evidence_kept": "kept", "memory.evidence_superseded": "withdrawn"}
+REREAD_PAGE = 500
+
+
+def _params(row: Mapping) -> Mapping:
+    value = row.get("params")
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, Mapping) else {}
+
+
+def reread_evidence(since: datetime) -> dict[str, int]:
+    out = {"kept": 0, "withdrawn": 0}
+    cursor = None
+    while True:
+        rows, cursor = audit_repo().query(action_in=list(REREAD_ACTIONS), since=since, cursor=cursor, limit=REREAD_PAGE)
+        for row in rows:
+            field = REREAD_ACTIONS.get(str(row.get("action")))
+            count = _params(row).get(field) if field else None
+            if isinstance(count, int) and not isinstance(count, bool):
+                out[field] += count
+        if cursor is None:
+            return out
+
+
+def _question_asks(now: datetime) -> dict | None:
+    from src.corporate_memory.question_inbox import health
+
+    return health(since=now - QUESTION_ASK_WINDOW)
+
+
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
     signals = memory_signals_repo()
@@ -176,7 +213,11 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "days": days,
         "stages": [_stage(kind, counts, since) for kind in STAGE_KINDS],
         "cost": [
-            {"purpose": row.get("key"), "calls": int(row.get("calls") or 0), "cost_usd": float(row.get("cost_usd") or 0)}
+            {
+                "purpose": row.get("key"),
+                "calls": int(row.get("calls") or 0),
+                "cost_usd": float(row.get("cost_usd") or 0),
+            }
             for row in cost
         ],
         "check_budget_usd": budget["budget_usd"],
@@ -196,7 +237,10 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
         "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),
+        "reread_evidence": reread_evidence(since) if keep_quoted_on() else None,
         "unbacked_evidence": improvement_proposals_repo().unbacked_evidence(
             limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
         ),
+        "question_offers": question_offer_health(since=since),
+        "question_asks": _question_asks(now),
     }

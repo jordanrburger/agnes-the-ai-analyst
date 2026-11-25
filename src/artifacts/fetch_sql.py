@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _now = time.monotonic
 
 SQL_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
-CHILD_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
+CHILD_ADDRESS_SPACE_HEADROOM_BYTES = 1024 * 1024 * 1024
 CHILD_OPEN_FILES = 32
 MAX_COLUMNS = 64
 _CHILD_SCRIPT = Path(__file__).with_name("fetch_sql_child.py")
@@ -351,7 +351,7 @@ def run_child(
         "-I",
         "-B",
         str(_CHILD_SCRIPT),
-        str(CHILD_ADDRESS_SPACE_BYTES),
+        str(CHILD_ADDRESS_SPACE_HEADROOM_BYTES),
         str(cpu_seconds),
         str(CHILD_OPEN_FILES),
     ]

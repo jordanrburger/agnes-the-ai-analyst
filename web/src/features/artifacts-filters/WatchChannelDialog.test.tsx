@@ -49,7 +49,7 @@ function channelsResponse(
   return json({ data, default_channel_id: defaultId, manager_events: managerEvents, ...SURFACES })
 }
 
-function mount(overrides: Record<string, Handler> = {}, canManage = false) {
+function mount(overrides: Record<string, Handler> = {}, canManage = false, quick = false) {
   handlers.set('GET /api/me/artifact-watch-channels', () => channelsResponse())
   handlers.set('GET /api/v1/agents', () => json({ data: [], has_more: false }))
   handlers.set('GET /api/artifacts/a1/watches', () => json({ data: [] }))
@@ -80,6 +80,7 @@ function mount(overrides: Record<string, Handler> = {}, canManage = false) {
         artifact={{ id: 'a1', title: 'Quarterly review' }}
         agentProfiles
         canManage={canManage}
+        quick={quick}
         onWatched={onWatched}
       />
     </QueryClientProvider>,
@@ -110,6 +111,31 @@ const AGENT = {
 }
 
 describe('WatchChannelDialog', () => {
+  it('offers Google Chat only while it is on, and says why it cannot be picked', async () => {
+    const withGoogleChat = (state: string) => () =>
+      json({
+        data: [],
+        default_channel_id: null,
+        manager_events: false,
+        ...SURFACES,
+        surfaces: { ...SURFACES.surfaces, google_chat: state === 'ready' },
+        surface_status: { ...SURFACES.surface_status, google_chat: state },
+      })
+    mount()
+    await screen.findByRole('radio', { name: /^Agnes/ })
+    expect(screen.queryByRole('radio', { name: /Google Chat/ })).toBeNull()
+    cleanup()
+
+    mount({ 'GET /api/me/artifact-watch-channels': withGoogleChat('not_reachable') })
+    const unreachable = await screen.findByRole('radio', { name: /Google Chat/ })
+    expect(unreachable).toBeDisabled()
+    expect(screen.getByText(/can't reach you in Google Chat/)).toBeInTheDocument()
+    cleanup()
+
+    mount({ 'GET /api/me/artifact-watch-channels': withGoogleChat('ready') })
+    expect(await screen.findByRole('radio', { name: /Google Chat/ })).toBeEnabled()
+  })
+
   it('creates a first URL channel and watches through it, the server making it the default', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
@@ -321,5 +347,44 @@ describe('WatchChannelDialog', () => {
         'url',
       ),
     )
+  })
+
+  it('asks one question in the short form and makes the channel the default', async () => {
+    const user = userEvent.setup()
+    handlers.set('PATCH /api/me/artifact-watch-channels/ch-1', () =>
+      json({ ...EXISTING, is_default: true }),
+    )
+    const { onWatched } = mount(
+      { 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) },
+      false,
+      true,
+    )
+    expect(await screen.findByText('Tell me when this changes?')).toBeTruthy()
+    expect(
+      await screen.findByText(
+        /New versions and comments are sent to “Ops hook” at https:\/\/example.com\/h/,
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: /New comment/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Watch' }))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-1', true, ['version', 'comment'], 'url'),
+    )
+    expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
+      channel: 'ch-1',
+      events: ['version', 'comment'],
+    })
+  })
+
+  it('opens the full form under More options in the short form', async () => {
+    const user = userEvent.setup()
+    mount(
+      { 'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]) },
+      false,
+      true,
+    )
+    await user.click(await screen.findByRole('button', { name: 'More options' }))
+    expect(await screen.findByRole('checkbox', { name: /New comment/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Watch' })).toBeTruthy()
   })
 })

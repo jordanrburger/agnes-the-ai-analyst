@@ -52,6 +52,22 @@ _STALE_CANDIDATES = sa.text(
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+_WITHOUT_CHECKS_WHERE = (
+    "i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.item_revision = i.current_revision AND e.reason = :not_drafted)"
+)
+_WITHOUT_CHECKS_ORDER = " ORDER BY i.updated_at, i.id LIMIT :limit"
+_WITHOUT_CHECKS = sa.text(
+    "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
+    f"WHERE {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
+)
+_WITHOUT_CHECKS_AFTER = sa.text(
+    "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
+    f"WHERE {_WITHOUT_CHECKS_WHERE} AND (i.updated_at, i.id) > (CAST(:after_at AS timestamptz), :after_id)"
+    f"{_WITHOUT_CHECKS_ORDER}"
+)
 
 
 @dataclass(frozen=True)
@@ -548,13 +564,13 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
 
-    def request_recheck(self, item_ids: Sequence[str]) -> int:
+    def request_recheck(self, item_ids: Sequence[str], *, conn: Connection | None = None) -> int:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return 0
         items = self._items
-        with self._engine.begin() as conn:
-            return conn.execute(
+        with self._conn(conn) as c:
+            return c.execute(
                 sa.update(items)
                 .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
                 .values(recheck_requested_at=sa.func.now())
@@ -596,6 +612,23 @@ class MemoryItemsPgRepository:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
         return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+
+    def without_checks(
+        self,
+        *,
+        not_drafted_reason: str,
+        limit: int,
+        after: tuple[datetime, str] | None = None,
+        reader: MemoryReader,
+    ) -> list[dict]:
+        reader.require_organisation()
+        params: dict[str, Any] = {"not_drafted": not_drafted_reason, "limit": limit}
+        stmt = _WITHOUT_CHECKS
+        if after is not None:
+            stmt = _WITHOUT_CHECKS_AFTER
+            params.update(after_at=after[0], after_id=after[1])
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt, params)]
 
     def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

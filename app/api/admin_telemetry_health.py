@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import reads_transcript_derived
 from src.audit_helpers import log_safe
 from src.session_telemetry import health
+from src.session_telemetry.suggestions import assign_enabled
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-health"])
 
@@ -139,6 +141,7 @@ class HealthFreshness(BaseModel):
 
 class RequiredGroup(BaseModel):
     name: str
+    label: str | None = None
     found: bool
     members: int
 
@@ -167,12 +170,23 @@ class SenderCounts(BaseModel):
     new_senders: int
 
 
+class SuggestedAccount(BaseModel):
+    user_id: str
+    email: str
+    name: str | None = None
+    reason: Literal["email", "contractor", "name"]
+    confidence: Literal["high", "low"]
+
+
 class UnassignedIdentity(BaseModel):
     id: str
     kind: str
     value: str
     last_seen_at: datetime
     sessions: int
+    hint_user_email: str | None = None
+    hint_agnes_user: str | None = None
+    suggestion: SuggestedAccount | None = None
 
 
 class SessionsWithoutAccount(BaseModel):
@@ -180,6 +194,7 @@ class SessionsWithoutAccount(BaseModel):
     sessions_total: int
     sessions_in_period_without_identity: int
     identities: list[UnassignedIdentity]
+    assign: Literal["allowed", "needs_transcript_access"] | None = None
 
 
 class RejectedToken(BaseModel):
@@ -246,8 +261,11 @@ def telemetry_health(
     window: Annotated[Window, Query()] = "24h",
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off."""
+    """Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. While the telemetry_identity_assign switch is on, each identity under `coverage.sessions_without_account` carries a `suggestion` (an account its hint points at, never applied on its own) and `assign` says whether this admin may assign identities. Answers 404 while the telemetry health switch is off."""
     report = health.build_report(window)
+    if assign_enabled():
+        allowed = reads_transcript_derived(admin)
+        report["coverage"]["sessions_without_account"]["assign"] = "allowed" if allowed else "needs_transcript_access"
     log_safe(
         user_id=admin["id"], action="telemetry.health.read", resource="telemetry:health", params={"window": window}
     )

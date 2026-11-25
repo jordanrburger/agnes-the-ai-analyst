@@ -22,6 +22,18 @@ def test_card_shows_every_limit_a_change_removes_or_loosens():
     assert len(row["added"]) == 1 and row["added"][0].startswith("send")
 
 
+def test_a_monthly_token_cap_of_zero_is_a_cap_that_blocks_runs():
+    from app.api.agent_settings_fields import SETTINGS, _token_cap_raised, _token_cap_show
+
+    assert "blocked" in _token_cap_show(0) and _token_cap_show(0) != _token_cap_show(None)
+    assert _token_cap_raised(5000, 0) is True
+    assert _token_cap_raised(None, 0) is True
+    assert _token_cap_raised(0, 1000) is False
+    read = SETTINGS["token_budget_monthly"].read
+    assert read({"token_budget_monthly": 0}) == 0
+    assert read({"token_budget_monthly": None}) is None
+
+
 def test_card_stays_quiet_when_limits_only_tighten():
     old = {"send": {"kind": {"allowed": ["x", "y"]}}}
     new = {"send": {"kind": {"fixed": "x"}}}

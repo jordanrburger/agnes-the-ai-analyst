@@ -4,12 +4,14 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from src.workflows import contracts as contract_registry
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.canonical import canonical_json
 from src.workflows.engine.executors import EffectPlan, StepContext
+from src.workflows.engine.status import deadline_after
 
 BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
@@ -66,6 +68,11 @@ def validate_input(
                 raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
             out[name] = value
             continue
+        if spec.schema == "object":
+            if not isinstance(value, Mapping):
+                raise ActionRefused(f"{name!r} must be an object", code="invalid_input")
+            out[name] = dict(value)
+            continue
         if spec.schema == "string_list":
             cap = (limits or {}).get(name)
             if (
@@ -91,6 +98,22 @@ def validate_input(
     return out
 
 
+def data_recipient(ctx: StepContext, raw: Any, field: str, value: str) -> str | None:
+    if not isinstance(raw, str) or not raw.startswith("$"):
+        return None
+    from src.workflows.actions.recipients import approved_addresses
+
+    found = approved_addresses(ctx, raw, field)
+    if found is None:
+        return None
+    step, addresses = found
+    if value.strip().lower() not in {a.lower() for a in addresses}:
+        raise ActionRefused(
+            f"{value} is not on the recipient list a person approved in step {step}", code="recipient_not_approved"
+        )
+    return step
+
+
 def binding_value(bindings: Mapping[str, Mapping[str, str]], name: str, kinds: tuple[str, ...]) -> str | None:
     body = bindings.get(name)
     if not isinstance(body, Mapping) or body.get("kind") not in kinds:
@@ -105,6 +128,11 @@ class Destination:
     value: str
     binding: str | None
     kind: str
+    source_step: str | None = None
+
+    @property
+    def disclosed_as(self) -> str:
+        return f"data:{self.source_step}" if self.source_step else self.value
 
 
 def verify_destinations(
@@ -131,6 +159,10 @@ def verify_destinations(
             continue
         if isinstance(raw, str) and field.allow_literal and not raw.startswith("$") and raw == value:
             out.append(Destination(field.path, value, None, field.binding_kinds[0]))
+            continue
+        approved = data_recipient(ctx, raw, field.binding_kinds[0], value)
+        if approved is not None:
+            out.append(Destination(field.path, value, None, field.binding_kinds[0], source_step=approved))
             continue
         raise ActionRefused(
             f"the {field.path} must be fixed in the workflow or taken from a binding, never from a step's output",
@@ -261,3 +293,20 @@ def build_plan(
         evidence=evidence_for(ctx, contract, content, destination),
         policy=approval_policy_descriptor(ctx.body.get("approval"), in_rework_branch(ctx.branch)),
     )
+
+
+def remaining_seconds(ctx: StepContext) -> int | None:
+    from src.repositories import workflow_engine_repo
+    from src.workflows.actions import disclosure
+
+    now = datetime.now(UTC)
+    limits: list[float] = []
+    if ctx.deadline_at is not None:
+        limits.append((ctx.deadline_at - now).total_seconds())
+    definition, _ = disclosure.pinned_definition(ctx)
+    minutes = (definition.get("budget") or {}).get("minutes")
+    root = workflow_engine_repo().get_run(ctx.root_run_id)
+    run_deadline = deadline_after((root or {}).get("started_at"), minutes)
+    if run_deadline is not None:
+        limits.append((run_deadline - now).total_seconds())
+    return int(min(limits)) if limits else None

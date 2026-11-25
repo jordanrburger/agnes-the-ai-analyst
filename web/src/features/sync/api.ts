@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import type { JobRecord, SyncStatusResponse, TableRegistryRow } from './types'
+import type { CancelSyncResponse, JobRecord, SyncStatusResponse, TableRegistryRow } from './types'
 
 export interface TriggerResult {
   jobId: string | null
@@ -41,6 +41,18 @@ export function syncApi(api: ApiClient) {
       )
       return envelope.job
     },
+    liveJob: async (): Promise<JobRecord | null> => {
+      for (const status of ['running', 'queued']) {
+        const body = (await unwrap(
+          api.GET('/api/jobs', { params: { query: { kind: 'data-refresh', status, limit: 1 } } }),
+        )) as { jobs?: JobRecord[] }
+        const job = body.jobs?.[0]
+        if (job) return job
+      }
+      return null
+    },
+    cancel: (jobId: string): Promise<CancelSyncResponse> =>
+      unwrap(api.POST('/api/sync/cancel', { body: { job_id: jobId } })),
     trigger: async (tables?: string[]): Promise<TriggerResult> => {
       try {
         const body = await unwrap(api.POST('/api/sync/trigger', tables ? { body: { tables } } : {}))

@@ -13,8 +13,6 @@ from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
-WITHDRAW_SWITCH = "issue_withdraw"
-RELINK_SWITCH = "issue_relink"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -23,6 +21,7 @@ DEFAULT_RESPONDER_NAME = "Coordinators"
 
 REASON_WITHHELD = "withheld from outside services"
 REASON_RESTRICTED = "filed from a page that needs a right, so it goes to the coordinators"
+REASON_REPORTER_ALONE = "the reporter is the only member of the picked group, so it goes to the coordinators"
 REASON_CLASSIFIER_FAILED = "triage failed"
 REASON_RESPONDER_GONE = "the chosen responder is gone"
 REASON_NO_RESPONDERS = "the rubric names no responder"
@@ -44,6 +43,9 @@ MOVE_RELINK = "relink"
 MOVE_AWAIT_REPORTER = "await_reporter"
 MOVE_REPORTER_REPLIED = "reporter_replied"
 MOVE_AWAIT_UNDONE = "await_undone"
+MOVE_ANSWER_ROUTED = "answer_routed"
+MOVE_ANSWER_SOLVED = "answer_solved"
+CONNECTOR_MOVES = frozenset({MOVE_ANSWER_SOLVED, MOVE_ANSWER_ROUTED})
 HistoryMove = Literal[
     "triage",
     "triage_unsure",
@@ -61,6 +63,8 @@ HistoryMove = Literal[
     "await_reporter",
     "reporter_replied",
     "await_undone",
+    "answer_routed",
+    "answer_solved",
 ]
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
@@ -104,6 +108,7 @@ class Responder:
     description: str
     kind: str
     group_id: str | None = None
+    sensitive: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -144,6 +149,12 @@ class InitialTriage:
 
 
 @dataclass(frozen=True)
+class Assigned:
+    version: int
+    held: bool
+
+
+@dataclass(frozen=True)
 class Reassigned:
     version: int
     withdrawn_key: str | None = None
@@ -170,18 +181,6 @@ def triage_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
-
-
-def withdraw_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(WITHDRAW_SWITCH))
-
-
-def relink_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(RELINK_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
@@ -223,6 +222,9 @@ def parse_responders(raw: Any) -> tuple[Responder, ...]:
                 raise RubricError("invalid_rubric", f"{where}: the support tracker takes no `group_id`")
             if any(r.kind == "support_tracker" for r in out):
                 raise RubricError("invalid_rubric", f"{where}: a rubric names the support tracker once")
+        sensitive = item.get("sensitive", False)
+        if not isinstance(sensitive, bool):
+            raise RubricError("invalid_rubric", f"{where}: `sensitive` must be true or false")
         out.append(
             Responder(
                 id=responder_id,
@@ -230,6 +232,7 @@ def parse_responders(raw: Any) -> tuple[Responder, ...]:
                 description=_text(item, "description", MAX_DESCRIPTION_CHARS, where=where),
                 kind=kind,
                 group_id=group_id if kind == "group" else None,
+                sensitive=sensitive,
             )
         )
     return tuple(out)
@@ -339,7 +342,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.held_by_release(str(row["id"])):
+    if repo.held_off_tracker(str(row["id"])):
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:

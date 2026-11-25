@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from types import SimpleNamespace
 
 import connectors.sharepoint.facts_extraction as fe
 import connectors.sharepoint.facts_table_parts as table_parts
@@ -254,6 +255,77 @@ def test_facts_outside_the_ontology_are_dropped_before_ingest():
     assert [e["dst"] for e in result.edges] == ["client:acme"]
 
 
+CATEGORY_ONTOLOGY = {
+    "model": {
+        "datasets": [
+            {"name": "product", "source": "ontology_node_type:product"},
+            {"name": "product_category", "source": "ontology_node_type:product_category"},
+        ],
+        "relationships": [{"name": "belongs_to_category", "from": "product", "to": "product_category"}],
+    }
+}
+
+
+def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology, ontology_vocabulary
+
+    vocabulary = ontology_vocabulary([CATEGORY_ONTOLOGY])
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "product:eskmere-shell", "type": "product"},
+            {"id": "product_category:rain-shell", "type": "product_category", "evidence": [{"quote": "a"}]},
+            {"id": "product-category:rain-shell", "type": "product_category", "evidence": [{"quote": "b"}]},
+            {"id": "Product Category:fleece", "type": "product_category"},
+            {
+                "id": "product_category:fleece",
+                "type": "product_category",
+                "attrs": {"name": "Fleece"},
+                "evidence": [{"quote": "c"}],
+            },
+            {"id": ["malformed"], "type": "supplier"},
+        ],
+        edges=[
+            {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-category:rain-shell"},
+            {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "Product Category:fleece"},
+        ],
+    )
+
+    assert canonicalise_id_prefixes(result, vocabulary[0]) == 2
+    assert drop_off_ontology(result, vocabulary) == 1
+    assert [n["id"] for n in result.nodes] == [
+        "product:eskmere-shell",
+        "product_category:rain-shell",
+        "product_category:fleece",
+    ]
+    assert [q["quote"] for q in result.nodes[1]["evidence"]] == ["a", "b"]
+    assert result.nodes[2]["attrs"] == {"name": "Fleece"}
+    assert [q["quote"] for q in result.nodes[2]["evidence"]] == ["c"]
+    assert [e["dst"] for e in result.edges] == ["product_category:rain-shell", "product_category:fleece"]
+
+
+def test_an_off_ontology_type_or_another_types_prefix_is_still_dropped():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology, ontology_vocabulary
+
+    vocabulary = ontology_vocabulary([CATEGORY_ONTOLOGY])
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "product:eskmere-shell", "type": "product"},
+            {"id": "supplier:acme", "type": "supplier"},
+            {"id": "product-line:rain-shell", "type": "product_category"},
+        ],
+        edges=[{"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-line:rain-shell"}],
+    )
+
+    assert canonicalise_id_prefixes(result, vocabulary[0]) == 0
+    assert drop_off_ontology(result, vocabulary) == 3
+    assert [n["id"] for n in result.nodes] == ["product:eskmere-shell"]
+    assert result.edges == []
+
+
 def test_the_gate_uses_the_ontology_the_pass_prompted_with():
     from connectors.sharepoint.facts_extraction import _Report
     from connectors.sharepoint.facts_ontology import vocabulary_for
@@ -284,6 +356,25 @@ def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     rendered = render_ontology([model])
     assert "engagement" in rendered
     assert "orders" not in rendered
+
+
+@pytest.mark.parametrize(
+    "context", ["Use the primary client", {"instructions": "Use the primary client"}], ids=["text", "object"]
+)
+def test_a_relationship_note_renders_the_same_as_text_or_as_an_object(context):
+    model = {
+        "slug": "linked",
+        "model": {
+            "name": "linked",
+            "datasets": [
+                {"name": "engagement", "source": "ontology_node_type:engagement"},
+                {"name": "client", "source": "ontology_node_type:client"},
+            ],
+            "relationships": [{"name": "for_client", "from": "engagement", "to": "client", "ai_context": context}],
+        },
+    }
+
+    assert "for_client: engagement -> client — Use the primary client" in render_ontology([model])
 
 
 def test_the_document_reaches_the_model_as_fenced_untrusted_data():
@@ -1492,10 +1583,11 @@ def _config(monkeypatch, mapping: dict):
 @pytest.mark.parametrize(
     "config, expected",
     [
-        pytest.param({}, "sync", id="defaults_to_sync"),
+        pytest.param({}, "batch", id="defaults_to_batch"),
+        pytest.param({("extraction", "facts", "transport"): "sync"}, "sync", id="a_saved_transport_wins"),
         pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
         pytest.param(
-            {("extraction", "facts", "transport"): "carrier-pigeon"}, "sync", id="falls_back_to_sync_on_garbage"
+            {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
         ),
     ],
 )
@@ -1562,7 +1654,9 @@ def test_a_changed_document_date_re_plans_an_unchanged_document():
     assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
     assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
     assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
-    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(
+        dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01"
+    )
 
 
 def test_an_unchanged_document_is_up_to_date():
@@ -1765,6 +1859,21 @@ def test_the_seam_refuses_to_spend_tokens_when_the_facts_surface_is_off(monkeypa
     assert called == []
 
 
+def test_the_seam_skips_the_pass_and_spends_nothing_while_no_ontology_is_saved(monkeypatch):
+    from connectors.sharepoint.facts_extraction import maybe_run_after_crawl
+    from connectors.sharepoint.facts_gate import facts_waiting_for_ontology
+
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [])
+    called = []
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.run_facts_extraction", lambda *a, **k: called.append(1))
+
+    assert maybe_run_after_crawl({"id": "conn1"}) is None
+    assert called == []
+    assert facts_waiting_for_ontology() is True
+
+
 def test_the_crawl_seam_skips_quietly_when_a_facts_pass_already_holds_the_lock(monkeypatch, caplog):
     """The standalone pass and the chained tail share one per-connection
     lock (issue: horizontal-scale extraction workers). When the lock is
@@ -1775,6 +1884,7 @@ def test_the_crawl_seam_skips_quietly_when_a_facts_pass_already_holds_the_lock(m
 
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [{"name": "x"}])
     called = []
     monkeypatch.setattr(
         "connectors.sharepoint.facts_extraction.run_facts_extraction",
@@ -1795,6 +1905,7 @@ def test_the_crawl_seam_still_runs_for_a_different_connection_while_one_is_locke
 
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [{"name": "x"}])
     called = []
 
     def _fake_run(connection_id, **kwargs):
@@ -3125,16 +3236,24 @@ def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
 
 def _price_list(rows: int) -> str:
     body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(rows))
-    return "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body + "\n\nPrices exclude VAT."
+    return (
+        "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n"
+        + body
+        + "\n\nPrices exclude VAT."
+    )
 
 
 def _row_facts_reply(user_message: str) -> str:
-    facts = [{"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}]
+    facts = [
+        {"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}
+    ]
     for line in user_message.splitlines():
         if line.startswith("| SKU-"):
             sku = line.split("|")[1].strip()
             quote = line.strip("| ").strip()
-            facts.append({"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]})
+            facts.append(
+                {"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]}
+            )
     return _stream(*facts)
 
 
@@ -3264,3 +3383,430 @@ def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed
     assert dropped == 2
     assert retried is True
     assert sorted(n["id"] for n in nodes) == ["concept:price-list", "product:sku-005"]
+
+
+def _price_list_parts():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = _work(text, user_message=build_user_message(metadata, text))
+    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=(3, 10_000))
+
+
+def _row_facts_unless_part_two(*, retry_answers: bool):
+    def reply(user_message: str) -> str:
+        retry = table_parts.EMPTY_PART_NOTE in user_message
+        if '"part": "2 of 3"' in user_message and not (retry and retry_answers):
+            header = {"id": "concept:price-list", "type": "concept", "attrs": {}}
+            return _stream({**header, "evidence": [{"quote": "SKU | Item | Price"}]})
+        return _row_facts_reply(user_message)
+
+    return reply
+
+
+@pytest.mark.parametrize("retry_answers", [True, False])
+def test_a_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_empty(retry_answers):
+    work = _price_list_parts()
+    extractor = StubExtractor([_row_facts_unless_part_two(retry_answers=retry_answers)])
+    cache = FakeCache()
+
+    result = extract_one(extractor, work, retry_mode="on_gate_fail", cache=cache)
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, work, entry)
+
+    assert len(extractor.seen) == 4
+    assert sum(table_parts.EMPTY_PART_NOTE in message for message in extractor.seen) == 1
+    assert len(set(cache.puts)) == 4
+    assert result.retried is True
+    products = {node["id"] for node in result.nodes if node["type"] == "product"}
+    assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
+    assert result.dropped == 0
+    assert report.table_parts_empty == (0 if retry_answers else 1)
+    assert entry.get("empty_parts") == (None if retry_answers else [1])
+
+
+@pytest.mark.parametrize("retry_answers", [True, False])
+def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_empty(retry_answers):
+    work = _price_list_parts()
+    reply = _row_facts_unless_part_two(retry_answers=retry_answers)
+    retries: list[str] = []
+    accepted: list[tuple] = []
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: retries.append(message) or reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state={},
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="sync",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+
+    work_out, nodes, _edges, dropped, retried, _repaired, _parse_errors = accepted[0]
+    table_parts.note_done(report, work_out, {})
+    assert len(retries) == 1 and table_parts.EMPTY_PART_NOTE in retries[0]
+    assert retried is True
+    products = {node["id"] for node in nodes if node["type"] == "product"}
+    assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
+    assert dropped == 0
+    assert report.table_parts_empty == (0 if retry_answers else 1)
+
+
+def test_a_quote_the_opening_text_shares_with_a_row_is_not_row_evidence():
+    rows = "\n".join(f"| SKU-{i:03d} | Fernhill Mills | {i}.50 EUR |" for i in range(6))
+    text = "Fernhill Mills price list\n\n| SKU | Supplier | Price |\n| --- | --- | --- |\n" + rows
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+    supplier = {"id": "supplier:fernhill-mills", "type": "supplier", "attrs": {}}
+    supplier["evidence"] = [{"quote": "Fernhill Mills"}]
+    product = {"id": "product:sku-004", "type": "product", "attrs": {}}
+    product["evidence"] = [{"quote": "SKU-004 | Fernhill Mills"}]
+
+    assert table_parts.is_empty_part(work.parts[1], [supplier], [])
+    assert not table_parts.is_empty_part(work.parts[1], [supplier, product], [])
+
+
+def test_a_batch_part_its_corrective_retry_fills_is_not_reported_empty_and_keeps_only_good_evidence():
+    work = _price_list_parts()
+    sku = {"id": "product:sku-003", "type": "product", "attrs": {}}
+    bad = {**sku, "evidence": [{"quote": "SKU-003 costs 3.5"}]}
+    good = {**sku, "evidence": [{"quote": "SKU-003 | Widget 3 | 3.50 EUR"}]}
+
+    def reply(message: str) -> str:
+        return _stream(bad) if '"part": "2 of 3"' in message else _row_facts_reply(message)
+
+    pending: list = []
+    docs_state: dict[str, Any] = {}
+    accepted: list[tuple] = []
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=pending,
+        docs_state=docs_state,
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="batch",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+    assert len(pending) == 1
+    assert all(node["id"] != "product:sku-003" for node in pending[0][1])
+    table_parts.submit_retry_batch(
+        pending,
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-12T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[work.file_id]))
+    reloaded = _price_list_parts()
+    collector._finalize_retry(reloaded, reloaded.parts, entry, {1: _stream(good)})
+    work_out, nodes, _edges, _dropped, _retried, _repaired, _parse_errors = accepted[0]
+    table_parts.note_done(report, work_out, entry)
+
+    assert entry["empty_pending_parts"] == [1]
+    assert report.table_parts_empty == 0 and "empty_parts" not in entry
+    assert [n["evidence"] for n in nodes if n["id"] == "product:sku-003"] == [good["evidence"]]
+
+
+def _sync_collector(report, accepted, retries, reply):
+    return table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: retries.append(message) or reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state={},
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="sync",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+
+def test_a_batch_row_fact_that_fails_its_quote_check_does_not_stop_the_empty_part_retry():
+    work = _price_list_parts()
+    mixed = {"id": "product:sku-003", "type": "product", "attrs": {}}
+    mixed["evidence"] = [{"quote": "SKU-003 | Widget 3"}, {"quote": "SKU-003 costs 3.5"}]
+
+    def reply(message: str) -> str:
+        if '"part": "2 of 3"' in message and table_parts.EMPTY_PART_NOTE not in message:
+            return _stream(mixed)
+        return _row_facts_reply(message)
+
+    retries: list[str] = []
+    accepted: list[tuple] = []
+    collector = _sync_collector(SimpleNamespace(), accepted, retries, reply)
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+
+    assert sum(table_parts.EMPTY_PART_NOTE in message for message in retries) == 1
+    assert {"product:sku-003", "product:sku-004", "product:sku-005"} <= {n["id"] for n in accepted[0][1]}
+
+
+def test_a_batch_part_is_not_credited_with_a_fact_another_part_quoted_from_identical_row_text():
+    rows = ["| SKU-000 | Widget | 1 EUR |", "| SKU-001 | Gadget | 2 EUR |", "| SKU-002 | Gizmo | 3 EUR |"]
+    text = "Prices\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + "\n".join(rows + rows)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+
+    def reply(message: str) -> str:
+        return _stream() if '"part": "2 of 2"' in message else _row_facts_reply(message)
+
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    accepted: list[tuple] = []
+    collector = _sync_collector(report, accepted, [], reply)
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, accepted[0][0], entry)
+
+    assert report.table_parts_empty == 1 and entry["empty_parts"] == [1]
+
+
+def test_the_table_row_rule_joins_the_prompt_only_with_its_switch_and_a_row_quote_passes():
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, TABLE_ROW_RELATIONSHIPS_RULE
+
+    datasets = [
+        {"name": t, "source": f"ontology_node_type:{t}", "fields": [{"name": "name"}]} for t in ("deal", "client")
+    ]
+    model = {"name": "o", "datasets": datasets, "relationships": [{"name": "deal_for", "from": "deal", "to": "client"}]}
+    ontology = render_ontology([{"slug": "o", "name": "o", "model": model}])
+    rule = TABLE_ROW_RELATIONSHIPS_RULE.strip()
+
+    off = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology)
+    on = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=True)
+    assert rule not in off
+    assert on.index(rule) < on.index(ontology.strip())
+    assert on.replace("\n\n" + rule, "", 1) == off
+
+    text = "| Deal | Client |\n|---|---|\n| Northwind renewal | Contoso Ltd |\n"
+    _nodes, edges, _ = fe.parse_streams(
+        "NODES\nEDGES\n"
+        '{"src": "deal:northwind-renewal", "type": "deal_for", "dst": "client:contoso-ltd", "attrs": {}, '
+        '"evidence": [{"quote": "| Northwind renewal | Contoso Ltd |"}]}'
+    )
+    assert fe.verbatim_failures(edges, chunk_texts=[text], filename="deals.xlsx", path="/deals.xlsx") == []
+
+
+def _ontology_model(types, relationships, attrs=None):
+    attrs = attrs or {}
+    datasets = [
+        {"name": t, "source": f"ontology_node_type:{t}", "fields": [{"name": a} for a in ("name", *attrs.get(t, ()))]}
+        for t in types
+    ]
+    rels = [{"name": name, "from": src, "to": dst} for name, src, dst in relationships]
+    return [{"slug": "o", "name": "o", "model": {"name": "o", "datasets": datasets, "relationships": rels}}]
+
+
+def test_the_revised_table_row_rule_replaces_the_old_one_only_with_its_switch():
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import (
+        DEFAULT_EXTRACTION_PROMPT,
+        TABLE_ROW_EDGES_RULE,
+        TABLE_ROW_RELATIONSHIPS_RULE,
+        prompt_fingerprint,
+    )
+
+    models = _ontology_model(
+        ("project", "person"), [("led_by", "project", "person"), ("worked_on_by", "project", "person")]
+    )
+    ontology = render_ontology(models)
+    rule = TABLE_ROW_EDGES_RULE.strip()
+
+    for relationships in (False, True):
+        before = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=relationships)
+        off = fe.build_system_prompt(
+            DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=relationships, table_row_edges=False
+        )
+        on = fe.build_system_prompt(
+            DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=relationships, table_row_edges=True
+        )
+        assert off == before and prompt_fingerprint(off) == prompt_fingerprint(before)
+        assert rule not in off
+        assert rule in on and TABLE_ROW_RELATIONSHIPS_RULE.strip() not in on
+        assert on.index(rule) < on.index(ontology.strip())
+        assert "led_by: project -> person" in on and "worked_on_by: project -> person" in on
+    flat = " ".join(rule.split())
+    assert "two or more remain and the column header does not say which one applies, emit no edge" in flat
+    assert "Use such a type for a row only when the row, its column header or the document" in flat
+
+
+def _deal_shape():
+    from connectors.sharepoint.facts_table_reask import table_shape
+
+    models = _ontology_model(
+        ("deal", "client", "region"),
+        [("deal_for", "deal", "client"), ("deal_lost_to", "deal", "client")],
+        attrs={"deal": ("amount_usd",)},
+    )
+    return table_shape(models)
+
+
+_DEALS = (
+    "Pipeline review.\n\n| Deal | Client |\n|---|---|\n"
+    "| Northwind renewal | Contoso Ltd |\n| Harbor upgrade | Fabrikam Inc |\n| Summit pilot | Tailspin Co |\n"
+)
+
+
+def _deal_nodes():
+    rows = [("northwind-renewal", "contoso-ltd"), ("harbor-upgrade", "fabrikam-inc"), ("summit-pilot", "tailspin-co")]
+    lines = _DEALS.splitlines()[4:]
+    clients = [
+        {"id": f"client:{c}", "type": "client", "attrs": {"name": c}, "evidence": [{"quote": line}]}
+        for (_, c), line in zip(rows, lines)
+    ]
+    edges = [
+        {"src": f"deal:{d}", "type": "deal_for", "dst": f"client:{c}", "attrs": {}, "evidence": [{"quote": line}]}
+        for (d, c), line in zip(rows, lines)
+    ]
+    return clients, edges
+
+
+def test_a_table_is_asked_about_again_only_when_its_header_can_state_a_fact_and_few_rows_are_tied():
+    from connectors.sharepoint.facts_table_reask import eligible_tables, shortfall
+
+    shape = _deal_shape()
+    clients, edges = _deal_nodes()
+    prices = "| Deal | Amount |\n|---|---|\n| Northwind renewal | 12,500 |\n| Harbor upgrade | 8,000 |\n"
+    priced = [
+        {"id": "deal:northwind-renewal", "type": "deal", "attrs": {"amount_usd": 12500}, "evidence": [{"quote": "x"}]},
+        {"id": "deal:harbor-upgrade", "type": "deal", "attrs": {"amount_usd": 8000}, "evidence": [{"quote": "x"}]},
+    ]
+
+    assert eligible_tables(_DEALS, shape) == {0}
+    assert eligible_tables(prices.replace("Amount", "Amount USD"), shape) == {0}
+    assert eligible_tables("| Region | Notes |\n|---|---|\n| North | busy |\n| South | quiet |\n", shape) == set()
+    gap = shortfall(_DEALS, clients, [], shape)
+    assert gap is not None and (gap.rows, gap.tied) == (3, 0)
+    assert "0 of the 3 rows" in gap.note()
+    assert shortfall(_DEALS, clients, edges, shape) is None
+    assert shortfall(_DEALS, clients, edges[:1], shape) is not None
+    assert shortfall(prices.replace("Amount", "Amount USD"), priced, [], shape) is None
+
+
+def test_a_short_table_is_one_part_whose_first_call_is_unchanged_and_is_asked_again_only_when_short():
+    from connectors.sharepoint.facts_table_reask import ReaskBudget, TableReask
+
+    clients, edges = _deal_nodes()
+    metadata = {"doc_id": "doc1", "name": "deals.md", "path": "Sales/deals.xlsx", "collection_id": "col_a"}
+
+    message = build_user_message(metadata, _DEALS)
+
+    def document(reask):
+        work = _work(_DEALS, user_message=message)
+        return table_parts.with_table_parts(work, text=_DEALS, metadata=metadata, limits=(50, 10_000), reask=reask)
+
+    assert document(None).parts is None
+    reask = TableReask(shape=_deal_shape(), budget=ReaskBudget(max_per_document=2, max_per_run=1))
+    work = document(reask)
+    (part,) = work.parts
+    assert part.user_message == message
+    assert (table_parts.cache_suffix_of(part), table_parts.cache_suffix_of(part, retry=True)) == ("", "retry")
+
+    complete = StubExtractor([_stream(*clients, *edges)])
+    extract_one(complete, work, retry_mode="on_gate_fail")
+    assert complete.seen == [message]
+
+    short = StubExtractor([_stream(*clients), _stream(*clients, *edges)])
+    work = document(reask)
+    result = extract_one(short, work, retry_mode="on_gate_fail")
+    report = SimpleNamespace(
+        docs_in_parts=0, document_parts=0, table_parts_empty=0, table_parts_reasked=0, table_reasks_capped=0
+    )
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, work, entry)
+    assert len(short.seen) == 2 and "0 of the 3 rows" in short.seen[1]
+    assert sorted(e["src"] for e in result.edges) == sorted(e["src"] for e in edges)
+    assert (report.table_parts_reasked, report.docs_in_parts, entry["reasked_parts"]) == (1, 0, [0])
+
+    capped = StubExtractor([_stream(*clients)])
+    work = document(reask)
+    extract_one(capped, work, retry_mode="on_gate_fail")
+    table_parts.note_done(report, work, entry)
+    assert len(capped.seen) == 1 and report.table_reasks_capped == 1
+
+
+def test_a_one_part_document_keeps_every_fact_the_plain_path_keeps():
+    from connectors.sharepoint.facts_table_reask import ReaskBudget, TableReask
+
+    metadata = {"doc_id": "doc1", "name": "deals.md", "path": "Sales/deals.xlsx", "collection_id": "col_a"}
+    message = build_user_message(metadata, _DEALS)
+    clients, _edges = _deal_nodes()
+    line = _DEALS.splitlines()[4]
+    yearly = [
+        {
+            "src": "deal:northwind-renewal",
+            "type": "deal_for",
+            "dst": "client:contoso-ltd",
+            "attrs": {"fiscal_year": str(year)},
+            "evidence": [{"quote": line}],
+        }
+        for year in (2022, 2023, 2024)
+    ]
+    reply = _stream(*clients, *yearly)
+    reask = TableReask(shape=_deal_shape(), budget=ReaskBudget(max_per_document=2, max_per_run=10))
+    plain = extract_one(StubExtractor([reply]), _work(_DEALS, user_message=message), retry_mode="off")
+    work = table_parts.with_table_parts(
+        _work(_DEALS, user_message=message), text=_DEALS, metadata=metadata, limits=(50, 10_000), reask=reask
+    )
+    one_part = extract_one(StubExtractor([reply]), work, retry_mode="off")
+
+    assert len(work.parts) == 1
+    assert one_part.edges == plain.edges and one_part.nodes == plain.nodes
+    assert sorted(e["attrs"]["fiscal_year"] for e in one_part.edges) == ["2022", "2023", "2024"]
+
+
+def test_a_long_document_is_cut_into_sections_at_line_boundaries_with_its_opening_text():
+    from connectors.sharepoint.facts_empty_reply import split_sections
+
+    lines = ["Price list, valid from May.", *[f"SKU-{i:03d} Widget {i} costs {i}.50 EUR" for i in range(20)]]
+    text = "\n".join(lines)
+
+    sections = split_sections(text, max_rows=50, max_chars=200)
+
+    assert len(sections) > 2
+    assert sections[0].startswith("Price list")
+    assert all(section.startswith("Price list, valid from May.\n\n") for section in sections[1:])
+    body = [line for section in sections for line in section.split("\n") if line.startswith("SKU-")]
+    assert body == lines[1:]
+    table = _price_list(7)
+    parts = split_sections(table, max_rows=3, max_chars=10_000)
+    assert all("| SKU | Item | Price |\n| --- | --- | --- |" in part for part in parts)
+    assert [part.count("| SKU-") for part in parts] == [2, 3, 2]

@@ -48,7 +48,16 @@ def _repo(*, session_tokens: int = 0, daily: tuple[int, int] = (0, 0)) -> MagicM
     """The two reads ``enforce_sender_limits`` makes on the repository."""
     repo = MagicMock()
     repo.session_total_tokens.return_value = session_tokens
-    repo.daily_anthropic_tokens.return_value = daily
+    repo.daily_usage_by_model.return_value = [
+        {
+            "model": None,
+            "tokens_in": daily[0],
+            "tokens_out": daily[1],
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "spend_usd": 0.0,
+        }
+    ]
     return repo
 
 
@@ -114,7 +123,7 @@ def test_zero_disables_the_daily_spend_cap():
     repo = _repo(daily=(10**9, 10**9))
     assert asyncio.run(_enforce(cfg, repo)) == []
     # Disabled means not even read: no counter round trip, no DB re-seed.
-    repo.daily_anthropic_tokens.assert_not_called()
+    repo.daily_usage_by_model.assert_not_called()
 
 
 def test_a_positive_budget_still_refuses_once_exhausted():

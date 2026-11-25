@@ -249,7 +249,7 @@ FINANCE_HTML = _page(
     "Sales performance for the Finance and Leadership teams. Prepared by Finance.",
     note_box(
         "live data that is the <b>same for everyone</b>. The numbers are computed once under the "
-        "technical account <b>artifacts-demo</b> and stored; readers do not need access to the raw "
+        "service account <b>artifacts-demo</b> and stored; readers do not need access to the raw "
         "sales table. Finance are Commenters, Leadership are Readers.",
         "you (admin), Alice (Finance, Commenter), Dan (Leadership, Reader). Bob (Sales) has no "
         "access: for him the link does not exist.",
@@ -548,7 +548,7 @@ def travel_policy(revision: int = 1) -> str:
             "an artifact <b>someone else owns</b> (Alice) that is shared with you. You cannot edit "
             "it, but you can <b>watch</b> it: pick where changes should reach you, or create a "
             "watcher agent with one click.",
-            "you (admin). Find it under &ldquo;All I can see&rdquo;, owner Alice Finance.",
+            "you (admin). Find it under &ldquo;All&rdquo;, owner Alice Finance.",
         )
         + f"""
 
@@ -609,7 +609,7 @@ BOARD_HTML = _page(
     "Board pack — preliminary numbers",
     "Prepared by Finance for the board meeting. Confidential: Finance and Leadership only.",
     note_box(
-        "the <b>over-sharing guard</b>. The numbers come from the technical account "
+        "the <b>over-sharing guard</b>. The numbers come from the service account "
         "<b>artifacts-demo</b>, which the admin allowed to serve Finance and Leadership only. So "
         "Agnes refuses to share this artifact with Sales or make it public. The refusal is the "
         "feature.",

@@ -22,6 +22,7 @@ function NewsRoute() {
   return (
     <ProseView<PublishedNews>
       query={news}
+      title="News"
       header={(item) => ({ title: 'News', subtitle: newsMeta(item) })}
       notes={(item) => (item.intro ? <ProseHtml html={item.intro} /> : null)}
       html={(item) => item.content}

@@ -25,6 +25,7 @@ import { audienceName } from '../../agent-sharing/requests'
 import { useMemo } from 'react'
 import type { NotificationItem } from '../api'
 import { requestsHref } from './panelFor'
+import { SectionTitle } from '../../../patterns/RecordTitle'
 
 export interface ShareRequestPanelProps {
   api: ApiClient
@@ -77,14 +78,11 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
   if (decided) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-3" style={WRAP_STYLE} data-testid="share-decided">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
+        <SectionTitle variant="lead">
           {decided.decision === 'approve'
             ? `Approved · ${decided.audience} can use ${decided.agent}`
             : `Declined · ${decided.audience} does not get ${decided.agent}`}
-        </h2>
+        </SectionTitle>
         <p className="tw:text-sm tw:text-muted-foreground">The owner is notified.</p>
       </div>
     )
@@ -92,12 +90,7 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
   if (decidedTemplate) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-3" style={WRAP_STYLE} data-testid="share-decided">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
-          {decidedTemplate}
-        </h2>
+        <SectionTitle variant="lead">{decidedTemplate}</SectionTitle>
         <p className="tw:text-sm tw:text-muted-foreground">The owner is notified.</p>
       </div>
     )
@@ -140,12 +133,9 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
   if (!open) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-2" style={WRAP_STYLE}>
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
+        <SectionTitle variant="lead">
           {item.resolution ?? 'Already decided or withdrawn'}
-        </h2>
+        </SectionTitle>
         <p className="tw:text-sm tw:text-muted-foreground">
           This request is no longer waiting for you.
         </p>

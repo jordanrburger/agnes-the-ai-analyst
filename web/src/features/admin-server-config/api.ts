@@ -46,6 +46,7 @@ export const DATASOURCE_SECRETS_QUERY_KEY = ['server-config', 'datasource-secret
 export const SETTINGS_QUERY_KEY = ['server-config', 'settings'] as const
 export const OVERVIEW_QUERY_KEY = ['server-config', 'overview'] as const
 export const HISTORY_QUERY_KEY = ['server-config', 'history'] as const
+export const GOOGLE_GROUP_SOURCE_QUERY_KEY = ['server-config', 'google-group-source'] as const
 
 const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   connection_change_affects_registrations: {
@@ -145,8 +146,6 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
   llm_model_routing_disabled:
     "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
-  chat_llm_gateway_disabled:
-    "Chat through your LLM gateway is off, so the gateway's key can't be changed. Turn it on and save first.",
 }
 
 function testFailure(err: unknown, service: string): string {
@@ -211,13 +210,25 @@ export function serverConfigApi(api: ApiClient) {
     removeChatGatewayKey: async (): Promise<void> => {
       await plain(api.DELETE('/api/admin/ai/chat-gateway/key'))
     },
-    testChatKey: async (viaGateway = false): Promise<{ ok: boolean; text: string }> => {
+    testChatKey: async (
+      viaGateway = false,
+      withoutClaude = false,
+    ): Promise<{ ok: boolean; text: string }> => {
       const result = await plain(api.POST('/admin/chat/secrets/test'))
       const key = result.anthropic_api_key
       const sandbox = result.docker_sandbox
       const upstream = viaGateway ? 'your LLM gateway' : 'the AI company'
+      if (withoutClaude && (!sandbox || sandbox.ok))
+        return {
+          ok: true,
+          text: sandbox
+            ? "Chat's sandbox works, and chat needs no key here."
+            : 'Chat needs no key here.',
+        }
       const problems = [
-        !key.ok && `${upstream} turned it down (${key.detail || 'no reason given'})`,
+        !withoutClaude &&
+          !key.ok &&
+          `${upstream} turned it down (${key.detail || 'no reason given'})`,
         sandbox &&
           !sandbox.ok &&
           `the chat sandbox isn't working (${sandbox.detail || 'no reason given'})`,

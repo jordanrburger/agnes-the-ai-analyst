@@ -66,7 +66,12 @@ def resolve_library_file(
 def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        visibility_for,
+        visibility_from_group_ids,
+        visible_share_group_names,
+    )
     from app.web.artifact_page_state import artifact_public_links_enabled
 
     col, row, is_admin, can_parent = resolve_library_file(slug, file_id, user, conn)
@@ -80,6 +85,8 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
 
     managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
+    manages = _manages(is_admin, col.get("created_by"), user, conn)
+    collection_grants = current_share_group_ids(ResourceType.COLLECTION.value, col["id"])
     return dict(
         is_admin=is_admin,
         collection=col,
@@ -87,8 +94,17 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
         file_size_display=_human_size(size) if size else None,
         file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
-        can_share=_manages(is_admin, col.get("created_by"), user, conn),
-        can_manage=_manages(is_admin, col.get("created_by"), user, conn),
+        collection_visibility=visibility_from_group_ids(collection_grants),
+        collection_shared_with=(
+            visible_share_group_names(collection_grants, user["id"], can_share=manages) if can_parent else []
+        ),
+        via_collection=can_parent,
+        collection_single=can_parent and corpus_files_repo().count_for_corpus(col["id"]) == 1,
+        folder_root=(
+            _folder_start(corpus_files_repo(), col["id"], url_scope)[0] if can_parent and row.get("path") else ""
+        ),
+        can_share=manages,
+        can_manage=manages,
         can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         facts_lazy_url=(
@@ -201,6 +217,21 @@ def readable_collection_by_slug(
     return col, is_admin
 
 
+FOLDER_DESCENT_LIMIT = 8
+SUBFOLDER_LIMIT = 500
+
+
+def _folder_start(cf_repo, corpus_id: str, scope: ReadScope) -> tuple[str, list[dict[str, Any]]]:
+    start = ""
+    subs = cf_repo.subfolders(corpus_id, start, scope=scope)
+    for _ in range(FOLDER_DESCENT_LIMIT):
+        if len(subs) != 1 or cf_repo.count_for_corpus(corpus_id, scope=scope, folder=start):
+            break
+        start = subs[0]["path"]
+        subs = cf_repo.subfolders(corpus_id, start, scope=scope)
+    return start, subs
+
+
 def collection_page_state(
     slug: str,
     user: dict,
@@ -211,11 +242,16 @@ def collection_page_state(
     files_page: int = 1,
     q: str | None = None,
     status: str | None = None,
+    folder: str | None = None,
 ) -> dict[str, Any]:
     from app.api.store import _resolve_owner_display
     from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        visibility_from_group_ids,
+        visible_share_group_names,
+    )
 
     col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
 
@@ -239,7 +275,21 @@ def collection_page_state(
     if files_total_all:
         status_counts = {s: cf_repo.count_for_corpus(col["id"], status=s, scope=scope) for s in CORPUS_FILE_STATUSES}
 
-    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope)
+    browsing = q_norm is None and status_norm is None and files_total_all > 0
+    folder_root = ""
+    folder_norm: str | None = None
+    subfolders: list[dict[str, Any]] = []
+    if browsing:
+        folder_root, subfolders = _folder_start(cf_repo, col["id"], scope)
+        folder_norm = (folder or "").strip("/") or folder_root
+        if folder_norm != folder_root:
+            subfolders = cf_repo.subfolders(col["id"], folder_norm, scope=scope)
+        if len(subfolders) >= SUBFOLDER_LIMIT:
+            subfolders = cf_repo.subfolders(col["id"], folder_norm, limit=SUBFOLDER_LIMIT + 1, scope=scope)
+    subfolders_more = len(subfolders) > SUBFOLDER_LIMIT
+    subfolders = subfolders[:SUBFOLDER_LIMIT]
+
+    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope, folder=folder_norm)
     files_last_page = max(1, -(-files_total // FILES_SECTION_PAGE_SIZE)) if files_total else 1
     files_page_clamped = max(1, min(files_page, files_last_page))
     files = cf_repo.list_for_corpus(
@@ -248,8 +298,9 @@ def collection_page_state(
         offset=(files_page_clamped - 1) * FILES_SECTION_PAGE_SIZE,
         q=q_norm,
         status=status_norm,
-        order="newest",
+        order="name" if browsing else "newest",
         scope=scope,
+        folder=folder_norm,
     )
 
     owner_id = col.get("created_by")
@@ -303,12 +354,19 @@ def collection_page_state(
         "facts_page": facts_page_clamped,
     }
 
+    manages = _manages(is_admin, owner_id, user, conn)
+    collection_grants = current_share_group_ids(ResourceType.COLLECTION.value, col["id"])
     return dict(
         is_admin=is_admin,
         collection=col,
         folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link, scope),
+        folder=folder_norm,
+        folder_root=folder_root,
+        subfolders=subfolders,
+        subfolders_more=subfolders_more,
         folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
+        opens_as_file=files_total_all == 1 and cf_repo.count_for_corpus(col["id"]) == 1,
         files_total=files_total,
         files_total_all=files_total_all,
         files_indexed_total=files_indexed_total,
@@ -321,9 +379,10 @@ def collection_page_state(
         files_status_counts=status_counts,
         pager_qs=pager_qs,
         owner_name=(_resolve_owner_display(owner_id) if owner_id else None),
-        collection_visibility=visibility_for(ResourceType.COLLECTION.value, col["id"]),
-        can_share=_manages(is_admin, owner_id, user, conn),
-        can_manage=_manages(is_admin, owner_id, user, conn),
+        collection_visibility=visibility_from_group_ids(collection_grants),
+        collection_shared_with=visible_share_group_names(collection_grants, user["id"], can_share=manages),
+        can_share=manages,
+        can_manage=manages,
         can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,

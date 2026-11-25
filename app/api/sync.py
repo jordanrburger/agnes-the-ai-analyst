@@ -22,6 +22,8 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import distribution_signed_urls_mode
 from app.job_correlation import stamp_request_id
 from app.utils import get_data_dir as _get_data_dir
+from app.services import disk_guard_alert
+from src import disk_guard
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.distribution import cached_mirror_index
 from src.object_store import ObjectStore, object_store
@@ -323,11 +325,120 @@ def _skip_bigquery_materialize_in_passthrough(
     )
 
 
+def _begin_disk_guard_pass() -> disk_guard.DiskBudget | None:
+    from connectors.keboola.storage_api import get_temp_root
+
+    return disk_guard.begin_budget(_get_data_dir(), get_temp_root())
+
+
+def _record_disk_wait(state, sync_key: str, sync_kind: str, state_row: dict | None, low: disk_guard.LowDisk) -> None:
+    reason, wait_until, wait_state = disk_guard.wait_record(state_row, low, datetime.now(UTC))
+    disk_guard_alert.note_wait()
+    state.set_skipped(sync_key, reason, key_kind=sync_kind, wait_until=wait_until, wait_state=wait_state)
+
+
+def _waiting_keys_not_released(registry_rows: list, synced_table_names: set) -> frozenset[str]:
+    registry_by_name = {r["name"]: r for r in registry_rows}
+    released = {resolve_sync_state_key_and_kind(name, registry_by_name.get(name))[0] for name in synced_table_names}
+    return frozenset(disk_guard.waiting_keys(sync_state_repo().get_all_states()) - released)
+
+
+def _keboola_local_path(row: dict) -> str | None:
+    if (row.get("sync_strategy") or "full_refresh") != "full_refresh":
+        return None
+    return disk_guard.PATH_LEGACY_DOWNLOAD if row.get("where_filters") else disk_guard.PATH_EXTENSION
+
+
+def _last_known_size(state_row: dict | None) -> int | None:
+    if not state_row:
+        return None
+    return state_row.get("file_size_bytes") or state_row.get("uncompressed_size_bytes") or None
+
+
+def _last_scratch_peak(state_row: dict | None) -> int | None:
+    return (state_row or {}).get("scratch_peak_bytes")
+
+
+def _record_scratch_peak(
+    state, sync_key: str, table: str, path: str | None, peak: int, output_bytes: int | None
+) -> None:
+    try:
+        state.set_scratch_peak(sync_key, peak)
+    except Exception:
+        logger.exception("could not record the scratch peak of %s", table)
+        return
+    logger.info(
+        "Scratch peak %s: path=%s output_bytes=%s scratch_peak_bytes=%d", table, path or "unknown", output_bytes, peak
+    )
+
+
+def _record_extractor_scratch_peaks(registry_rows: list, peaks: dict[str, int]) -> None:
+    if not peaks:
+        return
+    try:
+        state = sync_state_repo()
+        registry_by_name = {r["name"]: r for r in registry_rows}
+        for name, peak in peaks.items():
+            row = registry_by_name.get(name)
+            sync_key, _ = resolve_sync_state_key_and_kind(name, row)
+            stored = state.get_table_state(sync_key) or {}
+            _record_scratch_peak(
+                state, sync_key, name, _keboola_local_path(row) if row else None, peak, stored.get("file_size_bytes")
+            )
+    except Exception:
+        logger.exception("could not record the scratch peaks of this sync")
+
+
+def _keboola_storage_sizes(rows: list) -> dict[str | None, dict[str, int]]:
+    from connectors.keboola.extract_init import group_keboola_rows_by_connection
+    from connectors.keboola.size_probe import table_sizes
+
+    sizes: dict[str | None, dict[str, int]] = {}
+    for conn_id in group_keboola_rows_by_connection(rows):
+        try:
+            url, token = _resolve_keboola_credentials(conn_id)
+        except Exception as exc:
+            logger.warning("Keboola table size probe skipped (%s)", type(exc).__name__)
+            continue
+        sizes[conn_id] = table_sizes(url, token)
+    return sizes
+
+
+def _hold_keboola_rows_for_disk(table_configs: list, state_repo, budget: disk_guard.DiskBudget) -> list[str]:
+    from connectors.keboola.size_probe import full_table_id
+
+    candidates = [tc for tc in table_configs if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local"]
+    estimated = budget.headroom_bytes >= 0 and any(_keboola_local_path(tc) for tc in candidates)
+    sizes = _keboola_storage_sizes(candidates) if estimated else {}
+    held_ids: set[int] = set()
+    names: list[str] = []
+    for tc in candidates:
+        name = tc.get("name") or tc.get("id")
+        sync_key, sync_kind = resolve_sync_state_key_and_kind(name, tc)
+        state_row = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
+        need = disk_guard.estimate_need_bytes(
+            "keboola",
+            _keboola_local_path(tc),
+            storage_size_bytes=sizes.get(tc.get("connection_id"), {}).get(full_table_id(tc)),
+            last_size_bytes=_last_known_size(state_row),
+            last_scratch_peak_bytes=_last_scratch_peak(state_row),
+        )
+        low = budget.admit(need)
+        if low is None:
+            continue
+        _record_disk_wait(state_repo, sync_key, sync_kind, state_row, low)
+        held_ids.add(id(tc))
+        names.append(name)
+    table_configs[:] = [tc for tc in table_configs if id(tc) not in held_ids]
+    return names
+
+
 def _run_materialized_pass(
     conn: duckdb.DuckDBPyConnection,
     bq,
     tables: list[str] | None = None,
     source_type: str | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
     """Walk `table_registry` for `query_mode='materialized'` rows and run any
     that are due, dispatching by ``source_type`` to the correct connector's
@@ -387,6 +498,7 @@ def _run_materialized_pass(
     kb_output_dir = Path(_get_data_dir()) / "extracts" / "keboola" / "data"
     dbx_output_dir = str(Path(_get_data_dir()) / "extracts" / "databricks")
     sf_output_dir = str(Path(_get_data_dir()) / "extracts" / "snowflake")
+    ce_output_dir = str(Path(_get_data_dir()) / "extracts" / "claude_enterprise")
 
     # Sentinel: max_bytes <= 0 (or None) disables the guardrail. `get_value()`
     # treats YAML `null` as "missing" → returns the default; operators must use
@@ -532,7 +644,12 @@ def _run_materialized_pass(
 
     mode_resolver: ModeResolver | None = None
 
+    disk_guard_on = disk_guard.enabled()
+    disk_budget = _begin_disk_guard_pass()
+    waiting_keys = disk_guard.waiting_keys(state.get_all_states()) if disk_guard_on else set()
+
     for row in registry.list_all():
+        _raise_if_cancelled(cancel_event)
         if row.get("query_mode") != "materialized":
             continue
 
@@ -570,7 +687,8 @@ def _run_materialized_pass(
             # bounded-frequency request (not a routine per-tick skip), so an
             # operator later looking at `GET /api/admin/registry` for "why
             # didn't this sync" sees the real reason instead of a stale row.
-            state.set_skipped(sync_key, "source_filter", key_kind=sync_kind)
+            if sync_key not in waiting_keys:
+                state.set_skipped(sync_key, "source_filter", key_kind=sync_kind)
             continue
 
         # `explicitly_targeted` is True once we know this row survived the
@@ -579,7 +697,8 @@ def _run_materialized_pass(
         explicitly_targeted = target_set is not None
         if explicitly_targeted and not (ref_name in target_set or row.get("id") in target_set):
             summary["skipped"].append({"table": ref_name, "reason": "not_in_target"})
-            state.set_skipped(sync_key, "not_in_target", key_kind=sync_kind)
+            if sync_key not in waiting_keys:
+                state.set_skipped(sync_key, "not_in_target", key_kind=sync_kind)
             continue
 
         # #2606: resolve the ROW, not a bare keyed read. This is the
@@ -611,9 +730,32 @@ def _run_materialized_pass(
         # useful — e.g. before its `query_mode`/`source_query` were fixed)
         # would silently skip every re-sync attempt within the schedule
         # window, no matter how many times an operator retriggered it.
-        if not explicitly_targeted and not is_table_due(schedule, last_iso):
+        waiting_row = disk_guard_on and disk_guard.is_waiting(state_row)
+        if not explicitly_targeted and not waiting_row and not is_table_due(schedule, last_iso):
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
             continue
+
+        if disk_guard_on:
+            if not explicitly_targeted and disk_guard.wait_pending(state_row, datetime.now(UTC)):
+                summary["skipped"].append({"table": ref_name, "reason": "wait_timer"})
+                continue
+            low_disk = (
+                disk_budget.admit(
+                    disk_guard.estimate_need_bytes(
+                        row_source_type,
+                        disk_guard.PATH_MATERIALIZE,
+                        last_size_bytes=_last_known_size(state_row),
+                        last_scratch_peak_bytes=_last_scratch_peak(state_row),
+                    )
+                )
+                if disk_budget is not None
+                else None
+            )
+            if low_disk is not None:
+                _record_disk_wait(state, sync_key, sync_kind, state_row, low_disk)
+                summary["skipped"].append({"table": ref_name, "reason": "waiting_for_disk"})
+                summary.setdefault("waiting_for_disk", []).append(ref_name)
+                continue
 
         if row_source_type == "bigquery":
             try:
@@ -627,6 +769,7 @@ def _run_materialized_pass(
                 _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
                 continue
 
+        scratch_peak: int | None = None
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
         # (the existing test seam); Keboola rows use the new Keboola
         # materialize_query via a lazily-initialized KeboolaAccess.
@@ -664,7 +807,7 @@ def _run_materialized_pass(
                 # purpose — THIS is where "did it change" is decided for a
                 # materialized row. A targeted trigger bypasses it, as it
                 # bypasses `_drop_unchanged_keboola_rows`.
-                if not explicitly_targeted:
+                if not explicitly_targeted and not waiting_row:
                     unchanged = kb_change_check.unchanged(row, state_row, keboola_access, keboola_urls.get(conn_id))
                     if unchanged is not None:
                         summary["skipped"].append({"table": ref_name, "reason": "unchanged_upstream"})
@@ -674,6 +817,7 @@ def _run_materialized_pass(
                 from connectors.keboola.extractor import (
                     materialize_query as kb_materialize_query,
                 )
+                from connectors.keboola.scratch_meter import measure_scratch
 
                 # Storage API needs the bucket+table split — registry rows
                 # carry both fields per the standard register-table schema.
@@ -693,14 +837,16 @@ def _run_materialized_pass(
                 # against when the snapshot was requested, not when the
                 # parquet landed (see `_KeboolaMaterializedChangeCheck`).
                 kb_started_at = datetime.now(UTC)
-                kb_stats = kb_materialize_query(
-                    table_id=ref_name,
-                    bucket=bucket,
-                    source_table=source_table,
-                    source_query=row.get("source_query"),
-                    storage_client=keboola_access,
-                    output_dir=kb_output_dir,
-                )
+                with measure_scratch() as scratch:
+                    kb_stats = kb_materialize_query(
+                        table_id=ref_name,
+                        bucket=bucket,
+                        source_table=source_table,
+                        source_query=row.get("source_query"),
+                        storage_client=keboola_access,
+                        output_dir=kb_output_dir,
+                    )
+                scratch_peak = scratch.peak
                 kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id), kb_started_at)
                 # Normalize Keboola materialize_query output to the shape the
                 # BQ branch uses for downstream sync_state updates. KB returns
@@ -778,6 +924,27 @@ def _run_materialized_pass(
                     settings=sf_settings,
                     max_bytes=sf_max_bytes,
                 )
+            elif row_source_type == "claude_enterprise":
+                from app.switches import switch_value
+
+                if not switch_value("claude_enterprise_analytics"):
+                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
+                    continue
+                from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
+                from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
+
+                ce_settings = resolve_claude_enterprise_settings(row.get("connection_id"))
+                if ce_settings is None:
+                    ce_error = "Claude Enterprise connection missing or its API key is not stored"
+                    summary["errors"].append({"table": ref_name, "error": ce_error})
+                    state.set_error(sync_key, ce_error, key_kind=sync_kind)
+                    continue
+                stats = ce_materialize_query(
+                    table_id=ref_name,
+                    output_dir=ce_output_dir,
+                    source_table=row.get("source_table"),
+                    settings=ce_settings,
+                )
             else:
                 summary["errors"].append(
                     {
@@ -848,6 +1015,7 @@ def _run_materialized_pass(
                 "bigquery": bq_output_dir,
                 "databricks": dbx_output_dir,
                 "snowflake": sf_output_dir,
+                "claude_enterprise": ce_output_dir,
                 "keboola": str(kb_output_dir.parent),
             }.get(row_source_type)
             if output_dir_for_hash is None:
@@ -876,6 +1044,10 @@ def _run_materialized_pass(
             hash=parquet_hash,
             key_kind=sync_kind,
         )
+        if scratch_peak is not None:
+            _record_scratch_peak(
+                state, sync_key, ref_name, disk_guard.PATH_MATERIALIZE, scratch_peak, stats["size_bytes"]
+            )
         # #3077: the pass summary only counts tables. One line per table is
         # what lets an operator prove afterwards that a given table refreshed.
         logger.info(
@@ -951,12 +1123,90 @@ def _record_extractor_crash(*, table_configs: list, returncode: int, stderr: str
         logger.warning("could not record extractor crash in sync_state: %s", exc)
 
 
+class SyncCancelled(Exception):
+    pass
+
+
+_CANCEL_POLL_SEC = 1.0
+_TERMINATE_GRACE_SEC = 10
+_KILL_GRACE_SEC = 5
+
+
+def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise SyncCancelled("data sync stopped: its job was cancelled or its lease was lost")
+
+
+def _communicate_unless_cancelled(
+    proc: subprocess.Popen,
+    timeout_sec: float,
+    cancel_event: threading.Event | None,
+) -> tuple[str, str]:
+    if cancel_event is None:
+        return proc.communicate(timeout=timeout_sec)
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        _raise_if_cancelled(cancel_event)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout_sec)
+        try:
+            return proc.communicate(timeout=min(remaining, _CANCEL_POLL_SEC))
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _terminate_process_group(proc: subprocess.Popen) -> None:
+    import signal
+
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.communicate(timeout=_TERMINATE_GRACE_SEC)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=_KILL_GRACE_SEC)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _discard_cancelled_extraction(env: dict) -> None:
+    import tempfile
+
+    from connectors.keboola.extractor import discard_unpublished_build
+    from connectors.keboola.storage_api import get_temp_root, scratch_max_age_seconds, sweep_orphaned_scratch
+    from src.parquet_publish import sweep_orphaned_publish_temps
+
+    repo_root = Path(__file__).parent.parent.parent
+    extract_dir = repo_root / Path(env.get("DATA_DIR", "./data")) / "extracts" / "keboola"
+    try:
+        discard_unpublished_build(str(extract_dir))
+    except Exception:
+        logger.exception("could not remove the unpublished extract build of a cancelled sync in %s", extract_dir)
+    try:
+        sweep_orphaned_scratch(root=get_temp_root() or tempfile.gettempdir())
+    except Exception:
+        logger.exception("could not sweep the scratch directories of a cancelled sync")
+    try:
+        sweep_orphaned_publish_temps(extract_dir, staged_max_age_seconds=scratch_max_age_seconds())
+    except Exception:
+        logger.exception("could not sweep the parquet publish temps of a cancelled sync in %s", extract_dir)
+
+
 def _invoke_keboola_extractor_subprocess(
     table_configs: list[dict],
     env: dict,
     collected_errors: list[dict],
     synced_table_names: set,
     merge: bool = False,
+    cancel_event: threading.Event | None = None,
+    scratch_peaks: dict[str, int] | None = None,
 ) -> None:
     """Run the Keboola extractor subprocess once for ``table_configs``
     against ``env`` (must carry ``KEBOOLA_STACK_URL`` + ``KEBOOLA_STORAGE_
@@ -1090,6 +1340,7 @@ _leave(compute_exit_code(result, len(configs)))
     if merge:
         cmd.append("--merge")
 
+    _raise_if_cancelled(cancel_event)
     print(f"[SYNC] Starting extractor subprocess for {len(table_configs)} tables", file=_sys.stderr, flush=True)
 
     # Run in a new process group (start_new_session=True) so a
@@ -1101,41 +1352,35 @@ _leave(compute_exit_code(result, len(configs)))
     # Storage export jobs, blocking the next sync cycle's
     # connectivity to those same job IDs.
     extractor_timeout = int(os.environ.get("AGNES_EXTRACTOR_TIMEOUT_SEC", "3600"))
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        cwd=str(Path(__file__).parent.parent.parent),
-        start_new_session=True,
-    )
-    try:
-        stdout, stderr = proc.communicate(input=_json.dumps(serializable), timeout=extractor_timeout)
-        result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
-    except subprocess.TimeoutExpired:
-        # SIGTERM the whole process group first to give workers a
-        # chance to shut down cleanly (release Keboola export jobs,
-        # close DuckDB conns), then SIGKILL the stragglers after a
-        # short grace window.
-        import signal
+    import tempfile
 
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
+    with tempfile.TemporaryFile("w+") as configs_file:
+        _json.dump(serializable, configs_file)
+        configs_file.seek(0)
+        proc = subprocess.Popen(
+            cmd,
+            stdin=configs_file,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            cwd=str(Path(__file__).parent.parent.parent),
+            start_new_session=True,
+        )
+    try:
+        stdout, stderr = _communicate_unless_cancelled(proc, extractor_timeout, cancel_event)
+        result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except SyncCancelled:
+        _terminate_process_group(proc)
+        _discard_cancelled_extraction(env)
+        print(
+            "[SYNC] Extractor stopped (job cancelled or lease lost) — process group termination requested",
+            file=_sys.stderr,
+            flush=True,
+        )
+        raise
+    except subprocess.TimeoutExpired:
+        _terminate_process_group(proc)
         # Catch the timeout LOCALLY so the materialized BQ pass and
         # orchestrator rebuild below still fire — pre-fix the timeout
         # propagated to the outer except handler and skipped the rest
@@ -1175,6 +1420,8 @@ _leave(compute_exit_code(result, len(configs)))
         # for the 500-char stdout tail above.
         extractor_stats = _parse_extractor_stats(result.stdout)
         extractor_table_errors = (extractor_stats or {}).get("errors") or []
+        if scratch_peaks is not None:
+            scratch_peaks.update((extractor_stats or {}).get("scratch_peak_bytes") or {})
         if extractor_table_errors:
             err_state = sync_state_repo()
             # One registry read for this batch of errors, not one
@@ -1391,9 +1638,11 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             return []
 
         failed_names: set[str] = set()
+        disk_guard_on = disk_guard.enabled()
         for tc in candidates:
             state = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
-            if state and state.get("status") == "error" and tc.get("name"):
+            held_for_disk = disk_guard_on and disk_guard.is_waiting(state)
+            if state and (state.get("status") == "error" or held_for_disk) and tc.get("name"):
                 failed_names.add(tc["name"])
 
         skipped: list[dict] = []
@@ -1709,6 +1958,7 @@ def _run_sync(
     tables: list[str] | None = None,
     source_type_filter: str | None = None,
     result_sink: dict | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> bool | None:
     """Run extractor as subprocess + orchestrator rebuild.
 
@@ -1781,6 +2031,8 @@ def _run_sync(
         )
         return None
 
+    disk_waiting_before = disk_guard_alert.waiting_before_pass()
+
     # Accumulates per-table failures across the sync (materialized pass +
     # extractor) so both the per-table operator alert below and the fatal-path
     # alert in the outer `except` can report the same context.
@@ -1795,6 +2047,7 @@ def _run_sync(
     # passing it straight through spammed a "tables refreshed" notification
     # on every scheduler tick even when nothing was due).
     synced_table_names: set = set()
+    scratch_peaks: dict[str, int] = {}
 
     # `_run_materialized_pass`'s summary (#1620) — surfaced via
     # `result_sink` below. Stays None if the pass never ran or blew up
@@ -1807,6 +2060,7 @@ def _run_sync(
     # the sweep ran and found nothing to download, rather than looking like a
     # tick where nothing was due.
     skipped_unchanged: list[dict] = []
+    waiting_for_disk: list[str] = []
     any_local_due = False
 
     try:
@@ -1829,6 +2083,21 @@ def _run_sync(
         except Exception as _sweep_exc:  # pragma: no cover - defensive
             print(
                 f"[SYNC] orphaned-scratch sweep skipped: {_sweep_exc}",
+                file=_sys.stderr,
+                flush=True,
+            )
+
+        try:
+            from connectors.keboola.storage_api import scratch_max_age_seconds
+            from src.parquet_publish import sweep_orphaned_publish_temps
+
+            sweep_orphaned_publish_temps(
+                Path(data_dir) / "extracts",
+                staged_max_age_seconds=scratch_max_age_seconds(),
+            )
+        except Exception as _sweep_exc:
+            print(
+                f"[SYNC] orphaned publish-temp sweep skipped: {_sweep_exc}",
                 file=_sys.stderr,
                 flush=True,
             )
@@ -1939,6 +2208,10 @@ def _run_sync(
                     table_configs = table_registry_repo().list_local(effective_source_type)
                 except Exception as e:
                     logger.warning("Auto-discovery failed: %s", e)
+
+        disk_budget = _begin_disk_guard_pass()
+        if disk_budget is not None:
+            waiting_for_disk.extend(_hold_keboola_rows_for_disk(table_configs, sync_state_repo(), disk_budget))
 
         # CRITICAL: don't early-return when local-mode tables are empty.
         # `list_local("bigquery")` is always empty on BQ-only deployments
@@ -2075,6 +2348,8 @@ def _run_sync(
                         collected_errors,
                         synced_table_names,
                         merge=not (_first_group and _covers_keboola_surface),
+                        cancel_event=cancel_event,
+                        scratch_peaks=scratch_peaks,
                     )
                     _first_group = False
                     continue
@@ -2099,6 +2374,8 @@ def _run_sync(
                     collected_errors,
                     synced_table_names,
                     merge=not (_first_group and _covers_keboola_surface),
+                    cancel_event=cancel_event,
+                    scratch_peaks=scratch_peaks,
                 )
                 _first_group = False
 
@@ -2118,12 +2395,14 @@ def _run_sync(
         # a deployment whose only local rows come from a mounted custom
         # connector has no Keboola rows at all, so hanging this off
         # `run_extractor_subprocess` would stop its connectors running.
+        _raise_if_cancelled(cancel_event)
         if run_custom_connectors:
             connectors_dir = Path(
                 os.environ.get("CONNECTORS_DIR", str(Path(__file__).parent.parent.parent / "connectors" / "custom"))
             )
             if connectors_dir.exists():
                 for connector_dir in sorted(connectors_dir.iterdir()):
+                    _raise_if_cancelled(cancel_event)
                     if not connector_dir.is_dir():
                         continue
                     extractor = connector_dir / "extractor.py"
@@ -2174,6 +2453,7 @@ def _run_sync(
         # branch inside _run_materialized_pass uses a per-row try/except so
         # the sentinel BqAccess (not_configured) raises a typed error that
         # gets recorded against that row only — no cascade.
+        _raise_if_cancelled(cancel_event)
         try:
             from connectors.bigquery.access import get_bq_access
             from src.db import get_system_db as _get_system_db
@@ -2190,6 +2470,7 @@ def _run_sync(
                     bq_access,
                     tables=tables,
                     source_type=source_type_filter,
+                    cancel_event=cancel_event,
                 )
             finally:
                 if mat_conn is not None:
@@ -2219,6 +2500,8 @@ def _run_sync(
             # successfully this tick — feed straight into the "what did THIS
             # run actually sync" set for notify_sync_completed below.
             synced_table_names.update(mat_summary["materialized"])
+        except SyncCancelled:
+            raise
         except Exception as e:
             print(
                 f"[SYNC] Materialized SQL pass FAILED: {e}",
@@ -2231,11 +2514,15 @@ def _run_sync(
             # (and the fatal-path alert) include it.
             collected_errors.append({"table": "(materialized pass)", "error": str(e)})
 
+        _raise_if_cancelled(cancel_event)
         # Rebuild master views (reads extract.duckdb files, no write conflict)
         from src.orchestrator import SyncOrchestrator
 
         orch = SyncOrchestrator()
+        if disk_guard.enabled():
+            orch.sync_state_skip_keys = _waiting_keys_not_released(registry_rows, synced_table_names)
         views = orch.rebuild()
+        _record_extractor_scratch_peaks(registry_rows, scratch_peaks)
         print(
             f"[SYNC] Orchestrator rebuild: {{{', '.join(f'{k}: {len(v)}' for k, v in views.items())}}}",
             file=_sys.stderr,
@@ -2258,6 +2545,8 @@ def _run_sync(
             )
             for rejected_source, reason in rejected_sources.items():
                 collected_errors.append({"table": f"(source: {rejected_source})", "error": reason})
+
+        _raise_if_cancelled(cancel_event)
 
         # Auto-profile synced tables (best-effort, don't fail sync on profile error).
         #
@@ -2285,6 +2574,7 @@ def _run_sync(
             profiled = 0
             for source_name, table_names in views.items():
                 for table_name in table_names[:10]:  # Limit per sync
+                    _raise_if_cancelled(cancel_event)
                     pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                     if not pq_path.exists():
                         continue
@@ -2303,8 +2593,12 @@ def _run_sync(
                     except Exception as pe:
                         print(f"[SYNC] Profile {table_name}: {pe}", file=_sys.stderr, flush=True)
             print(f"[SYNC] Profiled {profiled} tables", file=_sys.stderr, flush=True)
+        except SyncCancelled:
+            raise
         except Exception as e:
             print(f"[SYNC] Profiler skipped: {e}", file=_sys.stderr, flush=True)
+
+        _raise_if_cancelled(cancel_event)
 
         # Operator alert on per-table sync errors (non-fatal). Fired at the
         # END of the try — AFTER the orchestrator rebuild — not mid-flow:
@@ -2370,7 +2664,11 @@ def _run_sync(
             )
         return not transient_errors
 
+    except SyncCancelled:
+        print("[SYNC] stopped (job cancelled or lease lost) — remaining steps skipped", file=_sys.stderr, flush=True)
+        raise
     except subprocess.TimeoutExpired as e:
+        _raise_if_cancelled(cancel_event)
         # Outer-handler fallback for any subprocess.run call site (e.g.
         # custom-connectors below) that didn't already catch its own
         # TimeoutExpired. Concrete timeout value isn't available here —
@@ -2387,6 +2685,7 @@ def _run_sync(
             logger.exception("sync-failure notifier raised on timeout path")
         return False
     except Exception as e:
+        _raise_if_cancelled(cancel_event)
         print(f"[SYNC] FAILED: {e}", file=_sys.stderr, flush=True)
         traceback.print_exc()
         # Operator alert on the fatal path. Best-effort: notify_sync_failure
@@ -2411,7 +2710,11 @@ def _run_sync(
             result_sink["errors"] = list(collected_errors)
             result_sink["synced_tables"] = sorted(synced_table_names)
             result_sink["skipped_unchanged"] = list(skipped_unchanged)
+            waiting = waiting_for_disk + list((mat_summary_result or {}).get("waiting_for_disk") or [])
+            if waiting:
+                result_sink["waiting_for_disk"] = waiting
         _sync_lock.release()
+        disk_guard_alert.after_pass(disk_waiting_before)
 
 
 # ---- Manifest ----
@@ -2522,7 +2825,7 @@ def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
 
     Defensive: a manifest build must never fail FOR THE WHOLE CALLER
     because ONE table's fingerprint computation raised (an unresolvable
-    principal shape — a co-drive ``SessionPrincipal`` reaching this via
+    principal shape reaching this via
     some future caller — or a registry race). The direct caller here
     (``_build_data_packages_section``) is itself wrapped by a coarse
     ``try/except`` in ``_build_manifest_for_user`` that would otherwise
@@ -3635,6 +3938,98 @@ def trigger_sync(
     }
 
 
+_DATA_REFRESH_KIND = "data-refresh"
+_LIVE_JOB_STATUSES = ("queued", "running")
+_LIVE_SYNC_JOBS_BATCH = 500
+_CANCEL_RERUN_NOTE = (
+    "The scheduler starts a data sync on every tick (every 15 minutes by default), so the tables of this run "
+    "will most likely sync again on the next one. To keep a table from syncing, set its schedule to manual on "
+    "the Tables page."
+)
+
+
+class CancelSyncRequest(BaseModel):
+    job_id: str | None = None
+
+
+class CancelledSyncJob(BaseModel):
+    job_id: str
+    was: Literal["queued", "running"]
+
+
+class CancelSyncResponse(BaseModel):
+    status: Literal["cancelled"]
+    cancelled: list[CancelledSyncJob]
+    message: str
+
+
+def _cancel_requested_sync_job(job_id: str) -> list[dict]:
+    repo = jobs_repo()
+    job = repo.get(job_id)
+    if job is None or job.get("kind") != _DATA_REFRESH_KIND:
+        raise HTTPException(status_code=404, detail={"error": "sync_job_not_found", "job_id": job_id})
+    if job.get("status") not in _LIVE_JOB_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "sync_not_active", "job_id": job_id, "status": job.get("status")},
+        )
+    if not repo.cancel(job_id, error="cancelled_by_admin"):
+        return []
+    return [{"job_id": job_id, "was": job["status"]}]
+
+
+def _cancel_every_live_sync_job() -> list[dict]:
+    repo = jobs_repo()
+    cancelled: list[dict] = []
+    while True:
+        done_in_round = 0
+        scans = [
+            repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH)
+            for status in _LIVE_JOB_STATUSES
+        ]
+        scans.append(repo.list(kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH))
+        for job in (job for scan in scans for job in scan if job.get("status") in _LIVE_JOB_STATUSES):
+            if repo.cancel(str(job["id"]), error="cancelled_by_admin"):
+                cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
+                done_in_round += 1
+        if done_in_round == 0:
+            return cancelled
+
+
+@router.post("/cancel", response_model=CancelSyncResponse)
+def cancel_sync(
+    body: CancelSyncRequest | None = Body(None),
+    user: dict = Depends(require_admin),
+):
+    requested_job_id = body.job_id if body is not None else None
+    if requested_job_id is not None:
+        cancelled = _cancel_requested_sync_job(requested_job_id)
+    else:
+        cancelled = _cancel_every_live_sync_job()
+    if not cancelled:
+        raise HTTPException(status_code=409, detail={"error": "no_active_sync", "job_id": requested_job_id})
+    log_safe(
+        user_id=user.get("id"),
+        action="sync.cancel",
+        resource=f"job:{cancelled[0]['job_id']}" if len(cancelled) == 1 else f"{len(cancelled)} sync jobs",
+        params={"job_ids": [c["job_id"] for c in cancelled], "was": [c["was"] for c in cancelled]},
+        client_kind=client_kind_from_user(user),
+    )
+    running = any(c["was"] == "running" for c in cancelled)
+    stopping = (
+        "A running Keboola extraction stops at the worker's next heartbeat (within about two minutes with the "
+        "default settings); a materialized query, custom connector or "
+        "table profile already in progress finishes first, and the rest of the run is skipped. "
+        if running
+        else ""
+    )
+    return {
+        "status": "cancelled",
+        "cancelled": cancelled,
+        "message": f"Data sync cancelled. {stopping}{_CANCEL_RERUN_NOTE}",
+    }
+
+
 # ---- Sync Settings (dataset subscriptions) ----
 
 
@@ -3674,7 +4069,7 @@ def update_sync_settings(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot mutate user settings")
+        raise HTTPException(403, "restricted principal cannot mutate user settings")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
 
@@ -3730,7 +4125,7 @@ def update_table_subscriptions(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot mutate user settings")
+        raise HTTPException(403, "restricted principal cannot mutate user settings")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
 

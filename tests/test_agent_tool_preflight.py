@@ -131,6 +131,30 @@ def test_a_granted_colleague_and_the_owner_have_nothing_withheld(seeded_app):
     assert tools_unavailable_to_caller(seed["agent"], seed["owner_id"]) == []
 
 
+def test_teag_1889_listing_memo_keeps_each_authoritys_sign_in_mode(seeded_app):
+    from app.api.mcp_passthrough import _visible_passthrough_tools
+    from app.api.mcp_policy import CallerAuthority
+    from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON, OWNER_ONLY
+    from src.request_memo import request_memo
+
+    seed = _seed(colleague_granted=True)
+    authority = {
+        "user_id": seed["owner_id"],
+        "is_admin": False,
+        "agent_id": seed["agent"]["id"],
+        "restricted": True,
+        "driven_by_non_owner": True,
+        "driver_user_id": seed["caller_id"],
+    }
+    private = CallerAuthority(**authority, sign_in_modes=((seed["source_id"], OWNER_ONLY),))
+    personal = CallerAuthority(**authority, sign_in_modes=((seed["source_id"], EACH_PERSON),))
+
+    with request_memo():
+        assert _visible_passthrough_tools(private) == []
+        assert [t["tool_id"] for t in _visible_passthrough_tools(personal)] == [seed["tool_id"]]
+        assert _visible_passthrough_tools(private) == []
+
+
 def test_a_shared_login_connection_is_withheld_from_a_caller_without_the_grant(seeded_app):
     from src.agent_tool_preflight import tools_unavailable_to_caller
 
@@ -339,7 +363,9 @@ def test_the_session_create_response_carries_the_snapshot(seeded_app, monkeypatc
 def test_the_list_never_resolves_a_snapshot_per_row(seeded_app, monkeypatch):
     seed = _seed()
     calls = []
-    monkeypatch.setattr("app.api.agents_admin.run_start_toolset", lambda *a, **k: calls.append(a) or {"tools_check": "ok"})
+    monkeypatch.setattr(
+        "app.api.agents_admin.run_start_toolset", lambda *a, **k: calls.append(a) or {"tools_check": "ok"}
+    )
     client = seeded_app["client"]
     headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     listed = client.get("/api/v1/agents", headers=headers)

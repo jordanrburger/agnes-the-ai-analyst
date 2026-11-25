@@ -162,17 +162,12 @@ def test_unauthenticated_rejected(data_dir: Path, session_dir: Path) -> None:
 def test_restricted_principal_403(data_dir: Path, session_dir: Path) -> None:
     from app.api.chat_session_files import require_chat_access
     from app.api.chat_session_files import router as files_router
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     app = FastAPI()
     app.include_router(files_router)
     app.state.chat_repo = _FakeChatRepo({CHAT_ID: TEST_USER["email"]})
-    principal = SessionPrincipal(
-        session_id=CHAT_ID,
-        participant_user_ids=[TEST_USER["id"]],
-        participant_emails=[TEST_USER["email"]],
-        intersection={},
-    )
+    principal = AgentPrincipal(session_id=CHAT_ID, agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
     app.dependency_overrides[require_chat_access] = lambda: principal
     client = TestClient(app)
     assert client.get(f"/api/chat/sessions/{CHAT_ID}/files").status_code == 403
@@ -184,19 +179,27 @@ def test_restricted_principal_403(data_dir: Path, session_dir: Path) -> None:
 
 
 def test_list_files_in_session_dir(client: TestClient, session_dir: Path) -> None:
-    (session_dir / "outputs").mkdir()
-    (session_dir / "outputs" / "report.docx").write_bytes(b"docx-bytes")
+    url = f"/api/chat/sessions/{CHAT_ID}/files"
+    (session_dir / "runner.py").write_text("# staged sandbox runner\n", encoding="utf-8")
+
+    resp = client.get(url)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["source"] == "host"
+    assert resp.json()["files"] == []
+
+    output = session_dir / "outputs" / "runner.py"
+    output.parent.mkdir()
+    output.write_bytes(b"print('user output')\n")
     (session_dir / "chart.svg").write_bytes(b"<svg/>")
 
-    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    resp = client.get(url)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     paths = {f["path"] for f in body["files"]}
-    assert "outputs/report.docx" in paths
-    assert "chart.svg" in paths
-    row = next(f for f in body["files"] if f["path"] == "outputs/report.docx")
-    assert row["name"] == "report.docx"
-    assert row["size_bytes"] == len(b"docx-bytes")
+    assert paths == {"outputs/runner.py", "chart.svg"}
+    row = next(f for f in body["files"] if f["path"] == "outputs/runner.py")
+    assert row["name"] == "runner.py"
+    assert row["size_bytes"] == output.stat().st_size
     assert row["modified_at"]
 
 

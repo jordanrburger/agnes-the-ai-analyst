@@ -174,7 +174,9 @@ def _nest(dotted, value):
     [
         pytest.param("schedule", ["whenever"], id="schedule"),
         pytest.param("timeout_s", [59, 86401], id="timeout_s_out_of_range"),
+        pytest.param("folder_reindex_timeout_s", [59, 86401, "900", True], id="folder_reindex_timeout_s_refused"),
         pytest.param("stall_after_s", [59, 86401], id="stall_after_s_out_of_range"),
+        pytest.param("retry_replay_budget_s", [59, 86401, "900", True], id="retry_replay_budget_s_refused"),
         pytest.param("crawl_overdue_alert_hours", [0, 721, "24", True], id="crawl_overdue_alert_hours_refused"),
         pytest.param("webhook_min_interval_s", [-1, 86401], id="webhook_min_interval_s_out_of_range"),
         pytest.param("webhook_min_interval_s", ["soon", True], id="webhook_min_interval_s_not_int"),
@@ -191,6 +193,8 @@ def _nest(dotted, value):
         pytest.param("crawler.convert_child_max_rss_mb", ["4096", 4096.5, True], id="convert_child_max_rss_not_int"),
         pytest.param("crawler.convert_spares_per_slot", [-1, 9], id="convert_spares_per_slot_out_of_range"),
         pytest.param("crawler.convert_spares_per_slot", ["2", 2.5, True], id="convert_spares_per_slot_not_int"),
+        pytest.param("crawler.max_file_mb", [-1, 10241, "50", True], id="crawler_max_file_mb_refused"),
+        pytest.param("crawler.item_timeout_s", [-1, 1801, "300", True], id="crawler_item_timeout_s_refused"),
         pytest.param("concurrency", [0, 25], id="concurrency_out_of_range"),
         pytest.param("facts.concurrency", [65], id="facts_concurrency_out_of_range"),
         pytest.param("facts.stream_every", [-1], id="facts_stream_every_out_of_range"),
@@ -223,13 +227,17 @@ def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatc
         pytest.param("schedule", [""], id="schedule_empty_is_off"),
         pytest.param("schedule", ["cron 0 5 7 * *"], id="schedule_cron"),
         pytest.param("timeout_s", [60, 86400], id="timeout_s_boundaries"),
+        pytest.param("folder_reindex_timeout_s", [60, 86400], id="folder_reindex_timeout_s_boundaries"),
         pytest.param("stall_after_s", [60, 86400], id="stall_after_s_boundaries"),
+        pytest.param("retry_replay_budget_s", [60, 86400], id="retry_replay_budget_s_boundaries"),
         pytest.param("crawl_overdue_alert_hours", [1, 720], id="crawl_overdue_alert_hours_boundaries"),
         pytest.param("webhook_min_interval_s", [0, 86400], id="webhook_min_interval_s_boundaries"),
         pytest.param("crawler.concurrency", [1, 32], id="crawler_concurrency_boundaries"),
         pytest.param("crawler.convert_child_memory_limit_mb", [0], id="convert_child_memory_limit_zero"),
         pytest.param("crawler.convert_child_max_rss_mb", [0], id="convert_child_max_rss_zero"),
         pytest.param("crawler.convert_spares_per_slot", [0], id="convert_spares_per_slot_zero"),
+        pytest.param("crawler.max_file_mb", [0, 10240], id="crawler_max_file_mb_boundaries"),
+        pytest.param("crawler.item_timeout_s", [0, 1800], id="crawler_item_timeout_s_boundaries"),
     ],
 )
 def test_in_range_values_are_accepted(seeded_app, monkeypatch, leaf, values):
@@ -701,7 +709,7 @@ def test_run_knobs_are_known_fields_with_the_stages_own_defaults(seeded_app, mon
     assert facts["stream_every"] == {**facts["stream_every"], "kind": "int", "default": 0}
     assert facts["run_timeout_s"]["default"] == DEFAULT_STANDALONE_TIMEOUT_S
     assert facts["concurrency_passes"] == {**facts["concurrency_passes"], "kind": "int", "default": 4}
-    assert facts["transport"]["default"] == "sync"
+    assert facts["transport"]["default"] == "batch"
     assert facts["retry_mode"]["default"] == "on_gate_fail"
     assert facts["provider"] == {**facts["provider"], "kind": "string", "default": "inherit"}
     assert facts["vertex_region"] == {**facts["vertex_region"], "kind": "string", "default": ""}

@@ -107,9 +107,34 @@ def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None 
     return Sql(f"SELECT e.id FROM edges e WHERE {' AND '.join(clauses)}", params)
 
 
-def gated_edges_select(src_type: str | None, dst_type: str | None) -> Sql:
+def second_hops_at(first: Sql, via_type: str, from_side: str, far_id: str | None) -> Sql:
+    ends = f"SELECT e1.{from_side} AS id FROM edges e1 WHERE e1.id IN ({first})"
+    far = " AND (e.src = :pin_far_id OR e.dst = :pin_far_id)" if far_id else ""
+    params: dict[str, Any] = {**first.params, "via_edge_type": via_type}
+    if far_id:
+        params["pin_far_id"] = far_id
+    return Sql(
+        f"SELECT e.id FROM edges e JOIN ({ends}) h ON h.id = e.src WHERE e.type = :via_edge_type{far}"
+        f" UNION SELECT e.id FROM edges e JOIN ({ends}) h ON h.id = e.dst WHERE e.type = :via_edge_type{far}",
+        params,
+    )
+
+
+def second_hops_at_far(via_type: str, far_id: str) -> Sql:
+    return Sql(
+        "SELECT e.id, CASE WHEN e.src = :pin_far_id THEN e.dst ELSE e.src END AS near FROM edges e"
+        " WHERE e.type = :via_edge_type AND (e.src = :pin_far_id OR e.dst = :pin_far_id)",
+        {"via_edge_type": via_type, "pin_far_id": far_id},
+    )
+
+
+def nodes_of_type_among(ids: str, type_bind: str) -> Sql:
+    return Sql(f"SELECT n.id FROM nodes n WHERE n.id IN ({ids}) AND n.type = :{type_bind}")
+
+
+def gated_edges_select(src_type: str | None, dst_type: str | None, *, type_bind: str | None = None) -> Sql:
     joins: list[str] = []
-    clauses: list[str] = []
+    clauses: list[str] = [f"e.type = :{type_bind}"] if type_bind else []
     params: dict[str, Any] = {}
     if src_type:
         joins.append("JOIN nodes fs ON fs.id = e.src")
@@ -236,6 +261,10 @@ def _visibility_mode() -> str:
 
     mode = switch_value("graph_visibility_mode")
     return mode if mode == "all_evidence" else "any_evidence"
+
+
+def merges_cross_collections() -> bool:
+    return _visibility_mode() == "any_evidence"
 
 
 def _and(*clauses: str) -> str:
@@ -1066,15 +1095,42 @@ class ReadScope:
             )
         return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) nc_ids WHERE id IS NOT NULL", params)
 
+    def edges_with_second_hop_candidates(
+        self,
+        edge_type: str,
+        src_id: str | None,
+        dst_id: str | None,
+        *,
+        via_type: str,
+        from_side: str,
+        far_id: str | None,
+    ) -> Sql:
+        if far_id and not (src_id or dst_id):
+            reached = second_hops_at_far(via_type, far_id)
+            first = self.edges_of_type_candidates(edge_type, None, None)
+            first = Sql(
+                f"{first} AND e.{from_side} IN (SELECT r.near FROM ({reached}) r)", merge_params(first, reached)
+            )
+            return Sql(f"{first} UNION SELECT r.id FROM ({reached}) r", first.params)
+        first = self.edges_of_type_candidates(edge_type, src_id, dst_id)
+        second = second_hops_at(edges_of_type(edge_type, src_id, dst_id), via_type, from_side, far_id)
+        return Sql(f"{first} UNION {second}", merge_params(first, second))
+
     def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
         pin = edges_of_type(edge_type, src_id, dst_id)
+        narrowing = self._edge_narrowing("e.id")
+        if narrowing is None:
+            return pin
+        return Sql(f"{pin} AND {narrowing}", merge_params(pin, narrowing))
+
+    def _edge_narrowing(self, column: str) -> Sql | None:
         readable = self.accessible_collection_ids
         if readable is None:
-            return pin
+            return None
         reads = self._anchor_reads
         rule = self.claim_visible("nc")
         params: dict[str, Any] = {
-            **merge_params(pin, rule),
+            **rule.params,
             "rs_readable": sorted(readable),
             "rs_anchor_all": sorted(reads.all_collections),
         }
@@ -1091,7 +1147,7 @@ class ReadScope:
             parts.append(
                 "SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND nc.corpus_file_id = ANY(:rs_anchor_files)"
             )
-        return Sql(f"{pin} AND e.id IN ({' UNION '.join(parts)})", params)
+        return Sql(f"{column} IN ({' UNION '.join(parts)})", params)
 
     def nodes_of_type_candidates(self, node_type_bind: str) -> Sql:
         candidates = self.node_candidates()
@@ -1102,7 +1158,16 @@ class ReadScope:
             candidates.params,
         )
 
-    def attribute_claims(self, *, kind: str, subjects: str, attr_bind: str, period_clause: str) -> Sql:
+    def attribute_claims(
+        self,
+        *,
+        kind: str,
+        subjects: str,
+        attr_bind: str | None,
+        period_clause: str,
+        provisional: Sql | None = None,
+        with_claim_id: bool = False,
+    ) -> Sql:
         column = "fact_id" if kind == "fact" else "edge_id"
         vis = self.claim_visible("c")
         best_variant = self.best_variant("c")
@@ -1110,12 +1175,15 @@ class ReadScope:
             f"c.{column} IN (SELECT subject_id FROM corrections WHERE subject_kind = '{kind}' AND verdict = 'revealed')",
             "c",
         )
+        status = f", {provisional} AS provisional" if provisional is not None else ""
+        value = f"c.attrs -> :{attr_bind}" if attr_bind else "NULL::jsonb"
+        present = f"jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'" if attr_bind else "TRUE"
         return Sql(
-            f"SELECT c.{column} AS subject_id, c.attrs -> :{attr_bind} AS val"
+            f"SELECT c.{column} AS subject_id{', c.id AS claim_id' if with_claim_id else ''}, {value} AS val{status}"
             f" FROM claims c JOIN ({subjects}) s ON s.subject_id = c.{column}"
-            f" WHERE jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'{period_clause}"
+            f" WHERE {present}{period_clause}"
             f" AND ({revealed_or} OR (({vis}) AND {best_variant}))",
-            merge_params(vis, best_variant),
+            merge_params(vis, best_variant, *([provisional] if provisional is not None else [])),
         )
 
     def readable_alias_names(self, expr: str) -> Sql:

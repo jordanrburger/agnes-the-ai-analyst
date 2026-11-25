@@ -99,6 +99,16 @@ export const OneKind: Story = {
   },
 }
 
+export const ChooseOne: Story = {
+  args: {
+    title: 'Link “Orders” to a table',
+    noun: { one: 'table', other: 'tables' },
+    kinds: [KINDS[1]!],
+    single: true,
+    submitLabel: () => 'Link table',
+  },
+}
+
 export const NothingToChoose: Story = {
   args: { kinds: [], empty: 'No source to draw from yet. Register tables in Tables first.' },
 }

@@ -54,5 +54,18 @@ def header_line(row: dict[str, Any]) -> str:
         parts.append("replies closed")
     elif row.get("external_replies_closed"):
         parts.append("ticket closed")
-    who = row.get("created_by_email") or row.get("created_by")
-    return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}"
+    reporter = (row.get("external_reporter") or {}).get("name")
+    who = reporter or row.get("created_by_email") or row.get("created_by")
+    return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}{via_suffix(row)}"
+
+
+def via_suffix(item: dict[str, Any]) -> str:
+    name = (item.get("via") or {}).get("name")
+    return f" via {name}" if name else ""
+
+
+def comment_author(comment: dict[str, Any]) -> str:
+    who = comment.get("author_display_name") or comment.get("author_email") or comment.get("author_id") or "—"
+    if comment.get("automated"):
+        return f"Automated answer via {who}"
+    return f"{who}{via_suffix(comment)}"

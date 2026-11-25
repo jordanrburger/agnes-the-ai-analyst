@@ -1,4 +1,5 @@
 import type { ApiClient } from './api/client'
+import { currentIdentity, responseMatchesIdentity } from './api/identityChange'
 import { type Bootstrap, BootstrapSchema, routeEntryFor } from './bootstrap'
 
 type PageFields = Partial<Bootstrap>
@@ -10,7 +11,7 @@ interface PageLoader {
   load: (api: ApiClient) => Promise<Record<string, unknown>>
 }
 
-const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor'])
+const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor', 'artifact_sheets'])
 const CHAT_SESSION = /^[A-Za-z0-9_-]{1,128}$/
 
 async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promise<T | undefined> {
@@ -18,10 +19,59 @@ async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promi
   return response.ok ? body : undefined
 }
 
+const ARTIFACT_SETTINGS_AGE_MS = 30_000
+const preparedArtifactSettings = new WeakMap<
+  ApiClient,
+  {
+    identity: string
+    startedAt: number
+    result: Promise<PageFields>
+  }
+>()
+
+async function artifactsSettings(api: ApiClient, identity?: string): Promise<PageFields> {
+  const result = await api.GET('/api/page-data/artifacts', {
+    cache: identity ? 'no-store' : undefined,
+  })
+  if (!result.response.ok || (identity && !responseMatchesIdentity(result.response, identity)))
+    return {}
+  return valid({ artifacts: result.data })
+}
+
+function freshArtifactSettings(api: ApiClient, identity: string) {
+  const prepared = preparedArtifactSettings.get(api)
+  if (
+    identity &&
+    prepared?.identity === identity &&
+    Date.now() - prepared.startedAt < ARTIFACT_SETTINGS_AGE_MS
+  )
+    return prepared
+}
+
+export function prepareArtifactSettings(api: ApiClient, identity: string): Promise<PageFields> {
+  const cached = freshArtifactSettings(api, identity)
+  if (cached) return cached.result
+  const result = artifactsSettings(api, identity).catch(() => ({}))
+  preparedArtifactSettings.set(api, { identity, startedAt: Date.now(), result })
+  return result
+}
+
+async function loadArtifactSettings(api: ApiClient): Promise<PageFields> {
+  const identity = currentIdentity()
+  const prepared = freshArtifactSettings(api, identity)
+  preparedArtifactSettings.delete(api)
+  if (prepared) {
+    const result = await prepared.result
+    if (result.artifacts && currentIdentity() === identity) return result
+  }
+  return artifactsSettings(api)
+}
+
 export const PAGE_LOADERS: Record<string, PageLoader> = {
   settings: {
     fields: ['settings'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/settings/'),
+    applies: (b, pathname) =>
+      b.user.id !== null && (pathname.startsWith('/settings/') || pathname === '/computers'),
     load: async (api) => ({ settings: await data(api.GET('/api/page-data/settings')) }),
   },
   memory_review: {
@@ -34,7 +84,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   artifacts: {
     fields: ['artifacts'],
     applies: (_b, _pathname, entry) => ARTIFACT_GUARDS.has(entry?.guard ?? ''),
-    load: async (api) => ({ artifacts: await data(api.GET('/api/page-data/artifacts')) }),
+    load: loadArtifactSettings,
   },
   chat: {
     fields: [
@@ -48,8 +98,12 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_stream_block_sealing',
       'chat_merge_follow_ups',
       'chat_quick_choices',
+      'chat_approval_ask_again',
+      'chat_question_offers',
+      'chat_message_max_chars',
     ],
-    applies: (_b, _pathname, entry) => entry?.guard === 'chat',
+    applies: (_b, pathname, entry) =>
+      entry?.guard === 'chat' || pathname.replace(/\/$/, '') === '/agents',
     load: async (api) => {
       const chat = await data(api.GET('/api/page-data/chat'))
       if (!chat) return {}
@@ -64,6 +118,9 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_stream_block_sealing: chat.stream_block_sealing,
         chat_merge_follow_ups: chat.merge_follow_ups,
         chat_quick_choices: chat.quick_choices,
+        chat_approval_ask_again: chat.approval_ask_again,
+        chat_question_offers: chat.question_offers,
+        chat_message_max_chars: chat.message_max_chars,
       }
     },
   },

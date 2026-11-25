@@ -8,8 +8,9 @@ from pydantic import BaseModel
 
 from app.api.agents_admin import _load_agent
 from app.artifacts.access import at_least, effective_level, ensure_artifacts_enabled
-from app.auth.access import is_user_admin, require_agent_profiles_enabled, require_voice_calls_enabled
+from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat
+from app.auth.elevation import admin_reach
 from app.auth.super_admin import admin_reaches_item
 from src.repositories import agent_prompt_bindings_repo, artifacts_repo
 from src.voice.instructions import (
@@ -22,7 +23,7 @@ from src.voice.instructions import (
 router = APIRouter(
     prefix="/api/v1/agents",
     tags=["agents"],
-    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_voice_calls_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled)],
 )
 
 
@@ -54,7 +55,7 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
 
 
 def _manageable_agent(agent_id: str, user: dict, conn: Any) -> tuple[dict, dict]:
-    admin = bool(is_user_admin(user["id"], conn))
+    admin = admin_reach(user["id"], conn)
     row = _load_agent(agent_id, user, conn, require_owner=not admin)
     if not admin_reaches_item(row["owner_user_id"], user["id"], conn) and row["owner_user_id"] != user["id"]:
         raise _err(404, "agent_not_found", "Agent not found")

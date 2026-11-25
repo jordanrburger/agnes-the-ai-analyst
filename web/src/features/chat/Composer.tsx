@@ -1,20 +1,29 @@
-import { chatColumn, useLookNext } from '../../patterns'
-import { Badge, Button, ModeChip, PromptInput } from '@keboola/design'
-import { useState, type ReactNode, type RefObject } from 'react'
+import { chatColumn, formatNumber, useLookNext } from '../../patterns'
+import {
+  Badge,
+  Button,
+  ContextChip,
+  ModeChip,
+  PROMPT_INPUT_CONTAINER,
+  PromptInput,
+} from '@keboola/design'
+import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
 import { AiBeam } from '../../patterns/motion'
+import { useToastClearance } from '../../patterns/toast'
 import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
 import { ComposerAttachmentStrip } from './ComposerAttachmentStrip'
 import { ComposerContextChips } from './ComposerContextChips'
+import { markViewContextSent, usePendingView } from './genui/viewState'
 import { ComposerDialogs } from './ComposerDialogs'
 import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
 import { mentionGroupHeading } from './mentions'
 import { MEMORY_OFF_LABEL, MEMORY_OFF_TITLE, memoryHint } from './memory'
 import { MemoryToggle } from './MemoryToggle'
-import { PlusMenu, type UploadAction } from './PlusMenu'
+import { PlusMenu, type ConnectMode, type UploadAction } from './PlusMenu'
 import type { ComposerAttachments } from './useComposerAttachments'
 import type { ComposerContextState } from './useComposerContext'
 import type { MemoryChoice } from './useMemoryChoice'
@@ -45,19 +54,26 @@ export interface ComposerProps {
   sessions: readonly SessionRow[]
   attachments: ComposerAttachments
   context: ComposerContextState
+  codeAsk?: { label: string; onRemove: () => void } | null
   memory: MemoryChoice
   memoryNotes: number
   slash: ReturnType<typeof useSlashCommands>
   mediaUpload: MediaUpload | undefined
+  maxChars?: number
   canArtifacts: boolean
+  connect?: ConnectMode | null
   canMentionPeople: boolean
+  canMentionAgents?: boolean
+  selfAgentId?: string | null
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  model?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
   sendHeld?: boolean
+  wide?: boolean
 }
 
 const placeholderFor = (
@@ -72,6 +88,13 @@ const placeholderFor = (
   if (waitingOn === 'approval') return 'Pick an option above…'
   return idle || 'Ask a question…'
 }
+
+const lengthOver = (text: string, max: number | undefined) =>
+  max !== undefined && text.length > max && [...text].length > max
+
+export const overLimitCopy = (length: number, max: number) =>
+  `This message is ${formatNumber(length)} characters, over the ${formatNumber(max)} limit. ` +
+  'Shorten it, or attach long text as a file instead.'
 
 export const Composer = ({
   value,
@@ -97,31 +120,55 @@ export const Composer = ({
   sessions,
   attachments,
   context,
+  codeAsk = null,
   memory,
   memoryNotes,
   slash,
   mediaUpload,
+  maxChars,
   canArtifacts,
+  connect = null,
   canMentionPeople,
+  canMentionAgents = false,
+  selfAgentId = null,
   dragActive,
   idlePlaceholder,
   call,
+  model,
   dialog,
   onDialogChange,
   sendWhileAnswering = false,
   sendHeld = false,
+  wide = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
-  const mentions = useMentions(api, canMentionPeople, value, textareaRef)
+  const shell = useRef<HTMLDivElement | null>(null)
+  useToastClearance(shell)
+  const mentions = useMentions(
+    api,
+    canMentionPeople,
+    canMentionAgents,
+    value,
+    textareaRef,
+    selfAgentId,
+  )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
-  const hasContext = context.selection !== null || context.run !== null
-  const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
+  const hasContext = context.selection !== null || context.run !== null || codeAsk !== null
+  const pendingView = usePendingView(chatId)
+  const tooLong = lengthOver(value, maxChars)
+  const hint =
+    tooLong && maxChars !== undefined
+      ? overLimitCopy([...value].length, maxChars)
+      : memory.inPlay
+        ? memoryHint(memory.off, memoryNotes)
+        : ''
   const locked = readOnly || paused
   return (
     <div
-      style={chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      ref={shell}
+      style={wide ? undefined : chatColumn}
+      className={`${wide ? '' : 'chat-gutter tw:mx-auto tw:px-4 tw:pb-4 '}tw:w-full ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -144,7 +191,14 @@ export const Composer = ({
           value={value}
           onValueChange={onValueChange}
           onSend={(text) => {
-            if ((!text.trim() && attachments.count === 0) || paused || overCap || sendHeld) return
+            if (
+              (!text.trim() && attachments.count === 0) ||
+              paused ||
+              overCap ||
+              sendHeld ||
+              lengthOver(text, maxChars)
+            )
+              return
             onSend(text)
             onValueChange('')
           }}
@@ -167,19 +221,17 @@ export const Composer = ({
           mentionInsert={(item) => `${item.value} `}
           mentionsGroupHeading={mentionGroupHeading}
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
-          disableSubmit={overCap || sendHeld}
+          disableSubmit={overCap || sendHeld || tooLong}
           onPasteFiles={sendHeld ? undefined : attachments.addFiles}
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
+                connection={connect}
                 disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
-                onChoose={(action) => {
-                  if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
-                  onDialogChange(action)
-                }}
+                onChoose={(action) => onDialogChange(action)}
               />
               {call}
               {memory.canToggle && (
@@ -195,10 +247,23 @@ export const Composer = ({
                 ))}
             </div>
           }
+          suffix={model}
           attachments={
-            attachments.count > 0 || hasContext ? (
+            attachments.count > 0 || hasContext || pendingView ? (
               <div className="tw:flex tw:flex-col tw:gap-1">
+                {pendingView && (
+                  <ContextChip
+                    label={pendingView.title}
+                    excerpt={pendingView.state}
+                    onRemove={() => markViewContextSent(chatId)}
+                  />
+                )}
                 {hasContext && <ComposerContextChips context={context} />}
+                {codeAsk && (
+                  <ModeChip removeLabel="Remove the code reference" onRemove={codeAsk.onRemove}>
+                    {`About: ${codeAsk.label}`}
+                  </ModeChip>
+                )}
                 {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
               </div>
             ) : undefined
@@ -213,17 +278,19 @@ export const Composer = ({
         <Button
           variant="invisible"
           size="small"
-          disabled={steeringPending}
+          disabled={steeringPending || tooLong}
           disabledReason={
-            readOnly
-              ? 'This conversation is read-only'
-              : paused
-                ? 'Resume the agent before updating its answer'
-                : attachments.count > 0 || hasContext
-                  ? 'Send attachments and selected context as a follow-up'
-                  : !value.trim()
-                    ? 'Write a change to the current answer first'
-                    : undefined
+            tooLong
+              ? hint
+              : readOnly
+                ? 'This conversation is read-only'
+                : paused
+                  ? 'Resume the agent before updating its answer'
+                  : attachments.count > 0 || hasContext
+                    ? 'Send attachments and selected context as a follow-up'
+                    : !value.trim()
+                      ? 'Write a change to the current answer first'
+                      : undefined
           }
           title={
             steeringPending
@@ -242,7 +309,10 @@ export const Composer = ({
         </Button>
       )}
       {hint && (
-        <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
+        <p
+          aria-live="polite"
+          className={`tw:mt-1 tw:px-1 tw:text-xs ${tooLong ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
+        >
           {hint}
         </p>
       )}

@@ -42,6 +42,9 @@ export const pageDescription = (page: CollectionPage): string =>
     ? 'One file in your library — add more to build a collection.'
     : 'The files in this collection, indexed so your agents can search them.')
 
+export const filesNotReady = (page: CollectionPage): number =>
+  page.files_total_all - page.files_indexed_total
+
 export const filesCount = (n: number): string => pluralize(n, 'file')
 
 export const headerMeta = (page: CollectionPage): string =>
@@ -54,6 +57,15 @@ export const fileMeta = (file: CollectionFile): string => {
     return `archive · ${file.bundle_children} files · ${file.bundle_indexed ?? 0} indexed`
   if (file.from_archive) return `${file.file_type || 'file'} · from archive`
   return file.file_type || 'file'
+}
+
+export const folderLabel = (file: CollectionFile): string => (file.path_segments ?? []).join(' / ')
+
+export const fileNote = (file: CollectionFile): string => {
+  const status = file.processing_status
+  if (status === 'pending' || status === 'processing') return ''
+  if (status === 'indexed' && fileKind(file.file_type) === 'table') return ''
+  return file.reason ?? ''
 }
 
 export const fileKind = (fileType: string): 'table' | 'image' | 'doc' => {
@@ -77,7 +89,7 @@ export const filterNote = (page: CollectionPage): string => {
 export const shareNote = (page: CollectionPage): string =>
   isSingle(page)
     ? 'Sharing covers this file. If it grows into a collection, the same sharing covers every file added to it.'
-    : 'Sharing the collection shares every file in it. Individual files can also be shared on their own from their own page.'
+    : 'Covers every file in it. A file can also be shared on its own from its page.'
 
 export const deleteFileMessage = 'It stops being searchable immediately, and this cannot be undone.'
 
@@ -114,3 +126,93 @@ const VISIBILITY_HINT: Record<string, string> = {
 
 export const sharingActionLabel = (page: CollectionPage, label: string): string =>
   `Sharing: ${label} — ${VISIBILITY_HINT[page.visibility] ?? VISIBILITY_HINT.private}. Change who can see ${pageTitle(page) || 'this item'}.`
+
+export const reopenIn = (href: string, collectionId: string): string => {
+  const [path, query = ''] = href.split('?')
+  const params = new URLSearchParams(query)
+  params.set('open', collectionId)
+  return `${path}?${params.toString()}`
+}
+
+export const folderName = (path: string): string => path.split('/').filter(Boolean).pop() ?? path
+
+export const sharedWithLine = (names: readonly string[], canShare: boolean): string => {
+  if (names.length === 0) return ''
+  const list = names.join(', ')
+  return canShare ? `Shared with ${list}` : `You have access through ${list}`
+}
+
+export interface UploadTarget {
+  id: string
+  files: File[]
+  folder: string
+  place: string
+  replaced: string[]
+  copies: string[]
+}
+
+export const sameNameTwice = (files: readonly File[]): string | undefined => {
+  const seen = new Set<string>()
+  for (const file of files) {
+    if (seen.has(file.name)) return file.name
+    seen.add(file.name)
+  }
+  return undefined
+}
+
+export const uploadPath = (folder: string, name: string): string =>
+  folder ? `${folder}/${name}` : name
+
+const storedPath = (file: CollectionFile): string => (file.path ?? '').replace(/^\/+/, '')
+
+export const clashes = (
+  files: readonly File[],
+  folder: string,
+  here: readonly CollectionFile[],
+): { replaced: string[]; copies: string[] } => {
+  const paths = new Set(here.map(storedPath))
+  const names = new Set(here.map((file) => file.filename))
+  const replaced = files.filter((f) => paths.has(uploadPath(folder, f.name))).map((f) => f.name)
+  const copies = files
+    .filter((f) => !paths.has(uploadPath(folder, f.name)) && names.has(f.name))
+    .map((f) => f.name)
+  return { replaced, copies }
+}
+
+export const clashTitle = (target: UploadTarget): string => {
+  const names = [...target.replaced, ...target.copies]
+  if (target.replaced.length === 0)
+    return names.length === 1
+      ? `Add another “${names[0]}”?`
+      : `Add ${filesCount(names.length)} again?`
+  return names.length === 1 ? `Replace “${names[0]}”?` : `Replace ${filesCount(names.length)}?`
+}
+
+export const clashMessage = (target: UploadTarget): string => {
+  const parts: string[] = []
+  if (target.replaced.length === 1)
+    parts.push(
+      `A file with this name is already in ${target.place}. Replacing keeps the same link and updates the contents your agents search.`,
+    )
+  else if (target.replaced.length > 1)
+    parts.push(
+      `${target.replaced.join(', ')} are already in ${target.place}. Replacing keeps the same links and updates the contents your agents search.`,
+    )
+  if (target.copies.length)
+    parts.push(
+      `${target.copies.join(', ')} ${pluralWord(target.copies.length, 'is', 'are')} already here from an earlier upload, so ${pluralWord(target.copies.length, 'it', 'they')} will be added as a second copy.`,
+    )
+  return parts.join(' ')
+}
+
+export const clashConfirm = (target: UploadTarget): string =>
+  target.replaced.length ? 'Replace' : 'Add anyway'
+
+export const uploadedMessage = (target: UploadTarget, rejected: boolean): string => {
+  if (rejected) return `Added to ${target.place}, but some files were rejected`
+  const added = target.files.length - target.replaced.length
+  const replaced = target.replaced.length
+  if (!replaced) return `Added ${filesCount(added)} to ${target.place}`
+  if (!added) return `Replaced ${filesCount(replaced)} in ${target.place}`
+  return `Added ${filesCount(added)} to ${target.place} and replaced ${filesCount(replaced)}`
+}

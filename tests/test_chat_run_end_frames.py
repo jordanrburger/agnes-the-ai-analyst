@@ -77,8 +77,19 @@ def _end(turn_id, seq, compactions):
     }
 
 
-def test_run_frames_reach_the_recorder_and_never_a_sink_or_the_transcript(manager, recorded):
+def test_run_frames_reach_the_recorder_and_never_a_sink_or_the_transcript(manager, recorded, monkeypatch):
+    from app import switches
+    from app.chat.types import COPILOT_TOOL_DENIAL_FRAMES_PER_TURN
     from tests.chat_fakes import FakeWS
+
+    switch_value = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name, *a, **k: name == "copilot_conversations" or switch_value(name, *a, **k)
+    )
+    audits: list[dict] = []
+    monkeypatch.setattr(manager, "_write_audit_off_loop", lambda **kwargs: audits.append(kwargs))
+    denied = {"type": "tool_denied", "turn_id": "turn-a", "tool": "agnes-catalog", "reason": "unpaired"}
+    forged = {"type": "tool_denied", "turn_id": "turn-a", "tool": "rm -rf /; echo", "reason": "free text"}
 
     async def _run():
         sink = FakeWS()
@@ -87,10 +98,36 @@ def test_run_frames_reach_the_recorder_and_never_a_sink_or_the_transcript(manage
         await _run_pump(
             manager,
             live,
-            [_progress("turn-a", 1, 1), _end("turn-a", 2, 1), {"type": "done"}],
+            [
+                _progress("turn-a", 1, 1),
+                denied,
+                *[forged] * COPILOT_TOOL_DENIAL_FRAMES_PER_TURN,
+                _end("turn-a", 2, 1),
+                {"type": "done"},
+            ],
             until=lambda: any(f.get("type") == "done" for f in sink.sent),
         )
-        assert [f["type"] for f in sink.sent if f["type"].startswith("run_")] == []
+        assert [f["type"] for f in sink.sent if f["type"].startswith("run_") or f["type"] == "tool_denied"] == []
+        denials = [(a["action"], a["result"], a["details"]) for a in audits if a["action"] == "chat.tool_denied"]
+        assert len(denials) == COPILOT_TOOL_DENIAL_FRAMES_PER_TURN
+        assert denials[:2] == [
+            (
+                "chat.tool_denied",
+                "denied",
+                {
+                    "session_id": "chat-a",
+                    "run_id": "run-a",
+                    "turn_id": "turn-a",
+                    "tool": "agnes-catalog",
+                    "reason": "unpaired",
+                },
+            ),
+            (
+                "chat.tool_denied",
+                "denied",
+                {"session_id": "chat-a", "run_id": "run-a", "turn_id": "turn-a", "tool": "other", "reason": "other"},
+            ),
+        ]
         assert [(c[0], c[1], c[2]["type"]) for c in recorded] == [
             ("chat-a", "run-a", "run_progress"),
             ("chat-a", "run-a", "run_end"),

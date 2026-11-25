@@ -7,7 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_admin_not_agent_token
-from app.auth.dependencies import get_current_user, require_session_token
+from app.auth.agent_management import person_agent_credential
+from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+from app.auth.agent_surface_parity import require_session_or_own_person_credential
+from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
 from app.services import chat_connections as offers
 from app.services.connection_access_notify import notify_admins, notify_requester, resolve_admin_notices
@@ -53,9 +56,28 @@ def _browser_context(session: str, user: dict[str, Any]) -> offers.ChatContext:
     return _context(session, _person(str(user["id"]), str(user.get("email") or "")))
 
 
+def _agent_context(agent_id: str, user: dict[str, Any]) -> offers.ChatContext:
+    from app.api.agents_admin import _load_agent
+
+    if not surface_parity_enabled():
+        raise _err("session_required", 422)
+    person = _person(str(user["id"]), str(user.get("email") or ""))
+    agent = _load_agent(agent_id, user, None, require_owner=False)
+    return offers.ChatContext(session_id="", user=person, agent=agent)
+
+
+def _target_context(session: str | None, agent: str | None, user: dict[str, Any]) -> offers.ChatContext:
+    if session:
+        return _browser_context(session, user)
+    if agent:
+        return _agent_context(agent, user)
+    raise _err("session_or_agent_required", 422)
+
+
 class ConnectionOffer(BaseModel):
     source_id: str
     name: str
+    logo: str | None = None
     state: Literal["connected", "sign_in_needed", "no_access", "requested"]
     sign_in: Literal["oauth", "secret", "none"]
     attached: bool
@@ -71,6 +93,7 @@ class ConnectionOffers(BaseModel):
 class ConnectionCard(BaseModel):
     kind: Literal["connect", "attach", "ready", "not_in_agent", "request_access", "requested", "not_registered"]
     name: str
+    logo: str | None = None
     source_id: str | None = None
     agent_id: str | None = None
     agent_name: str | None = None
@@ -86,6 +109,7 @@ class ConnectionCard(BaseModel):
 def list_chat_connections(
     request: Request,
     session: str | None = None,
+    agent: str | None = None,
     user: Any = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.
@@ -94,13 +118,17 @@ def list_chat_connections(
     (registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).
     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
-    switch (`404 agent_chat_setup_disabled`)."""
+    switch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one
+    agent the person may use, with the person's own credential (CLI login token, personal token, Claude connector)."""
     _require_available()
-    context = _caller_context(request, session, user)
+    if agent and not session:
+        context = _agent_context(agent, person_agent_credential(request, user))
+    else:
+        context = _caller_context(request, session, user)
     is_admin = offers.is_admin(context.user)
     return {
         "connections": offers.connection_offers(context),
-        "agent_name": (context.agent or {}).get("name"),
+        "agent_name": offers.agent_display_name(context.agent),
         "can_register": is_admin,
         "register_href": offers.REGISTER_HREF,
     }
@@ -139,33 +167,40 @@ def _reachable_offer(context: offers.ChatContext, source_id: str) -> dict[str, A
 @router.put("/api/v1/chat-connections/{source_id}/agent", response_model=ConnectionCard)
 def attach_chat_connection(
     source_id: str,
-    session: str,
-    user: dict = Depends(require_session_token),
+    session: str | None = None,
+    agent: str | None = None,
+    user: dict = Depends(require_session_or_own_person_credential),
 ) -> dict[str, Any]:
     """Let the chat's agent use a connection the person can use, at once. The person's click on the card in their
     own browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).
-    Undo with DELETE on the same path."""
+    Undo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`
+    attaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection
+    attach`); never a Claude connector or an agent run."""
     _require_available()
-    context = _browser_context(session, user)
+    context = _target_context(session, agent, user)
     if not context.owns_agent:
         raise _err("not_agent_owner", 403)
     offer = _reachable_offer(context, source_id)
     if offer["state"] not in (offers.CONNECTED, offers.SIGN_IN_NEEDED):
         raise _err("not_granted", 403)
     offers.attach(context, source_id)
-    refreshed = offers.chat_context(session, context.user) or context
+    refreshed = (
+        offers.chat_context(session, context.user) if session else _agent_context(agent or "", user)
+    ) or context
     return offers.card(refreshed, _reachable_offer(refreshed, source_id), "")
 
 
 @router.delete("/api/v1/chat-connections/{source_id}/agent", status_code=204)
 def detach_chat_connection(
     source_id: str,
-    session: str,
-    user: dict = Depends(require_session_token),
+    session: str | None = None,
+    agent: str | None = None,
+    user: dict = Depends(require_session_or_own_person_credential),
 ) -> Response:
-    """Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`)."""
+    """Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes
+    `?agent=` like the PUT."""
     _require_available()
-    context = _browser_context(session, user)
+    context = _target_context(session, agent, user)
     if not context.owns_agent:
         raise _err("not_agent_owner", 403)
     _reachable_offer(context, source_id)
@@ -191,11 +226,12 @@ class AccessRequestOut(BaseModel):
 def create_connection_access_request(
     body: AccessRequestBody,
     response: Response,
-    user: dict = Depends(require_session_token),
+    user: dict = Depends(require_session_or_own_person_credential),
 ) -> dict[str, Any]:
     """Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
-    `409 already_granted` when the person can already use it."""
+    `409 already_granted` when the person can already use it. With `agent_surface_parity` on, also with the
+    person's CLI login token or personal token (`agnes agent connection request-access`)."""
     _require_available()
     person = _person(str(user["id"]), str(user.get("email") or ""))
     session_id = body.session_id

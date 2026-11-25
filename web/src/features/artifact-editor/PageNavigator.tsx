@@ -25,6 +25,10 @@ export function PageNavigator({
   onOpen,
   onCreated,
   extra,
+  listless = false,
+  newLabel = 'New page',
+  moving: movingProp,
+  onMovingChange,
 }: {
   api: EditorApi
   artifactId: string
@@ -38,6 +42,10 @@ export function PageNavigator({
   onOpen: (pageId: string | null) => Promise<SwitchResult>
   onCreated: (page: { id: string; title: string }) => Promise<unknown>
   extra?: ReactNode
+  listless?: boolean
+  newLabel?: string
+  moving?: PageItem | null
+  onMovingChange?: (page: PageItem | null) => void
 }) {
   const template = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.edit_prompt
   const titleId = useId()
@@ -48,7 +56,9 @@ export function PageNavigator({
   const [openProblem, setOpenProblem] = useState<Extract<SwitchResult, { ok: false }> | null>(null)
   const [term, setTerm] = useState('')
   const [parentChoice, setParentChoice] = useState('')
-  const [moving, setMoving] = useState<PageItem | null>(null)
+  const [ownMoving, setOwnMoving] = useState<PageItem | null>(null)
+  const moving = movingProp !== undefined ? movingProp : ownMoving
+  const setMoving = onMovingChange ?? setOwnMoving
   const subpages = liveSubpages(pages)
   const depths = treeEnabled ? pageDepths(subpages) : null
   const shown = subpages.filter((page) => matchesAllTerms(page.title, term))
@@ -100,65 +110,71 @@ export function PageNavigator({
       : null
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <GroupHeading label="Pages" count={subpages.length + 1} />
-      <ListRow
-        title="Homepage"
-        sub={marked(null) ? 'Draft' : undefined}
-        selected={currentPageId === null}
-        disabled={busy}
-        onClick={() => currentPageId !== null && void open(null)}
-      />
-      {subpages.length > QUICK_FILTER_THRESHOLD && (
-        <ListSearch
-          count={subpages.length}
-          noun={{ one: 'page', other: 'pages' }}
-          value={term}
-          onChange={setTerm}
-        />
-      )}
-      {shown.length === 0 && subpages.length > 0 && (
-        <Note tone="neutral">No page matches. Clear the search to see them all.</Note>
-      )}
-      {shown.map((page) => {
-        const markdown = page.source_type === 'markdown'
-        const row = (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      {!listless && (
+        <>
+          <GroupHeading label="Pages" count={subpages.length + 1} />
           <ListRow
-            key={page.id}
-            title={page.title}
-            sub={!markdown ? 'HTML page, edited with Agnes' : marked(page.id) ? 'Draft' : undefined}
-            muted={!markdown}
-            selected={currentPageId === page.id}
-            disabled={busy || !markdown}
-            action={
-              treeEnabled ? (
-                <Button
-                  type="button"
-                  variant="invisible"
-                  size="small"
-                  disabled={busy}
-                  aria-label={`Move ${page.title}`}
-                  onClick={() => setMoving(page)}
-                >
-                  Move
-                </Button>
-              ) : undefined
-            }
-            onClick={() => currentPageId !== page.id && void open(page.id, page.title)}
+            title="Homepage"
+            sub={marked(null) ? 'Draft' : undefined}
+            selected={currentPageId === null}
+            disabled={busy}
+            onClick={() => currentPageId !== null && void open(null)}
           />
-        )
-        const depth = depths?.get(page.id) ?? 0
-        return (
-          <TreeIndent key={page.id} depth={depth}>
-            {row}
-          </TreeIndent>
-        )
-      })}
-      {subpages.length === 0 && (
-        <StateView
-          state="empty"
-          message="This artifact has no other pages yet. Choose New page to add one."
-        />
+          {subpages.length > QUICK_FILTER_THRESHOLD && (
+            <ListSearch
+              count={subpages.length}
+              noun={{ one: 'page', other: 'pages' }}
+              value={term}
+              onChange={setTerm}
+            />
+          )}
+          {shown.length === 0 && subpages.length > 0 && (
+            <Note tone="neutral">No page matches. Clear the search to see them all.</Note>
+          )}
+          {shown.map((page) => {
+            const markdown = page.source_type === 'markdown'
+            const row = (
+              <ListRow
+                key={page.id}
+                title={page.title}
+                sub={
+                  !markdown ? 'HTML page, edited with Agnes' : marked(page.id) ? 'Draft' : undefined
+                }
+                muted={!markdown}
+                selected={currentPageId === page.id}
+                disabled={busy || !markdown}
+                action={
+                  treeEnabled ? (
+                    <Button
+                      type="button"
+                      variant="invisible"
+                      size="small"
+                      disabled={busy}
+                      aria-label={`Move ${page.title}`}
+                      onClick={() => setMoving(page)}
+                    >
+                      Move
+                    </Button>
+                  ) : undefined
+                }
+                onClick={() => currentPageId !== page.id && void open(page.id, page.title)}
+              />
+            )
+            const depth = depths?.get(page.id) ?? 0
+            return (
+              <TreeIndent key={page.id} depth={depth}>
+                {row}
+              </TreeIndent>
+            )
+          })}
+          {subpages.length === 0 && (
+            <StateView
+              state="empty"
+              message="This artifact has no other pages yet. Choose New page to add one."
+            />
+          )}
+        </>
       )}
       {extra}
       {openProblem && (
@@ -185,7 +201,7 @@ export function PageNavigator({
             setCreating(true)
           }}
         >
-          New page
+          {newLabel}
         </Button>
       </div>
       {moving && (

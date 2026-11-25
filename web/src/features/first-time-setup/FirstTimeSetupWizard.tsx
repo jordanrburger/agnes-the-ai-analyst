@@ -15,6 +15,7 @@ import {
 } from './steps'
 import { pluralize } from '../../patterns/pluralize'
 import { LeaveGuard } from '../../patterns/leaveGuard'
+import { toast } from '../../patterns/toast'
 
 const STEPS = ['Admin account', 'Data source', 'Tables', 'First sync'] as const
 const ADMIN = 0
@@ -119,6 +120,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
     setRegisterBusy(true)
     const outcome = await registerPicked(tables, form, { sync: false })
     setRegisterBusy(false)
+    for (const warning of outcome.warnings) toast(warning, 'warning')
     const count = (registered?.count ?? 0) + outcome.registered.length
     const failure = outcome.failed[0]
     const tablesWord = pluralize(count, 'table')

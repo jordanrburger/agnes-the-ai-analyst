@@ -40,7 +40,63 @@ export function filesUnavailableMessage(reason: unknown): string {
   )
 }
 
+export function audienceExceededMessage({ message, hint }: Info): string {
+  const reason =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : "The service account for this artifact's live data cannot serve everyone selected."
+  const nextStep =
+    typeof hint === 'string' && hint.trim()
+      ? hint.trim()
+      : "Remove the affected recipients or ask an admin to widen the service account's audience."
+  return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
+}
+
 const MESSAGES: Record<string, Message> = {
+  access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
+  access_request_destination_invalid:
+    'The request form address is not set up correctly. Ask an admin to fix it.',
+  access_requests_off: 'Requesting access is not turned on for this instance.',
+  reason_too_long: 'The reason is too long. Keep it under 500 characters.',
+  tables_required: 'Pick at least one table to ask access for.',
+  tables_not_restricted: 'One of these tables is no longer restricted for you. Reload the page.',
+  computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
+  computers_runner_unavailable:
+    'The host that runs computers is not reachable right now. Try again in a moment.',
+  computer_not_ready: 'The computer is still starting. Try again in a moment.',
+  computer_capacity:
+    'The host that runs computers is already running as many as it allows. Try again once one has gone to sleep, or ask an admin to raise the limit.',
+  computer_limit_per_owner:
+    'You have reached your computer limit. Your agents can share the computer you have, or an admin can raise the limit.',
+  not_a_directory: 'That is not a folder on this computer. Pick a folder from the list.',
+  computers_runner_error:
+    'The host that runs computers refused that. Try again, and ask an admin if it keeps failing.',
+  computer_not_found: 'This computer no longer exists. Pick another one from the list.',
+  computer_kind_unavailable:
+    'This instance cannot run that kind of computer. Pick another kind or leave it on automatic.',
+  computer_busy:
+    'An agent is working on this computer. Wait for its turn to finish, or stop it in the conversation, then try again.',
+  restore_incomplete:
+    'The restore did not finish and the computer is asleep. Restore the snapshot again before using it.',
+  snapshot_not_found: 'That snapshot no longer exists. Reload the list and pick another.',
+  computer_no_room:
+    'The host has no room for another computer. Remove one you do not use, or ask an admin to make room.',
+  nothing_recorded: 'Nothing was recorded. Do the task on the screen, then stop and save again.',
+  screen_not_held: 'Take control of the screen first, then try again.',
+  recording_in_progress: 'This computer is already recording. Stop and save it first.',
+  recording_not_found: 'That recording no longer exists on this computer.',
+  already_saved: 'That recording is already saved as a draft skill in your Library.',
+  test_in_progress: 'A test run is already going on this computer. Wait for it to finish.',
+  computer_browser_disabled: 'Computer browsers are not turned on for this instance.',
+  computer_teach_disabled: 'Teaching a task is not turned on for this instance.',
+  computer_logins_disabled: 'Saved logins are not turned on for this instance.',
+  login_exists: 'That username is already saved for that site.',
+  login_not_found: 'That saved login no longer exists.',
+  too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
+  invalid_site: 'Enter a site such as example.com or https://app.example.com.',
+  computer_not_running: 'The computer is asleep. Start it first.',
+  agent_not_owned: 'You can only give a computer to agents you own.',
+  bad_container_name: 'That service name is not valid.',
   slug_exists: 'An app with this slug already exists. Pick another slug.',
   invalid_slug:
     'Use 2 to 40 lowercase letters, digits and hyphens for the slug, not starting or ending with a hyphen.',
@@ -61,7 +117,8 @@ const MESSAGES: Record<string, Message> = {
   external_url_requires_linked: 'An address can only be set on a linked app.',
   invalid_repo_mode: 'Choose whether the app is hosted by Agnes or linked.',
   nothing_to_update: 'There is nothing to save yet. Change something first.',
-  owner_cannot_author: 'The owner of an app does not need to be added as an author.',
+  owner_cannot_author:
+    "The app's owner is no longer allowed to build apps, so code cannot be pushed to this app. Ask an admin to add the owner to a group with Build apps in Access.",
   not_a_draft: 'This action only applies to a draft.',
   parent_is_draft: 'A draft cannot have its own drafts. Create the draft from the main app.',
   invalid_branch: 'That branch name cannot be used. Pick a simpler branch name.',
@@ -123,6 +180,8 @@ const MESSAGES: Record<string, Message> = {
   reserved_secret_name: reservedName,
   secret_value_too_large: 'That secret is too long. A secret value can be at most 8 KiB.',
   too_many_secrets: 'This app has reached its limit of 64 secrets. Remove one first.',
+  token_owner_contains_secret:
+    'This field holds the token itself. Type who owns the token, such as a team or a technical account.',
   secret_not_found: 'That secret no longer exists. Reload the page to see the current list.',
   secrets_unreadable:
     'The stored secrets could not be read. Ask an admin to check the key that protects secrets on this instance.',
@@ -146,6 +205,10 @@ const MESSAGES: Record<string, Message> = {
   prod_on_draft: 'A draft cannot be promoted or rolled back this way. Deploy it again instead.',
   broad_share_needs_confirmation:
     'This app is shared broadly, so this change needs your confirmation. Retry and confirm when asked.',
+  service_app_share_needs_confirmation:
+    'This app runs as a service account, so everyone it is shared with sees what that account can see. Retry and confirm when asked.',
+  service_app_share_admin_only:
+    'Only an admin shares an app that runs as a service account. Ask an admin to share it.',
   recipient_missing_package_grant:
     'Some people you share with have no access to the data this app uses. Grant them access first, or retry and confirm when asked.',
   data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),
@@ -181,8 +244,38 @@ const MESSAGES: Record<string, Message> = {
   service_token_cannot_delete: 'This credential cannot delete files. Use your own sign-in instead.',
   requires_postgres_backend:
     'This feature needs the Postgres app-state backend, which this instance does not use. Ask an admin.',
+  policy_not_single_select: 'Write the policy as one SELECT statement in DuckDB SQL.',
+  policy_forbidden_statement: 'An access policy must be read-only. Use a single SELECT statement.',
+  policy_sql_string_function:
+    'Functions that execute SQL from a string are not allowed in access policies. Query this table or an allowed mapping table directly.',
+  policy_disallowed_construct:
+    'That SQL uses a function or construct that access policies do not support. Use the policy builder or rewrite it with supported SQL.',
+  policy_time_comparison:
+    'Compare CURRENT_TIMESTAMP with a fixed TIMESTAMPTZ value that includes a zone offset, such as +00:00.',
+  policy_cte_shadows_table:
+    "Rename the WITH expression so it does not use this table's or a mapping table's name.",
+  policy_qualified_table_reference:
+    'Reference this table and mapping tables by their registered names, without a schema or catalog prefix.',
+  policy_unlisted_table_reference:
+    'A policy can read only this table and tables enabled as mapping inputs. Enable the other table as a mapping input or remove its reference.',
+  policy_var_in_identifier_position:
+    'Use policy variables only as values. Keep table names, column names and aliases fixed.',
+  policy_unknown_variable: 'Use only $user_email, $user_id or $user_groups as policy variables.',
+  policy_var_in_pattern_position:
+    'Use equality or list_contains for identity variables instead of using them as LIKE or regular-expression patterns.',
+  policy_function_duckdb_only:
+    'That function runs only on the Agnes server. Use a function supported by the remote data source.',
+  policy_untranspilable:
+    'That policy cannot be translated for the remote data source. Simplify the SQL and preview it again.',
+  policy_probe_failed:
+    'The policy could not run against the current table. Check its column names and SQL types, then preview it again.',
+  policy_duplicate_output_column:
+    'Give each output column a unique name. Exclude the original column before replacing it with a derived value.',
+  policy_mapping_unreadable:
+    "A mapping table cannot be read by this policy's data source. Check its source, query mode and enforcement mode before saving.",
   resource_not_found: 'That item no longer exists, or you no longer have access to it.',
   resource_not_shareable: 'This cannot be shared.',
+  audience_exceeded: audienceExceededMessage,
   group_not_shareable: 'You cannot share with that group. Pick another one.',
   unknown_user: 'No one with that email exists on this instance. Check the address.',
   invalid_level: 'Pick a valid access level.',
@@ -197,6 +290,18 @@ const MESSAGES: Record<string, Message> = {
   group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
   draft_has_no_collaborators: 'Collaborators are set on the app itself, not on a draft.',
   forbidden: 'You do not have permission to do that. Ask the owner of the app or an admin.',
+  people_disabled: 'The People section is switched off on this instance.',
+  capability_name_taken: 'You already have a capability with this name.',
+  capability_name_invalid: 'Give it a name of 1 to 80 characters.',
+  capability_limit: 'You already have 50 capabilities. Retire one first.',
+  capability_holder_forbidden: 'You can only declare a capability for an agent you own.',
+  capability_not_found: 'This capability no longer exists. Reload the page to see what is current.',
+  capability_state_invalid:
+    'This capability has changed meanwhile. Reload the page to see what is current.',
+  capability_evidence_not_found: 'This question is no longer open.',
+  capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  capability_evidence_choice_invalid:
+    'That capability can no longer be picked. Pick another one, or answer Yes without one.',
 }
 
 const CODE_SHAPE = /^[a-z][a-z0-9_]*$/
@@ -272,8 +377,9 @@ export function humanError(error: unknown): string {
     return CODE_SHAPE.test(error.message) ? `Something went wrong. ${RELOAD}` : error.message
   }
   const { code, info, text } = inspect(error)
-  if (code) {
-    const known = MESSAGES[code]
+  const named = code ?? (typeof info.code === 'string' ? info.code : undefined)
+  if (named) {
+    const known = MESSAGES[named]
     if (known) return typeof known === 'function' ? known(info) : known
   }
   if (text.startsWith('idle_timeout_s must be between'))

@@ -8,42 +8,42 @@ React head covers it; a deliberate difference says "(decided: …)".
 ## Route and access
 
 - [x] Missing collection and one the caller cannot open both answer 404 `collection_not_found` — `readable_collection_by_slug`, entity `collection_by_slug`
-- [x] A restricted principal (agent or co-session token) gets the same 404 — `_refuse_restricted_principal`
+- [x] A restricted principal (agent token) gets the same 404 — `_refuse_restricted_principal`
 - [x] Browser title "{name} — Library — {instance}" — `block title`
 - [x] Back link from the server (`detail_back: collection` → Library), never hardcoded in the page — `_back`
 
 ## Header
 
-- [x] Type word "Collection", or "File" for a one-file collection — `type_label` (decided: drawn as the header eyebrow)
+- [x] Type word "Collection", or "File" for a one-file collection — `type_label` (decided: a one-file collection opens its file page instead, D3)
 - [x] Title is the collection name, else the single file's name — `_title`
-- [x] Description, else "One file in your library…" / "The files in this collection…" — `_desc`
+- [x] Description — `_desc` (decided: no generic fallback sentence when nobody wrote one)
 - [x] Meta line "N files", or "{filename} · {size}" for one file — `_meta`
 - [x] Ask Agnes → `/chat?q=Search the {title} {noun} and answer from its files.`, only when the user can chat — `detail.ask_agnes`
 
 ## Files
 
-- [x] Search files by name (and folder path), submitted as `?q=`; the result is a shareable URL — `.files-search`
-- [x] Status filter "All statuses (N)" plus each status with its count, changes on select — `select[name=status]` (decided: design-system `Select`)
-- [x] "N of M files matches “q” with status s." with Clear — `.files-search__note`
+- [x] Search files by name (and folder path), submitted as `?q=`; the result is a shareable URL — `.files-search` (decided: live as you type, no Search button)
+- [x] Status filter with each status and its count — `select[name=status]` (decided: the Filter menu, only while a file is not searchable or a status is picked)
+- [x] "N of M files" while narrowed, with the chip's Clear — `.files-search__note`
 - [x] SharePoint folder link that is not reindexable: "This SharePoint link is not a folder…" — `folder_link_refused`
 - [x] Empty: "No files match this search." / "No files yet — drop some below." — `detail.empty`
-- [x] Row: kind icon (table, image, document), name links to `/library/{slug}/f/{id}` — `.file__icon`, `.file__name`
-- [x] Plain click previews the file in place; Cmd/Ctrl/middle click opens the file page — `file_preview.js` (decided: the chat's `FilePreviewDialog`, which reads the same preview endpoint)
+- [x] Row: kind icon (table, image, document), name links to `/library/{slug}/f/{id}` — `.file__icon`, `.file__name` (decided: the whole row opens the file page, D2)
+- [x] Preview in place — `file_preview.js` (decided: Preview in the row's ⋯ menu; a click opens the file page, which shows the file, D2)
 - [x] Meta: type, "archive · N files · M indexed", "{type} · from archive" — `.file__meta`
-- [x] Folder path, each segment a link that narrows the list to that folder (`?q=` prefix); the trailing filename is dropped — `.file__meta--path`
+- [x] Folder path — `.file__meta--path` (decided: folders are rows opened with `?folder=`, D1; the path shows under a name only in search results)
 - [x] Reason for rejected / needs review; note for indexed / pending — `.file__reason`
-- [x] Status mark: Indexed ready, Pending/Processing running, Rejected failed, Needs review needs you — `ds.status_mark`
-- [x] Download link when the file is stored — `.file__dl`
+- [x] Status mark: Pending/Processing running, Rejected failed, Needs review needs you — `ds.status_mark` (decided: nothing for Indexed)
+- [x] Download link when the file is stored — `.file__dl` (decided: in the row's ⋯ menu)
 - [x] Re-ingest for callers who may edit the collection (`can_edit`) on rejected, needs review and indexed files — `[data-reingest]` (decided: a toast reports the outcome, mutation-feedback principle)
 - [x] Delete a file for callers who may edit the collection (`can_edit`) on a collection no source manages, confirmed "Delete “name”?" / "It stops being searchable immediately…" — `[data-delete-file]` (decided: `ConfirmAction` and a toast instead of a reload)
 - [x] Pager, 25 per page, keeping the search — `detail.pager` (decided: the shared `Pager` pattern)
 
 ## In the documents (search band 2)
 
-- [x] Only with a search; "In the documents" and the whole-word note — `#content-search`
+- [x] Only with a search — `#content-search` (decided: "Found inside other files", no whole-word essay, files already listed by name left out)
 - [x] "Searching document contents…", the error, "No document contents matched “q”." with the hint — `library_content_search.js`
 - [x] "Shorten your query to 2,000 characters…" — `library_content_search.js`
-- [x] Lexical-only note — `library_content_search.js`
+- [x] Lexical-only note — `library_content_search.js` (decided: dropped, it described the engine rather than the results)
 - [x] Hit: file name linking to its page, "name match", snippet clipped at 220 characters — `resultRow`
 
 ## Facts
@@ -56,9 +56,9 @@ React head covers it; a deliberate difference says "(decided: …)".
 
 ## Add files
 
-- [x] Drop zone only for callers who may edit the collection (`can_edit`), "Drop files here or click to choose", "PDF, Office, CSV/Excel, images — indexed automatically", Upload — `#lib-drop` (decided: design-system `FileUpload`; a toast reports the outcome)
+- [x] Upload only for callers who may edit the collection (`can_edit`) — `#lib-drop` (decided: Add files in the header and a drop onto the Files list; the `FileUpload` drop zone only while the collection is empty)
 - [x] One file: "Adding more files turns this file into a collection…" — `_single`
-- [x] Source-managed: "Content here is managed by the {name} source connection…" instead of the drop zone — `source_managed_by`
+- [x] Source-managed: names the connection that keeps it in sync — `source_managed_by` (decided: a rail section)
 - [x] Admins: "In SharePoint, this folder is visible to: …" — `sharepoint_permissions_visible_to`
 
 ## Folder reindex
@@ -70,12 +70,12 @@ React head covers it; a deliberate difference says "(decided: …)".
 
 ## Rail
 
-- [x] About this {noun} when there is a description — `side_open('About this …')`
-- [x] Files (or "None yet"), Source, Searchable "x of n" (ready only when all are indexed), Created — `_rows`
+- [x] About this {noun} — `side_open('About this …')` (decided: dropped, it repeated the header description)
+- [x] Source, Searchable "x of n", Created — `_rows` (decided: Files dropped as the header says it; Searchable only while something is not searchable)
 - [x] Owner — `detail.owner`
 - [x] Sharing with its note; the chip opens the share dialog for owner and admins, named "Sharing: … Change who can see {title}." — `detail.side_sharing` (decided: the shared `AccessCell` and `ShareDialog`, D46 words)
-- [x] How this is used — `side_open('How this is used')`
-- [x] Manage this {noun}: Edit details (not for a source-managed collection), Delete {noun} — `_manage_actions`
+- [x] How this is used — `side_open('How this is used')` (decided: dropped, the same paragraph on every collection)
+- [x] Manage this {noun}: Edit details (not for a source-managed collection), Delete {noun} — `_manage_actions` (decided: in the header ⋯ menu with Share)
 - [x] Edit details: name (255), description (2000), the hints, saves only what changed, server error shown — `#lib-edit-form` (decided: a dialog instead of an inline section)
 - [x] Delete collection: "Delete “title”?" / "It holds N files…", then back to `/library` — `[data-delete-collection]` (decided: `ConfirmAction`)
 - [x] Classic (blue) theme without a rail: sharing and manage actions — `not detail.redesign` (decided: React draws the rail in every theme, so the same controls are reachable there)

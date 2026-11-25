@@ -165,7 +165,8 @@ corporate_memory_v2:
 - **`auto_audience_hints`** — consulted under `auto` only; a list from
   `org-wide` and `team`, default `[org-wide]`. An empty list, or one naming
   no known hint, means the default. Editable in `/admin/server-config`
-  (Corporate memory → Knowledge applied automatically).
+  (Corporate memory → Knowledge applied automatically);
+  `POST /api/admin/server-config` refuses any other value with HTTP 422.
 
 This is the fail-closed rule: with no configuration, `approval_policy` is
 `review`, and an unknown value falls back to `review` too, so every proposal
@@ -390,15 +391,48 @@ descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
-The agent cannot choose a group, so every proposal it writes has `scope:
-all` and carries the signal's `audience_hint` in its payload (`org-wide`,
-`team` or `personal`; signals captured before 2026-10 may also carry
-`engagement`, which is treated like `team` except that it is never
-auto-applied). A lesson whose hint is not `org-wide` waits for a reviewer,
-unless the admin has added `team` to `auto_audience_hints` and the hint is
-`team`; a `personal` hint always waits. The reviewer narrows its scope to the
-right `group:<id>` when approving it, or rejects it; a team-hinted lesson
-applied automatically keeps `scope: all`.
+Every proposal carries the signal's `audience_hint` in its payload
+(`org-wide`, `team` or `personal`; signals captured before 2026-10 may also
+carry `engagement`, which is treated like `team` except that it is never
+auto-applied). Without the `memory_team_hint_scope` switch and without
+`knowledge_groups`, every proposal the agent writes has `scope: all`. A lesson
+whose hint is not `org-wide` waits for a reviewer, unless the admin has added
+`team` to `auto_audience_hints` and the hint is `team`; a `personal` hint
+always waits. The reviewer narrows its scope to the right `group:<id>` when
+approving it, or rejects it.
+
+**Team hints (`memory_team_hint_scope`).** With the switch on and no
+`knowledge_groups` listed, a `team`-hinted memory proposal is scoped to its
+author's groups, leaving out system groups and any group every active person
+belongs to (`knowledge_scope.team_scope`). One group: `scope: group:<id>` and
+`team_hint_group`. None: `scope: all`. Several: the agent writes it held
+(`scope_held`, `team_hint_choices`), and `team_pick.pick_team` then picks a
+group when the choice is safe: the proposal has one domain, exactly one of the
+choices holds a group grant on that domain (an everyone grant does not count),
+the group still exists, and every person whose live evidence backs the
+proposal is an active member of it. It sets `scope: group:<id>`, writes
+`team_hint_group` with `rule: domain_group`, the domain and a `reason`
+(returned by `/api/memory/proposals` as `team_hint_group.reason` and shown in
+Review), replaces the held sentence in the payload `reason`, and clears
+`scope_held`, all under the proposal's row lock. Only a `drafted` or
+`verified` proposal is picked. A `verified` one goes back to `drafted`, so its
+checks run again for the group: a check reads the memory of the proposal's
+scope (`check_sessions.check_audience`), so a verdict for `all` says nothing
+about the group's own items. Once a proposal is scoped to a group,
+`policy.counted_support` counts the team-hinted evidence it holds, and the
+agent matches a later identical lesson from an author whose choices include
+that group (`AuthorScope.matching_scopes`), so the evidence attaches instead
+of starting a second proposal. Delivery still requires the
+domain grant, so the picked group's members reach it only through that grant:
+the pick never reaches anyone the domain did not already admit, and never
+anyone outside a group the author is in. When no single group fits, a person
+chooses. The pick runs when the agent writes or attaches to a proposal, and
+on every `review.sweep_verified()` pass for the verified proposals the sweep
+looks at, so proposals that were already waiting are picked on the next check
+tick and checked again for their group (the sweep runs only under
+`approval_policy: auto` or `trust_upstream_approval`; under `review` they keep
+waiting for a person). The approval policy still decides: a picked
+proposal applies automatically only when `auto_audience_hints` allows `team`.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in
@@ -474,7 +508,8 @@ capture's own transaction (`reconcile_superseded` in
 `src/corporate_memory/withdrawal.py`, called from
 `replace_for_conversation`). It looks only at `signal` evidence of the
 re-read conversation at the same conversation end; promotion evidence and
-evidence from an earlier, shorter state of the conversation are left alone.
+evidence from an earlier, shorter state of the conversation are left alone
+(unless `memory_reconcile_earlier_captures` is on, below).
 For each older signal being replaced:
 
 - a new signal matches it by the rule above (kind and normalized subject), or
@@ -495,12 +530,93 @@ back to the last supported revision, or a recheck. Nothing retires an item by
 itself, a rejected proposal stays rejected, and a source gap stays on the
 Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
 audit row with how many rows were withdrawn and re-pointed, and the proposal's
-evidence history shows the withdrawal. A second capture at the same version
+evidence history shows the withdrawal. With the `memory_keep_quoted_evidence`
+switch on, a row that would be withdrawn is kept live instead when the
+conversation still contains its `evidence_quote` word for word, compared after
+collapsing whitespace, ignoring case and redacting contact details as capture
+does. It reads every message of the conversation rather than the excerpt the
+signal pass read, keeps the signal pass's role rule (a `user_taught` or
+`user_corrected` quote counts only in a user turn, so an assistant echoing the
+words does not), and needs the quote to be at least
+`corporate_memory_v2.keep_quoted_min_chars` characters (default 20) after
+collapsing whitespace, so "yes" or a bare number is withdrawn as before. A kept
+row is marked `kept_reason = 'quote_in_conversation'`, with the lost signal's
+subject in `kept_subject`, files no retire, revert or recheck, and its proposal
+gets one `memory.evidence_kept` audit row with the count and the reason. Later
+re-reads of the same conversation end reconcile kept rows as if their lesson
+were still stored, even a re-read that follows one which stored no signals at
+all: a re-read that finds the lesson again, by subject or statement, re-points
+the row and clears the mark, and one that finds neither the lesson nor the
+quote withdraws it. This holds for every re-read: a newer prompt version
+and an admin's same-end recapture alike. While the switch is on, Loop health
+reports `reread_evidence` (`kept`, `withdrawn`) over its window, summed from
+those two audit actions. `scripts/restore_kept_quote_evidence.py` restores rows
+a re-read withdrew before the switch existed, for the proposals it is given, by
+the same rules: dry run by default, `--apply` only with `--expect` naming the
+exact evidence ids, restored rows marked like kept ones, one
+`memory.evidence_restored` audit row each carrying `--ticket`. It never
+restores a row whose proposal still has live evidence from the same
+conversation (that row was withdrawn as a superseded duplicate), refuses
+`--apply` while an affected item has an open retire or update proposal not
+named in `--allow-open-proposals`, checked again inside the restore
+transaction after it takes the same locks the withdrawal path takes, in the
+same order (proposals, then items), and rolls back when one is open. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and
 abandoned after the same number of attempts, with the older signals still in
 place).
+
+**Evidence from an earlier capture of a conversation that kept going.** A
+conversation can be captured, then captured again after the person kept
+working in it, with a later conversation end. The later capture replaces the
+earlier one's signals, so without more, the earlier capture's proposal evidence
+stays live with no stored signal behind it (Loop health lists it as unbacked).
+With the `memory_reconcile_earlier_captures` switch on (off by default), the
+later capture reconciles that evidence by the rules above, for chat and
+analyst sessions alike: the earlier capture's signals count as the ones being
+replaced, and `signal` evidence of the conversation at any end up to the new
+one is considered. One rule differs. A row from an earlier end is re-pointed
+only to a new signal with the same normalized statement (of its own kind
+first, then of any kind), never by subject alone, because a later turn may
+correct a lesson under the same subject. The correction reaches the agent as
+a new statement instead of being folded silently into the old evidence. A
+re-pointed row moves to the new end. A row whose quote is still in the
+conversation is kept while `memory_keep_quoted_evidence` is on, and any other
+row is withdrawn, with the same audit rows. Withdrawn evidence is never
+restored by a later capture. Unlike the duplicate rule above for a re-read of
+the same end, a row from an earlier end whose new wording a withdrawn row of
+the same proposal already holds is withdrawn like an unmatched row, and the
+withdrawn row stays withdrawn. The evidence table does not record why a row
+was withdrawn, so a capture cannot tell a row a person withdrew from one a
+capture did. The known gap: that lesson, like one a capture missed with its
+quote gone and a later capture finds again word for word, stays without
+evidence from that conversation, and the agent, which skips statements already
+recorded as evidence, does not propose it again. With
+`memory_keep_quoted_evidence` on, a lesson whose quote is still in the
+conversation is kept rather than withdrawn, so it does not reach this case.
+
+A kept row can still meet a later signal from the same conversation that the
+agent attaches to the same proposal as the same lesson under new wording. When
+it does, the proposal's live `signal` evidence from that conversation marked
+`kept_reason = 'quote_in_conversation'`, at the incoming row's end or earlier,
+is withdrawn, with one `memory.evidence_superseded` audit row per conversation
+whose `reason` says a later capture backs the proposal. Nothing else is
+withdrawn there: no other evidence kind, no row a stored signal still backs,
+and no other proposal's evidence. Folding a signal into a proposal's statement
+as a caveat (`combine_into`) withdraws nothing, because the combined statement
+still holds the kept row's fact.
+
+A capture at the same version and conversation end (the conversation read
+again, for example after a facet prompt bump that leaves the signals prompt
+version alone) replaces the stored signals without this reconcile, so proposal
+evidence can keep wording no stored signal holds. With
+`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
+on, such a capture of a chat conversation keeps the stored signals instead
+(an analyst session can gain turns without its end moving, so it is captured
+again as before): nothing is replaced, so the
+evidence and the consumed state stay as they are, and personal notes are still
+proposed. The admin capture route always replaces them and reconciles.
 
 This starts with the signals prompt version 5 re-read. The 3 → 4 re-read
 happened before it and deleted the version-3 signals, and the evidence keeps
@@ -509,7 +625,9 @@ be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
 `signal` evidence no longer matches any stored signal of its conversation.
 *Loop health* lists them under *Open memory proposals whose evidence no stored
-signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this
+query. Evidence kept because its quote is still in the conversation is left out
+and counted on its own as `unbacked_evidence.kept_by_quote`:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
@@ -518,6 +636,7 @@ WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unveri
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
+      AND e.kept_reason IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM memory_signals s
         WHERE s.source = e.source AND s.thread_id = e.thread_id AND s.signal_kind = e.signal_kind
@@ -875,8 +994,7 @@ caller: its scope is `all` or a group the caller belongs to (matched by
 group id, so a renamed group keeps receiving it), and it sits in
 at least one memory domain the caller is granted. Admins are granted every
 domain but still need group membership for a group scope. An item with no
-domain reaches every unrestricted caller in its scope. A scoped agent or a
-co-session receives only items in its own domain scope (never a domainless
+domain reaches every unrestricted caller in its scope. A scoped agent receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
 no "required" flag and no `distribution_mode`: approved means delivered, except
 to a person who dismissed the item (see *Dismissals and problem reports (M6)*
@@ -918,8 +1036,7 @@ own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or
-agent session, natively or in the engine workspace; co-sessions are not
-recorded) and retrieved (when it calls `knowledge_search` from the
+agent session, natively or in the engine workspace) and retrieved (when it calls `knowledge_search` from the
 sandbox). Analyst sessions on a laptop are not attributed yet.
 
 **Domain views and counts.** `/memory/d/<slug>`, `GET
@@ -956,7 +1073,7 @@ the dismissals of the people behind the caller into
 `DeliveryAudience.dismissed`, and `admits` refuses a dismissed item, so it
 leaves the person's chat rules, their `agnes pull` domain bundles (and with
 them the manifest md5), `knowledge_search` and the domain views and counts
-together. It narrows nobody else's delivery. A co-session or an agent session
+together. It narrows nobody else's delivery. An agent session
 drops an item only when **every** person behind it dismissed it
 (`dismissed_by_all`), so one person's preference never narrows another's
 answers. An admin's dismissals apply to their own sessions; the admin browse of
@@ -995,8 +1112,7 @@ names the item, never the note.
 | Report a problem | `POST /api/memory/received/{item_id}/reports` `{"note"}` (`202`) | `agnes memory items report <id> --note …` |
 
 Every route is any signed-in person's, about their own delivery only; an item
-that does not reach the caller is `404 item_not_found`, and a co-session or
-agent token is refused. None of them has an MCP tool: dismissing and reporting
+that does not reach the caller is `404 item_not_found`, and an agent token is refused. None of them has an MCP tool: dismissing and reporting
 are a person's own judgement about what they receive.
 
 ## Memory checks (M4)
@@ -1085,7 +1201,18 @@ checks.
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. A proposal in any memory domain is checked, including
+and waits for a person. With the `memory_group_checks` switch on, a proposal
+or applied item addressed to a group is checked whichever group switches are
+on: the check session reads what that group's members receive (items for
+everyone plus that group's, never another group's or anyone's personal
+notes). A group that was deleted or has no active members is never checked as
+everyone: the evaluation ends `audience_group_unavailable`, the proposal gets
+`needs_person: group_unavailable`, and a re-check of an applied item records
+the same reason, never a failing verdict and never a proposal; the Knowledge
+item list returns `check_blocked: group_unavailable` for it. Each tick re-queues
+such a proposal once its group has an active member again, within the daily
+check budget and the usual three proposals per tick. An item applied without
+checks has no checks to re-run, so this switch does not draft checks for it. A proposal in any memory domain is checked, including
 a domain shared only with a staff group: a check session sees the memory
 domains the runner reaches (granted to the `Everyone` group or with the
 everyone scope) plus the proposal's own domains, the same in both arms. That is
@@ -1105,7 +1232,8 @@ the proposal addressed to everyone can now be checked, for example because it
 was judged before checks reached every memory domain, the tick re-queues it,
 at most three per tick and only while it has fewer than two evaluations. A
 proposal addressed to a group stays `unverified` for a person, and its check
-label says it is shared with a group.
+label says it is shared with a group, until `memory_group_checks` is turned on
+and the next tick re-queues it.
 
 ### Settings
 
@@ -1118,7 +1246,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
   evaluation as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
@@ -1416,7 +1544,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations an item reached beside ones none reached, per Conversation Theme, Category and Topic. |
 
-Unless the `improvement_five_tabs` switch is off (TEAG-956) the strip is five tabs:
+The strip is five tabs (TEAG-956):
 Review, Corporate memory, Open questions, Source gaps and Health & impact.
 Conflicts is Review filtered on the Resolve conflict action, with an Items
 involved column from the proposal's `conflict_items`; Health & impact is
@@ -1502,6 +1630,144 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
 
+#### Decided in place (`memory_question_decide`)
+
+Behind the rollout switch `memory_question_decide` (off by default, needs
+`corporate_memory_v2`; Postgres-only), an admin decides an open question from
+its panel and the people who asked are told. Code:
+`src/corporate_memory/question_decide.py` and
+`src/corporate_memory/improvements.py`.
+
+- **Who asked.** `askers(question, viewer_id)` names an asker only when every
+  signal of theirs in the group reaches the viewer under
+  `question_asks.signal_reach` (a `personal` signal never does; a `team` one
+  only a member of the asker's groups, or the listed knowledge group); the rest
+  are counted in `others`. Each named asker carries times asked and first and
+  last asked, from `OpenQuestion.asks`.
+- **Draft.** `draft_answer` makes one `extract_json` call through
+  `build_memory_extractor` (`llm_context` workload `corporate_memory`, purpose
+  `open_question_draft`) on the group's wordings, topic names, domain and
+  counts, never conversation text, with `user_id` set to the caller so the
+  `llm_calls` ledger prices it per person under purpose `open_question_draft`.
+  The route allows 20 drafts per person an hour through the shared limiter
+  (`429 rate_limited`). It returns the answer, a destination (`decision`,
+  `metric`, `memory`) and a reason; the admin picks.
+- **Resolution.** `resolve` takes `memory` (the existing answer path),
+  `decision` (only while the company decision log is on,
+  `409 decisions_unavailable` otherwise; `prepare_record` in the caller's name, in the group's domain,
+  source ref `open_question`; `company_decisions_repo().insert(row, then=…)`
+  closes the group as `decided` with the decision id in the same transaction,
+  under the question's advisory lock) or `metric` (`annotation_review.submit_finding`
+  `append_caveat` on `<address>/ai_context`, and the group closes as
+  `answered` with the proposal id in its note).
+- **When askers hear.** A decision or a metric note announces at once. A
+  memory answer announces only when its proposal is applied:
+  `review.decide` calls `announce_applied_answer` after an approval (by a
+  reviewer or by policy), which finds evidence with source `open_question`,
+  takes the answered group by its id and tells its askers, leaving out the
+  approver and the person who wrote the answer. It announces only when the
+  evidence carries the group's current answer (its statement matches the
+  current answer signal's, `memory_signals_pg.statement_of`), which holds for
+  a policy approval inside the improvement run and for a proposal the answer
+  was merged into, while an older answer's proposal never speaks for a newer
+  answer; the notice key carries the proposal id.
+  Only an item scoped `all` is announced, and only to askers its domains reach
+  and its SharePoint sources allow (`delivery.sharepoint_readable`). A rejection announces
+  nothing. One person gets one notice per question: the requester and voters
+  of a decision request get `decision_request_resolved` and never
+  `open_question_resolved` for the same decision.
+- **Announcement.** `announce` publishes `open_question_resolved` to each
+  asker except the person who decided, titled with the wording that asker last used, when
+  the group's domain is in their memory audience and, for a decision, when
+  `can_see_row` lets them open it. `request_links.announce_to_askers` runs
+  after `request_notify.resolved` wherever a decision request with a question
+  key is decided (a decision recorded or linked in `decide_request`, or one
+  confirmed later through `announce_answered`), leaving out the requester and
+  voters that `request_notify.resolved` already told.
+- **Improvement Summary.** `improvements(since, until)` lists decisions confirmed
+  in the period (`company_decisions_pg.confirmed_between`), applied
+  `memory`/`semantic_model` proposals whose scope is `all` and not admin-only
+  (`improvement_proposals_pg.applied_between`), and groups answered or decided
+  in it; a group whose wording trips `question_screen.blocked_by` is counted in
+  `questions_not_listed`. `to_markdown` renders the release-notes text.
+
+Routes (admin only, person credential and transcript access, like the rest of
+open questions; `404 not_found` while off): `POST /api/memory/open-questions/{id}/draft`,
+`POST /api/memory/open-questions/{id}/resolution`, `GET /api/memory/improvements`;
+`GET /api/memory/open-questions/{id}` adds `askers`. CLI: `agnes admin memory
+questions draft|decide`, `agnes admin memory improvements`. Audit actions:
+`memory.open_question_draft`, `memory.open_question_resolved`,
+`memory.improvements_read`.
+
+#### Offered in chat (`memory_question_offers`)
+
+Behind the rollout switch `memory_question_offers` (off by default, needs
+`corporate_memory_v2` and `chat_user_memory`, since the person's off switch
+lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
+offered to a person who may know the answer, in their own web chat, as a line
+under a finished answer: "Colleagues have asked: *question* Do you know?" with
+**Answer** and **Not me**. The server picks the question and renders the line;
+the question text never enters the assistant's context, because it was
+written from another person's conversation.
+
+- **When.** After a turn of the person's own web conversation ends with an
+  answer (`POST /api/chat/{chat_id}/question-offer` with the turn id, called by
+  the web chat). Never in a conversation that is shared, in a channel, private
+  (`private_since`), started without memory, delegated, an agent thread, an
+  authoring profile, or created by an agent run, the API or a schedule; only
+  `effective_origin == "session"` on the web surface. The turn must be the
+  conversation's latest and end with an assistant message.
+- **Which question.** `src/corporate_memory/question_asks.py::eligible_for`
+  (`questions=` takes a precomputed `open_groups()` list). A question must pass
+  `question_is_offerable`: it is open, at least one wording asks rather than
+  states an absence, and no wording trips the screen in
+  `src/corporate_memory/question_screen.py`. The screen reuses the personal
+  capture screens (health, beliefs, sexual orientation or gender identity,
+  politics, union membership, ethnic origin, criminal record, plans to leave a
+  job, secrets) and adds compensation, HR, performance, legal, one client or
+  engagement ("this customer", "the client's…", "for the X POC"), and an
+  individual (a he/she pronoun, an e-mail or @mention, a "First Last's", or the
+  full name or surname of a user of the instance). It is deterministic and makes
+  no LLM call. The person must not be one of its askers, must be inside their
+  memory domains (`audience_for(user).domain_ids`) when the question has a
+  confirmed domain, and must be inside the reach of **every** signal behind it:
+  a `personal` signal reaches nobody; with groups that keep their own knowledge
+  listed, a signal reaches its author's listed group (or everyone when the
+  author is in none, nobody when in several); otherwise a `team` signal reaches
+  the members of its author's groups and any other signal everyone. It matches when the
+  conversation's Conversation Topic is one of the question's, or the person's
+  message is close to the question's wording (bge-small cosine of at least
+  0.62; lexical overlap of at least 0.3 without embeddings).
+- **Limits.** One offer per conversation (a unique index on
+  `memory_question_asks.chat_id`), three asks per person in seven days counted
+  across chat and the inbox, never a question the person asked in the last
+  seven days or ever said **Not me** to, and none for a person who turned
+  offers off (`user_preferences.question_offers`,
+  `PUT /api/me/preferences/question-offers`, Settings → Memory).
+- **Access is checked again** whenever an offer is shown or answered: an
+  unanswered offer whose question no longer reaches the person (domain or group
+  access changed, or the screen now blocks it) is hidden and refuses an answer
+  (`404 ask_not_found`).
+- **Answer** goes through `answer_open_question` exactly like an admin's
+  answer, which takes a per-question advisory lock without waiting
+  (`pg_try_advisory_lock`), so two people answering at once get one accepted
+  answer and one `409 question_decided`, and no request holds a pooled
+  connection while it waits: a confirmed `user_taught` signal with origin `open_question`, then a
+  proposal, its checks and the approval policy. Nothing is applied directly.
+  **Not me** records the decline; ignoring the line records nothing.
+- **The ledger** is `memory_question_asks`, one row per ask with its channel
+  (`chat` or `inbox`), so the inbox asks share the weekly cap and the
+  exclusions; `match` says how a chat offer matched (`topic`, `embedding`,
+  `lexical`) and `routed_as` whom an inbox ask went to (`metric_owner`,
+  `teacher`, `curator`, `admin`). `expire_before(cutoff, channel=…)` closes
+  unanswered asks as `expired` and returns them. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
+  pipeline`) reports `question_offers`: asked, answered, not me and
+  unanswered in the window, null while the switch is off.
+
+Audit actions: `memory.question_offer_requested` (params say whether one was
+offered), `memory.question_offer_answered`, `memory.question_offer_declined`,
+`user.question_offers.update`.
+
 ### Other additions
 
 - `GET /api/memory/proposals?action=<create|update|retire|resolve_conflict>`
@@ -1576,6 +1842,30 @@ evaluation per revision (`audience_not_checkable` for a group item,
 names none) and is never proposed for
 update on that basis.
 
+**Items applied without a check** (`memory_check_backfill`, off by default).
+An item applied without memory checks is never due, because only items with
+an active check are. With the switch on, a tick that has fewer than three
+items due, did not stop on the budget, and still has room in today's check
+budget drafts checks for one such item: active, shared with everyone or a
+group, no active check, changed longest ago. That includes an item whose
+checks were all retired, which is the same gap. Items the runner cannot read
+as their audience are skipped when the item is picked, so a group item comes
+back once group checks can read it. The tick reads candidates 20 at a time,
+at most 200, until it finds one it can read. Drafting uses the proposal path's drafter with the
+item's statement as the claim and the item as the expected source, at most
+two checks. They are stored with origin `authored` and `created_by`
+`memory-check-backfill`, and the item's re-check is requested, so the next
+tick runs them through the table above: a failing check files the usual
+`update` proposal for a person. When drafting returns no check, the item gets
+one `unverified` evaluation with reason `checks_not_drafted` at its revision
+and is not tried again until it is revised. A format error or a refusal is
+an answer and counts the same; a timeout, rate limit or other model error
+records nothing, and a later tick tries the item again. What it spends: one drafting
+call (`memory_check_draft`) per item, counted in `check_daily_budget_usd`,
+then the re-check's own attempts. At most 24 items a day, with one per
+hourly tick. The tick's stats report `checks_backfilled`,
+`checks_not_drafted` and `check_draft_errors`.
+
 **Staleness.** Each tick also proposes retiring active items that nobody
 received or retrieved, and no re-check verified, for `stale_after_days`
 (default `90`; `0` turns it off), and that changed no later than that. At most
@@ -1638,6 +1928,16 @@ recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
+With the `memory_impact_interactive_only` switch on (`corporate_memory_v2.impact_interactive_only`,
+off by default), `compute_impact` and the taxonomy's node impact count only interactive conversations
+on both sides: those `started_by_sql` classifies as `person` with a `turn_count` above 0. Automated
+runs (schedule, webhook, delegation, event and task triggers, delegated chats), API runs and
+notification feeds with no turn are left out. `session_facets.agent_id` cannot serve as the marker,
+because ordinary web chat runs on the default agent and carries it too. Without this switch, a node
+can be flagged only because scheduled runs that get no items succeed at a different rate from chats
+that get every item. The response carries `interactive_only: true`, and the page's comparison note
+says so.
+
 With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
 off by default), both responses carry `honest_numbers: true` and the page reads them:
 
@@ -1664,6 +1964,72 @@ off by default), both responses carry `honest_numbers: true` and the page reads 
   automatic decisions apart. Automatic decisions are those the approval policy applied
   (`auto`), proposals closed as already known or after their evidence was withdrawn.
 
+### Memory use report
+
+Impact says whether a conversation an item reached went well; it cannot say whether the item was
+used, or whether an item that applied never arrived. With the `memory_use_report` switch on
+(`corporate_memory_v2.use_report`, off by default), `GET /api/memory/use-report?days=30`
+(`agnes admin memory use-report [--days N] [--json]`, admin only) counts that per active
+organisation item, over the window's conversations that session analysis analysed and that sit
+on a taxonomy path, the same set impact counts:
+
+- **Loaded** is a `delivered` row in `memory_item_usage`. Chat writes the session's core set when
+  the session starts; the analyst corpus writes it from the upload manifest.
+- **Cited** is a memory claim naming the item in an assistant answer's `sources` block in a chat
+  that also has a usage row for it. **Searched** is a `retrieved` row in a chat that never cited
+  it. Both write `retrieved`, so the split comes from `chat_messages`: the report reads only the
+  `sources` block of assistant messages in chats that have a usage row, in chunks of 500 chats
+  under a 15 second statement timeout, and returns only the ids of organisation items the reader
+  may see. Only the first `sources` block of each message is read, so an answer that cites an item
+  in a second block undercounts **cited** (and counts that chat as **searched** instead); answers
+  carry one block, so this is rare. The analyst corpus reports `retrieved_unsplit` and
+  `kind_separable: false`.
+- **Context cost** is `delivery.token_estimate` × the conversations an item was loaded into,
+  beside the organisation share of the memory rules budget.
+- **Candidate misses** are conversations whose user the item could reach (`select_items` for that
+  user), where it was neither loaded nor cited, and either sit in a Conversation Topic where it was
+  cited in another conversation (`same_topic`) or have a facet task summary naming one of its
+  entities or a title word of six letters or more (`entity_terms`). They are candidates, labelled so,
+  with no claimed precision. A model judge that confirms them is a separate, budget-gated step.
+
+Rates are `null` under 10 conversations. An admin without transcript access gets the loaded and
+retrieved counts and `null` for searched, cited and candidates, and the `sources` scan does not
+run for them. The response holds counts and item titles only.
+
+#### Memory use judge
+
+The report cannot tell an item the answer followed without citing it from one it ignored, and it
+cannot confirm a candidate miss. With the `memory_use_judge` switch on
+(`corporate_memory_v2.use_judge`, off by default), a super admin prices a judge run with
+`agnes admin memory use-judge --max-usd N [--days N]` and starts it by adding `--confirm`
+(`POST /api/memory/use-report/judge`). The `memory-use-judge` job (`src/corporate_memory/use_judge.py`)
+takes the same evidence as the report, and for every chat conversation with an item that was
+loaded but not cited, or a candidate miss, makes one call (up to 12 items each) on the session
+analysis model (`session_analysis.model`, as facet extraction uses it), resolved through the normal
+routed extractor under purpose `memory_use_judge`, so an instance's own model and routes apply. Each call carries the facet task summary, the conversation's
+last assistant answer without its `sources` block, capped at 16,000 characters, and the item
+titles and statements; never a full transcript, and never a private conversation, which the
+conversation set already leaves out. While session sensitivity is on, the conversation set holds
+only chats decided `normal`, and a chat is judged only while its whole content is checked, so an
+answer written after its last rating is never sent. For each item the model answers `applies` and `used`.
+
+Each call is one attempt on one model: no truncation or rate-limit retries, and a route's cascade or
+fallback model is refused before it is called, so a truncated, refused or failed answer counts in
+`calls_failed`. A call's ceiling is priced with `src/llm_pricing.py` on the resolved model: input
+counted as one token per UTF-8 byte of everything sent plus 1,000 tokens of framing, which no
+tokenizer exceeds, and the full output allowance. Before each call the run stops if what it has
+spent so far plus that ceiling would pass `max_usd`. After each call the call's actual cost, priced
+from the usage the model reported, replaces its ceiling in what was spent; a call that reported no
+usage, or zero input and output tokens, keeps its ceiling and is counted in
+`calls_priced_by_estimate`. Ceiling and actual cost are priced the same way the LLM runtime records
+its calls, so a model the price table does not know is priced from external rates on both sides. The dry run's
+`estimated_usd_ceiling` is the sum of the ceilings. The calls land in `llm_calls` under purpose
+`memory_use_judge`. The run writes
+nothing to memory. Its job result keeps per-item counts only (`agnes admin memory use-judge-result
+JOB_ID`, `GET /api/memory/use-report/judge/{job_id}`): loaded and judged, applied, used; candidates
+judged and confirmed misses; unanswered. A run happens only when someone with authority for that
+instance agrees to the exact command and cap.
+
 ## Enabling corporate memory on an instance
 
 Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.
@@ -1687,7 +2053,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
 | `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |
 | `corporate_memory_v2.auto_audience_hints` | — | `[org-wide]` | Only matters under `auto`; add `team` to apply team-hinted knowledge. |
-| `corporate_memory_v2.knowledge_groups` | — | `[]` | Read while `memory_group_scoped_knowledge` is on. A proposal from someone in exactly one listed group is scoped to it; several waits for a person; none stays `all` and is flagged to admins. |
+| `corporate_memory_v2.knowledge_groups` | — | `[]` | A proposal from someone in exactly one listed group is scoped to it; several waits for a person; none stays `all` and is flagged to admins. |
 | `corporate_memory_v2.check_daily_budget_usd` | — | `5` | Spec row 26. |
 | `corporate_memory_v2.check_runs_per_arm` | — | `3` | Spec row 26. |
 | `corporate_memory_v2.check_margin` | — | `0.5` | Spec row 26. |
@@ -1696,6 +2062,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `corporate_memory_v2.check_fair_scoring` | `memory_check_fair_scoring` | `false` | Rollout: flags give-away checks, a reliable neighbour fails a proposal only by the margin, holds proposals whose evidence was withdrawn. |
+| `corporate_memory_v2.keep_unchanged_capture` | `memory_keep_unchanged_capture` | `false` | Rollout: a capture of a chat conversation at the same signals version and conversation end keeps the stored signals instead of replacing them; capture on request still replaces them. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

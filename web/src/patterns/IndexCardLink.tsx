@@ -6,6 +6,8 @@ export interface IndexCardLinkProps {
   description?: ReactNode
   detail?: ReactNode
   media?: ReactNode
+  mediaHeight?: number
+  mediaFlush?: boolean
   actions?: ReactNode
   onActivate?: () => void
 }
@@ -16,6 +18,8 @@ export function IndexCardLink({
   description,
   detail,
   media,
+  mediaHeight = 144,
+  mediaFlush = false,
   actions,
   onActivate,
 }: IndexCardLinkProps) {
@@ -43,8 +47,8 @@ export function IndexCardLink({
           style={{
             display: 'grid',
             placeItems: 'center',
-            height: 144,
-            borderRadius: 'var(--ds-radius-lg)',
+            height: mediaHeight,
+            borderRadius: mediaFlush ? 0 : 'var(--ds-radius-lg)',
             background: 'var(--ds-surface-sunken)',
             overflow: 'hidden',
           }}

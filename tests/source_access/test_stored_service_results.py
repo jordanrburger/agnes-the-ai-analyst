@@ -264,6 +264,35 @@ def test_manifest_retracts_an_unrecorded_parquet_whose_query_names_a_passthrough
     assert "mat_svc" in body["source_passthrough"]["bigquery"]
 
 
+def test_manifest_parses_the_query_of_an_unrecorded_parquet_once(stored, monkeypatch):
+    import sqlglot
+
+    query = "SELECT s.* FROM `test-data-prj.fin.ue_src` AS s WHERE s.week IS NOT NULL"
+    stored.records["bq.ops.mat_svc"] = None
+    _register(
+        "bq.ops.mat_svc",
+        name="mat_svc",
+        bucket="ops",
+        source_table="mat_svc",
+        connection_id="bq-service",
+        query_mode="materialized",
+        source_query=query,
+    )
+    parsed = []
+    real_parse = sqlglot.parse
+
+    def recording_parse(sql, *args, **kwargs):
+        parsed.append(sql)
+        return real_parse(sql, *args, **kwargs)
+
+    monkeypatch.setattr(sqlglot, "parse", recording_parse)
+
+    bodies = [stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json() for _ in range(2)]
+
+    assert [body["tables"]["mat_svc"]["source_passthrough"] for body in bodies] == [True, True]
+    assert parsed.count(query) == 1
+
+
 @pytest.mark.parametrize(
     "marks, server_only, mark",
     [((False, True), False, "stored_withheld"), ((True, True), True, "source_passthrough")],

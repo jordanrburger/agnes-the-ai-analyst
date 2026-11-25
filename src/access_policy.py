@@ -36,9 +36,8 @@ no distinct caller is set (the owner running their own agent). A shared
 agent runs *as* its caller, so row policies filter by the caller's
 ``$user_email``/``$user_id``/``$user_groups``, never the owner's; an
 agent's declared scope narrows which tables it reaches, never who it
-reaches them as. A ``SessionPrincipal`` (co-drive, several live
-participants, no single identity) has nothing to bind and is refused
-outright rather than guessed.
+reaches them as. A principal with no single identity has nothing to
+bind and is refused outright rather than guessed.
 """
 
 from __future__ import annotations
@@ -100,33 +99,13 @@ class PoliciedRelation:
 
 
 class PolicyIdentityUnresolvable(Exception):
-    """The principal has no single identity to bind a policy against — a
-    co-drive ``SessionPrincipal`` (§12), or any other principal shape this
-    resolver does not recognize. Fails closed: an unrecognized principal is
+    """The principal has no single identity to bind a policy against — any
+    principal shape this resolver does not recognize (§12). Fails closed: an unrecognized principal is
     refused, never silently treated as passthrough or bound to a guess.
     """
 
     def detail(self) -> dict[str, Any]:
         return {"reason": "policy_identity_unresolvable"}
-
-
-class PolicyLinkedIdentityRequired(PolicyIdentityUnresolvable):
-    MESSAGE = "This table's access rule only serves people whose Agnes account is linked to their SSO identity."
-    FIX = "Sign in to Agnes with SSO once to link your account, then try again."
-
-    def __init__(self, table_id: str, required_identity: str) -> None:
-        self.table_id = table_id
-        self.required_identity = required_identity
-        super().__init__(f"{self.MESSAGE} {self.FIX}")
-
-    def detail(self) -> dict[str, Any]:
-        return {
-            "reason": "policy_requires_linked_identity",
-            "table": self.table_id,
-            "required_identity": self.required_identity,
-            "message": self.MESSAGE,
-            "fix": self.FIX,
-        }
 
 
 class PolicyMappingEmpty(Exception):
@@ -266,7 +245,6 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
-    _require_linked_identity(row, user_id)
     referenced, pattern_positioned = _policy_variable_usage(policy_sql, table_id=resolved_id)
 
     # §6.3 — an identity value may never be MATCHED AS A PATTERN: no
@@ -585,14 +563,16 @@ def _resolve_identity(principal, *, table_id: str):
     the live group-membership read at all — ``policied_relation`` only
     calls it when the policy text needs it.
     """
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, MonitoringPrincipal
     from app.auth.human_caller import resolve_human_caller
 
-    if isinstance(principal, SessionPrincipal):
-        raise PolicyIdentityUnresolvable(
-            f"table {table_id!r} has a per-user access policy; this session has "
-            "multiple participants and no single identity to bind it against -- "
-            "open the table in a solo session"
+    if isinstance(principal, MonitoringPrincipal):
+        if not principal.personal_user_id:
+            raise PolicyIdentityUnresolvable("shared monitoring has no per-person policy identity")
+        return (
+            principal.personal_user_id,
+            principal.personal_email,
+            lambda: _live_groups(principal.personal_user_id),
         )
     caller = resolve_human_caller(principal)
     if isinstance(principal, AgentPrincipal):
@@ -615,14 +595,6 @@ def _resolve_identity(principal, *, table_id: str):
         f"table {table_id!r} has a per-user access policy; the caller has no "
         f"identity this resolver recognizes ({type(principal).__name__})"
     )
-
-
-def _require_linked_identity(row: dict, user_id: str | None) -> None:
-    from src.policy_required_identity import user_has_required_identity
-
-    required = row.get("access_policy_required_identity")
-    if required and not user_has_required_identity(user_id, required):
-        raise PolicyLinkedIdentityRequired(row["id"], required)
 
 
 def _live_groups(user_id: str | None) -> list[str]:
@@ -710,17 +682,31 @@ _IDENTITY_ONLY_REJECTED_CLAUSES = (
 )
 
 
-def policy_filters_by_identity_only(policy_sql: str) -> bool:
+def _identity_only_select(policy_sql: str) -> exp.Select | None:
     try:
         statement = sqlglot.parse_one(policy_sql, read="duckdb")
     except sqlglot.errors.SqlglotError:
-        return False
+        return None
     if not isinstance(statement, exp.Select):
-        return False
+        return None
     if any(statement.args.get(clause) for clause in _IDENTITY_ONLY_REJECTED_CLAUSES):
-        return False
+        return None
     source = statement.args.get("from") or statement.args.get("from_")
     if not isinstance(source, exp.From) or not isinstance(source.this, exp.Table):
+        return None
+    return statement
+
+
+def _where_is_identity_only(statement: exp.Select) -> bool:
+    where = statement.args.get("where")
+    if where is None:
+        return True
+    return all(isinstance(node, _IDENTITY_ONLY_FILTER_NODES) for node in where.this.walk())
+
+
+def policy_filters_by_identity_only(policy_sql: str) -> bool:
+    statement = _identity_only_select(policy_sql)
+    if statement is None:
         return False
     for projection in statement.expressions:
         if isinstance(projection, exp.Star):
@@ -732,10 +718,36 @@ def policy_filters_by_identity_only(policy_sql: str) -> bool:
 
     if masked_output_columns(policy_sql):
         return False
+    return _where_is_identity_only(statement)
+
+
+def evaluate_identity_condition(condition: exp.Expression, params: dict) -> bool | None:
+    if not all(isinstance(node, _IDENTITY_ONLY_FILTER_NODES) for node in condition.walk()):
+        return None
+    import duckdb
+
+    from src.duckdb_conn import _open_duckdb
+
+    used = {str(node.this) for node in condition.find_all(exp.Placeholder)}
+    bound = {name: value for name, value in params.items() if name in used}
+    conn = _open_duckdb(":memory:")
+    try:
+        row = conn.execute(f"SELECT CAST(({condition.sql(dialect='duckdb')}) AS BOOLEAN)", bound).fetchone()
+    except duckdb.Error:
+        return None
+    finally:
+        conn.close()
+    return bool(row[0]) if row else None
+
+
+def identity_only_row_verdict(policy_sql: str, params: dict) -> bool | None:
+    statement = _identity_only_select(policy_sql)
+    if statement is None or not _where_is_identity_only(statement):
+        return None
     where = statement.args.get("where")
     if where is None:
         return True
-    return all(isinstance(node, _IDENTITY_ONLY_FILTER_NODES) for node in where.this.walk())
+    return evaluate_identity_condition(where.this, params)
 
 
 # ---------------------------------------------------------------------------
@@ -1253,7 +1265,9 @@ def effective_schema(table_id: str, principal) -> list[dict] | None:
 # ---------------------------------------------------------------------------
 
 
-def row_scope_payload(policied_table_ids: list[str] | tuple[str, ...] | None) -> dict | None:
+def row_scope_payload(
+    policied_table_ids: list[str] | tuple[str, ...] | None, restricted: list[dict] | None = None
+) -> dict | None:
     """Build the ``row_scope`` disclosure envelope (§10) for a response that
     read through one or more policied tables.
 
@@ -1264,15 +1278,35 @@ def row_scope_payload(policied_table_ids: list[str] | tuple[str, ...] | None) ->
 
     De-dupes while preserving first-seen order (a query touching the same
     policied table via two aliases still names it once).
+
+    ``restricted`` lists the tables an access policy hides from this caller
+    (``restricted_by="policy"``): the envelope then carries them as
+    ``restricted_tables`` and says so in ``note``, so an empty result is not
+    read as "no data".
     """
     ids = list(dict.fromkeys(policied_table_ids or []))
     if not ids:
         return None
     names = ", ".join(f"'{i}'" for i in ids)
-    return {
+    payload: dict = {
         "policied_tables": ids,
         "note": f"rows in {names} are filtered by an access policy — this is your slice, not the whole table",
     }
+    if restricted:
+        payload["restricted_tables"] = restricted
+        hidden = ", ".join(f"'{r['table']}'" for r in restricted)
+        payload["note"] += (
+            f". An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
+            "Do not state, bold or otherwise present an empty, zero or masked result from it as a figure, and never "
+            "answer no data"
+        )
+        urls = [p["url"] for r in restricted for p in r.get("request_access_packages", [])[:1]]
+        if urls:
+            payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
+        payload["note"] += (
+            ". In a chat, call package_access_offer in the same turn with the package slug and these table ids"
+        )
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -1633,14 +1667,9 @@ def policy_mapping_statuses(
 # ---------------------------------------------------------------------------
 
 
-def policy_cache_identity(
-    principal, *, table_id: str, row: dict | None = None
-) -> tuple[str | None, str | None, tuple[str, ...], bool]:
+def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...], bool]:
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=table_id)
-    bypass = is_admin_bypass(principal)
-    if not bypass:
-        _require_linked_identity(row if row is not None else _resolve_table_row(table_id), user_id)
-    return (user_id, user_email, tuple(sorted(live_groups())), bypass)
+    return (user_id, user_email, tuple(sorted(live_groups())), is_admin_bypass(principal))
 
 
 # ---------------------------------------------------------------------------
@@ -1690,6 +1719,6 @@ def policy_fingerprint(table_id: str, principal) -> str | None:
     if is_admin_bypass(principal):
         return None
 
-    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"], row=row)
+    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"])
     digest_input = f"{policy_sql}|{user_email!r}|{sorted(groups)!r}"
     return hashlib.sha256(digest_input.encode()).hexdigest()

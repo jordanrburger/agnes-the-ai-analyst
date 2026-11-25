@@ -23,6 +23,8 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from scripts.migrate_duckdb_to_pg.tasks import RETIRED_DUCKDB_COLUMNS
+
 
 # DuckDB-only tables that should NEVER have a PG counterpart.
 DUCKDB_ONLY_TABLES: set[str] = {
@@ -40,6 +42,7 @@ DUCKDB_ONLY_TABLES: set[str] = {
     "knowledge_votes",
     "knowledge_item_user_dismissed",
     "knowledge_item_domains",
+    "chat_session_participants",
 }
 
 
@@ -94,7 +97,7 @@ def test_no_duckdb_columns_missing_from_pg_models(tmp_path):
         if tbl not in pg:
             errors.append(f"  Table '{tbl}' exists in DuckDB but has NO PG model")
             continue
-        missing = duck_cols - pg[tbl]
+        missing = {c for c in duck_cols - pg[tbl] if (tbl, c) not in RETIRED_DUCKDB_COLUMNS}
         if missing:
             errors.append(
                 f"  Table '{tbl}': PG model is missing columns {sorted(missing)}"

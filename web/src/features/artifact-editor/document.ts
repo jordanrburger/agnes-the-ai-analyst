@@ -10,6 +10,7 @@ import {
   formulaPrefixes,
   prepareMath,
 } from './mathSerialize'
+import { protectEmbedLookalikes } from './embedLink'
 import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
@@ -133,11 +134,13 @@ function withCanonicalMath(node: JSONContent, ordered = false): JSONContent {
   return { ...node, content: node.content.map((child) => withCanonicalMath(child, inOrdered)) }
 }
 
-function meaningKey(editor: Editor, tolerant: boolean): string {
-  const base = withTidyText(
-    withPlainImages(withoutEmptyParagraphs(withoutPending(editor.getJSON()), true)),
-  )
+function meaningOf(content: JSONContent, tolerant: boolean): string {
+  const base = withTidyText(withPlainImages(withoutEmptyParagraphs(withoutPending(content), true)))
   return JSON.stringify(tolerant ? withCanonicalMath(base) : base)
+}
+
+function meaningKey(editor: Editor, tolerant: boolean): string {
+  return meaningOf(editor.getJSON(), tolerant)
 }
 
 export function contentKey(editor: Editor): string {
@@ -149,7 +152,9 @@ export function serializeContent(editor: Editor, content: JSONContent, escapeStr
   if (!manager) throw new Error('The Markdown extension is not loaded')
   const prepared = prepareMath(withoutEmptyParagraphs(withoutPending(content)), escapeStray)
   const markdown = prepared.restore(
-    restoreSizeLookalikes(manager.serialize(protectSizeLookalikes(prepared.content))),
+    restoreSizeLookalikes(
+      manager.serialize(protectSizeLookalikes(protectEmbedLookalikes(prepared.content))),
+    ),
   )
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''
@@ -176,8 +181,8 @@ function mathRaws(node: JSONContent, found: string[] = []): string[] {
   return found
 }
 
-export function writesBackSame(
-  editor: Editor,
+export function contentWritesBack(
+  content: JSONContent,
   markdownBody: string,
   extensions: () => AnyExtension[],
 ): boolean {
@@ -187,10 +192,18 @@ export function writesBackSame(
     contentType: 'markdown',
   })
   try {
-    return meaningKey(editor, true) === meaningKey(scratch, true)
+    return meaningOf(content, true) === meaningKey(scratch, true)
   } finally {
     scratch.destroy()
   }
+}
+
+export function writesBackSame(
+  editor: Editor,
+  markdownBody: string,
+  extensions: () => AnyExtension[],
+): boolean {
+  return contentWritesBack(editor.getJSON(), markdownBody, extensions)
 }
 
 export function verifyRoundTrip(

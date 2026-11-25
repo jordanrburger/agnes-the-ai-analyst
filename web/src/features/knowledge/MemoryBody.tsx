@@ -19,6 +19,7 @@ import { decisionKey } from './decisionGroups'
 import { knowledgePath } from './tabs'
 import {
   APPLIED_WITHOUT_CHECKS,
+  COULD_NOT_CHECK,
   CHECKED,
   VERIFIED,
   appliesDetail,
@@ -69,6 +70,11 @@ export function memoryPanelMark(row: KnowledgeMemoryRow): PanelStatus {
     return { ...mark, hint: 'Agnes checked this against its sources and it still holds.' }
   if (mark.label === APPLIED_WITHOUT_CHECKS)
     return { ...mark, hint: 'Approved before its checks passed. Agents still use it.' }
+  if (mark.label === COULD_NOT_CHECK)
+    return {
+      ...mark,
+      hint: 'The group it is shared with was deleted or has no members, so its checks cannot run.',
+    }
   return mark
 }
 

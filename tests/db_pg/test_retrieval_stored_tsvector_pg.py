@@ -122,3 +122,93 @@ def test_cap_disclosure_fires_the_same_on_both_ranking_paths(pg_app_state, monke
     # And a corpus under the cap is not reported as capped on either path.
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 100)
     assert retrieval.search_with_meta(collection_scope([cid]), "contract")["truncated"] is False
+
+
+@pytest.fixture
+def inject_database_error(pg_app_state):
+    armed = []
+
+    def arm(sqlstate: str, *, when) -> None:
+        def raise_error(conn, cursor, statement, parameters, context, executemany):
+            if when(statement, parameters or {}):
+                orig = type("PgError", (Exception,), {"sqlstate": sqlstate})()
+                raise sa.exc.OperationalError(statement, parameters, orig)
+
+        sa.event.listen(pg_app_state, "before_cursor_execute", raise_error)
+        armed.append(raise_error)
+
+    yield arm
+    for listener in armed:
+        sa.event.remove(pg_app_state, "before_cursor_execute", listener)
+
+
+def _all_words_pass(statement: str, parameters: dict) -> bool:
+    return "WITH matched AS" in statement and "t0" not in parameters
+
+
+def _any_word_pass(statement: str, parameters: dict) -> bool:
+    return "WITH matched AS" in statement and "t0" in parameters
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "refused"),
+    [("57014", True), ("55P03", True), ("08006", False)],
+    ids=["statement-timeout", "lock-timeout", "connection-error"],
+)
+def test_all_words_database_error_is_refused_as_too_broad_unless_it_is_not_a_timeout(
+    pg_app_state, inject_database_error, sqlstate, refused
+):
+    from src.ingest import retrieval
+
+    cid = _seed_files("tsv-db-error", [("compound.txt", ["Riveronium is a compound"])])
+    inject_database_error(sqlstate, when=_all_words_pass)
+
+    if not refused:
+        with pytest.raises(sa.exc.OperationalError):
+            retrieval.search_with_meta(collection_scope([cid]), "unrelated phrase")
+        return
+    with pytest.raises(retrieval.SearchQueryTooBroad) as excinfo:
+        retrieval.search_with_meta(collection_scope([cid]), "unrelated phrase")
+    assert excinfo.value.reason == "capped_no_match"
+
+
+@pytest.mark.parametrize(
+    ("filename", "text", "query", "expected"),
+    [
+        ("annual-report.txt", "annual report for the board", "annual report", ["annual-report.txt"]),
+        ("annualized.txt", "It is the latest update", "what is in annual report", None),
+    ],
+    ids=["named-file-is-returned", "substring-only-candidate-is-refused"],
+)
+def test_all_words_timeout_keeps_only_whole_word_filename_matches(
+    pg_app_state, inject_database_error, filename, text, query, expected
+):
+    from src.ingest import retrieval
+
+    cid = _seed_files("tsv-db-error-named", [(filename, [text])])
+    inject_database_error("57014", when=_all_words_pass)
+
+    if expected is None:
+        with pytest.raises(retrieval.SearchQueryTooBroad):
+            retrieval.search_with_meta(collection_scope([cid]), query)
+        return
+    meta = retrieval.search_with_meta(collection_scope([cid]), query)
+    assert meta["timed_out"] is True
+    assert [r["filename"] for r in meta["results"]] == expected
+    assert {r["matched_on"] for r in meta["results"]} == {"filename"}
+
+
+def test_any_word_timeout_keeps_the_all_words_passages_ahead_of_name_hits(pg_app_state, inject_database_error):
+    from src.ingest import retrieval
+
+    cid = _seed_files(
+        "tsv-partial-top-up",
+        [("annual-report.txt", ["annual report for the board"]), ("annual.txt", ["latest update"])],
+    )
+    inject_database_error("57014", when=_any_word_pass)
+
+    meta = retrieval.search_with_meta(collection_scope([cid]), "annual report")
+
+    assert meta["timed_out"] is True
+    assert meta["results"][0]["filename"] == "annual-report.txt"
+    assert meta["results"][0]["matched_on"] == "body"

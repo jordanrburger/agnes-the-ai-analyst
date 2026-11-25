@@ -346,6 +346,19 @@ def test_the_home_page_redirect_keeps_only_the_labels(reader_client, measured, m
     assert response.headers["location"] == f"/p/{SHARE}?utm_content=acme"
 
 
+def test_the_home_page_redirect_keeps_the_link_language(reader_client, measured, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: True)
+    monkeypatch.setattr("app.api.artifacts_reader.resolve_space_context", lambda request, ctx: None)
+
+    kept = reader_client.get(
+        f"/p/{SHARE}/pages/home", params={"utm_content": "acme", "lang": "en"}, follow_redirects=False
+    )
+    doubled = reader_client.get(f"/p/{SHARE}/pages/home?lang=en&lang=cs", follow_redirects=False)
+
+    assert kept.headers["location"] == f"/p/{SHARE}?utm_content=acme&lang=en"
+    assert doubled.headers["location"] == f"/p/{SHARE}"
+
+
 @pytest.mark.parametrize("space_reader", [True, False])
 def test_unlocking_keeps_the_labels_whatever_the_space_reader_says(monkeypatch, space_reader):
     from app.api.artifacts_reader import _unlock_return_path
@@ -419,7 +432,7 @@ def named(measured, artifacts_on, monkeypatch):
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users(state))
     monkeypatch.setattr("app.artifacts.reader_auth.binding_holds", lambda binding, subject: state["binding_ok"])
     monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, art: state["level"])
-    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda art: state["audience"])
+    monkeypatch.setattr("src.artifacts.audience.live_audience_covers", lambda art: state["audience"])
     monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
     measured["artifact"].update(visibility="instance")
     return fake, state

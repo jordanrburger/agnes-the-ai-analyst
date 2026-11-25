@@ -12,6 +12,7 @@ const KIND: Record<string, string> = {
   jira: 'Jira',
   local: 'Files',
   sharepoint: 'SharePoint',
+  claude_enterprise: 'Claude Enterprise',
 }
 
 const SYNC_LABEL: Record<string, string> = { jira: 'Webhook', local: 'Freshness' }

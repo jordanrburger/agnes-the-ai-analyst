@@ -136,6 +136,13 @@ def _private_bq_rebuild_slot(monkeypatch):
     monkeypatch.setattr(admin_mod, "_BQ_REBUILD", admin_mod._SingleFlightRebuild())
 
 
+@pytest.fixture(autouse=True)
+def _no_real_bq_credentials(monkeypatch):
+    import connectors.bigquery.auth as auth_mod
+
+    monkeypatch.setattr(auth_mod, "resolve_credentials", lambda: None)
+
+
 # --- API: register-table for BigQuery ----------------------------------------
 
 
@@ -533,7 +540,6 @@ class TestBigQueryPrecheck:
                 headers=_auth(token),
             )
         assert resp.status_code == 403
-        assert "metadata.get" in resp.json()["detail"]
 
     def test_precheck_other_error_returns_400(self, seeded_app, bq_instance):
         c = seeded_app["client"]

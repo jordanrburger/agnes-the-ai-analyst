@@ -29,6 +29,9 @@ def _detail(**over):
     return base
 
 
+_ABORTED_AFTER_YIELD = _detail(engine="copilot", is_error=True, terminal_reason="aborted_streaming")
+
+
 def _row(status="succeeded", error_code=None, end_detail=None, **over):
     return {"status": status, "error_code": error_code, "end_detail": end_detail, **over}
 
@@ -72,6 +75,10 @@ def _row(status="succeeded", error_code=None, end_detail=None, **over):
         (_row("succeeded", end_detail=_detail()), "completed"),
         (_row("succeeded", end_detail=_detail(stop_reason=None, terminal_reason="completed")), "completed"),
         (_row("succeeded", end_detail=_detail(stop_reason=None, terminal_reason=None)), "completed"),
+        (_row("succeeded", end_detail=_ABORTED_AFTER_YIELD, task_yield="deliver"), "completed"),
+        (_row("succeeded", end_detail=_ABORTED_AFTER_YIELD, task_yield="ask"), "waiting_for_input"),
+        (_row("succeeded", end_detail=_ABORTED_AFTER_YIELD, task_yield=None), "error"),
+        (_row("failed", "copilot_error", end_detail=_ABORTED_AFTER_YIELD, task_yield="deliver"), "error"),
     ],
 )
 def test_end_reason_table(row, expected):
@@ -204,6 +211,8 @@ def test_copilot_diagnostics_retains_only_bounded_numeric_metadata_privately():
             "maintenance_cancellations": 1,
             "maintenance_uncertainties": 3,
             "executor_retired": 1,
+            "unpaired_tool_calls": 4,
+            "tool_denials": 5,
             "maintenance_attempt_id": "private-native-id",
             "session_open_ms": -1,
             "workspace_wait_ms": float("nan"),
@@ -225,6 +234,8 @@ def test_copilot_diagnostics_retains_only_bounded_numeric_metadata_privately():
         "maintenance_cancellations": 1,
         "maintenance_uncertainties": 3,
         "executor_retired": 1,
+        "unpaired_tool_calls": 4,
+        "tool_denials": 5,
     }
     assert "copilot_diagnostics" not in public_end_detail(out)
     assert "copilot_diagnostics" not in coerce_end_detail({**raw, "engine": "claude-code"})

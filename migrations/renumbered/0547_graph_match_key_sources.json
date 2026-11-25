@@ -1,0 +1,15 @@
+{
+  "apply": [
+    "0546_support_pull_state",
+    "0547_mcp_source_everyone_scope",
+    "0548_artifact_comment_asset_refs",
+    "0549_artifact_content_kind",
+    "0550_sheet_drafts",
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed",
+    "0553_artifact_guest_reads",
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role"
+  ],
+  "stamp": "0557_graph_match_key_sources"
+}

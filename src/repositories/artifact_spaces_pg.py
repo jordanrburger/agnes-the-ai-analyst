@@ -41,17 +41,40 @@ class ArtifactSpacesPgRepository:
         )
         return dict(row) if row is not None else None
 
-    def has_member(self, space_artifact_id: str, member_artifact_id: str) -> bool:
-        with self._engine.connect() as conn:
-            return (
-                conn.execute(
-                    sa.text(
-                        "SELECT 1 FROM artifact_space_members WHERE space_artifact_id = :space AND member_artifact_id = :member"
-                    ),
-                    {"space": space_artifact_id, "member": member_artifact_id},
-                ).first()
-                is not None
-            )
+    def has_member(self, space_artifact_id: str, member_artifact_id: str, *, conn: Connection | None = None) -> bool:
+        if conn is None:
+            with self._engine.connect() as opened:
+                return self.has_member(space_artifact_id, member_artifact_id, conn=opened)
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_space_members WHERE space_artifact_id = :space AND member_artifact_id = :member"
+                ),
+                {"space": space_artifact_id, "member": member_artifact_id},
+            ).first()
+            is not None
+        )
+
+    def containing(self, artifact_id: str, candidate_ids: list[str], *, conn: Connection | None = None) -> list[str]:
+        if not candidate_ids:
+            return []
+        if conn is None:
+            with self._engine.connect() as opened:
+                return self.containing(artifact_id, candidate_ids, conn=opened)
+        rows = conn.execute(
+            sa.text(
+                "WITH RECURSIVE up(id) AS ("
+                "SELECT space_artifact_id FROM artifact_space_members WHERE member_artifact_id = :target "
+                "UNION SELECT m.space_artifact_id FROM artifact_space_members m JOIN up ON m.member_artifact_id = up.id) "
+                "SELECT id FROM up WHERE id = ANY(:candidates)"
+            ),
+            {"candidates": candidate_ids, "target": artifact_id},
+        )
+        found = {row[0] for row in rows}
+        return [key for key in candidate_ids if key in found]
+
+    def lock_nesting(self, *, conn: Connection) -> None:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_space_nesting'))"))
 
     def enable(self, artifact_id: str, created_by: str | None, *, conn: Connection | None = None) -> dict[str, Any]:
         if conn is None:
@@ -127,15 +150,46 @@ class ArtifactSpacesPgRepository:
             space = self.get(artifact_id, conn=conn, for_share=True)
             return space, self.list_index_members(artifact_id, conn=conn) if space is not None else []
 
-    def list_spaces(self, member_artifact_id: str) -> list[dict[str, Any]]:
+    def list_summaries(self, artifact_ids: list[str]) -> dict[str, Any]:
+        if not artifact_ids:
+            return {"spaces": set(), "counts": {}, "memberships": {}}
+        with self._engine.connect() as conn:
+            spaces = {
+                row[0]
+                for row in conn.execute(
+                    sa.text("SELECT artifact_id FROM artifact_spaces WHERE artifact_id = ANY(:ids)"),
+                    {"ids": artifact_ids},
+                )
+            }
+            counts: dict[str, list[str]] = {}
+            for space, member in conn.execute(
+                sa.text(
+                    "SELECT space_artifact_id, member_artifact_id FROM artifact_space_members "
+                    "WHERE space_artifact_id = ANY(:ids) ORDER BY space_artifact_id, position"
+                ),
+                {"ids": artifact_ids},
+            ):
+                counts.setdefault(space, []).append(member)
+            memberships: dict[str, list[str]] = {}
+            for member, space in conn.execute(
+                sa.text(
+                    "SELECT member_artifact_id, space_artifact_id FROM artifact_space_members "
+                    "WHERE member_artifact_id = ANY(:ids) ORDER BY created_at, space_artifact_id"
+                ),
+                {"ids": artifact_ids},
+            ):
+                memberships.setdefault(member, []).append(space)
+        return {"spaces": spaces, "counts": counts, "memberships": memberships}
+
+    def list_spaces(self, member_artifact_id: str, *, limit: int | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM artifact_space_members WHERE member_artifact_id = :id "
-                        "ORDER BY created_at, space_artifact_id"
+                        "ORDER BY created_at, space_artifact_id LIMIT :limit"
                     ),
-                    {"id": member_artifact_id},
+                    {"id": member_artifact_id, "limit": limit},
                 )
                 .mappings()
                 .all()
@@ -189,13 +243,19 @@ class ArtifactSpacesPgRepository:
         *,
         position: int | None,
         created_by: str | None,
+        group_label: str | None = None,
         conn: Connection | None = None,
     ) -> dict[str, Any]:
-        params = {"space": space_artifact_id, "member": member_artifact_id, "by": created_by}
+        params = {"space": space_artifact_id, "member": member_artifact_id, "by": created_by, "label": group_label}
         if conn is None:
             with self._engine.begin() as opened:
                 return self.put_member(
-                    space_artifact_id, member_artifact_id, position=position, created_by=created_by, conn=opened
+                    space_artifact_id,
+                    member_artifact_id,
+                    position=position,
+                    created_by=created_by,
+                    group_label=group_label,
+                    conn=opened,
                 )
         if (
             conn.execute(
@@ -205,13 +265,14 @@ class ArtifactSpacesPgRepository:
             is None
         ):
             raise SpaceNotFound()
-        current = conn.execute(
+        existing = conn.execute(
             sa.text(
-                "SELECT position FROM artifact_space_members "
+                "SELECT position, group_label FROM artifact_space_members "
                 "WHERE space_artifact_id = :space AND member_artifact_id = :member"
             ),
             params,
-        ).scalar_one_or_none()
+        ).first()
+        current = existing[0] if existing is not None else None
         if position is None:
             position = (
                 current
@@ -228,17 +289,18 @@ class ArtifactSpacesPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO artifact_space_members "
-                    "(space_artifact_id, member_artifact_id, position, created_by) "
-                    "VALUES (:space, :member, :position, :by) "
+                    "(space_artifact_id, member_artifact_id, position, created_by, group_label) "
+                    "VALUES (:space, :member, :position, :by, :label) "
                     "ON CONFLICT (space_artifact_id, member_artifact_id) "
-                    "DO UPDATE SET position = EXCLUDED.position RETURNING *"
+                    "DO UPDATE SET position = EXCLUDED.position, "
+                    "group_label = COALESCE(EXCLUDED.group_label, artifact_space_members.group_label) RETURNING *"
                 ),
                 {**params, "position": position},
             )
             .mappings()
             .one()
         )
-        if current is None or current != position:
+        if existing is None or current != position or (group_label is not None and existing[1] != group_label):
             self.bump_revision(space_artifact_id, conn=conn)
         return dict(row)
 

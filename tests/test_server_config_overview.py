@@ -86,7 +86,7 @@ def test_ai_key_missing(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
     body = _overview(seeded_app)
     assert _attention(body)["ai_key_missing"]["severity"] == "bad"
-    assert body["areas"]["ai"] == {"status": "bad", "summary": "AI key missing"}
+    assert body["areas"]["ai"] == {"status": "bad", "summary": "Agnes's own work has no AI key. Chat is off"}
     steps = {s["id"]: s for s in body["setup"]}
     assert steps["ai_key"]["done"] is False
 
@@ -230,6 +230,63 @@ def test_chat_without_key_warns_and_chat_off_does_not(seeded_app, quiet, monkeyp
     assert {s["id"]: s["done"] for s in body["setup"]}["chat_on"] is True
 
 
+_OPENAI = {"provider": "openai", "models": ["gpt-5-mini"]}
+_CLAUDE_FREE = ("ai_settings_redesign", "llm_model_routing", "inprocess_llm_runtime")
+
+
+@pytest.mark.parametrize(
+    ("work", "refused_at_start", "item", "target"),
+    [
+        pytest.param(
+            "claude-opus-5-5", False, "chat_no_key", "chat.copilot.work.model", id="agent-runs-still-on-claude"
+        ),
+        pytest.param("gpt-5-mini", True, "chat_start_restart", "card:chat-section", id="needs-a-restart"),
+    ],
+)
+def test_chat_without_a_claude_provider_says_what_stops_it(
+    seeded_app, quiet, monkeypatch, work, refused_at_start, item, target
+):
+    from app.api import admin
+
+    real_get, real_switch = (
+        __import__("app.instance_config", fromlist=["get_value"]).get_value,
+        __import__("app.switches", fromlist=["switch_value"]).switch_value,
+    )
+    config = {
+        **admin._load_current_instance_yaml(),
+        "ai": {"providers": {"oai": _OPENAI}},
+        "chat": {
+            "enabled": True,
+            "provider": "docker",
+            "harness": "copilot",
+            "copilot": {"conversation": {"model": "gpt-5-mini"}, "work": {"model": work}},
+        },
+    }
+
+    def get_value(*path, default=None):
+        if path[0] not in ("ai", "chat"):
+            return real_get(*path, default=default)
+        node = config
+        for part in path:
+            node = node.get(part) if isinstance(node, dict) else None
+        return default if node is None else node
+
+    def switch_value(name):
+        return True if name in _CLAUDE_FREE else real_switch(name)
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("app.api.admin._load_current_instance_yaml", lambda: config)
+    monkeypatch.setattr("app.instance_config.get_value", get_value)
+    monkeypatch.setattr("app.switches.switch_value", switch_value)
+    monkeypatch.setattr("app.api.server_config_overview.switch_value", switch_value)
+    monkeypatch.setattr("app.chat.llm_main.start_refused_without_claude", lambda: refused_at_start)
+    body = _overview(seeded_app)
+    attention = _attention(body)
+    assert attention[item]["target"] == target
+    assert ({"chat_no_key", "chat_start_restart"} - {item}) & set(attention) == set()
+    assert body["areas"]["chat"]["status"] == "warn"
+
+
 def test_attention_targets_exist_in_the_layout(seeded_app, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_allowed_domains", list)
     monkeypatch.setattr("app.auth.providers.google.is_available", lambda: True)
@@ -299,7 +356,10 @@ def test_a_source_connected_on_the_data_sources_page_counts_as_connected(seeded_
 
 def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: True)
-    assert _overview(seeded_app)["areas"]["integrations"] == {"status": "ok", "summary": "Slack connected, Email relay set up"}
+    assert _overview(seeded_app)["areas"]["integrations"] == {
+        "status": "ok",
+        "summary": "Slack connected, Email relay set up",
+    }
 
 
 def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
@@ -550,6 +610,45 @@ def test_history_formats_config_diffs_with_layout_labels(seeded_app):
     assert entries[0]["at"]
 
 
+@pytest.mark.parametrize(
+    ("path", "before", "after", "expected"),
+    [
+        pytest.param(
+            "agent_conversations.max_open_topics_per_agent",
+            None,
+            2147483648,
+            "not set → 2147483648",
+            id="TEAG-918-large-integer",
+        ),
+        pytest.param(
+            "memory.rules_budget_tokens",
+            0,
+            1500000000000,
+            "0 tokens → 1500000000000 tokens",
+            id="TEAG-918-legacy-budget",
+        ),
+        pytest.param("agent_conversations.max_open_topics_per_agent", 20, None, "20 → not set", id="ordinary-and-null"),
+        pytest.param(
+            "memory.rules_share_organisation",
+            0.1234567890123456,
+            0.0000001,
+            "0.1234567890123456 → 0.0000001",
+            id="fraction-precision",
+        ),
+        pytest.param("memory.rules_budget_tokens", None, 0, "not set → 0 tokens", id="default-budget"),
+        pytest.param(
+            "data_apps.host_memory_reserve_bytes", None, 322122547, "not set → 0.3 GiB", id="scaled-matches-editor"
+        ),
+        pytest.param(
+            "data_apps.host_memory_reserve_bytes", None, 67108864, "not set → 0.063 GiB", id="scaled-halfway-rounds-up"
+        ),
+    ],
+)
+def test_history_retains_saved_numeric_precision(seeded_app, path, before, after, expected):
+    _log("instance_config.update", _diff((path, before, after)))
+    assert _history(seeded_app)[0]["items"] == [f"{FIELDS[path]['label']}: {expected}"]
+
+
 def test_history_card_actions_use_fixed_phrases(seeded_app):
     _log("slack.secret.set", {})
     _log("chat.secrets.update", {"changed": ["anthropic_api_key"]})
@@ -710,6 +809,30 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
 
 
+def test_a_failed_google_group_sync_test_needs_attention_only_while_its_switch_is_on(seeded_app):
+    client, auth = seeded_app["client"], _auth(seeded_app)
+
+    def switch(on: bool) -> None:
+        patch = {"sections": {"features": {"google_group_source": on}}, "confirm_danger": True}
+        assert client.post("/api/admin/server-config", json=patch, headers=auth).status_code == 200
+
+    def search_cards() -> set[str]:
+        settings = client.get("/api/admin/server-config/settings", headers=auth).json()
+        return {card["card_id"] for card in settings["cards"]}
+
+    item = "test_failed:card-google-group-source-section"
+    switch(True)
+    try:
+        body = {"connection": "card-google-group-source-section", "ok": False, "text": "Google turned the key down."}
+        client.post(TESTS_URL, json=body, headers=auth)
+        assert item in _attention(_overview(seeded_app))
+        assert "google-group-source-section" in search_cards()
+    finally:
+        switch(False)
+    assert item not in _attention(_overview(seeded_app))
+    assert "google-group-source-section" not in search_cards()
+
+
 def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_app, quiet):
     from src.repositories import audit_repo
 
@@ -776,3 +899,284 @@ def test_a_chat_key_does_not_stand_in_for_a_gateway_ai_key(seeded_app, quiet, mo
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-only")
     assert "ai_key_missing" in _attention(_overview(seeded_app))
 
+
+def test_the_computers_area_says_whether_computers_can_take_a_conversation(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import server_config_overview as overview
+
+    class Runner:
+        reachable = False
+
+        def probe(self):
+            if not self.reachable:
+                raise OSError("no sidecar")
+            return {}
+
+    runner = Runner()
+    rows = [{"status": "running"}, {"status": "hibernated"}]
+    monkeypatch.setattr("src.computers.runner_client.runner_client", lambda: runner)
+    monkeypatch.setattr("src.repositories.computers_repo", lambda: SimpleNamespace(list_all=lambda: rows))
+    docker = SimpleNamespace(provider="docker")
+    monkeypatch.setattr(overview, "switch_value", lambda name: False)
+    assert overview._computers_area(docker).status == "off"
+    monkeypatch.setattr(overview, "switch_value", lambda name: name == "computers")
+    assert overview._computers_area(SimpleNamespace(provider="kai-agent")).status == "warn"
+    assert "setting computers up" in overview._computers_area(docker).summary
+    runner.reachable = True
+    assert overview._computers_area(docker).model_dump() == {"status": "ok", "summary": "On, 2 computers, 1 running"}
+
+
+def _signals(**overrides):
+    from app.api.server_config_ai_providers import ProviderSignals
+
+    base = {
+        "routing": False,
+        "chat_on": False,
+        "main_key": False,
+        "chat_key": False,
+        "chat_keyless": False,
+        "named_keys": {},
+    }
+    return ProviderSignals(**{**base, **overrides})
+
+
+_ROUTER = {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}
+_COPILOT_CHAT = {
+    "harness": "copilot",
+    "copilot": {"conversation": {"model": "open-large"}, "work": {"model": "claude-sonnet-5-5"}},
+}
+
+
+@pytest.mark.parametrize(
+    ("config", "signals", "expected"),
+    [
+        pytest.param({}, {}, [("main", "anthropic", "missing", ["Agnes's own AI calls"])], id="defaults"),
+        pytest.param(
+            {"ai": {"provider": "vertex", "providers": {"router": _ROUTER}}},
+            {"main_key": True},
+            [("main", "vertex", "not_needed", ["Agnes's own AI calls"])],
+            id="named-providers-hidden-while-routing-off",
+        ),
+        pytest.param(
+            {
+                "ai": {
+                    "providers": {"router": _ROUTER},
+                    "tiers": {"heavy": "open-large", "light": "claude-haiku-4-5"},
+                    "routes": {"session_analysis": "heavy", "knowledge_digest": "claude-sonnet-5-5"},
+                    "cascades": {"session_analysis": "open-large"},
+                    "fallbacks": {"knowledge_digest": "open-large, claude-haiku-4-5"},
+                }
+            },
+            {"routing": True, "main_key": True, "named_keys": {"router": False}},
+            [
+                (
+                    "main",
+                    "anthropic",
+                    "stored",
+                    [
+                        "Agnes's own AI calls",
+                        "Model tier: light",
+                        "Model route: knowledge_digest",
+                        "Model fallback: knowledge_digest",
+                    ],
+                ),
+                (
+                    "named:router",
+                    "openai_compat",
+                    "missing",
+                    [
+                        "Model tier: heavy",
+                        "Model route: session_analysis",
+                        "Model cascade: session_analysis",
+                        "Model fallback: knowledge_digest",
+                    ],
+                ),
+            ],
+            id="tiers-routes-cascades-and-fallbacks-go-to-the-provider-serving-their-model",
+        ),
+        pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": {"llm": {"provider": "vertex"}, **_COPILOT_CHAT}},
+            {"routing": True, "chat_on": True, "engine": "copilot", "chat_keyless": True},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "unknown", ["Model for chat"]),
+                ("chat", "vertex", "not_needed", ["Chat's Claude calls", "Model for agent runs"]),
+            ],
+            id="chat-row-and-copilot-models",
+        ),
+        pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": _COPILOT_CHAT},
+            {"routing": True, "chat_on": True, "engine": "copilot", "chat_key": True, "named_keys": {"router": True}},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Model for chat"]),
+                ("chat", "anthropic", "stored", ["Chat's Claude calls", "Model for agent runs"]),
+            ],
+            id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
+        ),
+        pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": _COPILOT_CHAT},
+            {
+                "routing": True,
+                "chat_on": True,
+                "engine": "copilot",
+                "claude": False,
+                "claude_needed": False,
+                "named_keys": {"router": True},
+            },
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Model for chat"]),
+            ],
+            id="no-chat-row-while-chat-runs-without-claude",
+        ),
+        pytest.param(
+            {"chat": {"llm": {"provider": "main"}}},
+            {"chat_on": True, "main_key": True, "chat_key": True, "chat_follows_main": True},
+            [("main", "anthropic", "stored", ["Agnes's own AI calls", "Chat's Claude calls"])],
+            id="chat-following-the-main-provider-is-one-row",
+        ),
+        pytest.param(
+            {
+                "ai": {"providers": {"router": {**_ROUTER, "anthropic_base_url": "https://llm.example.com"}}},
+                "chat": {"llm": {"provider": "gateway", "gateway": {"provider": "router"}}},
+            },
+            {"chat_on": True, "chat_gateway_provider": "router", "named_keys": {"router": True}},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Chat's Claude calls"]),
+            ],
+            id="a-gateway-provider-carries-chat-and-chat-has-no-row-of-its-own",
+        ),
+    ],
+)
+def test_ai_provider_rows_say_what_uses_each_provider(config, signals, expected):
+    from app.api.server_config_ai_providers import ai_provider_rows
+
+    rows = ai_provider_rows(config, _signals(**signals))
+    assert [(r.id, r.kind, r.key, [u.label for u in r.uses]) for r in rows] == expected
+
+
+@pytest.mark.parametrize(
+    ("config", "main_key", "dispatcher", "blocked"),
+    [
+        ({}, True, "", None),
+        ({}, False, "", "chat_main_provider_no_key"),
+        ({"ai": {"provider": "vertex", "vertex": {"project_id": "main-proj"}}}, False, "", None),
+        ({"ai": {"provider": "vertex"}}, False, "", "chat_main_provider_no_project"),
+        ({"ai": {"provider": "openai"}}, True, "", "chat_main_provider_not_claude"),
+        ({"chat": {"llm": {"auth": "workload_identity"}}}, True, "", "chat_main_provider_workload_identity"),
+        ({}, True, "http://dispatcher:8600", "chat_main_provider_dispatcher"),
+    ],
+)
+def test_chat_can_follow_the_main_provider_only_when_it_can_run_chat(
+    monkeypatch, config, main_key, dispatcher, blocked
+):
+    from app.api.server_config_ai_providers import chat_main
+
+    monkeypatch.setenv("LLM_DISPATCHER_URL", dispatcher)
+    monkeypatch.delenv("ANTHROPIC_VERTEX_PROJECT_ID", raising=False)
+    result = chat_main(config, _signals(main_key=main_key))
+    assert result.blocked == blocked
+    assert (result.reason is None) == (blocked is None)
+
+
+_CLAUDE = [("claude-haiku-5-5", None), ("claude-sonnet-5-5", None), ("claude-opus-5-5", None)]
+_ON = {"routing": True, "runtime": True, "chat_on": True, "engine": "copilot"}
+_MIXED = {
+    "router": _ROUTER,
+    "oai": {"provider": "openai", "models": ["gpt-5-mini"]},
+    "gem": {"provider": "google", "models": ["gemini-flash"]},
+    "twin": {"provider": "openai_compat", "base_url": "https://two.example.com/v1", "models": ["open-large"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("engine", "providers", "switches", "expected"),
+    [
+        pytest.param("kai-agent", {"router": _ROUTER}, {}, None, id="kai-agent-sets-no-models"),
+        pytest.param("claude-code", {"router": _ROUTER}, {}, None, id="claude-code-sets-no-models"),
+        pytest.param("copilot", {}, {}, _CLAUDE, id="copilot-claude-only"),
+        pytest.param("copilot", {"router": _ROUTER}, {}, [*_CLAUDE, ("open-large", None)], id="all-switches-on"),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"routing": False},
+            [*_CLAUDE, ("open-large", "providers_off")],
+            id="named-model-needs-routing",
+        ),
+        pytest.param(
+            "copilot",
+            {"oai": _MIXED["oai"], "router": _ROUTER},
+            {"runtime": False},
+            [*_CLAUDE, ("gpt-5-mini", "runtime_off"), ("open-large", None)],
+            id="openai-model-needs-the-runtime",
+        ),
+        pytest.param(
+            "copilot",
+            _MIXED,
+            {},
+            [*_CLAUDE, ("gemini-flash", "provider_kind"), ("gpt-5-mini", None), ("open-large", "listed_twice")],
+            id="unservable-models-say-why",
+        ),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"claude": False},
+            [(model, "chat_no_claude_provider") for model, _ in _CLAUDE] + [("open-large", None)],
+            id="claude-unavailable-without-a-claude-provider",
+        ),
+    ],
+)
+def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expected):
+    from app.api.server_config_ai_providers import chat_models
+
+    config = {"ai": {"providers": providers}, "chat": {"provider": "docker", "harness": engine}}
+    chat = chat_models(config, _signals(**{**_ON, "engine": engine, **switches}))
+    assert chat.sets_models is (expected is not None)
+    assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
+    assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)
+    assert (chat.automatic_unavailable is None) is switches.get("claude", True)
+
+
+def test_a_refused_chat_start_is_read_back_from_the_audit_trail(seeded_app, monkeypatch):
+    from app.chat.llm_main import record_claude_gate, start_refused_without_claude
+
+    assert start_refused_without_claude() is False
+    record_claude_gate(refused=True)
+    assert start_refused_without_claude() is True
+    record_claude_gate(refused=False)
+    assert start_refused_without_claude() is False
+
+
+@pytest.mark.parametrize(
+    ("model", "key", "refused"),
+    [
+        ("claude-sonnet-5-5", "", True),
+        ("claude-sonnet-5-5", "sk-ant", False),
+        ("open-large", "", False),
+        (None, "", False),
+    ],
+)
+def test_an_agent_cannot_be_pinned_to_claude_while_chat_has_no_claude_provider(
+    e2e_env, monkeypatch, model, key, refused
+):
+    import yaml
+
+    from app import instance_config
+    from app.api.server_config_ai_providers import claude_model_refusal
+
+    config = {
+        "ai": {"providers": {"router": _ROUTER}},
+        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+    }
+    (e2e_env["data_dir"] / "state" / "instance.yaml").write_text(yaml.dump(config))
+    instance_config._instance_config = None
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    if key:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    reason = claude_model_refusal(model)
+    assert (reason is not None) is refused
+    if refused:
+        assert "no Claude provider" in reason

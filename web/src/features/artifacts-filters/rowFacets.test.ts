@@ -26,6 +26,6 @@ describe('hosting facet', () => {
   it('tells hosted apps from linked ones and leaves pages out', () => {
     expect(hosting.values(app('running'))).toEqual(['Hosted'])
     expect(hosting.values(app('linked', 'linked'))).toEqual(['Linked'])
-    expect(hosting.values({ id: 'p1', title: 'Page' })).toEqual([])
+    expect(hosting.values({ id: 'p1', title: 'Page', content_kind: 'document' })).toEqual([])
   })
 })

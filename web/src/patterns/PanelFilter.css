@@ -1,0 +1,30 @@
+.panel-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.panel-filter__row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.panel-filter__search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panel-filter__chips {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panel-filter .fbar-chips {
+  margin: var(--space-1) 0 0;
+}
+
+.panel-filter__chips .fbar-chips {
+  margin: 0;
+}

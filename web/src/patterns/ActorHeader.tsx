@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { RecordTitle } from './RecordTitle'
 import { StatusMark } from './StatusMark'
 import type { StatusTone } from './statusWords'
 
@@ -37,7 +38,7 @@ export function ActorHeader({
         {face}
       </span>
       <div className="actor-header__text">
-        <h1 className="actor-header__name">{name}</h1>
+        <RecordTitle className="actor-header__name">{name}</RecordTitle>
         {parts.length > 0 ? (
           <p className="actor-header__meta">
             <span className="actor-header__parts">

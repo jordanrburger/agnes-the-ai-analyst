@@ -485,6 +485,10 @@ READINESS = "s0/readiness.json"
 COMPARE = "s1/compare.json"
 UPGRADE_RECORD = "s2/upgrade.json"
 UPGRADE_NOT_ENABLED_NOTE = "The upgrade check is not enabled in this run: no upgrade verdict."
+BASELINE_UNFINISHED_NOTE = (
+    "Only the baseline left a shard unfinished: the candidate's failures were classified by the baseline re-runs, "
+    "any known issue in that shard could not be checked against the baseline, so the run is at most AMBER."
+)
 PREV_NODES = "prev_release_nodes.txt"
 L2_CULPRITS = "l2-culprits.json"
 RERUN_DIR = "s4/rerun"
@@ -622,33 +626,35 @@ def _read_s2(stages_dir: Path, unfinished: list[tuple[str, str]]) -> list[Findin
     return findings
 
 
+def shard_problem(directory: Path) -> tuple[str | None, list[Any]]:
+    try:
+        outcome = _read_json(directory / OUTCOME)
+    except summ.InputError as exc:
+        return str(exc), []
+    problem = shard_unfinished(outcome)
+    if problem is None and not (directory / JUNIT).is_file():
+        problem = "the junit report is missing"
+    if problem is not None:
+        return problem, []
+    try:
+        parsed = summ.parse_junit(directory / JUNIT)
+    except summ.InputError as exc:
+        return f"the junit report is unreadable ({exc})", []
+    if not parsed:
+        return "the junit report holds no tests", []
+    if all(case.outcome == "skipped" for case in parsed):
+        return "every test was skipped", []
+    return None, parsed
+
+
 def _read_instance_shards(
     stages_dir: Path, instance: str, shards: Sequence[str], unfinished: list[tuple[str, str]]
 ) -> list[Any]:
     cases: list[Any] = []
     for shard in shards:
-        directory = stages_dir / SUITE_DIR / instance / shard
-        try:
-            outcome = _read_json(directory / OUTCOME)
-        except summ.InputError as exc:
-            unfinished.append((S3, f"{instance}/{shard}: {exc}"))
-            continue
-        problem = shard_unfinished(outcome)
-        if problem is None and not (directory / JUNIT).is_file():
-            problem = "the junit report is missing"
+        problem, parsed = shard_problem(stages_dir / SUITE_DIR / instance / shard)
         if problem is not None:
             unfinished.append((S3, f"{instance}/{shard}: {problem}"))
-            continue
-        try:
-            parsed = summ.parse_junit(directory / JUNIT)
-        except summ.InputError as exc:
-            unfinished.append((S3, f"{instance}/{shard}: the junit report is unreadable ({exc})"))
-            continue
-        if not parsed:
-            unfinished.append((S3, f"{instance}/{shard}: the junit report holds no tests"))
-            continue
-        if all(case.outcome == "skipped" for case in parsed):
-            unfinished.append((S3, f"{instance}/{shard}: every test was skipped"))
             continue
         cases.extend(parsed)
     return cases
@@ -726,7 +732,11 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
         notes = [*notes, UPGRADE_NOT_ENABLED_NOTE]
     prev_nodes = _read_prev_nodes(stages_dir, unfinished)
     candidate_cases = _read_instance_shards(stages_dir, "candidate", expected_shards, unfinished)
-    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, unfinished)
+    baseline_unfinished: list[tuple[str, str]] = []
+    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, baseline_unfinished)
+    if unfinished:
+        unfinished += baseline_unfinished
+    baseline_steps = [f"{stage}: {detail}" for stage, detail in baseline_unfinished]
     summary = summ.summarize(candidate_cases, known)
     counts = {
         "regression": 0,
@@ -742,6 +752,10 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
     reruns: dict[str, dict[str, list[str]]] = {"candidate": {}, "baseline": {}}
     if summary.new_failures and not unfinished:
         reruns = _read_reruns(stages_dir, unfinished)
+        if unfinished:
+            final = _no_verdict(unfinished, counts, notes)
+            final.unfinished += baseline_steps
+            return final
     if unfinished:
         return _no_verdict(unfinished, counts, notes)
     culprits = _read_json(stages_dir / L2_CULPRITS) or {}
@@ -758,7 +772,10 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
             return FinalVerdict(
                 NO_VERDICT,
                 stage_unfinished=S4,
-                unfinished=[f"{S4}: the {missing[0]} re-run report has no result for {summ.clean(case.node_id)}"],
+                unfinished=[
+                    f"{S4}: the {missing[0]} re-run report has no result for {summ.clean(case.node_id)}",
+                    *baseline_steps,
+                ],
                 counts=counts,
                 notes=notes,
             )
@@ -782,16 +799,17 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
     classes = {finding.cls for finding in findings}
     if classes & {REGRESSION, UPGRADE}:
         colour = RED
-    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING}:
+    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING} or baseline_unfinished:
         colour = AMBER
     else:
         colour = GREEN
     return FinalVerdict(
         colour,
+        unfinished=baseline_steps,
         counts=counts,
         findings=findings,
         known_failing=known_failing,
-        notes=notes,
+        notes=[*notes, BASELINE_UNFINISHED_NOTE] if baseline_steps else notes,
     )
 
 
@@ -1002,10 +1020,29 @@ def verdict_main(argv: Sequence[str]) -> int:
     return EXIT_OK
 
 
+def shard_finished_main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="semaphore.py shard-finished",
+        description=(
+            "Exit 0 when the S3 shard directory (outcome.json + junit.xml) finished the way the verdict accepts it, "
+            "1 with the reason on stdout when it did not."
+        ),
+    )
+    parser.add_argument("shard_dir", type=Path)
+    args = parser.parse_args(argv)
+    problem, _ = shard_problem(args.shard_dir)
+    if problem is None:
+        return EXIT_OK
+    print(summ.scanner.redact(problem))
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["verdict"]:
         return verdict_main(arguments[1:])
+    if arguments[:1] == ["shard-finished"]:
+        return shard_finished_main(arguments[1:])
     parser = argparse.ArgumentParser(
         description=(
             "Colour the RC acceptance run RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "

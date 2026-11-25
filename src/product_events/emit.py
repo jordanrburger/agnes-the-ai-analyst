@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 STUB_ID_PREFIX = "imported-"
 
-_ACTOR_KINDS_WITHOUT_ACTOR = ("schedule", "agent", "system", "anonymous")
+_ACTOR_KINDS_WITHOUT_ACTOR = ("schedule", "agent", "system", "anonymous", "guest")
 
 _AGENT_TOKEN_TYPE = "agent_pat"
 
@@ -170,7 +170,7 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
         AgentPrincipal,
         ChannelPrincipal,
         DataAppViewerPrincipal,
-        SessionPrincipal,
+        MonitoringPrincipal,
     )
 
     email: str | None = None
@@ -183,14 +183,14 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
             email = principal.owner_email
     elif isinstance(principal, DataAppViewerPrincipal):
         email = principal.viewer_email or _email_of_user(principal.viewer_user_id)
-    elif isinstance(principal, SessionPrincipal):
-        if principal.participant_emails:
-            email = principal.participant_emails[0]
-        elif principal.participant_user_ids:
-            email = _email_of_user(principal.participant_user_ids[0])
     elif isinstance(principal, ChannelPrincipal):
         agent_slug = _agent_slug(principal.agent_id)
         email = _email_of_user(principal.actor_user_id)
+    elif isinstance(principal, MonitoringPrincipal):
+        agent_slug = _agent_slug(principal.agent_id)
+        email = principal.personal_email
+        if not email and principal.personal_user_id:
+            email = _email_of_user(principal.personal_user_id)
     person_id, domain = _person_ref(email)
     return ResolvedActor("agent", person_id, domain, agent_slug)
 
@@ -362,6 +362,7 @@ def record_agent_run(row: Mapping[str, Any], *, conn: Any) -> str | None:
         if not enabled():
             return None
         trigger_kind = row.get("trigger_kind")
+        client_kind: str | None
         if trigger_kind == "chat":
             client_kind = _chat_surface_client_kind(row.get("session_id"))
         else:

@@ -40,10 +40,70 @@ def _display_name(user: dict) -> str:
     return _one_line(user.get("name") or user.get("email") or "Someone")
 
 
-def _review_url(artifact_id: str) -> str:
-    from app.auth.public_url import public_base_url
+def notify_base_url() -> str:
+    from app.auth.public_url import pinned_public_base_url, public_base_url, shareable_origin
 
-    return f"{public_base_url()}/artifacts/{artifact_id}#access-requests"
+    return pinned_public_base_url() or shareable_origin() or public_base_url()
+
+
+def _review_url(artifact_id: str) -> str:
+    return f"{notify_base_url()}/artifacts/{artifact_id}#access-requests"
+
+
+def _decision_url(request_id: str, query: str = "") -> str:
+    from urllib.parse import quote
+
+    suffix = f"?{query}" if query else ""
+    return f"{notify_base_url()}/artifacts/access-requests/{quote(request_id, safe='')}{suffix}"
+
+
+def _owner_email(
+    name: str, email: str, title: str, message: str, request_id: str, review: str, *, quick_share: bool
+) -> tuple[str, str]:
+    from app.auth.email_templates import Quote, Text, compose_email
+
+    blocks: list = [Quote(name, message[:EXCERPT_MAX], detail=email)]
+    if quick_share:
+        commenter = _decision_url(request_id, "role=commenter")
+        editor = _decision_url(request_id, "role=editor")
+        plain = (
+            f"Or share as Commenter: {commenter}\nOr share as Editor: {editor}\n"
+            "Nothing changes until you confirm on the request page."
+        )
+        rich = (
+            f'Or share as <a class="x-ink" href="{html.escape(commenter)}" style="color:#0f1115;text-decoration:underline;">Commenter</a>'
+            f' · <a class="x-ink" href="{html.escape(editor)}" style="color:#0f1115;text-decoration:underline;">Editor</a>. '
+            "Nothing changes until you confirm on the request page."
+        )
+        blocks.append(Text(plain, rich))
+        cta = ("Share as Reader", _decision_url(request_id, "role=reader"))
+        secondary: tuple[str, str] | None = ("Decline", _decision_url(request_id, "decision=decline"))
+    else:
+        cta = ("Review request", review)
+        secondary = None
+    return compose_email(
+        kind="Access request",
+        preheader=_one_line(message)[:140] if message else f"{name} wants to read it.",
+        heading=f"{name} asks for access to “{title}”",
+        blocks=blocks,
+        cta=cta,
+        secondary=secondary,
+        why=f"You're getting this because you own “{title}”.",
+    )
+
+
+def _declined_email() -> tuple[str, str]:
+    from app.auth.email_templates import Text, compose_email
+    from src.artifacts.access_requests import DECLINE_COOLDOWN
+
+    again = f"You can ask again in {DECLINE_COOLDOWN.days} days from the link you used."
+    return compose_email(
+        kind="Access request",
+        preheader=again,
+        heading=DECLINED_SENTENCE,
+        blocks=[Text(again, html.escape(again))],
+        why="You're getting this because you asked for access to an artifact.",
+    )
 
 
 def _within_owner_cap(owner_id: str) -> bool:
@@ -53,24 +113,6 @@ def _within_owner_cap(owner_id: str) -> bool:
     with repo.engine.begin() as conn:
         used = repo.bump_counter(conn, "access_request_notify", owner_id, _utc_day())
     return used <= OWNER_DAILY_NOTIFY_CAP
-
-
-def _owner_email_html(name: str, email: str, title: str, message: str, url: str) -> str:
-    body = (
-        f"<p><strong>{html.escape(name)}</strong> ({html.escape(email)}) requests access to “{html.escape(title)}”.</p>"
-    )
-    if message:
-        body += f'<blockquote style="white-space:pre-wrap">{html.escape(message[:EXCERPT_MAX])}</blockquote>'
-    safe_url = html.escape(url)
-    return body + f'<p><a href="{safe_url}">Review the request</a></p>'
-
-
-def _owner_plain_text(name: str, email: str, title: str, message: str, url: str) -> str:
-    lines = [f"{name} ({email}) requests access to “{title}”."]
-    if message:
-        lines.append(message[:EXCERPT_MAX])
-    lines.append(url)
-    return "\n\n".join(lines)
 
 
 def _owner_chat_text(name: str, email: str, title: str, message: str, url: str, *, slack: bool) -> str:
@@ -93,7 +135,7 @@ def notify_owner(request_id: str) -> None:
 
 def _notify_owner(request_id: str) -> None:
     from app.notifications import publish_notification
-    from src.artifacts.access_requests import resolve_owner_notice
+    from src.artifacts.access_requests import quick_share_enabled, resolve_owner_notice
     from src.artifacts.share_notify import send_user_chat, send_user_email
     from src.repositories import artifact_access_requests_repo, artifacts_repo, users_repo
 
@@ -115,7 +157,11 @@ def _notify_owner(request_id: str) -> None:
     email = _one_line(requester.get("email") or "")
     title = _one_line(artifact.get("title") or "Untitled")
     message = request.get("message") or ""
-    url = _review_url(artifact["id"])
+    quick_share = quick_share_enabled()
+    url = _decision_url(request["id"]) if quick_share else _review_url(artifact["id"])
+    inbox_url = (
+        f"/artifacts/access-requests/{request['id']}" if quick_share else f"/artifacts/{artifact['id']}#access-requests"
+    )
 
     publish_notification(
         str(owner_id),
@@ -123,7 +169,7 @@ def _notify_owner(request_id: str) -> None:
             "kind": "artifact_access_request",
             "artifact_id": artifact["id"],
             "request_id": request["id"],
-            "url": f"/artifacts/{artifact['id']}#access-requests",
+            "url": inbox_url,
             "title": title,
             "body": row_body("Wants access", person_name(requester)),
             "event_key": f"access_request:{request['id']}:created",
@@ -138,12 +184,10 @@ def _notify_owner(request_id: str) -> None:
     if not _within_owner_cap(str(owner_id)):
         return
 
-    send_user_email(
-        owner,
-        f"{name} requests access to “{title}”",
-        _owner_plain_text(name, email, title, message, url),
-        _owner_email_html(name, email, title, message, url),
+    text, html_body = _owner_email(
+        name, email, title, message, request["id"], _review_url(artifact["id"]), quick_share=quick_share
     )
+    send_user_email(owner, f"{name} asks for access to “{title}”", text, html_body)
     send_user_chat(
         str(owner_id),
         _owner_chat_text(name, email, title, message, url, slack=False),
@@ -181,10 +225,6 @@ def _notify_declined(request: dict) -> None:
         )
     except Exception:
         logger.warning("access-request: decline inbox notice failed for %s", request.get("id"), exc_info=True)
-    send_user_email(
-        requester,
-        "Your access request was declined",
-        DECLINED_SENTENCE,
-        f"<p>{html.escape(DECLINED_SENTENCE)}</p>",
-    )
+    text, html_body = _declined_email()
+    send_user_email(requester, "Your access request was declined", text, html_body)
     send_user_chat(str(requester["id"]), DECLINED_SENTENCE, unfurl=False)

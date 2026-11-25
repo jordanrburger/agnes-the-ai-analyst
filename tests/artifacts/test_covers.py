@@ -36,6 +36,18 @@ class TestNormalize:
         assert out.content_type == "image/jpeg"
         assert out.source_size == (800, 300)
 
+    def test_screenshot_keeps_its_four_by_three_shape(self):
+        page = Image.new("RGB", (1024, 1536), (255, 255, 255))
+        page.paste((200, 0, 0), (0, 0, 1024, 40))
+        page.paste((0, 0, 200), (0, 1400, 1024, 1536))
+        buffer = BytesIO()
+        page.save(buffer, format="PNG")
+        decoded = Image.open(BytesIO(covers.normalize_screenshot(buffer.getvalue()).data)).convert("RGB")
+        assert decoded.size == (covers.SCREENSHOT_WIDTH, covers.SCREENSHOT_HEIGHT)
+        assert decoded.getpixel((5, 5))[0] > 150
+        assert decoded.getpixel((covers.SCREENSHOT_WIDTH - 5, 5))[0] > 150
+        assert decoded.getpixel((600, covers.SCREENSHOT_HEIGHT - 5))[0] > 150
+
     def test_transparency_keeps_png(self):
         image = Image.new("RGBA", (400, 400), (255, 0, 0, 0))
         out = covers.normalize_image(_data_url(image))

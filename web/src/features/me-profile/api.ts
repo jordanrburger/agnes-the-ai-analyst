@@ -47,6 +47,7 @@ export const profileKeys = {
   phoneNumbers: ['me', 'profile', 'phone-numbers'] as const,
   phoneCalls: ['me', 'profile', 'phone-calls'] as const,
   phonePin: ['me', 'profile', 'phone-pin'] as const,
+  googleChat: ['me', 'preferences', 'google-chat-notifications'] as const,
 }
 
 export function meProfileApi(api: ApiClient) {
@@ -112,6 +113,16 @@ export function meProfileApi(api: ApiClient) {
       unwrap(
         api.PUT('/api/me/preferences/artifact-comment-emails', {
           body: { artifact_comment_emails: value },
+        }),
+      ),
+    googleChatNotifications: () =>
+      unwrap(api.GET('/api/me/preferences/google-chat-notifications')).then(
+        (r) => r.google_chat_notifications,
+      ),
+    setGoogleChatNotifications: (on: boolean) =>
+      unwrap(
+        api.PUT('/api/me/preferences/google-chat-notifications', {
+          body: { google_chat_notifications: on },
         }),
       ),
     setApprovalLevel: (level: ApprovalLevel) =>

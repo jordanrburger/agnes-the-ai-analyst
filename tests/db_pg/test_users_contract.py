@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -21,11 +21,9 @@ import pytest
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return UserRepository(conn), conn
 
 
@@ -492,6 +490,33 @@ def test_consume_reset_token_matches_the_address_case_insensitively(users_repo):
     assert repo.get_by_id("user-mixed")["reset_token"] == "CONSUMED:abc"
 
 
+def test_an_admin_issued_reset_token_is_consumed_by_the_password_reset_cas(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_reset_token(repo, created=now)
+    repo.issue_admin_reset_token("user-1", "atok", now)
+    assert repo.get_by_id("user-1")["reset_token"] != "rtok"
+    won = repo.consume_password_reset_token(
+        email="u@example.com",
+        token="atok",
+        cutoff=now - timedelta(hours=24),
+        consume_id="CONSUMED:abc",
+    )
+    assert won == "user-1"
+    row = repo.get_by_id("user-1")
+    assert row["reset_token"] == "CONSUMED:abc"
+    assert row.get("admin_reset_token") is None
+    assert (
+        repo.consume_password_reset_token(
+            email="u@example.com",
+            token="rtok",
+            cutoff=now - timedelta(hours=24),
+            consume_id="CONSUMED:def",
+        )
+        is None
+    )
+
+
 def test_consume_reset_token_wrong_token_loses(users_repo):
     repo, _, _ = users_repo
     now = datetime.now(timezone.utc)
@@ -761,6 +786,30 @@ def test_list_by_email_ci_returns_every_colliding_row_oldest_first(users_repo):
     rows = repo.list_by_email_ci("DUP@example.COM")
     assert [r["id"] for r in rows] == ["user-old", "user-new"]
     assert repo.list_by_email_ci("nobody@example.com") == []
+
+
+def test_list_by_emails_ci_returns_the_rows_of_every_listed_address_oldest_first(users_repo):
+    repo, _, backend = users_repo
+    _make_user(repo, id="user-new", email="Dup@Example.com")
+    _make_user(repo, id="user-old", email="dup@example.com")
+    _make_user(repo, id="user-other", email="someone@example.com")
+    _make_user(repo, id="user-unlisted", email="unlisted@example.com")
+    _set_created_at(repo, backend, "user-old", datetime(2025, 1, 1, tzinfo=timezone.utc))
+    _set_created_at(repo, backend, "user-new", datetime(2026, 6, 1, tzinfo=timezone.utc))
+    rows = repo.list_by_emails_ci(["DUP@example.COM", " someone@example.com", "nobody@example.com"])
+    assert [r["id"] for r in rows if r["id"] != "user-other"] == ["user-old", "user-new"]
+    assert {r["id"] for r in rows} == {"user-old", "user-new", "user-other"}
+    assert repo.list_by_emails_ci([]) == []
+
+
+def test_active_person_emails_lists_distinct_active_people_only(users_repo):
+    repo, _, _backend = users_repo
+    _make_user(repo, id="user-a", email="A@Example.com")
+    _make_user(repo, id="user-b", email="b@example.com")
+    _make_user(repo, id="user-gone", email="gone@example.com")
+    repo.update("user-gone", active=False)
+    repo.update("user-b", deactivated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert repo.active_person_emails() == ["a@example.com"]
 
 
 def test_get_by_email_ci_does_not_prefer_an_active_row(users_repo):

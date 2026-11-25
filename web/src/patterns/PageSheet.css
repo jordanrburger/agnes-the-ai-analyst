@@ -1,0 +1,181 @@
+.page-sheet-ground {
+  --sheet-tone: var(--ds-kind-page);
+  --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: 16 / 10;
+  container-type: inline-size;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--sheet-tone) 6%, var(--ds-surface)) 0%,
+    color-mix(in oklch, var(--sheet-tone) 14%, var(--ds-surface)) 100%
+  );
+}
+
+.page-sheet-ground__glow {
+  position: absolute;
+  inset: 35% 10% -40%;
+  z-index: 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklch, var(--sheet-tone) 32%, transparent),
+    transparent
+  );
+  filter: blur(18px);
+  opacity: 0.7;
+}
+
+.page-sheet {
+  border-radius: 8px;
+  background: linear-gradient(
+    180deg,
+    var(--ds-surface) 0%,
+    color-mix(in oklch, var(--ds-surface) 94%, var(--sheet-tone)) 100%
+  );
+  box-shadow:
+    0 0 0 0.5px color-mix(in oklch, var(--ds-shadow-color) 12%, transparent),
+    0 1px 1px color-mix(in oklch, var(--ds-shadow-color) 4%, transparent),
+    0 8px 18px -8px color-mix(in oklch, var(--sheet-tone) 45%, transparent),
+    0 18px 32px -18px color-mix(in oklch, var(--ds-shadow-color) 25%, transparent);
+  transition: transform 420ms var(--sheet-ease);
+}
+
+.page-sheet__title {
+  position: relative;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ds-text-primary);
+  font-size: clamp(7px, 2.7cqi, 12px);
+  font-weight: var(--fw-600, 600);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.page-sheet__lines {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(3px, 1.4cqi, 7px);
+}
+
+.page-sheet__line {
+  display: block;
+  height: clamp(2px, 0.9cqi, 4px);
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ds-text-primary) 8%, transparent);
+}
+
+.page-sheet__heading {
+  display: block;
+  width: 58%;
+  height: clamp(5px, 2cqi, 9px);
+  margin-bottom: clamp(2px, 0.8cqi, 4px);
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ds-text-primary) 16%, transparent);
+}
+
+.page-sheet__line:first-child {
+  background: color-mix(in oklch, var(--sheet-tone) 28%, transparent);
+}
+
+.page-sheet--single {
+  position: absolute;
+  inset: 14% 17% -10%;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: 8px 8px 0 0;
+}
+
+.artifact-card:hover .page-sheet--single,
+a:hover .page-sheet--single {
+  transform: translateY(-4%);
+}
+
+.page-sheet__face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(5px, 2.4cqi, 10px);
+  padding: 7% 8%;
+}
+
+.page-sheet--single .page-sheet__title {
+  font-size: clamp(11px, 4.4cqi, 16px);
+}
+
+.page-sheet--single .page-sheet__lines {
+  gap: clamp(4px, 1.8cqi, 8px);
+}
+
+.page-sheet--single .page-sheet__line {
+  height: clamp(3px, 1.1cqi, 5px);
+}
+
+.page-sheet__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  color: var(--ds-text-secondary);
+  font-size: clamp(9px, 3.3cqi, 12px);
+  line-height: 1.45;
+}
+
+.page-sheet__face > .page-sheet__summary:first-child {
+  -webkit-line-clamp: 7;
+  color: var(--ds-text-secondary);
+  font-size: clamp(10px, 3.7cqi, 13.5px);
+  line-height: 1.5;
+}
+
+.page-sheet__glyph {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 12%;
+  color: color-mix(in oklch, var(--sheet-tone) 70%, var(--ds-text-muted));
+}
+
+.page-sheet__sketch {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: clamp(4px, 1.8cqi, 8px);
+}
+
+.page-sheet__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(3px, 1.4cqi, 6px);
+}
+
+.page-sheet__tiles > span {
+  height: clamp(10px, 5cqi, 22px);
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--ds-text-primary) 6%, transparent);
+}
+
+.page-sheet__tiles > span:first-child {
+  background: color-mix(in oklch, var(--sheet-tone) 22%, transparent);
+}
+
+.page-sheet__block {
+  flex: 1;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--ds-text-primary) 5%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-sheet {
+    transition: none;
+  }
+}

@@ -83,7 +83,7 @@ class TestTheLockCannotFallBehind:
         ci = _read(CI)
         assert "\n  lock-check:\n" in ci
         assert "run: uv lock --check" in ci
-        rollup = ci[ci.index("\n  test:\n") : ci.index("\n  lint:\n")]
+        rollup = ci[ci.index("\n  test:\n") : ci.index("\n  ejection-retest:\n")]
         assert "lock-check" in rollup.split("needs:")[1].split("\n")[0], (
             "the `test` rollup is the required check — lock-check must gate through it"
         )

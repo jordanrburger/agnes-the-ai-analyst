@@ -50,6 +50,18 @@ def test_an_admin_only_proposal_always_waits_for_a_person(config):
     assert policy_decision(_proposal(payload=payload), config) == "review"
 
 
+@pytest.mark.parametrize("config", [AUTO, TRUSTING_AUTO])
+def test_a_proposal_passed_to_the_decision_owners_always_waits_for_a_person(config):
+    passed = {"by": "curator", "at": "2026-11-18T00:00:00+00:00", "reason": "A partner decides this"}
+    payload = {
+        "domain_ids": ["md_finance"],
+        "conflict_item_ids": [],
+        "approved_upstream": True,
+        "passed_to_owners": passed,
+    }
+    assert policy_decision(_proposal(payload=payload), config) == "review"
+
+
 @pytest.mark.parametrize("config", [None, {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}])
 def test_review_policy_or_no_configuration_never_applies(config):
     assert policy_decision(_proposal(), config) == "review"

@@ -230,3 +230,44 @@ def backlink_counts(artifact_id: str) -> tuple[dict[str, int], bool]:
     if unscanned:
         enqueue_backfill()
     return repo.backlink_counts(artifact_id), unscanned == 0 and cut == 0
+
+
+MAP_MAX_PAGES = 150
+
+
+def page_graph(artifact_id: str, pages: list[dict]) -> dict | None:
+    from collections import deque
+
+    from app.artifacts.knowledge import enabled
+    from src.artifacts.pages import home_page_id
+    from src.repositories import artifact_revision_links_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    if not enabled() or not pages or len(pages) > MAP_MAX_PAGES:
+        return None
+    try:
+        repo = artifact_revision_links_repo()
+    except RequiresPostgresBackend:
+        return None
+    home = home_page_id(artifact_id)
+    visible = {home, *(str(page["id"]) for page in pages)}
+    edges = [(source, target) for source, target in repo.page_edges(artifact_id) if {source, target} <= visible]
+    unscanned, cut = repo.displayed_gaps(artifact_id)
+    if unscanned:
+        enqueue_backfill()
+    following: dict[str, list[str]] = {}
+    for source, target in edges:
+        following.setdefault(source, []).append(target)
+    reached = {home}
+    queue = deque([home])
+    while queue:
+        for target in following.get(queue.popleft(), []):
+            if target not in reached:
+                reached.add(target)
+                queue.append(target)
+    return {
+        "home": home,
+        "edges": edges,
+        "unreachable": [str(page["id"]) for page in pages if str(page["id"]) not in reached],
+        "complete": unscanned == 0 and cut == 0,
+    }

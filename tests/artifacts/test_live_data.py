@@ -69,6 +69,7 @@ class FakeRunner:
         timeout_s: int,
         shared_identity: bool = False,
         http_request: Any = None,
+        inputs: Any = None,
     ):
         self.calls.append(
             {
@@ -78,6 +79,7 @@ class FakeRunner:
                 "timeout_s": timeout_s,
                 "shared_identity": shared_identity,
                 "http_request": http_request,
+                "inputs": inputs,
             }
         )
         outcome = self.results.get(sql, self.default)
@@ -598,7 +600,7 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     # Cached for that viewer alone, for two cadences: the entry must outlive
     # the moment the next refresh becomes due, or a failure then would have
     # no last-good rows to carry forward.
-    key = next(iter(cache.values))
+    key = next(k for k in cache.values if k.startswith("artdata:"))
     assert key.startswith(f"artdata:{pub['id']}:u2:")
     assert cache.ttls[key] == 7200
 
@@ -629,19 +631,36 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
             }
         },
     }
-    calls = {"n": 0}
+    key = live._viewer_cache_key(pub, VIEWER)
+    original_run = runner.run
 
-    def cached(artifact, viewer):
-        calls["n"] += 1
-        # First read (carry-forward) sees nothing; the re-read before the
-        # write sees the newer run that finished meanwhile.
-        return None if calls["n"] == 1 else newer
+    def run_while_a_newer_run_commits(sql, **kw):
+        cache.kv_set(key, json.dumps(newer), ttl_s=3600)
+        return original_run(sql, **kw)
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(runner, "run", run_while_a_newer_run_commits)
     out = live.refresh_viewer(pub, viewer=VIEWER)
     assert out["refreshed"] is False
     assert out["results"]["revenue"]["rows"] == [[42]]
-    assert not cache.values, "the older run must not write over the newer one"
+    assert json.loads(cache.values[key]) == newer, "the older run must not write over the newer one"
+
+
+def test_a_single_query_read_does_not_fetch_the_other_queries_rows(svc, repos, live, runner, cache, monkeypatch):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[["revenue-row"]])
+    runner.results["SELECT 2 AS n FROM orders"] = FakeResult(rows=[["regions-row"]])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    fetched: list[str] = []
+    original = cache.kv_get
+
+    def recording(key: str) -> str | None:
+        value = original(key)
+        fetched.append(value or "")
+        return value
+
+    monkeypatch.setattr(cache, "kv_get", recording)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [["revenue-row"]]
+    assert fetched and not any("regions-row" in value for value in fetched)
 
 
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
@@ -1100,6 +1119,12 @@ def test_an_older_result_id_is_withheld_after_a_manifest_or_settings_change(svc,
     assert released.get_viewer_result(current, result_id, VIEWER)["state"] == "withheld"
 
 
+def _cached_rows(cache, name: str) -> list:
+    catalog = json.loads(next(v for k, v in cache.values.items() if k.startswith("artdata:")))
+    record = cache.values.get(f"artvr-r:{catalog['results'][name].get('result_id')}")
+    return json.loads(record)["rows"] if record else []
+
+
 def _age_viewer_cache(cache, *, seconds: int) -> None:
     """Move every cached viewer stamp into the past (the cadence reads them)."""
     for key, raw in list(cache.values.items()):
@@ -1208,6 +1233,65 @@ def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, liv
     with pytest.raises(ArtifactError) as exc:
         live.manifest(tightened)
     assert exc.value.code == "invalid_queries"
+
+
+def test_manifest_prefetch_parallelizes_only_object_reads_and_preserves_failures(svc, repos, live, store):
+    import threading
+
+    from src.artifacts.live_data import MANIFEST_PREFETCH_WORKERS
+    from src.request_memo import active, request_memo
+
+    pubs = [_artifact(svc, repos, mode="shared") for _ in range(MANIFEST_PREFETCH_WORKERS)]
+    keys = [repos["pub"].get_version(pub["id"], pub["head_version"])["queries_key"] for pub in pubs]
+    store.objects[keys[1]] = b"{invalid"
+    started = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+    reads = []
+    database_threads = []
+    caller_thread = threading.get_ident()
+
+    class GatedStore:
+        def get_bytes(self, key):
+            with lock:
+                reads.append((threading.get_ident(), active()))
+                if len(reads) == len(pubs):
+                    started.set()
+            if not release.wait(timeout=10):
+                raise TimeoutError("object read was not released")
+            if key == keys[2]:
+                return None
+            if key == keys[3]:
+                raise OSError("object read failed")
+            return store.get_bytes(key)
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        database_threads.append(threading.get_ident())
+
+    live.store = GatedStore()
+    engine = repos["data"].engine
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        with request_memo():
+            with live.prefetch_manifests(pubs):
+                assert started.wait(timeout=5)
+                release.set()
+                assert live.manifest(pubs[0]).names == [q["name"] for q in QUERIES]
+                with pytest.raises(ArtifactError) as invalid:
+                    live.manifest(pubs[1])
+                assert invalid.value.code == "invalid_queries"
+                assert live.manifest(pubs[2]).names == []
+                with pytest.raises(OSError, match="object read failed"):
+                    live.manifest(pubs[3])
+            with pytest.raises(ValueError):
+                with live.prefetch_manifests([*pubs, pubs[0]]):
+                    pytest.fail("oversized manifest batch was admitted")
+    finally:
+        release.set()
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert len(reads) == len(pubs)
+    assert all(thread != caller_thread and not memo_active for thread, memo_active in reads)
+    assert database_threads and set(database_threads) == {caller_thread}
 
 
 def test_the_runner_is_capped_by_the_instance_limits(svc, repos, live, runner, limits):
@@ -1543,8 +1627,7 @@ def test_typed_values_are_cached_and_returned_json_safe_by_a_viewer_refresh(svc,
     # Strict encoding: what the reader route hands to JSONResponse must
     # encode with no ``default=`` fallback and no NaN.
     json.dumps(out, allow_nan=False)
-    cached = json.loads(next(iter(cache.values.values())))
-    assert cached["results"]["revenue"]["rows"] == [_TYPED_ROW]
+    assert _cached_rows(cache, "revenue") == [_TYPED_ROW]
 
 
 # -- a snapshot answers for the authority that produced it (review #3) ----
@@ -1690,6 +1773,41 @@ def test_a_refresh_the_audience_rule_no_longer_allows_runs_nothing(svc, repos, l
     assert runner.calls == []
 
 
+def test_a_failed_query_reads_as_one_plain_sentence(svc, repos, live, runner):
+    from fastapi import HTTPException
+
+    from src.source_access.refusals import SourceAccessRefusal
+
+    google = (
+        "403 POST https://bigquery.googleapis.com/bigquery/v2/projects/billing-proj/jobs?prettyPrint=false: "
+        "Caller does not have required permission to use project billing-proj. Grant the caller the "
+        "roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use "
+        "permission, by visiting https://console.developers.google.com/iam-admin/iam/admin?project=billing-proj "
+        "and then retry. Propagation of new permission may take a few minutes to take effect."
+    )
+    runner.results["SELECT 1 AS n FROM orders"] = HTTPException(
+        status_code=502,
+        detail={
+            "kind": "cross_project_forbidden",
+            "message": google,
+            "billing_project": "billing-proj",
+            "data_project": "data-proj",
+            "hint": "Grant the SA roles/serviceusage.serviceUsageConsumer on the billing project billing-proj.",
+        },
+    )
+    runner.results["SELECT 2 AS n FROM orders"] = SourceAccessRefusal(
+        "protected_in_source", hint="You need permission to run BigQuery jobs in project billing-proj."
+    )
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    text = live.snapshot(pub, "revenue")["last_error"]
+    assert "{" not in text and "googleapis.com" not in text and "\n" not in text
+    assert "billing-proj" in text and text.endswith(".")
+    refused = live.snapshot(pub, "regions")["last_error"]
+    assert "protected_in_source" not in refused and "billing-proj" in refused
+
+
 # -- an authorization failure is not a transient one (review #7) ---------
 
 
@@ -1725,8 +1843,7 @@ def test_a_viewer_authorization_failure_evicts_the_cached_rows(svc, repos, live,
     revenue = out["results"]["revenue"]
     assert revenue["rows"] == [] and revenue["refreshed_at"] is None
     assert "not in your stack" in revenue["error"]
-    cached = json.loads(next(iter(cache.values.values())))
-    assert cached["results"]["revenue"]["rows"] == []
+    assert _cached_rows(cache, "revenue") == []
     assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == []
 
 
@@ -1781,20 +1898,19 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     runner.run = run  # type: ignore[method-assign]
     in_gap = threading.Event()
     release = threading.Event()
-    original = live._viewer_cached
+    original = live._viewer_entry_at
     calls: dict[str, int] = {}
 
-    def cached(artifact, viewer):
+    def cached(key):
         name = threading.current_thread().name
         calls[name] = calls.get(name, 0) + 1
-        value = original(artifact, viewer)
-        # older: 1 = cadence, 2 = carry-forward, 3 = the commit's re-read
+        value = original(key)
         if name == "older" and calls[name] == 3:
             in_gap.set()
             release.wait(10)
         return value
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(live, "_viewer_entry_at", cached)
     older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)
@@ -1806,8 +1922,7 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     older.join(10)
     newer.join(10)
 
-    final = json.loads(next(iter(cache.values.values())))
-    assert final["results"]["revenue"]["rows"] == [["newer"]]
+    assert _cached_rows(cache, "revenue") == [["newer"]]
 
 
 # -- usage telemetry (spec 2026-09-26 §2): one data_refresh event per completed run --
@@ -2156,7 +2271,7 @@ def test_a_service_mode_shared_snapshot_is_refused_once_passthrough_is_on(svc, r
     assert live.snapshot(pub, "sessions")["rows"] == [[1]]
 
     _passthrough_mode(monkeypatch)
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
 
     with pytest.raises(SourceAccessRefusal) as exc:
         live.snapshot(pub, "sessions")
@@ -2252,7 +2367,7 @@ def test_a_shared_snapshot_of_a_service_table_is_served_next_to_a_passthrough_ta
     _records_service_bases(monkeypatch, live.runner, [("data-prj", "ops", "web_src")])
     pub = _bq_shared_artifact(svc, repos, live)
     live.refresh_shared(pub, actor_user_id="u1")
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
 
     assert live.snapshot(pub, "sessions")["rows"] == [[1]]
 
@@ -2265,7 +2380,7 @@ def test_a_shared_snapshot_is_refused_when_only_its_own_table_turns_passthrough(
     _service_mode(monkeypatch)
     live.refresh_shared(pub, actor_user_id="u1")
     _set_table_modes(monkeypatch, web_sessions="passthrough")
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
 
     with pytest.raises(SourceAccessRefusal):
         live.snapshot(pub, "sessions")
@@ -2282,3 +2397,66 @@ def test_viewer_cache_stamps_the_mode_of_the_tables_it_reads(svc, repos, live, m
     _set_table_modes(monkeypatch, web_sessions="passthrough")
 
     assert live.snapshot(pub, "sessions", viewer=VIEWER) is None
+
+
+FETCH_BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "github",
+            "tool": "search_issues",
+            "rows_path": "items",
+            "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+        }
+    ],
+    "queries": [
+        {"name": "open_issues", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"},
+        {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+    ],
+}
+
+
+def _unreachable(*_args, **_kwargs):
+    raise AssertionError("a query over fetches reached the catalog")
+
+
+@pytest.mark.parametrize(("switch_on", "code"), [(True, "fetch_execution_unavailable"), (False, "fetches_disabled")])
+def test_a_query_over_fetches_never_reaches_the_catalog_runner(monkeypatch, switch_on, code):
+    from src.artifacts import mcp_fetch_admission
+    from src.artifacts.live_data import LiveDataService
+    from src.artifacts.queries import parse_manifest
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: switch_on)
+    runner = FakeRunner()
+    live = LiveDataService(
+        repo=None,
+        data_repo=None,
+        store=None,
+        runner=runner,
+        cache=FakeCache(),
+        limits={"query_timeout_s": 5, "max_rows_per_query": 10},
+        dependency_resolver=_unreachable,
+    )
+    manifest = parse_manifest(FETCH_BUNDLE)
+    over = manifest.get("open_issues")
+    with pytest.raises(ArtifactError) as run:
+        live._run(over, {"id": "u1"})
+    assert run.value.code == code
+    with pytest.raises(ArtifactError) as resolve:
+        live._resolve_executable(over)
+    assert resolve.value.code == code
+    entry = live._viewer_entry(
+        over,
+        artifact={"id": "a1"},
+        manifest=manifest,
+        viewer={"id": "u1"},
+        http_request=None,
+        previous={"open_issues": {"rows": [[9]], "expires_at": "2999-01-01T00:00:00+00:00"}},
+        prior_cache={},
+        attempt="2026-11-11T00:00:00+00:00",
+        expires_at="2026-11-11T01:00:00+00:00",
+    )
+    assert entry["error_code"] == code and entry["rows"] == [] and entry["row_count"] == 0
+    assert live._query_table_ids(over) == []
+    assert runner.calls == []

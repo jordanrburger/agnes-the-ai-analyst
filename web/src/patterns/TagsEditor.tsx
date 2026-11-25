@@ -121,7 +121,7 @@ export function TagPicker({
                     value={tag}
                     icon={
                       on ? (
-                        <Check aria-hidden size={16} style={{ color: 'var(--ds-primary)' }} />
+                        <Check aria-hidden size={16} style={{ color: 'var(--ds-accent)' }} />
                       ) : (
                         <span />
                       )

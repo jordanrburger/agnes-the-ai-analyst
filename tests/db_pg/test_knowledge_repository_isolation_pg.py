@@ -17,7 +17,7 @@ from src.repositories.knowledge_repositories_pg import KnowledgeRepositoriesPgRe
 pytestmark = pytest.mark.pg
 
 SECRET_FOLDER = "zz-private-folder-7f3a/"
-WRITES = {"create", "delete", "record_push", "set_local_only_paths", "set_indexed_sha", "set_capture_sha"}
+WRITES = {"create", "delete", "record_push", "set_head", "set_local_only_paths", "set_indexed_sha", "set_capture_sha"}
 ZERO = "0" * 40
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t",

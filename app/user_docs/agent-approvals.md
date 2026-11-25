@@ -18,11 +18,20 @@ Open **Settings → Notifications** and find **Agent approvals**. There are thre
 - **Everything.** No cards, including for runs nobody is
   watching.
 
+Your admin sets the highest of these that people may choose on your instance. By default it is
+**Everything except critical**, so **Everything** is offered only where the admin allows it. Settings
+shows only the choices your admin allows. If you chose a level that is now above the limit, the limit
+applies instead, and your choice comes back if the admin raises the limit again.
+
 Some actions always ask, whatever you choose:
 
 - deleting an agent,
 - sharing something with everyone, or making it public,
+- removing the password from a public link,
 - plans the agent wants you to approve before it starts.
+
+Only a person answers a card. An agent, or a script it runs, cannot answer its own cards: the card
+waits for you.
 
 Agnes checks the first two on the server too. If an agent tries to share with everyone or make
 something public from a script, without your OK on a card for that step, Agnes refuses it and the
@@ -47,5 +56,12 @@ never apply to other people who use a shared agent.
 
 ## Only you can change it
 
-Your choice can be changed only by you, signed in to Agnes. An agent, a token or the command line
-cannot raise it.
+Your choice can be changed only by you: signed in to Agnes, or, where your admin allows it, with
+your own full-surface personal token (below). An agent cannot raise it, and neither can Claude or
+the token `agnes auth login` stores.
+
+Where your admin turned it on, you can also see your choice from a terminal with
+`agnes agent approval-level show` (`--agent <name>` for one agent), and change it with
+`agnes agent approval-level set <level>`. From the terminal you can only lower it, with your own
+full-surface personal token; raising it needs you signed in to Agnes. The token `agnes auth login`
+stores can only read it. Claude can tell you your choice, but not change it.

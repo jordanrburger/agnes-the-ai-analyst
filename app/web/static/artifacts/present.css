@@ -9,12 +9,6 @@
  * inside that document is blocked by the browser. An inline '<style>' is
  * the only channel.
  *
- * Every background is written 'var(--token, #hex)': the fallback form keeps
- * this working in a document that has none of Agnes's design tokens, and
- * also satisfies the raw-hex design guard. Dark values live under
- * 'prefers-color-scheme', the only theme signal available inside somebody
- * else's document.
- *
  * Class prefix 'agnes-present-' and a z-index just under the 32-bit
  * ceiling, same reasoning as the reader menu's 'pubmenu-' sheet.
  */
@@ -53,51 +47,87 @@ html.agnes-presenting.agnes-present-scroll body {
   transform-origin: top left;
 }
 
+:where(:root) {
+  --agnes-present-line: #e4e7ee;
+  --agnes-present-panel: #ffffff;
+  --agnes-present-ink: #0e1020;
+  --agnes-present-muted: #5d6577;
+  --agnes-present-hover: #f0f2f6;
+  --agnes-present-focus: #4f5bd5;
+  --agnes-present-accent: var(--agnes-present-focus);
+  --agnes-present-accent-soft: #eceefc;
+  --agnes-present-lift: color-mix(in srgb, var(--agnes-present-ink) 16%, transparent);
+}
 .agnes-present-chrome {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
   z-index: 2147483000;
   display: flex;
   align-items: center;
-  gap: .6rem;
-  padding: .55rem .9rem;
-  border-top: 1px solid var(--agnes-present-line, #d8e0ea);
-  background: var(--agnes-present-panel, #ffffff);
-  color: var(--agnes-present-ink, #0d1622);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: .82rem;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--agnes-present-line);
+  border-radius: 12px;
+  background: var(--agnes-present-panel);
+  color: var(--agnes-present-ink);
+  box-shadow: 0 8px 28px var(--agnes-present-lift);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
 }
 .agnes-present-chrome[hidden] { display: none; }
 .agnes-present-chrome button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 32px;
+  height: 32px;
   font: inherit;
+  font-weight: 500;
   cursor: pointer;
-  padding: .3rem .6rem;
-  border-radius: 6px;
-  border: 1px solid var(--agnes-present-line, #d8e0ea);
-  background: var(--agnes-present-paper, #f6f8fb);
-  color: var(--agnes-present-ink, #0d1622);
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--agnes-present-ink);
 }
-.agnes-present-chrome button:hover { border-color: var(--agnes-present-accent, #1442e0); }
-.agnes-present-chrome button:focus-visible { outline: 2px solid var(--agnes-present-ink, #0d1622); outline-offset: 2px; }
-.agnes-present-counter { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.agnes-present-spacer { flex: 1; }
+.agnes-present-chrome button.agnes-present-icon { padding: 0 0 2px; width: 32px; font-size: 20px; font-weight: 400; color: var(--agnes-present-muted); }
+.agnes-present-chrome button:hover { background: var(--agnes-present-hover); color: var(--agnes-present-ink); }
+.agnes-present-chrome button:disabled { opacity: .4; cursor: default; background: transparent; }
+.agnes-present-chrome button[aria-expanded="true"] { background: var(--agnes-present-accent-soft); color: var(--agnes-present-accent); }
+.agnes-present-chrome button:focus-visible { outline: 2px solid var(--agnes-present-focus); outline-offset: 1px; }
+.agnes-present-counter { min-width: 52px; text-align: center; color: var(--agnes-present-muted); font-variant-numeric: tabular-nums; }
+.agnes-present-spacer { width: 1px; height: 20px; margin: 0 4px; background: var(--agnes-present-line); }
+
+@media (max-width: 359px) {
+  .agnes-present-chrome button { padding: 0 6px; }
+  .agnes-present-counter { min-width: 40px; }
+  .agnes-present-spacer { margin: 0 2px; }
+}
 
 .agnes-present-list {
   position: fixed;
-  right: .9rem;
-  bottom: 3.6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 52px);
   z-index: 2147483001;
   width: min(20rem, calc(100vw - 2rem));
   max-height: min(28rem, calc(100vh - 6rem));
   overflow: auto;
-  border: 1px solid var(--agnes-present-line, #d8e0ea);
-  border-radius: 10px;
-  background: var(--agnes-present-panel, #ffffff);
-  color: var(--agnes-present-ink, #0d1622);
-  box-shadow: 0 10px 34px rgba(13, 22, 34, .22);
-  padding: .5rem;
+  border: 1px solid var(--agnes-present-line);
+  border-radius: 12px;
+  background: var(--agnes-present-panel);
+  color: var(--agnes-present-ink);
+  box-shadow: 0 8px 28px var(--agnes-present-lift);
+  padding: 6px;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
 }
 .agnes-present-list[hidden] { display: none; }
 .agnes-present-list button {
@@ -106,37 +136,69 @@ html.agnes-presenting.agnes-present-scroll body {
   text-align: left;
   font: inherit;
   cursor: pointer;
-  padding: .4rem .5rem;
+  padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--agnes-present-ink, #0d1622);
+  color: var(--agnes-present-ink);
 }
 .agnes-present-list button:hover,
 .agnes-present-list button:focus-visible {
-  background: var(--agnes-present-accent-soft, #e7ecfd);
+  background: var(--agnes-present-hover);
   outline: none;
 }
+.agnes-present-list button[aria-selected="true"] { background: var(--agnes-present-accent-soft); color: var(--agnes-present-accent); }
+
+.agnes-present-hint {
+  position: fixed;
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--agnes-present-line);
+  border-radius: 999px;
+  background: var(--agnes-present-panel);
+  color: var(--agnes-present-ink);
+  box-shadow: 0 8px 28px var(--agnes-present-lift);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.agnes-present-hint-icon { font-size: 16px; color: var(--agnes-present-accent); }
+.agnes-present-hint button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--agnes-present-muted);
+  font: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+.agnes-present-hint button:hover { background: var(--agnes-present-hover); color: var(--agnes-present-ink); }
+.agnes-present-hint button:focus-visible { outline: 2px solid var(--agnes-present-focus); outline-offset: 1px; }
 
 @media (prefers-color-scheme: dark) {
-  .agnes-present-chrome {
-    border-top-color: #22303f;
-    background: #111a25;
-    color: #e7edf5;
+  :where(:root) {
+    --agnes-present-line: #2a2e40;
+    --agnes-present-panel: #181a26;
+    --agnes-present-ink: #e9ebf2;
+    --agnes-present-muted: #a3a9b8;
+    --agnes-present-hover: #21243a;
+    --agnes-present-focus: #8b94f5;
+    --agnes-present-accent: var(--agnes-present-focus);
+    --agnes-present-accent-soft: #262a4d;
+    --agnes-present-lift: rgba(0, 0, 0, .5);
   }
-  .agnes-present-chrome button {
-    border-color: #22303f;
-    background: #0b1119;
-    color: #e7edf5;
-  }
-  .agnes-present-chrome button:hover { border-color: #7aa2ff; }
-  .agnes-present-list {
-    border-color: #22303f;
-    background: #111a25;
-    color: #e7edf5;
-    box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
-  }
-  .agnes-present-list button { color: #e7edf5; }
-  .agnes-present-list button:hover,
-  .agnes-present-list button:focus-visible { background: #16233d; }
 }

@@ -26,6 +26,59 @@ import os
 # in the handler body, a liveness/build-info probe, or a manual
 # get_optional_user + explicit 401/redirect check).
 _EXEMPT: dict[str, str] = {
+    "/api/v1/computers/{computer_id}/logins/extension/poll": (
+        "system-to-system call from the saved-logins filler inside a computer's browser, which holds no user "
+        "session by design; the computer's own X-Agnes-Computer-Token is checked IN the handler against its vault "
+        "row with hmac.compare_digest, and the answer is a signed grant, never a login value. See "
+        "src/computers/logins.py::next_request"
+    ),
+    "/api/v1/computers/{computer_id}/logins/extension/redeem": (
+        "system-to-system call from the saved-logins filler inside a computer's browser, which holds no user "
+        "session by design; the computer's own X-Agnes-Computer-Token is checked IN the handler with "
+        "hmac.compare_digest, and the signed, single-use, unexpired fill grant must verify with it and name a tab "
+        "on the login's own site. See src/computers/logins.py::redeem"
+    ),
+    "/api/v1/computers/{computer_id}/logins/extension/result": (
+        "system-to-system call from the saved-logins filler inside a computer's browser, which holds no user "
+        "session by design; the computer's own X-Agnes-Computer-Token is checked IN the handler with "
+        "hmac.compare_digest, and the body carries field kinds and an error code, never a value. See "
+        "src/computers/logins.py::report"
+    ),
+    "/api/v1/computers/{computer_id}/teach/extension/poll": (
+        "system-to-system call from the recorder inside a computer's browser, which holds no user session by "
+        "design; the computer's own X-Agnes-Computer-Token is checked IN the handler against its vault row with "
+        "hmac.compare_digest, and the answer is a recording flag and a test step, never a secret. See "
+        "src/computers/teach.py::next_command"
+    ),
+    "/api/v1/computers/{computer_id}/teach/extension/steps": (
+        "system-to-system call from the recorder inside a computer's browser, which holds no user session by "
+        "design; the computer's own X-Agnes-Computer-Token is checked IN the handler with hmac.compare_digest, "
+        "only the allowed step fields are kept, trimmed, with saved passwords hidden. See "
+        "src/computers/teach.py::ingest"
+    ),
+    "/api/v1/computers/{computer_id}/teach/extension/result": (
+        "system-to-system call from the recorder inside a computer's browser, which holds no user session by "
+        "design; the computer's own X-Agnes-Computer-Token is checked IN the handler with hmac.compare_digest, "
+        "and the body carries an ok flag and an error code. See src/computers/teach.py::report_result"
+    ),
+    "/api/v1/computers/{computer_id}/login-store/extension/poll": (
+        "system-to-system call from the helper in the owner's browser inside a computer, which holds no user "
+        "session by design; the computer's own X-Agnes-Computer-Token is checked IN the handler against its vault "
+        "row with hmac.compare_digest, and the answer is a capture flag, never a value. See "
+        "src/computers/login_store.py::next_command"
+    ),
+    "/api/v1/computers/{computer_id}/login-store/capture": (
+        "system-to-system call from the helper in the owner's browser inside a computer, which holds no user "
+        "session by design; the computer's own X-Agnes-Computer-Token is checked IN the handler with "
+        "hmac.compare_digest, a capture must have been requested by a hand back, and the answer carries counts "
+        "only. See src/computers/login_store.py::capture"
+    ),
+    "/api/v1/computers/{computer_id}/login-store/extension/values": (
+        "system-to-system call from the helper in an agent's browser profile inside a computer, which holds no "
+        "user session by design; the computer's own X-Agnes-Computer-Token is checked IN the handler with "
+        "hmac.compare_digest, the values are limited to the computer's allowed sites and every release is audited "
+        "with counts. See src/computers/login_store.py::values"
+    ),
     "/api/health": "liveness probe — no secrets, must be reachable pre-auth",
     "/api/data-apps/runner-events": (
         "system-to-system audit report from the apps-runner sidecar, which holds "
@@ -158,6 +211,11 @@ _EXEMPT: dict[str, str] = {
         "served (Devin Review on #1272). Unauthenticated callers still get "
         "401 and the preview token is pinned to the slug being polled; "
         "tests/test_data_apps_proxy.py covers both"
+    ),
+    "/api/artifacts/thumbs": (
+        "uses Depends(get_optional_user) plus a manual 401 in the handler body so the refusal carries "
+        "Cache-Control: no-store; every returned thumbnail passes the per-artifact read check "
+        "(src/artifacts/thumbs.py::bundle_hashes)"
     ),
     "/api/initial-workspace.zip": (
         "uses Depends(get_optional_user) plus a manual 401/redirect check in the "

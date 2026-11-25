@@ -571,8 +571,7 @@ def test_the_registered_mcp_command_is_recognised_as_a_server(monkeypatch, profi
     from cli.commands import global_scope
 
     monkeypatch.setattr(global_scope, "_profile", lambda: profile)
-    monkeypatch.setattr(global_scope, "_agnes_binary", lambda: _BIN)
-    argv = global_scope._mcp_add_argv(["claude"])
+    argv = global_scope._mcp_add_argv(["claude"], _BIN)
     registered = argv[argv.index("--") + 1 :]
 
     assert h._launcher_in(subprocess.list2cmdline(registered)) == _BIN

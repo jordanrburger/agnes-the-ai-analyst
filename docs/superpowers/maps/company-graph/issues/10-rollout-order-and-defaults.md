@@ -42,8 +42,19 @@ narrowed `/library` page never shows the graph card. Customer instances on a rel
 
 **Step 2 is built (9 Nov).** #6833 merged organisation nodes behind `graph_record_organisations`, off by default. Before it goes on
 anywhere, rerun the live real-auth leak check on the merged code: the last run predates the review route's access fixes.
-The rerun came back clean, and it led to #6945, which closes a merge log leak. On internal the switch stays off until #6945 lands and
-Jordan chooses. The list will be curated (ticket 05), not the whole CRM account table.
+The rerun came back clean, and it led to #6945, which closes a merge log leak. #6945 merged on 9 Nov, so turning the switch on for
+internal is now only Jordan's choice. The list is the whole CRM account table behind a common-word gate (Jordan, 13 Nov, ticket 05),
+which replaced the curated list ruled on 9 Nov.
+
+## Gate checks (18 Nov, TEAG-2226)
+
+| Check | Result | Evidence |
+|---|---|---|
+| First record claim on an instance with document claims and unbuilt stats | **Failed, fixed** | On a local synthetic graph, one record claim zeroed every document read (facets, type counts, per-collection counts, collection summary, `graph edges`) for a non-admin, an admin and an unrestricted reader. The readers switch to stats when any stats row exists, and the claim wrote one. A scoped rebuild after a merge, consolidation or file reassign did the same. Now neither writes stats while they are unbuilt, so only the full rebuild turns them on. A regression test covers both paths and the rebuilt case. Internal has no document claims, so it was never exposed. |
+| Questions 1 to 3 of ticket 07 | **1 and 3 pass; 2 passes once `graph_record_unknown_sources` is on** | Rerun read-only on internal, identical to 9 Nov (ticket 07). |
+| Source parity for a real non-admin | **Deferred by Jordan (18 Nov), still open before any customer** | The instrument is built: `scripts/leak_matrix_source_parity.py` writes the declaration and `leak_matrix.py --redact` prints labels, statuses and counts only. The run needs Jordan's own non-admin login's token, and he chose to skip it for now. |
+| Type-only search inside 20 s on a large record type | Not part of this check | TEAG-2225. |
+| The customer question with the entity list | Not part of this check | Organisations are off on internal. |
 
 ## Ruling (Jordan, 4 Nov)
 
@@ -64,7 +75,7 @@ Accepted with it as defaults:
    1. Record route on the internal instance.
    2. Organisations from an entity list, on internal.
    3. Artifact mentions of organisations, on internal, labelled as mentions. These replace "about" links (Jordan, 9 Nov; ticket 02),
-      and wait for a read-only measurement on the curated entity list.
+      and match the whole CRM account table through a common-word gate (Jordan, 13 Nov), once legal clears the word list's licence.
    4. A customer running in collection mode.
    5. Instances in SharePoint document mode, once ticket 13 is done.
    6. Other declared claims and extraction, later and separately.

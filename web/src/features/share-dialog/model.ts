@@ -1,6 +1,14 @@
-import { statusMessage } from '../../api/errorMessages'
+import { audienceExceededMessage, statusMessage } from '../../api/errorMessages'
 import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { endErrorMessage } from '../artifact-detail/accessEnds'
+
+const END_ERRORS = [
+  'invalid_access_end',
+  'access_end_in_past',
+  'access_end_without_access',
+  'access_end_owner_only',
+]
 
 export type ShareLevel = 'read' | 'contribute' | 'manage'
 
@@ -8,6 +16,18 @@ export interface ShareGroup {
   id: string
   name: string
   is_everyone: boolean
+  key?: string
+}
+
+export function sharedGroupNames(groups: readonly ShareGroup[]): Set<string> {
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const group of groups) {
+    const name = group.name.toLowerCase()
+    if (seen.has(name)) shared.add(name)
+    seen.add(name)
+  }
+  return shared
 }
 
 export interface DeclinedShare {
@@ -25,10 +45,19 @@ export interface ShareState {
   locked_groups?: { group_id: string; name: string }[] | null
   levels?: Record<string, string> | null
   users?:
-    | { user_id: string; email?: string | null; name?: string | null; level?: string | null }[]
+    | {
+        user_id: string
+        email?: string | null
+        name?: string | null
+        level?: string | null
+        ends_at?: string | null
+        data_approval?: { id: string; state: string } | null
+      }[]
     | null
+  group_ends?: Record<string, { ends_at: string; ended?: boolean }> | null
   audience?: string | null
   visibility?: string
+  share_generation?: number | null
 }
 
 export interface OpenRequest {
@@ -40,6 +69,10 @@ export interface OpenRequest {
   draft?: boolean
   isAdmin?: boolean
   usable?: boolean
+  linkUrl?: string | null
+  linkTitle?: string | null
+  publicLinks?: boolean
+  instanceName?: string | null
   editPeople?: boolean
 }
 
@@ -48,6 +81,7 @@ export interface SharePerson {
   email: string
   name: string
   level: string
+  endsAt?: string | null
 }
 
 export interface Model {
@@ -69,6 +103,9 @@ export interface Model {
   cleared: Record<string, true>
   added: string[]
   levels: Record<string, string>
+  groupEnds: Record<string, string | null>
+  groupEndsAtOpen: Record<string, string | null>
+  generation: number | null
 }
 
 export const EVERYONE = 'everyone'
@@ -88,6 +125,91 @@ export function levelOptionsFor(resourceType: string): readonly (readonly [strin
   return []
 }
 
+function peopleOf(state: ShareState): SharePerson[] {
+  return (state.users ?? []).map((u) => ({
+    id: u.user_id,
+    email: u.email ?? '',
+    name: u.name || u.email || u.user_id,
+    level: u.level || 'read',
+    endsAt: u.ends_at ?? null,
+  }))
+}
+
+function rebasePeople(model: Model, fresh: SharePerson[]): SharePerson[] {
+  const before = new Map(model.peopleAtOpen.map((p) => [p.id, p]))
+  const saved = new Map(fresh.map((p) => [p.id, p]))
+  const kept = model.people.flatMap((p): SharePerson[] => {
+    const was = before.get(p.id)
+    const now = saved.get(p.id)
+    const levelEdited = !was || was.level !== p.level
+    const endEdited = was ? !sameMoment(was.endsAt, p.endsAt) : Boolean(p.endsAt)
+    if (!now) return was && !levelEdited && !endEdited ? [] : [p]
+    return [
+      {
+        ...now,
+        level: levelEdited ? p.level : now.level,
+        endsAt: endEdited ? (p.endsAt ?? null) : (now.endsAt ?? null),
+      },
+    ]
+  })
+  const known = new Set([...before.keys(), ...model.people.map((p) => p.id)])
+  return [...kept, ...fresh.filter((p) => !known.has(p.id))]
+}
+
+function rebaseRecord<T>(
+  local: Record<string, T>,
+  before: Record<string, T>,
+  fresh: Record<string, T>,
+  empty: T,
+): Record<string, T> {
+  const out = { ...fresh }
+  for (const key of new Set([...Object.keys(local), ...Object.keys(before)])) {
+    const mine = local[key] ?? empty
+    if (mine !== (before[key] ?? empty)) out[key] = mine
+  }
+  return out
+}
+
+function sameMoment(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? null) === (b ?? null)
+}
+
+export function withArrivals(model: Model, state: ShareState): Model {
+  if (!model.artifact) return model
+  const generation = state.share_generation ?? null
+  if (generation !== null && model.generation !== null && generation < model.generation)
+    return model
+  const locked = (state.locked_groups ?? []).map((lg) => ({ id: lg.group_id, name: lg.name }))
+  const lockedIds = new Set(locked.map((l) => l.id))
+  const shareable = new Set(model.groups.map((g) => g.id))
+  const granted = [
+    ...new Set([...(state.group_ids ?? []), ...Object.keys(state.levels ?? {})]),
+  ].filter((g) => shareable.has(g) && !lockedIds.has(g))
+  const groupEnds = Object.fromEntries(
+    Object.entries(state.group_ends ?? {}).map(([g, end]) => [g, end.ends_at]),
+  )
+  const fresh = peopleOf(state)
+  return {
+    ...model,
+    granted,
+    locked,
+    audience: state.audience ?? null,
+    added: model.added.filter((g) => !granted.includes(g)),
+    removed: Object.fromEntries(
+      Object.entries(model.removed).filter(
+        ([g]) => granted.includes(g) || model.pending.includes(g),
+      ),
+    ),
+    levels: rebaseRecord(model.levels, model.levelsAtOpen, state.levels ?? {}, 'read'),
+    levelsAtOpen: { ...state.levels },
+    people: rebasePeople(model, fresh),
+    peopleAtOpen: fresh,
+    groupEnds: rebaseRecord(model.groupEnds, model.groupEndsAtOpen, groupEnds, null),
+    groupEndsAtOpen: groupEnds,
+    generation: generation ?? model.generation,
+  }
+}
+
 export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareState): Model {
   const shareable = new Set(groups.map((g) => g.id))
   const locked = (state.locked_groups ?? []).map((lg) => ({ id: lg.group_id, name: lg.name }))
@@ -96,12 +218,10 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     (ids ?? []).filter((g) => shareable.has(g) && !lockedIds.has(g))
   const agent = opts.resourceType === 'agent' || !!opts.usable
   const artifact = opts.resourceType === 'artifact'
-  const people = (state.users ?? []).map((u) => ({
-    id: u.user_id,
-    email: u.email ?? '',
-    name: u.name || u.email || u.user_id,
-    level: u.level || 'read',
-  }))
+  const people = peopleOf(state)
+  const groupEnds = Object.fromEntries(
+    Object.entries(artifact ? (state.group_ends ?? {}) : {}).map(([g, end]) => [g, end.ends_at]),
+  )
   return {
     agent,
     approval: !!opts.approvalRequired,
@@ -123,7 +243,63 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     cleared: {},
     added: [],
     levels: { ...state.levels },
+    groupEnds,
+    groupEndsAtOpen: { ...groupEnds },
+    generation: artifact ? (state.share_generation ?? null) : null,
   }
+}
+
+export function endKey(m: Model, id: string): string {
+  return isEveryoneId(m, id) ? EVERYONE : id
+}
+
+export function groupEndsBody(m: Model): Record<string, string | null> | null {
+  if (!m.artifact) return null
+  const live = new Set([...m.granted.filter((g) => !m.removed[g]), ...m.added])
+  const body: Record<string, string | null> = {}
+  for (const id of live) {
+    const key = endKey(m, id)
+    const now = m.groupEnds[key] ?? null
+    if (now !== (m.groupEndsAtOpen[key] ?? null)) body[key] = now
+  }
+  return Object.keys(body).length > 0 ? body : null
+}
+
+export function setGroupEnds(m: Model, id: string, endsAt: string | null): Model {
+  return { ...m, groupEnds: { ...m.groupEnds, [endKey(m, id)]: endsAt } }
+}
+
+export function setPersonEnds(m: Model, id: string, endsAt: string | null): Model {
+  return { ...m, people: m.people.map((p) => (p.id === id ? { ...p, endsAt } : p)) }
+}
+
+function personEndChanged(m: Model, p: SharePerson): boolean {
+  const before = m.peopleAtOpen.find((held) => held.id === p.id)
+  return (p.endsAt ?? null) !== (before?.endsAt ?? null)
+}
+
+export function endChangeOf(m: Model): { name: string; endsAt: string | null } | null {
+  const c = changes(m)
+  const other =
+    c.asks +
+    c.gives +
+    c.removes +
+    c.withdraws +
+    c.levels +
+    c.peopleAdded +
+    c.peopleRemoved +
+    c.peopleLevels
+  const people = m.people.filter(
+    (p) => m.peopleAtOpen.some((held) => held.id === p.id) && personEndChanged(m, p),
+  )
+  const groups = Object.entries(groupEndsBody(m) ?? {})
+  if (other > 0 || people.length + groups.length !== 1) return null
+  const person = people[0]
+  if (person) return { name: person.name, endsAt: person.endsAt ?? null }
+  const group = groups[0]
+  if (!group) return null
+  const [key, endsAt] = group
+  return { name: key === EVERYONE ? 'Everyone' : (groupName(m, key) ?? 'this group'), endsAt }
 }
 
 export function groupName(m: Model, id: string): string | null {
@@ -168,7 +344,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
         id,
         kind: 'added',
         name: groupName(m, id) || again?.group_name || 'A group',
-        status: again ? 'Will ask again' : m.approval ? 'Will ask' : 'Will get access',
+        status: again ? 'Will ask again' : m.approval ? 'Will ask' : 'New',
         tone: 'info',
         meta: m.approval
           ? everyone
@@ -176,7 +352,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
             : 'An admin reviews it after you save'
           : everyone
             ? 'Every account, including people who join later'
-            : 'Gets access when you save',
+            : '',
         level: m.levelOptions.length > 0 && !everyone ? m.levels[id] || 'read' : null,
         quote: again?.note ? again.note.trim() : '',
         actions: [{ act: 'undo-add', label: again ? 'Undo' : 'Remove' }],
@@ -336,6 +512,13 @@ export function changes(m: Model): Changes {
   }
 }
 
+export function endChanges(m: Model): number {
+  const people = m.people.filter(
+    (p) => m.peopleAtOpen.some((held) => held.id === p.id) && personEndChanged(m, p),
+  ).length
+  return people + Object.keys(groupEndsBody(m) ?? {}).length
+}
+
 export function peopleChanges(
   m: Model,
 ): Pick<Changes, 'peopleAdded' | 'peopleRemoved' | 'peopleLevels'> {
@@ -350,7 +533,10 @@ export function peopleChanges(
 
 export function peopleDirty(m: Model): boolean {
   const c = peopleChanges(m)
-  return c.peopleAdded + c.peopleRemoved + c.peopleLevels > 0
+  return (
+    c.peopleAdded + c.peopleRemoved + c.peopleLevels > 0 ||
+    m.people.some((p) => personEndChanged(m, p))
+  )
 }
 
 export function groupsDirty(m: Model): boolean {
@@ -358,12 +544,27 @@ export function groupsDirty(m: Model): boolean {
   return c.asks + c.gives + c.removes + c.withdraws + c.levels > 0
 }
 
-export function peopleBody(m: Model): { email: string; level: string }[] | null {
-  return peopleDirty(m) ? m.people.map((p) => ({ email: p.email, level: p.level })) : null
+export function peopleBody(
+  m: Model,
+): { email: string; level: string; ends_at?: string | null }[] | null {
+  return peopleDirty(m) ? everyPerson(m) : null
+}
+
+export function everyPerson(m: Model) {
+  return m.people.map((p) => ({
+    email: p.email,
+    level: p.level,
+    ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
+  }))
 }
 
 export function addPerson(m: Model, person: SharePerson): Model {
-  return m.people.some((p) => p.id === person.id) ? m : { ...m, people: [...m.people, person] }
+  if (m.people.some((p) => p.id === person.id)) return m
+  const held = m.peopleAtOpen.find((p) => p.id === person.id)
+  return {
+    ...m,
+    people: [...m.people, held ? { ...person, endsAt: held.endsAt ?? null } : person],
+  }
 }
 
 export function setPersonLevel(m: Model, id: string, level: string): Model {
@@ -379,7 +580,7 @@ export function clearedDeclines(m: Model): string[] {
 }
 
 export function needsSharingSave(m: Model): boolean {
-  return groupsDirty(m) || peopleDirty(m)
+  return groupsDirty(m) || peopleDirty(m) || groupEndsBody(m) !== null
 }
 
 export function joinNames(list: string[]): string {
@@ -434,6 +635,8 @@ export function changeSummary(m: Model): Summary {
   if (c.peopleLevels)
     parts.push(`changes the role of ${pluralize(c.peopleLevels, 'person', 'people')}`)
   if (c.clears) parts.push(`clears ${pluralize(c.clears, 'decline', 'declines')}`)
+  const ends = endChanges(m)
+  if (ends) parts.push(`changes ${pluralize(ends, 'access end date', 'access end dates')}`)
   const dirty = parts.length > 0
   let text = dirty ? `Saving ${joinNames(parts)}.` : 'No changes yet.'
   if (c.asks) text += " You'll get a notification when an admin decides."
@@ -462,7 +665,11 @@ export function availableGroups(m: Model, query: string): ShareGroup[] {
   ])
   const q = query.trim().toLowerCase()
   return m.groups
-    .filter((g) => !listed.has(g.id) && (!q || g.name.toLowerCase().includes(q)))
+    .filter(
+      (g) =>
+        !listed.has(g.id) &&
+        (!q || g.name.toLowerCase().includes(q) || (g.key ?? '').toLowerCase().includes(q)),
+    )
     .sort((a, b) => Number(b.is_everyone) - Number(a.is_everyone))
 }
 
@@ -534,16 +741,49 @@ function friendlySaveError(status: number, detail: unknown): string {
   return "Sharing couldn't be saved. Try again."
 }
 
+export const SHARE_CHANGED =
+  'Sharing changed in the meantime, so nothing was saved. The list shows what is saved now with your changes kept. Check it and save again.'
+export const SAVE_UNCONFIRMED =
+  "We couldn't confirm whether this was saved. The list shows what is saved now with your other changes kept. Check it and save again."
+export const RELOAD_FAILED =
+  "We couldn't load what is saved now. Close Share, open it again and check who has access."
+
 export function sharingSaveError(status: number, detail: unknown, agent: boolean): string {
   if (status === 401) return statusMessage(status)
+  if (detail === 'share_changed_since') return SHARE_CHANGED
   return agent
     ? friendlySaveError(status, detail)
     : (peopleSaveError(detail) ?? "Sharing couldn't be saved. Try again.")
 }
 
+const APPROVAL_ERRORS: Record<string, string> = {
+  data_tables_changed:
+    'What this artifact reads changed while you decided, so nothing was saved. Look at the tables again, then allow the data.',
+  data_tables_unknown:
+    'The tables this artifact reads could not be worked out, so nothing was saved. Check that its queries work.',
+  approval_without_access:
+    'The data can be allowed only to a person the artifact is shared with directly. Nothing was saved.',
+  approval_not_needed:
+    'The service account may already serve this person, so there is nothing to allow. Nothing was saved.',
+}
+
 function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
-  const { error, email } = detail as { error?: unknown; email?: unknown }
+  const { error, email, message, hint } = detail as {
+    error?: unknown
+    email?: unknown
+    message?: unknown
+    hint?: unknown
+  }
+  if (typeof error === 'string' && APPROVAL_ERRORS[error]) return APPROVAL_ERRORS[error]
+  if (error === 'audience_exceeded') return audienceExceededMessage({ message, hint })
+  if (typeof error === 'string' && END_ERRORS.includes(error)) return endErrorMessage(error)
+  if (error === 'service_app_share_admin_only')
+    return typeof message === 'string' && message
+      ? message
+      : 'Only an admin shares an app that runs as a service account. Ask an admin to share it.'
+  if (error === 'group_not_shareable')
+    return 'You can change access only for groups you are in. Ask an admin for the others.'
   if (error !== 'unknown_user') return null
   return typeof email === 'string' && email
     ? `No Agnes account for ${email}.`

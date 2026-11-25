@@ -208,6 +208,21 @@ def test_a_failed_setup_change_restores_only_rows_that_still_hold_what_it_wrote(
     repo.restore_schedule_if_unchanged("ag-cas", "deleted", None, before)
     assert schedules.get_by_name("ag-cas", "deleted")["prompt"] == "before"
 
+    zoned = {"schedule": "daily 09:00", "prompt": "before", "enabled": True, "timezone": "America/New_York"}
+    converted = {"schedule": "daily 13:00", "prompt": "before", "enabled": True, "timezone": None}
+    schedules.create(id="s-zoned", agent_id="ag-cas", name="zoned", **converted)
+    repo.restore_schedule_if_unchanged("ag-cas", "zoned", converted, zoned)
+    repo.restore_schedule_if_unchanged("ag-cas", "zoned-deleted", None, zoned)
+    for name in ("zoned", "zoned-deleted"):
+        row = schedules.get_by_name("ag-cas", name)
+        assert (row["schedule"], row["timezone"]) == ("daily 09:00", "America/New_York")
+
+    legacy = {"schedule": "daily 09:00", "prompt": "legacy", "enabled": True}
+    schedules.create(id="s-legacy", agent_id="ag-cas", name="legacy", timezone="Europe/Paris", **legacy)
+    repo.restore_schedule_if_unchanged("ag-cas", "legacy", legacy, zoned)
+    row = schedules.get_by_name("ag-cas", "legacy")
+    assert (row["prompt"], row["timezone"]) == ("before", "Europe/Paris")
+
     repo.set_priorities("ag-cas", "mine")
     repo.restore_priorities_if_unchanged("ag-cas", "mine", "before")
     assert repo.get_priorities("ag-cas") == "before"
@@ -243,3 +258,25 @@ def test_new_own_routines_stop_at_the_limit_when_writers_race(tmp_path, monkeypa
 
     assert outcomes == [201, 400, 400, 400, 400, 400]
     assert agent_schedules_repo().count_for_agent("ag-cap") == MAX_SCHEDULES_PER_AGENT
+
+
+def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations", "agent_chat_setup")
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    tokens = _make_owner_and_group()
+    from app import switches
+    from app.chat.agent_profile import build_profile
+    from src.agent_craft import craft_text
+    from src.chief_of_staff.making import SECTION_TITLE
+    from src.repositories import agents_repo
+
+    mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
+    assert mine.status_code == 200, mine.text
+    agent = agents_repo().get_by_id(mine.json()["id"])
+    on = build_profile(agent, surface="web")
+    assert on is not None and SECTION_TITLE in on.claude_md and craft_text() in on.claude_md
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "agent_chat_setup" and real(name))
+    off = build_profile(agent, surface="web")
+    assert off is not None and SECTION_TITLE not in off.claude_md and craft_text() not in off.claude_md

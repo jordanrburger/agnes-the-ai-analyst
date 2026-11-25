@@ -6,14 +6,20 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.agent_builder import PATCHABLE, _sanitize_patch
-from app.api.agent_settings_change_out import AgentSettingsChangeOut, CurrentAgentSettingsOut, SecretCardResponse
+from app.api import agent_settings_level as level
+from app.api.agent_settings_change_out import (
+    AgentSettingsChangeListOut,
+    AgentSettingsChangeOut,
+    CurrentAgentSettingsOut,
+    SecretCardResponse,
+)
 from app.api.agent_settings_fields import (
     SETTINGS,
     Ctx,
@@ -25,14 +31,37 @@ from app.api.agent_settings_fields import (
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session
-from app.auth.access import require_agent_profiles_enabled
+from app.auth.access import is_admin_session, require_agent_profiles_enabled
+from app.auth.agent_surface_parity import (
+    require_enabled as require_surface_parity,
+)
+from app.auth.agent_surface_parity import (
+    require_human_credential_to_raise,
+    require_person_credential_for_agents,
+    require_session_or_person_credential,
+)
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.chat import approval_level
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
+from src.agent_chat_setup.switch import enabled as chat_setup_enabled
 from src.agent_chat_setup.switch import require_enabled
 from src.audit_helpers import log_safe
+from src.people import capabilities as caps
 from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
+from src.people.agent_responsibilities import (
+    BY_AGENT,
+    CapabilityLimitReached,
+    apply_capabilities,
+    apply_responsibilities,
+    held_capabilities,
+    origins_of,
+    proposed_capability_names,
+    texts_of,
+)
+from src.people.place import place_settings
 from src.repositories import (
+    capabilities_repo,
     agent_schedules_repo,
     agent_settings_changes_repo,
     agent_settings_versions_repo,
@@ -51,10 +80,18 @@ router = APIRouter(
     dependencies=[Depends(require_agent_profiles_enabled), Depends(require_enabled)],
 )
 
+undo_router = APIRouter(
+    prefix="/api/v1/agent-settings-changes",
+    tags=["agents"],
+    dependencies=[Depends(require_agent_profiles_enabled)],
+)
+
 PROPOSAL_TTL = timedelta(hours=24)
 MAX_PENDING_PER_AGENT = 5
 AGENT_FIELDS = (*PATCHABLE, "connections", "sign_in_modes", "action_policy", "status", "runtime", "run_review")
-SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *SETTINGS)
+PLACE_FIELDS = ("parent_agent_id", "unit_path", "backup_user_id", "leads_unit")
+ORG_FIELDS = ("responsibilities", "capabilities")
+SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *PLACE_FIELDS, *ORG_FIELDS, *SETTINGS)
 LIST_FIELDS = ("knowledge", "plugins", "connections")
 MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
 STALE_APPLYING = timedelta(minutes=5)
@@ -66,6 +103,16 @@ CHOICES = {
 }
 CHANGE_FENCE = "settings_change"
 OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
+UNATTENDED = "unattended"
+PAUSES = "pauses"
+WIDENS = "widens"
+WAIT_REASONS = {
+    level.ASK_LEVEL: "You chose to approve every change this agent makes, so it waits for you.",
+    level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
+    level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
+    "without asking.",
+    level.BROWSER_ONLY: "A trigger's address and secret are shown only in your browser, so this change waits for you.",
+}
 LABELS = {
     "name": "Name",
     "role": "Role",
@@ -81,6 +128,12 @@ LABELS = {
     "schedules": "Schedules",
     "check_before": "Check with you before",
     "priorities": "Priorities",
+    "parent_agent_id": "Under",
+    "unit_path": "Unit",
+    "backup_user_id": "Backup",
+    "leads_unit": "Leads unit",
+    "responsibilities": "Responsibilities",
+    "capabilities": "Capabilities",
     "status": "Status",
     "runtime": "Runtime",
     "run_review": "Review answers before delivery",
@@ -88,6 +141,7 @@ LABELS = {
 }
 MESSAGES = {
     "agent_not_found": "This agent is not available to you.",
+    "approval_level_above_instance_limit": "Your admin no longer allows this approval level on this instance.",
     "nothing_to_change": "Nothing to change: every value is already set or was not accepted.",
     "too_many_pending_changes": f"{MAX_PENDING_PER_AGENT} proposed changes already wait for the owner.",
     "change_not_found": "Settings change not found.",
@@ -98,11 +152,13 @@ MESSAGES = {
     "change_not_undoable": "A copy, a template or a deleted agent cannot be undone.",
     "human_turn_required": "Only you can do this, in your own chat with the agent.",
     "undo_on_card": "Going back would widen what the agent may do, so undo it on the change's card.",
+    "schedule_needs_browser": "A change to the agent's schedules is confirmed only in your browser.",
     "setting_not_available": "This setting cannot be changed from here.",
     "mcp_source_not_found": "That connection does not exist.",
     "trigger_not_found": "That trigger does not exist.",
     "unknown_git_host": "Agnes cannot store a token for that Git host.",
     "unknown_secret_kind": "Agnes cannot store that kind of secret.",
+    "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
 }
 
 
@@ -115,6 +171,13 @@ class AgentSettingsScheduleItem(BaseModel):
     schedule_local: str
     prompt: str
     enabled: bool = True
+
+
+class AgentCapabilityItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
 
 
 class AgentSettingsPatch(BaseModel):
@@ -148,9 +211,20 @@ class AgentSettingsPatch(BaseModel):
     triggers: dict[str, TriggerPatch | None] | None = None
     token_budget_monthly: int | None = Field(default=None, ge=0)
     my_approval_level: str | None = None
+    computer: str | None = Field(default=None, max_length=64)
     lifecycle: Literal["duplicate", "save_as_template", "delete"] | None = None
     template_name: str | None = Field(default=None, max_length=200)
     template_description: str | None = Field(default=None, max_length=2000)
+    parent_agent_id: str | None = None
+    unit_path: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] | None = (
+        Field(default=None, max_length=16)
+    )
+    backup_user_id: str | None = None
+    leads_unit: str | None = None
+    responsibilities: (
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]] | None
+    ) = Field(default=None, max_length=10)
+    capabilities: list[AgentCapabilityItem] | None = Field(default=None, max_length=10)
 
 
 class AgentSettingsChangeRequest(BaseModel):
@@ -158,11 +232,18 @@ class AgentSettingsChangeRequest(BaseModel):
 
     agent_id: str | None = None
     patch: AgentSettingsPatch
+    reason: str | None = Field(default=None, max_length=300)
 
 
 def _schedule_rows(agent_id: str) -> list[dict[str, Any]]:
     return [
-        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        {
+            "name": r["name"],
+            "schedule": r["schedule"],
+            "timezone": r.get("timezone"),
+            "prompt": r["prompt"],
+            "enabled": bool(r["enabled"]),
+        }
         for r in agent_schedules_repo().list_for_agent(agent_id)
     ]
 
@@ -183,18 +264,43 @@ def current_settings(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
     out["schedules"] = _schedule_rows(str(agent["id"]))
     out["priorities"] = agent_settings_versions_repo().get_priorities(str(agent["id"]))
     out["check_before"] = check_before_of(out["instructions"])
+    from src.people.switch import people_enabled
+
+    if people_enabled():
+        out.update(place_settings(str(agent["id"])))
+        out.update(org_settings(str(agent["id"])))
     for key, setting in SETTINGS.items():
         if setting.available():
             out[key] = setting.read(agent)
     return out
 
 
+def org_settings(agent_id: str) -> dict[str, Any]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return dict.fromkeys(ORG_FIELDS)
+    return {"responsibilities": texts_of(agent_id), "capabilities": held_capabilities(agent_id)}
+
+
+def _capability_key(items: Any) -> list[tuple[str, str]]:
+    return sorted((str(i["name"]).lower(), str(i.get("description") or "")) for i in items or [])
+
+
 def _same(field: str, left: Any, right: Any) -> bool:
+    if field == "capabilities":
+        return _capability_key(left) == _capability_key(right)
     if field in LIST_FIELDS:
         return sorted(left or []) == sorted(right or [])
     if field == "schedules":
-        return sorted(left or [], key=lambda s: s["name"]) == sorted(right or [], key=lambda s: s["name"])
+        return _schedule_list(left) == _schedule_list(right)
+    if field == "token_budget_monthly":
+        return left == right
     return (left or None) == (right or None)
+
+
+def _schedule_list(items: Any) -> list[dict[str, Any]]:
+    return sorted(({"timezone": None, **item} for item in items or []), key=lambda item: item["name"])
 
 
 def _merged(current: dict[str, Any], requested: dict[str, Any]) -> dict[str, Any]:
@@ -207,17 +313,72 @@ def _merged(current: dict[str, Any], requested: dict[str, Any]) -> dict[str, Any
     return out
 
 
-def _utc_schedules(body: AgentSettingsPatch, owner_id: str) -> list[dict[str, Any]] | None:
+def _utc_schedules(body: AgentSettingsPatch, owner_id: str, held: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     from app.api.agent_self_settings import OwnSettingsPatch, _validated_schedules
 
     if body.schedules is None:
         return None
     payload = OwnSettingsPatch(schedules=[item.model_dump() for item in body.schedules], timezone=body.timezone)
-    return _validated_schedules(payload, owner_id, datetime.now(UTC))
+    return _validated_schedules(payload, owner_id, datetime.now(UTC), held)
+
+
+def _planned_place(
+    body: AgentSettingsPatch, agent: dict[str, Any] | None, owner_id: str, admin: bool
+) -> dict[str, Any]:
+    from app.api.people_gate import require_people_for_agent_route
+    from src.people.place import validated_place
+
+    asked = [key for key in PLACE_FIELDS if key in body.model_fields_set]
+    if not asked:
+        return {}
+    require_people_for_agent_route()
+    if agent is None:
+        return {}
+    return validated_place(agent, {key: getattr(body, key) for key in asked}, owner_id, admin=admin)
+
+
+def _planned_org(body: AgentSettingsPatch, agent: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
+    from app.api.capabilities import _description, _name
+    from app.api.people_gate import require_people_for_agent_route
+
+    asked = [key for key in ORG_FIELDS if key in body.model_fields_set and getattr(body, key) is not None]
+    if not asked:
+        return {}
+    require_people_for_agent_route()
+    if agent is None:
+        return {}
+    values: dict[str, Any] = {}
+    if "responsibilities" in asked:
+        values["responsibilities"] = list(dict.fromkeys(body.responsibilities or []))
+    if "capabilities" in asked:
+        merged = {str(i["name"]).lower(): dict(i) for i in current.get("capabilities") or []}
+        for item in body.capabilities or []:
+            name = _name(item.name)
+            held = merged.get(name.lower())
+            description = (
+                _description(item.description) if item.description is not None else (held or {}).get("description")
+            )
+            merged[name.lower()] = {"name": name, "description": description}
+        held_names = {str(i["name"]).lower() for i in current.get("capabilities") or []}
+        proposed_names = {
+            str(r["name"]).lower()
+            for r in capabilities_repo()
+            .for_holders([("agent", str(agent["id"]))], ("proposed",))
+            .get(("agent", str(agent["id"])), [])
+        }
+        added = [key for key in merged if key not in held_names and key not in proposed_names]
+        if capabilities_repo().count_active("agent", str(agent["id"])) + len(added) > caps.MAX_ACTIVE:
+            raise _err(409, "capability_limit")
+        values["capabilities"] = list(merged.values())
+    return values
 
 
 def plan_patch(
-    body: AgentSettingsPatch, current: dict[str, Any], owner: dict[str, Any], agent: dict[str, Any]
+    body: AgentSettingsPatch,
+    current: dict[str, Any],
+    owner: dict[str, Any],
+    agent: dict[str, Any],
+    admin: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     from app.api.agents_builder_shared import scope_item_refused
     from app.services.agent_ingredients import knowledge_sources_for
@@ -255,7 +416,7 @@ def plan_patch(
     template = {"name": body.template_name, "description": body.template_description}
     if values.get("lifecycle") == "save_as_template":
         values["_template"] = {key: value for key, value in template.items() if value}
-    schedules = _utc_schedules(body, str(owner["id"]))
+    schedules = _utc_schedules(body, str(owner["id"]), current["schedules"])
     if schedules is not None:
         values["schedules"] = schedules
     held_check = current.get("check_before")
@@ -266,6 +427,8 @@ def plan_patch(
         values["instructions"] = with_check_before(
             values.get("instructions", current["instructions"]), body.check_before
         )
+    values.update(_planned_place(body, agent, str(owner["id"]), admin))
+    values.update(_planned_org(body, agent, current))
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     ignored = sorted({key for key in raw if key not in values and key not in TEMPLATE_KEYS} | set(unavailable))
     return values, ignored
@@ -285,6 +448,12 @@ def _offered(key: str, value: str, held: Any) -> bool:
 
 
 def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
+    if level.enabled() and level.critical(values, current):
+        return True
+    return _widens_reach(values, current)
+
+
+def _widens_reach(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if values.get("_beyond_reach"):
         return True
     if any(setting.widens(values[key], current.get(key)) for key, setting in SETTINGS.items() if key in values):
@@ -302,7 +471,14 @@ def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if policy is None:
         return False
     held = current["action_policy"]
+    if any(tool_id not in policy for tool_id in held):
+        return True
     return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
+
+
+def _require_session_if_critical(request: Request | None, user: dict[str, Any], critical: bool) -> None:
+    if critical and request is not None:
+        require_session_token(request, user)
 
 
 def _owner(owner_id: str) -> dict[str, Any]:
@@ -312,6 +488,28 @@ def _owner(owner_id: str) -> dict[str, Any]:
     return owner
 
 
+def _shared_run_owner(authenticated: Any, agent_id: str | None) -> str | None:
+    from app.auth.session_principal import AgentPrincipal
+
+    if not isinstance(authenticated, AgentPrincipal) or not authenticated.caller_user_id:
+        return None
+    if str(authenticated.caller_user_id) == str(authenticated.owner_user_id):
+        return None
+    if agent_id and agent_id != authenticated.agent_id:
+        return None
+    return str(authenticated.owner_user_id)
+
+
+def _shared_org_owner(authenticated: Any, body: AgentSettingsChangeRequest) -> str | None:
+    owner_id = _shared_run_owner(authenticated, body.agent_id)
+    if owner_id is None:
+        return None
+    asked = body.patch.model_fields_set
+    if not asked or not set(asked) <= set(ORG_FIELDS):
+        return None
+    return owner_id
+
+
 def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
     agent = agents_repo().get_by_id(agent_id) if agent_id else None
     if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(owner_id):
@@ -319,7 +517,7 @@ def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
     return agent
 
 
-def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> None:
+def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change_id: str | None = None) -> None:
     ctx.template = dict(values.get("_template") or {})
     from app.api.agent_self_settings import _replace_schedules
     from app.api.agents_admin import UpdateAgentRequest, update_agent
@@ -331,24 +529,86 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> Non
         agent_settings_versions_repo().set_priorities(str(agent["id"]), values["priorities"] or "")
     if "schedules" in values:
         _replace_schedules(agent, values["schedules"], datetime.now(UTC))
+    if any(key in values for key in PLACE_FIELDS):
+        from src.people.place import apply_place
+
+        apply_place(agent, values, str(ctx.owner["id"]), change_id)
+    if any(key in values for key in ORG_FIELDS):
+        from app.api.people_gate import require_people_for_agent_route
+
+        require_people_for_agent_route()
+        if "responsibilities" in values:
+            apply_responsibilities(
+                str(agent["id"]),
+                list(values["responsibilities"] or []),
+                str(ctx.owner["id"]),
+                BY_AGENT if values.get("_proposed_by") == BY_AGENT else None,
+                values.get("_responsibility_origins"),
+            )
+        if "capabilities" in values:
+            try:
+                promoted = apply_capabilities(
+                    str(agent["id"]),
+                    list(values["capabilities"] or []),
+                    str(ctx.owner["id"]),
+                    values.get("_proposed_capabilities") or (),
+                )
+            except CapabilityLimitReached:
+                raise _err(409, "capability_limit") from None
+            _finish_promotions(promoted, str(ctx.owner["id"]))
     for key, setting in SETTINGS.items():
         if key in values:
             try:
                 setting.apply(agent, values[key], ctx)
             except NotAvailable:
                 raise _err(409, "setting_not_available", field=key) from None
+            if setting.reread:
+                values[key] = setting.read(agent)
+
+
+def _finish_promotions(promoted: list[dict[str, Any]], owner_id: str) -> None:
+    from app.api.capabilities import finish_acceptance
+    from app.notifications import resolve_notifications
+
+    for row in promoted:
+        finish_acceptance(row)
+        resolve_notifications(f"capability_proposal:{row['id']}", "Accepted", by_user_id=owner_id)
 
 
 def _restorable(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
 
 
-def apply_or_restore(agent: dict[str, Any], values: dict[str, Any], restore: dict[str, Any], ctx: Ctx) -> None:
+def _restoring(before: dict[str, Any]) -> dict[str, Any]:
+    kept = {key: before[key] for key in ("_responsibility_origins", "_proposed_capabilities") if key in before}
+    return {**_restorable(before), **kept}
+
+
+def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str, admin: bool) -> dict[str, Any]:
+    from src.people.place import validated_place
+
+    asked = {key: values[key] for key in PLACE_FIELDS if key in values}
+    if not asked:
+        return values
+    from app.api.people_gate import require_people_for_agent_route
+
+    require_people_for_agent_route()
+    return {**values, **validated_place(agent, asked, owner_id, admin=admin)}
+
+
+def apply_or_restore(
+    agent: dict[str, Any],
+    values: dict[str, Any],
+    restore: dict[str, Any],
+    ctx: Ctx,
+    change_id: str | None = None,
+) -> None:
+    values = _revalidated_place(agent, values, str(ctx.owner["id"]), ctx.admin)
     try:
-        apply_values(agent, values, ctx)
+        apply_values(agent, values, ctx, change_id)
     except Exception:
         try:
-            apply_values(agent, _restorable(restore), ctx)
+            apply_values(agent, _restoring(restore), ctx)
         except Exception:
             logger.exception("settings change: could not restore agent %s after a failed change", agent.get("id"))
         raise
@@ -359,9 +619,62 @@ def _connection_name(source_id: str) -> str:
     return str((source or {}).get("name") or source_id)
 
 
-def _routine(item: dict[str, Any]) -> str:
+def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None) -> str:
     state = "" if item.get("enabled", True) else ", paused"
-    return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
+    if item.get("timezone"):
+        from src.scheduler import describe_schedule
+
+        return f"{item['name']} ({describe_schedule(item['schedule'], item['timezone'])}{state}): {item['prompt']}"
+    if zone is None:
+        return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
+    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_local_exact
+    from src.scheduler import describe_schedule
+
+    name, tz, now = zone
+    raw = " ".join(str(item["schedule"]).split())
+    try:
+        local = schedule_to_local_exact(raw, tz, now)
+    except ScheduleNotConvertible:
+        local = raw
+    if local == raw:
+        offset = now.astimezone(tz).utcoffset()
+        described = describe_schedule(raw, "UTC")
+        whole = not offset or offset.total_seconds() % 3600 == 0
+        when = described if whole or ":" not in described else f"{raw} UTC"
+    elif _steady_offset(tz, now):
+        when = describe_schedule(local, name)
+    else:
+        here = describe_schedule(local, name)
+        when = f"{describe_schedule(raw, 'UTC')}, which is {here[:1].lower()}{here[1:]} until the clocks change"
+    return f"{item['name']} ({when}{state}): {item['prompt']}"
+
+
+def _steady_offset(zone: Any, now: datetime) -> bool:
+    start = datetime(now.year, 1, 1)
+    return len({zone.utcoffset(start + timedelta(days=day)) for day in range(0, 366, 7)}) == 1
+
+
+def _owner_zone(owner_id: str | None) -> tuple[str, Any, datetime] | None:
+    if not owner_id:
+        return None
+    from src.agent_tasks.when import user_timezone, zone_of
+
+    name = user_timezone(owner_id)
+    return name, zone_of(name), datetime.now(UTC)
+
+
+def _place_names(field: str, ids: list[Any]) -> list[str | None]:
+    if field == "leads_unit":
+        return [str(v) if v else None for v in ids]
+    if field == "unit_path":
+        return [" / ".join(v) if v else None for v in ids]
+    wanted = [str(v) for v in ids if v]
+    if field == "parent_agent_id":
+        found = agents_repo().get_by_ids(wanted) if wanted else {}
+        names = {k: v.get("name") for k, v in found.items()}
+    else:
+        names = {k: v.get("name") or v.get("email") for k, v in users_repo().get_info_by_ids(wanted).items()}
+    return [(names.get(str(v)) or str(v)) if v else None for v in ids]
 
 
 def _names_for(values: dict[str, Any], owner_id: str) -> dict[str, str]:
@@ -376,7 +689,9 @@ def _names_for(values: dict[str, Any], owner_id: str) -> dict[str, str]:
         return {}
 
 
-def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str, str]) -> list[dict[str, Any]]:
+def _change_rows(
+    values: dict[str, Any], before: dict[str, Any], names: dict[str, str], owner_id: str | None = None
+) -> list[dict[str, Any]]:
     shown = [key for key in SETTING_FIELDS if key in values]
     if "check_before" in values and values.get("_instructions_asked") is not True:
         shown = [key for key in shown if key != "instructions"]
@@ -389,8 +704,9 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str
             row["added"] = [name(v) for v in new if v not in (old or [])]
             row["removed"] = [name(v) for v in (old or []) if v not in new]
         elif field == "schedules":
-            was = {_routine(item) for item in old or []}
-            now = {_routine(item) for item in new}
+            zone = _owner_zone(owner_id)
+            was = {_routine(item, zone) for item in old or []}
+            now = {_routine(item, zone) for item in new}
             row["added"] = sorted(now - was)
             row["removed"] = sorted(was - now)
         elif field in SETTINGS:
@@ -406,20 +722,43 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str
         elif field == "check_before":
             row["before"] = CHECK_BEFORE.get(old or "")
             row["after"] = CHECK_BEFORE[new]
+        elif field in PLACE_FIELDS:
+            row["before"], row["after"] = _place_names(field, [old, new])
+        elif field == "responsibilities":
+            row["before"], row["after"] = _numbered(old), _numbered(new)
+        elif field == "capabilities":
+            was = {_capability_identity(i): i for i in old or []}
+            now = {_capability_identity(i): i for i in new or []}
+            row["added"] = [_capability_line(i) for key, i in now.items() if key not in was]
+            row["removed"] = [_capability_line(i) for key, i in was.items() if key not in now]
         else:
             row["before"], row["after"] = old, new
         rows.append(row)
     return rows
 
 
+def _capability_identity(item: dict[str, Any]) -> tuple[str, str]:
+    return str(item["name"]).lower(), str(item.get("description") or "").strip()
+
+
+def _capability_line(item: dict[str, Any]) -> str:
+    description = str(item.get("description") or "").strip()
+    return f"{item['name']}: {description}" if description else str(item["name"])
+
+
+def _numbered(items: Any) -> str | None:
+    return "\n".join(f"{n}. {text}" for n, text in enumerate(items or [], 1)) or None
+
+
 def _group_name(group_id: str) -> str:
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import user_groups_repo
 
     if group_id == EVERYONE_TARGET_ID:
         return EVERYONE_TARGET_LABEL
     group = user_groups_repo().get(group_id)
-    return str((group or {}).get("name") or group_id)
+    return group_labels.group_label(group or {}) or group_id
 
 
 def _trigger_rows(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
@@ -479,10 +818,23 @@ def undoable(values: dict[str, Any]) -> bool:
 
 
 def _reason(row: dict[str, Any], values: dict[str, Any]) -> str | None:
-    if row["status"] != "pending" or row["origin"] != "person" and not row["critical"]:
+    if row["status"] != "pending":
         return None
+    waits = _waiting_reason(row, values)
+    note = values.get("_note")
+    if not note:
+        return waits
+    return f"{waits} The agent's reason: {note}" if waits else f"The agent's reason: {note}"
+
+
+def _waiting_reason(row: dict[str, Any], values: dict[str, Any]) -> str | None:
     if values.get("lifecycle") == "delete":
         return "Deleting an agent always waits for you."
+    waits = row["patch"].get("waits")
+    if waits in WAIT_REASONS:
+        return WAIT_REASONS[waits]
+    if row["origin"] != "person" and not row["critical"]:
+        return None
     if row["critical"]:
         return "This change widens what the agent may do, so it always waits for you."
     return "Pausing stops this conversation, so it waits until you apply it."
@@ -503,13 +855,15 @@ def change_view(
         "status": row["status"],
         "origin": row["origin"],
         "critical": bool(row["critical"]),
-        "changes": _change_rows(values, row["before"], _names_for(values, str(row["owner_user_id"]))),
+        "changes": _change_rows(
+            values, row["before"], _names_for(values, str(row["owner_user_id"])), str(row["owner_user_id"])
+        ),
         "ignored": ignored or [],
         "created_at": row["created_at"].isoformat(),
         "expires_at": row["expires_at"].isoformat() if row.get("expires_at") else None,
         "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
         "confirm_in_chat": True,
-        "undoable": undoable(values),
+        "undoable": undoable(values) and bool(agent) and agent.get("deleted_at") is None,
         "reason": _reason(row, values),
         "revealed": revealed or [],
     }
@@ -524,6 +878,7 @@ def _audit(action: str, owner_id: str, row: dict[str, Any], result: str = "succe
             "agent_id": row["agent_id"],
             "change_id": row["id"],
             "fields": sorted(k for k in row["patch"].get("values", {}) if not k.startswith("_")),
+            "counts": {k: len(v or []) for k, v in row["patch"].get("values", {}).items() if k in ORG_FIELDS},
             "origin": row["origin"],
             "critical": bool(row["critical"]),
         },
@@ -560,8 +915,12 @@ def _validate_reach(owner_id: str, session_id: str, authenticated: Any, values: 
         )
 
 
-def _before(values: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+def _before(values: dict[str, Any], current: dict[str, Any], agent_id: str) -> dict[str, Any]:
     before = {key: current.get(key) for key in values if not key.startswith("_")}
+    if "responsibilities" in values:
+        before["_responsibility_origins"] = origins_of(agent_id)
+    if "capabilities" in values:
+        before["_proposed_capabilities"] = proposed_capability_names(agent_id)
     if any(field in values for field in LIST_FIELDS):
         before.update({field: current.get(field) for field in MODE_FIELDS})
     return before
@@ -577,7 +936,10 @@ def _record(
     applied: bool,
     human: bool,
     critical: bool,
+    waits: str | None = None,
+    own_setup: str | None = None,
 ) -> dict[str, Any]:
+    marks = {"waits": waits, "own_setup": own_setup}
     row = agent_settings_changes_repo().create(
         max_pending=None if applied else MAX_PENDING_PER_AGENT,
         id=str(uuid.uuid4()),
@@ -587,8 +949,8 @@ def _record(
         status="applying" if applied else "pending",
         origin="person" if human else "agent",
         critical=critical,
-        patch={"values": values},
-        before=_before(values, current),
+        patch={"values": values, **{key: mark for key, mark in marks.items() if mark}},
+        before=_before(values, current, str(agent["id"])),
         expires_at=None if applied else datetime.now(UTC) + PROPOSAL_TTL,
     )
     if row is None:
@@ -600,15 +962,45 @@ def _record(
     return row
 
 
+def record_owner_responsibilities(
+    agent_id: str,
+    owner_id: str,
+    held: list[str],
+    origins: dict[str, str | None],
+    texts: list[str],
+) -> str | None:
+    if held == texts:
+        return None
+    repo = agent_settings_changes_repo()
+    row = repo.create(
+        max_pending=None,
+        id=str(uuid.uuid4()),
+        agent_id=agent_id,
+        owner_user_id=owner_id,
+        session_id=None,
+        status="applying",
+        origin="person",
+        critical=False,
+        patch={"values": {"responsibilities": texts}},
+        before={"responsibilities": held, "_responsibility_origins": origins},
+        expires_at=None,
+    )
+    if row is None:
+        return None
+    repo.transition(row["id"], "applying", "applied", owner_id)
+    return str(row["id"])
+
+
 def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> None:
     from src.repositories import agent_conversation_repo
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
 
     owner = users_repo().get_by_id(owner_id) or {}
     repo = agent_conversation_repo()
+    note = row["patch"].get("values", {}).get("_note")
     content = (
         f"{agent.get('name') or 'This agent'} proposes a change to its settings. Nothing changes until "
-        f"you apply it.\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
+        f"you apply it.{f' Its reason: {note}' if note else ''}\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
     )
     try:
         main = repo.get_main(str(owner.get("email") or ""), str(agent["id"]))
@@ -655,6 +1047,8 @@ def propose_change(
     values: dict[str, Any],
     current: dict[str, Any],
     human: bool = False,
+    waits: str | None = None,
+    own_setup: str | None = None,
 ) -> dict[str, Any]:
     return _record(
         agent=agent,
@@ -665,6 +1059,8 @@ def propose_change(
         applied=False,
         human=human,
         critical=is_critical(values, current),
+        waits=waits,
+        own_setup=own_setup,
     )
 
 
@@ -679,15 +1075,42 @@ def record_change(
     ctx: Ctx,
 ) -> dict[str, Any]:
     owner_id = str(owner["id"])
-    if not human or is_critical(values, current) or _stops_this_turn(values, agent, session_id):
+    if "responsibilities" in values:
+        values = {**values, "_proposed_by": BY_AGENT}
+    waits = wait_reason(values, current, agent, owner, session_id, human)
+    if waits is not None:
         return propose_change(
-            agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
+            agent=agent,
+            owner_id=owner_id,
+            session_id=session_id,
+            values=values,
+            current=current,
+            human=human,
+            waits=waits,
         )
     with _agent_lock(str(agent["id"])):
         fresh = current_settings(agent, owner_id)
         if not all(_same(key, fresh.get(key), current.get(key)) for key in _restorable(values)):
             raise _err(409, "changed_since")
         return _apply_now(agent, owner, session_id, values, current, ctx)
+
+
+def wait_reason(
+    values: dict[str, Any],
+    current: dict[str, Any],
+    agent: dict[str, Any],
+    owner: dict[str, Any],
+    session_id: str | None,
+    human: bool,
+) -> str | None:
+    if not human:
+        return UNATTENDED
+    if _stops_this_turn(values, agent, session_id):
+        return PAUSES
+    critical = is_critical(values, current)
+    if not level.enabled():
+        return WIDENS if critical else None
+    return level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -714,24 +1137,31 @@ def _apply_now(
         current=current,
         applied=True,
         human=True,
-        critical=False,
+        critical=is_critical(values, current),
     )
     repo = agent_settings_changes_repo()
     try:
-        apply_or_restore(agent, values, row["before"], ctx)
+        apply_or_restore(agent, values, row["before"], ctx, str(row["id"]))
     except Exception:
         failed = repo.transition(row["id"], "applying", "failed", owner_id) or row
         _audit("agent.settings_change.apply", owner_id, failed, "failure")
         raise
-    applied = repo.transition(row["id"], "applying", "applied", owner_id) or row
+    settled = {**row["patch"], "values": values}
+    applied = repo.transition(row["id"], "applying", "applied", owner_id, patch=settled) or row
     _audit("agent.settings_change.apply", owner_id, applied)
     return applied
 
 
-def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any]) -> dict | None:
+def own_setup_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any], intent: str = "update"
+) -> dict | None:
     from src.agent_chat_setup.switch import enabled
 
-    if not enabled() or _human_turn(session_id, _owner(owner_id)):
+    if not enabled():
+        return None
+    owner = _owner(owner_id)
+    human = _human_turn(session_id, owner)
+    if human and not level.enabled():
         return None
     current = current_settings(agent, owner_id)
     held_check = current.get("check_before")
@@ -740,7 +1170,19 @@ def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, va
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     if not values:
         return None
-    row = propose_change(agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current)
+    waits = wait_reason(values, current, agent, owner, session_id, human)
+    if waits is None:
+        return None
+    row = propose_change(
+        agent=agent,
+        owner_id=owner_id,
+        session_id=session_id,
+        values=values,
+        current=current,
+        human=human,
+        waits=waits,
+        own_setup=intent if level.enabled() else None,
+    )
     return change_view(row, agent)
 
 
@@ -752,20 +1194,27 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
-    session_id, owner_id, _email = principal
-    owner = _owner(owner_id)
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    session_id, owner_id, email = principal
     session = chat_session_repo().get_session(session_id)
+    shared_owner = _shared_org_owner(authenticated, body)
+    if shared_owner is not None:
+        owner_id = shared_owner
+    else:
+        body = _with_chat_zone(body, owner_id, session_id, email)
+    owner = _owner(owner_id)
     agent = _target_agent(body.agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
-    human = _human_turn(session_id, owner)
+    human = shared_owner is None and _human_turn(session_id, owner)
     if not human and "unattended_tools" in body.patch.model_fields_set:
         raise _err(403, "human_turn_required")
     current = current_settings(agent, owner_id)
-    values, ignored = plan_patch(body.patch, current, owner, agent)
+    values, ignored = plan_patch(body.patch, current, owner, agent, is_admin_session(authenticated))
     if "instructions" in body.patch.model_fields_set and "instructions" in values:
         values["_instructions_asked"] = True
     if not [key for key in values if not key.startswith("_")]:
         raise _err(400, "nothing_to_change", ignored=ignored)
+    if body.reason and body.reason.strip():
+        values["_note"] = body.reason.strip()
     try:
         _validate_reach(owner_id, session_id, authenticated, values, current)
     except HTTPException as exc:
@@ -773,7 +1222,7 @@ def change_agent_settings(
             raise
         _owner_may_add(owner, conn, values, current)
         values["_beyond_reach"] = True
-    ctx = Ctx(owner=owner, conn=conn, request=request)
+    ctx = Ctx(owner=owner, conn=conn, request=request, admin=is_admin_session(authenticated))
     row = record_change(
         agent=agent,
         owner=owner,
@@ -784,6 +1233,19 @@ def change_agent_settings(
         ctx=ctx,
     )
     return change_view(row, agent, ignored, _not_secret(ctx.reveals))
+
+
+def _with_chat_zone(
+    body: AgentSettingsChangeRequest, owner_id: str, session_id: str, email: str
+) -> AgentSettingsChangeRequest:
+    from app.chat.browser_zone import chat_schedule_zone
+
+    if body.patch.schedules is None:
+        return body
+    zone = chat_schedule_zone(body.patch.timezone, owner_id, session_id, email)
+    if zone == body.patch.timezone:
+        return body
+    return body.model_copy(update={"patch": body.patch.model_copy(update={"timezone": zone})})
 
 
 def _owner_may_add(owner: dict[str, Any], conn: Any, values: dict[str, Any], current: dict[str, Any]) -> None:
@@ -873,7 +1335,7 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
     try:
-        apply_or_restore(agent, _restorable(row["before"]), values, ctx)
+        apply_or_restore(agent, _restoring(row["before"]), values, ctx, f"undo-{change_id}")
     except Exception:
         repo.restore_status(change_id, "applied")
         raise
@@ -898,13 +1360,13 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             for item in _available(agent, _instance_uses_engine(request, agent))
         ],
         "action_policy": action_tool_choices(agent),
-        "sharing": [{"id": t, "name": name} for t, name in (_share_targets(owner_id).items() if human else [])],
+        "sharing": [{"id": t["id"], "name": t["name"]} for t in (_share_targets(owner_id) if human else [])],
         "knowledge": [
             {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
             for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
-        "my_approval_level": [*APPROVAL_LEVELS, "default"],
+        "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
         "lifecycle": ["duplicate", "save_as_template", "delete"],
     }
 
@@ -914,10 +1376,21 @@ def current_agent_settings(
     request: Request,
     agent_id: str = "",
     principal: tuple[str, str, str] = Depends(require_posting_session),
+    authenticated: Any = Depends(get_current_user),
 ) -> dict:
-    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. `404 agent_not_found`."""
+    """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. In a conversation with an agent shared with the person, only `responsibilities` and `capabilities` are returned, so the agent can propose its own list to its owner. `404 agent_not_found`."""
     session_id, owner_id, _email = principal
     session = chat_session_repo().get_session(session_id)
+    shared_owner = _shared_run_owner(authenticated, agent_id)
+    if shared_owner is not None:
+        agent = _target_agent(str(getattr(session, "agent_id", None) or ""), shared_owner)
+        org = org_settings(str(agent["id"]))
+        return {
+            "agent_id": str(agent["id"]),
+            "agent_name": agent.get("name"),
+            "settings": {key: org[key] for key in ORG_FIELDS},
+            "choices": {},
+        }
     agent = _target_agent(agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
     settings = current_settings(agent, owner_id)
     settings.pop("lifecycle", None)
@@ -988,21 +1461,71 @@ def secret_card(
     }
 
 
+@router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
+def list_settings_changes(
+    agent_id: str | None = Query(default=None, min_length=1, max_length=200),
+    status: Literal["pending", "applied", "declined", "undone", "expired", "failed"] | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=500),
+    user: dict = Depends(require_person_credential_for_agents),
+) -> dict:
+    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
+    from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+
+    try:
+        after = decode_id_cursor(cursor, scope="settings-changes")
+    except ValueError:
+        raise_invalid_cursor()
+    rows = agent_settings_changes_repo().list_for_owner(
+        str(user["id"]), agent_id=agent_id, status=status, after_id=after, limit=limit + 1
+    )
+    page, has_more = rows[:limit], len(rows) > limit
+    log_safe(
+        user_id=str(user["id"]),
+        action="agent.settings_change.read",
+        resource=f"agent:{agent_id}" if agent_id else "agent-settings-changes",
+        params={"agent_id": agent_id, "status": status, "count": len(page)},
+    )
+    return {
+        "data": [change_view(row) for row in page],
+        "has_more": has_more,
+        "next_cursor": encode_id_cursor(str(page[-1]["id"]), scope="settings-changes") if has_more else None,
+    }
+
+
 @router.get("/{change_id}", response_model=AgentSettingsChangeOut)
-def get_settings_change(change_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`."""
+def get_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector."""
     return change_view(_owned_change(change_id, str(user["id"])))
 
 
-@router.post("/{change_id}/undo", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)])
+@undo_router.post(
+    "/{change_id}/undo",
+    response_model=AgentSettingsChangeOut,
+    dependencies=[Depends(require_human_credential_to_raise)],
+)
 def undo_settings_change(
     change_id: str,
     request: Request,
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
-    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
+    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. With `settings_follow_approval_level` on, a change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
+    owned = _owned_change(change_id, str(user["id"]))
+    shown = {key for key in owned["patch"].get("values", {}) if not key.startswith("_")}
+    if not chat_setup_enabled() and shown != {"responsibilities"}:
+        require_enabled()
+    _schedules_in_browser(owned, request, user)
+
+    def reach(restore: dict[str, Any], current: dict[str, Any]) -> None:
+        _require_session_if_critical(request, user, is_critical(restore, current))
+
+    return _undo(
+        change_id,
+        str(user["id"]),
+        Ctx(owner=_owner(str(user["id"])), conn=conn, request=request, admin=is_admin_session(user)),
+        reach,
+    )
 
 
 @router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
@@ -1024,12 +1547,16 @@ def undo_settings_change_in_chat(
             raise _err(409, "undo_on_card")
         _validate_reach(owner_id, session_id, authenticated, restore, current)
 
-    done = _undo(change_id, owner_id, Ctx(owner=owner, conn=conn, request=request), reach)
+    done = _undo(
+        change_id, owner_id, Ctx(owner=owner, conn=conn, request=request, admin=is_admin_session(authenticated)), reach
+    )
     return {**done, "revealed": _not_secret(done["revealed"])}
 
 
 @router.post(
-    "/{change_id}/confirm", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
+    "/{change_id}/confirm",
+    response_model=AgentSettingsChangeOut,
+    dependencies=[Depends(require_human_credential_to_raise)],
 )
 def confirm_settings_change(
     change_id: str,
@@ -1037,12 +1564,35 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
-    ctx = Ctx(owner=_owner(user_id), conn=conn, request=request)
+    _schedules_in_browser(row, request, user)
+    ctx = Ctx(owner=_owner(user_id), conn=conn, request=request, admin=is_admin_session(user))
     with _agent_lock(str(row["agent_id"])):
         return _confirm_locked(_owned_change(change_id, user_id, reap=False), user_id, ctx)
+
+
+def _keep_own_version(agent: dict[str, Any], user_id: str, intent: str | None) -> tuple[dict, dict | None] | None:
+    from app.api.agent_self_settings import keep_previous_version
+
+    return keep_previous_version(agent, user_id, intent) if intent else None
+
+
+def _drop_own_version(agent: dict[str, Any], kept: tuple[dict, dict | None] | None) -> None:
+    from app.api.agent_self_settings import forget_saved_version
+
+    if kept is not None:
+        forget_saved_version(str(agent["id"]), kept)
+
+
+def _schedules_in_browser(row: dict[str, Any], request: Request, user: dict) -> None:
+    if not level.enabled() or "schedules" not in row["patch"].get("values", {}):
+        return
+    try:
+        require_session_token(request, user)
+    except HTTPException as exc:
+        raise _err(403, "schedule_needs_browser") from exc
 
 
 def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
@@ -1053,25 +1603,41 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     current = current_settings(agent, user_id)
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
+    proposed = row["patch"].get("values", {})
+    proposed_level = proposed.get("my_approval_level")
+    if proposed_level is not None and not approval_level.within_limit(proposed_level):
+        raise _err(400, "approval_level_above_instance_limit", limit=approval_level.instance_limit())
+    revalidated = _revalidated_place(agent, proposed, user_id, ctx.admin)
+    if any(key not in proposed and not _same(key, current.get(key), revalidated[key]) for key in revalidated):
+        raise _err(409, "changed_since")
+    critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
+    _require_session_if_critical(ctx.request, ctx.owner, critical)
     repo = agent_settings_changes_repo()
     claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:
         raise _err(409, "change_not_pending")
+    values = claimed["patch"].get("values", {})
+    kept = None
     try:
-        apply_or_restore(agent, claimed["patch"].get("values", {}), claimed["before"], ctx)
+        kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
+        apply_or_restore(agent, values, claimed["before"], ctx, change_id)
     except Exception:
         repo.restore_status(change_id, "pending")
+        _drop_own_version(agent, kept)
         raise
-    claimed = repo.transition(change_id, "applying", "applied", user_id) or claimed
+    settled = {**claimed["patch"], "values": values}
+    claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled) or claimed
     _audit("agent.settings_change.confirm", user_id, claimed)
     return change_view(claimed, agent, revealed=ctx.reveals)
 
 
 @router.post(
-    "/{change_id}/decline", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
+    "/{change_id}/decline",
+    response_model=AgentSettingsChangeOut,
+    dependencies=[Depends(require_session_or_person_credential)],
 )
-def decline_settings_change(change_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired."""
+def decline_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired."""
     user_id = str(user["id"])
     _owned_change(change_id, user_id)
     claimed = agent_settings_changes_repo().transition(change_id, "pending", "declined", user_id)

@@ -9,9 +9,10 @@ before asking how a page should look, behave or be built: a question answered
 here is not asked again, and the answer here wins over what a neighbouring page
 does.
 
-The log is append-only. A new answer is added in the PR that needed it, as the
-next `D<n>`. A reversed answer gets a new entry that names the one it
-supersedes; the old entry stays.
+A new answer is added in the PR that needed it, as the next `D<n>`; numbers
+are never reused. A reversed or finished answer is rewritten or deleted in
+the PR that changes it, and git keeps the history. An entry that changes only
+part of an older one adds a `**Superseded in part by D<n>:**` line to it.
 
 Entry format:
 
@@ -22,21 +23,6 @@ Entry format:
 **Why:** <one sentence>
 **Source:** <PR or issue link>
 ```
-
-### D1: Does a new page get a Jinja version?
-
-**Answer:** No. A new page is React only, with `"legacy": false` in its route
-record and no `/_legacy` twin.
-**Why:** A twin exists only to compare a migrated page with the page it
-replaced; a new page replaced nothing.
-**Source:** `docs/frontend-spa.md`, keboola/agnes-the-ai-analyst#3132
-
-### D2: How does page CSS reach a React page?
-
-**Answer:** Through the `stylesheets` list in the page's route record, the same
-files the Jinja twin loads. No second copy of the CSS in `web/`.
-**Why:** One stylesheet serving both heads keeps the parity gate meaningful.
-**Source:** `.claude/rules/frontend-mirrors.md`
 
 ### D3: Can a page lay itself out by hand?
 
@@ -68,23 +54,6 @@ queue eject the second PR with `merge_conflict`; GitHub does not honor merge
 drivers server-side.
 **Source:** `web/tsr.config.json`, `.github/workflows/ci.yml` (Web job)
 
-### D5: Is each migrated page flipped in its own PR?
-
-**Answer:** No. Pages are built and merged staged (React head at its path,
-`spa: false`), then flipped together in one batch PR once their gates pass.
-**Why:** Flips touch the shared route registry; one batch is one conflict
-instead of one per page.
-**Source:** `docs/superpowers/specs/2026-10-09-spa-rewrite-acceleration-design.md`
-
-### D6: Which pages stay Jinja for good?
-
-**Answer:** None. Every page is ported, including `/login*`, `/auth/logout`,
-`/privacy`, `/slack/bind` and `/_debug/error-surfaces`. A page with an open
-blocker (sign-in, logout) is resolved first and ported last.
-**Why:** The migration ends with no Jinja page left, not with a list of
-exceptions.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q1)
-
 ### D7: Can an SPA route be public (signed out)?
 
 **Answer:** Yes, through a `public: true` route option; the shell then serves
@@ -113,15 +82,6 @@ No migration to Markdown.
 **Why:** The allowlist was built so news can embed video (YouTube, Vimeo,
 Loom) and richer layout than Markdown gives.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q4), `src/sanitize_news.py`
-
-### D10: Does a migration drop a control the Jinja page has?
-
-**Answer:** No. Everything the Jinja page shows is ported (on `/me/profile`:
-the table-policy readout and the browser notification toggle). When an
-archetype such as `DetailPage` cannot hold a section, the page gets a
-page-specific section or the archetype grows.
-**Why:** Dropping a user-visible control is a product change, not a migration.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q5)
 
 ### D11: Do LLM builders share one pattern?
 
@@ -157,31 +117,14 @@ A new editor dependency only if those cannot do the job.
 **Why:** The design system already ships the editors.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q9)
 
-### D15: How is `/how-it-works` migrated?
-
-**Answer:** As a bespoke page with the same look it has today, no pattern
-(listed in `web/src/patterns/bespoke.json`), and among the last pages, since it
-may be folded into the documentation pages instead.
-**Why:** Building a pattern for a page that may disappear is wasted work.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q10), keboola/agnes-the-ai-analyst#3853
-
-### D16: What happens to a Jinja PR in flight when its page is migrated?
-
-**Answer:** The page is migrated anyway, and the in-flight PR is asked (a
-comment on it) to move its template edits to the React head. `/apps` and
-`/apps/detail/{slug}` (staged today) go into the next flip batch without
-waiting for draft #3463, which follows.
-**Why:** A long-lived draft cannot hold a page's migration hostage.
-**Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
-
 ### D17: Can a page add its own stylesheet?
 
-**Answer:** No. A new or migrated React page adds no page stylesheet to its
+**Answer:** No. A page adds no page stylesheet to its
 route record; its look comes from the patterns and `@keboola/design`. The one
 exception is `css/filter_toolbar.css`, the shared filter toolbar's stylesheet,
 which `web/src/design-system-baseline.test.ts` allows as a pattern stylesheet.
 The page entries that exist are frozen in `web/design-system-baseline.json` and
-only shrink. Supersedes D2.
+only shrink.
 **Why:** Page CSS is how pages drift apart; one fix in `patterns.css` reaches
 every page.
 **Source:** `web/src/design-system-baseline.test.ts`, `.claude/rules/frontend-patterns.md`
@@ -191,8 +134,8 @@ every page.
 **Answer:** The white sheet. App-chrome pages get it by default (`sheet`
 defaults to `true` for `chrome: "app"`; admin chrome has its own white
 container). `"sheet": false` opts a page out and needs a reason in its PR.
-**Why:** The Jinja pages all sit on a white sheet, and a page left on the grey
-reads as a different product.
+**Why:** Pages sit on a white sheet, and a page left on the grey reads as a
+different product.
 **Source:** `app/web/spa.py` (`sheet`), keboola/agnes-the-ai-analyst#4017
 
 ### D19: What does a page show while it loads?
@@ -264,7 +207,10 @@ prompt, template and YAML editor alike.
 
 **Answer:** With `UrlTabs`: the chosen tab lives in the URL (a `?tab=` query
 parameter, or the `#hash` for a page whose tabs are reading modes), so a link
-or a reload opens the same tab and Back returns to the previous one. On a
+or a reload opens the same tab and Back returns to the previous one. A tab
+opens when it is picked (a click, Enter or Space), never when focus lands on
+it, so arrowing through the tabs adds no history and focus given back to a tab
+the leave warning refused does not ask again. On a
 `FormPage` the `tabs` prop does it: the form is the first tab, other tabs come
 from the loaded record, and `keepMounted` keeps every panel mounted so unsaved
 edits survive a tab switch and the leave warning still sees them. Tabs between
@@ -272,22 +218,6 @@ sibling pages stay `SectionTabs`.
 **Why:** a tab held only in component state is lost on reload and cannot be
 linked; one pattern keeps every in-page tab strip alike.
 **Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853
-
-### D27: Is a finished page staged first and flipped in a later batch?
-
-**Answer:** No, not by default. A page whose React head is finished lands
-flipped (`spa: true`) in the PR that builds it, with its Jinja twin at
-`/_legacy<path>` as the mirror rule requires. Staging (`spa: false`, flipped
-later) is kept for risky pages only: sign-in and sign-out, chat and the
-builders. Several pages may share one PR. A pull request is not brought up to
-date with `main` unless it conflicts; the merge queue tests it against `main`.
-Templates are still deleted in a later batch. This supersedes D5.
-**Why:** staging made every page pass the merge queue two or three times
-(pattern, staged head, flip), each pass with a fresh Devin review and a
-full-suite run, so a finished page took one to two days to land. The shared
-registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
-files (#3944).
-**Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)
 
 ### D28: How does a page show a date or time?
 
@@ -333,7 +263,7 @@ files (#3944).
 
 ### D35: How does a page format a time or a date?
 
-**Answer:** Through `web/src/patterns/moment.ts`, the formatter for moments in lists and feeds, next to D28: `Timestamp` / `formatTimestamp` remain the way to show one record's own time with its hover, `moment.ts` is for times that sit in a row or a period header and read by day ("8:02 AM", "Mon 8:02 AM"). `momentText(date, now, { withDay })` is a moment in a list: today and yesterday show the clock alone ("8:02 AM"), with `withDay` yesterday shows its weekday, this and last week show the weekday and clock ("Mon 8:02 AM"), anything older the date ("Oct 7"), with the year added when it is not the current one. `relativeAgo` is "just now", "5 min ago", "3 h ago", "yesterday", "3 days ago" and the date after a week; `periodLabel` and `groupByPeriod` give the period headers (Today, Yesterday, This week, Last week, then the month, with the year when it is not the current one); `dayAndClock`, `dateTime`, `shortDate`, `clock`, `weekday` and `sinceWord` are the parts a feature composes a phrase from ("Next tomorrow 8:00 AM"). The clock keeps a non-breaking space before AM and PM. Features pass the raw moment and `now`; none calls `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat`. `ux-dates.test.ts` (D28) already rejects a hand-written format in routes and features.
+**Answer:** Through `web/src/patterns/moment.ts`, the formatter for moments in lists and feeds, next to D28: `Timestamp` / `formatTimestamp` remain the way to show one record's own time with its hover, `moment.ts` is for times that sit in a row or a period header and read by day ("8:02 AM", "Mon 8:02 AM"). `momentText(date, now, { withDay })` is a moment in a list: today and yesterday show the clock alone ("8:02 AM"), with `withDay` yesterday shows its weekday, this and last week show the weekday and clock ("Mon 8:02 AM"), anything older the date ("Oct 7"), with the year added when it is not the current one. `relativeAgo` is "just now", "5 min ago", "3 h ago", "yesterday", "3 days ago" and the date after a week; `periodLabel` and `groupByPeriod` give the period headers (Today, Yesterday, This week, Last week, then the month, with the year when it is not the current one); `dayAndClock`, `dateTime`, `shortDate`, `clock`, `weekday` and `sinceWord` are the parts a feature composes a phrase from ("Next tomorrow 8:00 AM"); a calendar day with no time (an absence, a due date) is read with `calendarDay` (an ISO `YYYY-MM-DD` as that day in the viewer's zone, never midnight UTC), shown with `dayDate` ("Fri 28 Nov") or `dayRange` ("1–5 Dec"), the year added when it is not the current one. The clock keeps a non-breaking space before AM and PM. Features pass the raw moment and `now`; none calls `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat`. `ux-dates.test.ts` (D28) already rejects a hand-written format in routes and features.
 **Why:** The run index, the agent list, the schedules, the run detail and the conversation header each formatted a time their own way, and "yesterday" and "this week" were spelled three ways.
 **Source:** `web/src/patterns/moment.ts`, `ActivityList` `Rules` story; agent panel review (2026-10-15)
 
@@ -345,8 +275,8 @@ files (#3944).
 
 ### D37: How does a panel sit beside the main content?
 
-**Answer:** `SidePanel` with `docked`, in the pane or aside the page gives it (`SplitView` pane, the `IndexPage` details aside). One header row holds the section `tabs` (a `ToggleGroup`) on the left, a `bar` of actions (buttons, icons, a ⋯ menu, an open-full-page link) and Close; with `lead` or without `tabs` a title block (`lead`, `title`, `subtitle`) sits under it, otherwise `title` is the region's accessible name. The header stays fixed and the body scrolls on its own with `scrollbar-gutter: stable` (`bodyRef` and `onBodyScroll` expose it to a feed). A tab may carry a small attention dot (`flag`, its accessible name). On a phone the same props open the overlay sheet, the tabs as the first row of its body, so a feature renders one `SidePanel` and never two. There is no other docked panel: `placement` does not exist.
-**Why:** A list's details panel and the agent panel each built a docked panel beside a differently built sheet for narrower screens.
+**Answer:** `SidePanel` with `docked`, in the pane or aside the page gives it (`SplitView` pane, the `IndexPage` details aside). One header row holds the section `tabs` (a `ToggleGroup`) on the left, a `bar` of actions (buttons, icons, a ⋯ menu, an open-full-page link) and Close; with `lead` or without `tabs` a title block (`lead`, `title`, `subtitle`) sits under it, otherwise `title` is the region's accessible name. The header stays fixed and the body scrolls on its own with `scrollbar-gutter: stable` (`bodyRef` and `onBodyScroll` expose it to a feed). A tab may carry a small attention dot (`flag`, its accessible name). On a phone the same props open the overlay sheet, the tabs as the first row of its body, so a feature renders one `SidePanel` and never two. `SidePanel` has no `placement`, and there is no other docked panel except the workflow designer's dock, an assistant bound to the page it works on (D93). A panel that edits the pane it sits on, such as the workflow diagram editor's step panel, is not docked. It is `modeless` inside a `PaneHost` and slides over the pane without a scrim. The pane keeps its full width and stays usable, so a click on another item switches the panel. The panel never asks about unsaved changes, since the edits live in the pane's working copy.
+**Why:** A list's details panel and the agent panel each built a docked panel beside a differently built sheet for narrower screens. A docked step panel narrowed the workflow diagram until its cards were unreadable (product owner, 2026-11-20).
 **Source:** `web/src/patterns/SidePanel.tsx`, `Patterns/SidePanel` `Docked` stories; agent panel review (2026-10-15)
 
 ### D38: Where do an agent's schedules and runs live, and how does someone read a run?
@@ -402,7 +332,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D46: How is sharing shown?
 
-**Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. Jinja pages use the matching macro until they move to React; `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
+**Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
 **Why:** Library said "Specific groups", Artifacts said "Selected people", and the same record read "Only you" in one place and "Private" in another.
 **Source:** sharing vocabulary PR (Library + Artifacts)
 
@@ -432,7 +362,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D51: How is the web app served once every page is React?
 
-**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff`, the Artifacts reader host (D65) and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and the Artifacts reader host (D65). The shell is served by the Agnes image itself, never a CDN or a separate static host.
 **Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
 **Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
 
@@ -460,21 +390,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** A per-route bootstrap is stale the moment the client navigates to a different route without asking the server.
 **Source:** TEAG-493, TEAG-498
 
-### D56: How does the switch to client-side navigation reach instances?
-
-**Answer:** Behind the rollout switch `spa_client_navigation` (default off; on by default since 2026-11-04, an explicit `false` turns it off per instance). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
-**Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
-**Source:** TEAG-493, TEAG-498
-
-### D57: When is a flipped page's Jinja twin deleted?
-
-**Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
-**Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
-**Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
-
 ### D58: Which linter and formatter check `web/`?
 
-**Answer:** The Keboola UI platform's: `@keboola/agent-precheck` runs oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
+**Answer:** oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) run directly over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
 **Why:** With one React app, `web/` is checked by the same tools as every other Keboola frontend, and agents run one command before a push.
 **Source:** TEAG-500, TEAG-493
 
@@ -489,12 +407,13 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** Through the motion kit in `web/src/patterns/motion`, never a motion library directly (lint-blocked). Each effect has one meaning: `AiBeam` is "Agnes is working on this" (its still `ready` ring is "you are writing to Agnes", and `quiet` keeps conversation preparation to a thin pulsing outline without a glow), `Iridescence` is the living surface of a landing hero and takes the instance accent, never a logo (instances carry their own brand), `ThinkingOrb` is "Agnes is thinking", `VoiceGlow` is "a voice is being heard", `useAvatarLife` is an agent reacting to its own run, and the branch line under an open admin rail group is "you are here" inside a real hierarchy (flat lists such as the settings column get no line). A screen shows at most one beam (the kit enforces it) plus one ambient animation. Colours come from the `--ds-ai-*` tokens. The quiet conversation-preparation outline is functional status in both looks, with the design-system primary colour as its fallback; every other effect is new look only (`data-look="next"`). Every effect is static under reduced motion, paused in a hidden tab, and its library loads only when the effect is first shown. One goo effect is approved: the tab strips' selected pill flows to the next tab (`goo_tabs.js`), because it shows where the selection went. Nothing else morphs: a suggestion chip flowing into the ask bar was built and rejected by the product owner as slow and not good UX, so a chip fills the input at once and stays marked as picked; the liquid library was removed with it.
 **Why:** Effects that mean one thing teach people to read them; the same beam on everything turns into decoration and then into noise. One kit keeps tokens, accessibility and the today's-look fallback in one place instead of in every feature.
 **Source:** the facelift motion proposal (approved 2026-10-21), the product owner's conversation-preparation outline request (2026-11-04), `web/src/patterns/motion/`, `app/web/static/css/motion.css`
+**Superseded in part by D90:** `Iridescence` is also the full-screen surface behind the sign-in panel, and the bare chrome is always in the new look.
 
 ### D61: Which colour does a Badge get, and when is a label a status instead?
 
-**Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). Pages still served from Jinja use `ds.status_mark(tone, label)` with the same tones and words. A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
+**Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
 **Why:** The 2026-10-21 audit found 79 badges drawing a status in four colour vocabularies and 16 kinds in solid fills; next to StatusMark they read as two systems and the solid fills were the loudest thing on most screens.
-**Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`), `app/web/templates/_components.html` (`ds.status_mark`)
+**Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`)
 
 ### D62: How many notices does a page show, and what is a notice?
 
@@ -504,12 +423,12 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D63: What does a page show when there is nothing in it?
 
-**Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. Jinja pages use `state.panel(…, page=True)`, which draws the same layout. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
+**Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
-**Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
+**Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
 
-### D64: How is `/how-it-works` migrated? (supersedes D15)
+### D64: Where did `/how-it-works` go?
 
 **Answer:** It is not ported. Its connect and CLI setup moved to the **Set up your tools** section of React `/home` (hash tabs `#connect` and `#cli`, per-tool connector guides, the login token, the install script, the macOS app), its prose lives in `app/user_docs`, and `/how-it-works` answers 302 to `/home` (the browser keeps the fragment; a known `?tool=` carries over). The onboarding step it ticked on arrival is `POST /api/me/journey/use-anywhere`, called from `/home`. The Help menu's "How {brand} works" opens the getting-started guide.
 **Why:** `/home` already owned the connect and install flow, so a bespoke port would have kept a second copy of it.
@@ -521,10 +440,10 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** The reader host never sees the app's session (its own `pub_session` cookie is minted by the handoff), has no rail and no theme cookie, and puts a strict per-document CSP on an origin shared with author content; the SPA shell, the bootstrap and the client router assume the app's session, rail and theme. The rewrite's acceptance is that no page is served by a Jinja template, which the reader host already meets.
 **Source:** TEAG-493, TEAG-499 (product owner call, 2026-11-02), `app/artifacts/pages.py`, keboola/agnes-the-ai-analyst#3132
 
-### D66: What is the end state of the SPA rewrite? (supersedes D27, D56, D57)
+### D66: How is the SPA served and guarded?
 
-**Answer:** Every page is React, served by one catch-all (`spa_catch_all` in `app/web/spa.py`). It matches the path against the route records in `web/pages/` and serves the SPA document, `spa_document.html` for the app and admin chrome and `spa_document_bare.html` for the bare chrome (sign-in and other public pages). A path a server route would claim gets the same handler registered ahead of it, never a page handler of its own; a route that renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler. On the server, the catch-all keeps only what D52 and D54 leave there: whether the route is `public` (served signed out), sending a signed-out caller on any other route to `/login?next=…`, whether it is `session_only` (a token is refused), the admin `requires` gate of an admin route (`_requires_refusal`, a 403 for a caller who does not meet it, checked before the document is served), the server `REDIRECTS`, and the title and chrome of the route. The sign-in redirect and the admin gate are the catch-all's own checks, not a second line left over from D56, so simplifying the catch-all keeps them. The API is the authority on everything else: guards, other access checks and missing-entity 404s are the endpoints' own gates, mirrored by the client (D52). The sign-in and other public pages stay on the bare chrome as a separate document, so moving into or out of them is a full page load; this is accepted. The Artifacts reader host stays server-rendered (D65). Per-page metrics are server-side page labels: the catch-all writes the matched route's path into the request scope (`PAGE_TEMPLATE_SCOPE_KEY`, read by `path_template_of` in `app/observability/metrics.py`), so a document load is counted under `/admin/users`, not `/{full_path:path}`. There is no `spa_client_navigation` switch and no switch-off path: client navigation is how the app works. The Jinja chrome is gone: the `base*.html` layouts, the Jinja rail and admin navigation, the `macros/` library and the scripts only they loaded. The SPA document's own partials and the static it loads (`design-tokens.css` and the `--ds-*` tokens React reads, `rail.css`, `app.js`, `tour.js`, `modal.js`, `global_search.js`, `goo_tabs.js`) stay. D27's staging and flip batches, D56's switch and second line of server checks, and D57's twin deletion are finished; those entries stay as history.
-**Why:** With the switch on everywhere and soaked, the per-route handlers, the D56 checks and the Jinja chrome were a second head that every change had to keep in step and nothing rendered any more.
+**Answer:** Every page is React, served by one catch-all (`spa_catch_all` in `app/web/spa.py`). It matches the path against the route records in `web/pages/` and serves the SPA document, `spa_document.html` for the app and admin chrome and `spa_document_bare.html` for the bare chrome (sign-in and other public pages). A path a server route would claim gets the same handler registered ahead of it, never a page handler of its own; a route that renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler. On the server, the catch-all keeps only what D52 and D54 leave there: whether the route is `public` (served signed out), sending a signed-out caller on any other route to `/login?next=…`, whether it is `session_only` (a token is refused), the admin `requires` gate of an admin route (`_requires_refusal`, a 403 for a caller who does not meet it, checked before the document is served), the server `REDIRECTS`, and the title and chrome of the route. The sign-in redirect and the admin gate are the catch-all's own checks, not a leftover second line, so simplifying the catch-all keeps them. The API is the authority on everything else: guards, other access checks and missing-entity 404s are the endpoints' own gates, mirrored by the client (D52). The sign-in and other public pages stay on the bare chrome as a separate document, so moving into or out of them is a full page load; this is accepted. The Artifacts reader host stays server-rendered (D65). Per-page metrics are server-side page labels: the catch-all writes the matched route's path into the request scope (`PAGE_TEMPLATE_SCOPE_KEY`, read by `path_template_of` in `app/observability/metrics.py`), so a document load is counted under `/admin/users`, not `/{full_path:path}`. There is no `spa_client_navigation` switch and no switch-off path: client navigation is how the app works. The Jinja chrome is gone: the `base*.html` layouts, the Jinja rail and admin navigation, the `macros/` library and the scripts only they loaded. The SPA document's own partials and the static it loads (`design-tokens.css` and the `--ds-*` tokens React reads, `rail.css`, `app.js`, `tour.js`, `modal.js`, `global_search.js`, `goo_tabs.js`) stay.
+**Why:** With the switch on everywhere and soaked, the per-route handlers, their server checks and the Jinja chrome were a second head that every change had to keep in step and nothing rendered any more.
 **Source:** TEAG-493, TEAG-499 (Phase 2: T5 retires the switch, T6 deletes the Jinja chrome), keboola/agnes-the-ai-analyst#3132
 
 ### D67: How does a mutation say that it worked?
@@ -532,3 +451,169 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** It declares it. `meta: { success: 'What happened.' }` on `useMutation` makes the query client show that sentence as a success toast; `meta: { success: { inPlace: true } }` says the page itself shows the result; a success toast in the mutation's own `onSuccess` also counts. There is no generic success toast. The declared toasts reach instances through the rollout switch `mutation_success_toast`. `web/src/patterns/ux-mutation-feedback.test.ts` fails a mutation that declares none of these; mutations written before it are `debt` in `web/ux-exemptions.json`, a list that only shrinks.
 **Why:** Failure already reached the person through the query client, but success had no check, so an action could finish with no sign that it did; a generic "Saved" would say nothing about what happened.
 **Source:** TEAG-1301 (frontend lead call, 2026-11-04), `web/src/api/queryClient.ts`
+
+### D68: What sits on top of a record shown on the whole screen?
+
+**Answer:** `RecordBar`, compact: 48px tall, Back as a chevron, the record's mark at 20px, its title at body size, its marks (status, a version picker), then at most one quiet secondary action (`AskAgnesButton`), quiet tools (`icon-sm`, 16px icons, or a labelled Edit), ONE panel toggle, the one primary action at `small`, and a quiet ⋯ last, the order Notion, Google Docs and Figma use. The side panel's own tabs pick what it shows; a bar never carries one icon per tab. `ViewerPage` draws it today. The inbox pane (`notifications/InboxPane.tsx`) and the agent conversation header (`agent-conversation/ConversationHeader.tsx`) still have their own bars and move onto `RecordBar` in their own PRs; a new full-screen record page uses `RecordBar` from the start.
+**Why:** The artifact viewer's first bar used 40px buttons, a filled ⋯ and four panel icons that repeated the panel's tabs, so next to the redesigned pages it read as a toolbar; the inbox and the agent conversation had each built their own slim bar at a different height.
+**Source:** `web/src/patterns/RecordBar.tsx`, `Patterns/RecordBar` story; artifact viewer UI audit, product owner (2026-10-23)
+
+### D69: How does a setting in a panel or sheet save?
+
+**Answer:** The moment it changes. A setting is a `SettingRow` (label, one line on what it does, the control at its end or under it); a switch or select saves on change, a text field when it loses focus, each with a toast, and a failure puts the old value back and says why. A panel or sheet of settings has no Save button, no draft and no "unsaved changes" warning. A multi-field form that only makes sense as a whole (a new webhook, a transfer) stays an explicit action with its own button. Admin configuration (`SettingsArea`, `/admin/server-config`) is the exception: there a change can restart services or affect every user, so it stays a reviewed draft with one save, drawn with its own `ConfigRow`; `SettingRow` is for a record's settings in a panel or sheet.
+**Why:** The artifact settings sheet mixed a draft saved by one Save with controls that applied at once, and its footer had to explain which was which; flagship products apply a setting where it is changed.
+**Source:** `web/src/patterns/SettingRow.tsx`, `Patterns/SettingRow` story; product owner (2026-10-23)
+
+### D70: How is a list inside a side panel narrowed?
+
+**Answer:** With `PanelFilter`: a small search, the Filter menu as an icon (`FacetFilter` `trigger="icon"`) and the applied chips only once something is applied. A status a list is narrowed by is a facet in that menu, never a second segmented control under the panel's tabs. One exception: a list whose only narrowing is a single view with a default (comments: Open, Resolved, Dismissed, All) shows that view as one quiet `Open ▾` menu at the top of the list, with no chips.
+**Why:** The artifact viewer stacked two pill controls (the panel tabs and the comment status), which the new look draws as two goo tracks one above the other; the agent Runs list already narrowed its list this way.
+**Source:** `web/src/patterns/PanelFilter.tsx`, `Patterns/PanelFilter` story, `web/src/features/agent-conversation/RunsIndex.tsx`; the comments view menu: artifact viewer side panel review, product owner (2026-11-02)
+**Superseded in part by D82:** the viewer's comments are narrowed with `PanelFilter` (Status and People) and ordered in its Display menu; the `Open ▾` exception is gone.
+
+### D71: How is a comment shown in a panel?
+
+**Answer:** `CommentThread`. Who wrote it and when lead, at 13px with a 20px avatar. The quoted passage sits under them as a quiet two-line quote with a warm rule, and is a button that shows the passage in the page when the page can. The comment itself is the main text at 14px in full contrast, then its replies indented with 16px avatars. Reply and Resolve are visible quiet buttons on every open thread; rarer actions (another version, dismiss, incorporate, open on the page) stay in its ⋯. The selected thread sits on a tinted surface and its passage stays highlighted in the page while it is selected; commented passages are a soft fill, reachable by keyboard. A panel shows the status filter only once something is resolved or dismissed.
+**Why:** The artifact viewer drew comments as list rows: the quote as a bold title, the comment as an 11px grey note, no reply, and resolve two clicks deep in ⋯. Readers could not tell what was said or act on it.
+**Source:** `web/src/patterns/CommentThread.tsx`, `Patterns/CommentThread` story; artifact viewer UX audit D2, product owner (2026-10-29)
+**Superseded in part by D82:** Reply shows on every thread whatever its status, and the filter shows whenever the panel has comments.
+
+### D72: How does an item on the whole screen show the structure it belongs to?
+
+**Answer:** With a breadcrumb in `RecordBar` and a Contents panel on the left. The breadcrumb is the path the reader came through (`space_path`), never a guessed parent; with no path there is none. Contents is `ContentsTree` in `ViewerPage`'s `leading` panel: groups, the real route expanded, "You are here", the reader's own role on hover, and an item the reader can't open shown as its title, a lock and Request access, with nothing under it. It has its own toggle next to Back, so the right panel stays one thing (D68); it opens on a desktop when the reader arrived through a structure and remembers the reader's choice for the session, and on a phone it is a sheet opened only by its toggle. An item in several structures with no path offers them as choices instead of picking one.
+**Why:** Spaces (one artifact in many, nested, with members the reader may not open) and Pages need a reading surface in the app; every reading product (Google Docs tabs, Notion, Confluence, GitBook) puts the structure in a left tree with the current item marked, and a third right-panel tab would compete with Comments.
+**Source:** `web/src/patterns/ContentsTree.tsx`, `Patterns/ContentsTree` story, `web/src/features/artifact-viewer/contents.tsx`; Artifact Collections audit C3 and viewer plan P1, product owner (2026-11-03)
+
+### D73: How does a record bar open a side panel that holds both people's comments and Agnes?
+
+**Answer:** With one labelled toggle each in `RecordBar`'s `panel` (pass an array): "Comments" with its open count and "Agnes" with the sparkle. Both open the same right-hand panel, one view at a time. Both are icon buttons with the name as tooltip and accessible label (Comments keeps its count beside the icon). A toggle is pressed only while its own view shows; clicking the pressed one closes the panel and clicking the other switches to it. The panel's header names the open view, without tabs. This amends D68 for exactly this pair. A panel of one tool's sections (Details, Versions) keeps ONE toggle and its own tabs.
+**Why:** In the user test on the web editor, Agnes had no way in from the header and the Comments button misreported the panel while Agnes showed. Word, Google Docs and Confluence give comments and the assistant separate header buttons that share one pane. The viewer already shows Ask Agnes on its own, apart from the panel toggle.
+**Source:** `web/src/patterns/RecordBar.tsx`, `Patterns/RecordBar` story `CommentsAndAgnes`, `web/src/features/artifact-editor/TopBar.tsx`; editor side panel audit P1 / D1, product owner (2026-11-03)
+
+### D74: How does a control that opens or asks Agnes look?
+
+**Answer:** It carries `AgnesSparkle`, the sparkle stroked blue to violet with the same AI tokens the beam uses (`--ai-light-a`, `--ai-light-b`), never a plain grey `SparklesIcon`. A pressed Agnes toggle in `RecordBar` (`ai: true`) gets a faint blue-to-violet tint instead of the grey pressed fill. In a record bar Agnes sits after the panel toggles and before the main action (as a pill since D75): the editor's Agnes toggle, and the viewer's `AskAgnesButton` in the bar's `assistant` slot, so the viewer and the editor headers read the same (Edit or Preview, Comments, Agnes, Share or Publish, ⋯). Every other control keeps its plain icon.
+**Why:** The editor header got crowded and Agnes needed to stand out from the formatting tools. Colour that matches the composer's beam ties every way into Agnes together, the way AI entry points look in Notion, Google Docs and Figma.
+**Source:** `web/src/patterns/AgnesSparkle.tsx`, `Patterns/AgnesSparkle` story, `RecordBar` `ai` toggle; product owner (2026-11-03)
+
+### D75: How light is a record bar?
+
+**Answer:** As light as Claude's own: the title is the menu (`RecordBar` `titleMenu`), a title with a chevron that opens what ⋯ held, so there is no separate ⋯. Agnes is a labelled pill tinted in the AI colours (the editor's toggle, the viewer's `AskAgnesButton look="pill"`); on a phone it keeps the sparkle only. Share in the viewer is a quiet button with its reach icon; the editor's Publish stays the one filled action because it commits the author's work. Status marks in the bar are 13px muted text. In the editor the title is plain text and turns into a field from Rename in its menu, or at once on a document without a title.
+**Why:** The product owner asked for Claude's header direction: lighter, nothing lost. A filled Share, a boxed title field and a separate ⋯ made the bar read heavier than the page under it.
+**Source:** `web/src/patterns/RecordBar.tsx`, `OverflowMenu` `trigger`, `AskAgnesButton`, `web/src/features/artifact-editor/TopBar.tsx`; product owner (2026-11-04)
+
+### D76: What type scale do panels, sheets and dialogs use?
+
+**Answer:** One ladder, set in the patterns: a sheet's own title stays the design system's; a docked side panel's title is 16/600 with its close button centred on it and no hairline; a section heading inside the settings sheet is 15–16/600; a field label is 14/500 in primary ink, in dialogs (`DialogShell`), the settings sheet and the viewer's panels alike, and a group of checkboxes in a form takes the same label; helper and description text is 13/400 muted; a list's group caption ("In spaces") is 12 muted. Choices that sit on a tinted group are plain checkboxes and stacked radios, never bordered cards (tinted surfaces have no border). The kind glyph is centred in its tile.
+**Why:** The UX/UI audit of the viewer and editor (2026-11-04) measured panel titles at 14, 18 and 20px and field labels at 12/600, 14/600 and 16/400 on neighbouring screens, and bordered choice cards on grey groups.
+**Source:** `web/src/patterns/patterns.css` (side panel lead, settings sheet, dialog shell), `ViewerPage.css`, `KindTile.tsx`; product owner ask (2026-11-04)
+
+### D77: How does a text field, select, search picker or date field look?
+
+**Answer:** The `@keboola/design` field as shipped, themed once in `look-next.css`: the fill is the card colour (a 4% light lift in dark), so on a grey group it reads raised, the edge is a 20% ink hairline that darkens to 36% on hover, the placeholder is `--muted-foreground`, the side padding is 12px, focus is a 1px indigo edge with a 3px soft halo, and error or warning keep their red or amber edge. Height (36px) and corner (`--radius-lg`) are the design system's. No page or pattern restyles a field, and no surface patches field colours locally.
+**Why:** A grey fill plus a full border read as dated, broke the "tinted surfaces have no border" rule, disappeared on grey groups and drew a 4px focus ring louder than the content.
+**Source:** field refresh proposal (direction A, Hairline), 2026-11-13
+
+### D78: What happens to the item when the viewer's side panel opens?
+
+**Answer:** The panel docks beside the canvas and never covers it. A reading-width artifact keeps its text column and slides left; below 1600px the left rail folds to icons while any viewer panel is open and comes back on close (`useRailHold`, as chat does for previews). From about 1440px nothing rewraps; at 1280px the column narrows slightly (832 to 784px) and the line being read stays on screen. Full-width artifacts (dashboards, wide tables) always rewrap. The panel starts closed; a link to a comment opens it. Picking a comment scrolls the artifact only when its passage is not fully in view or is clipped inside the page. While a comment is picked, its passage gets a stronger fill and an amber underline, the other highlights fade, and the picked card's quote bar turns amber; all of it clears when the panel closes. Phones and the legacy review page keep their own panel layout and share the scroll and highlight rules. This amends `ViewerPage` (D68, D72).
+**Why:** Opening Comments made the passage a reader had just selected jump away. A panel lying over the canvas stopped the jump but hid the ends of lines while people read the comments, so the panel makes room instead (as Google Docs and Notion do).
+**Source:** `web/src/features/artifact-viewer/useArtifactViewer.tsx`, `app/web/static/artifacts/review-helper.js`, `web/src/patterns/CommentThread.css`; keboola/agnes-the-ai-analyst#7434, product owner decision 2026-11-17
+
+### D79: Can a page carry section tabs and a views row at once?
+
+**Answer:** Only where a decision here names the page; `web/src/patterns/views-tabs-guard.test.ts` lists each one with its decision. People (`/people`) is the first: one route whose tabs (Reporting lines, People, Units) pick the view (`?view=chart|list|units`, the list by default, the last one remembered), and on the chart the views People and People and agents pick what the tree shows, so the two rows do different jobs. The People list (`?view=list`) is the second, with the views Everyone, My unit, Leads and Agents and the counts the search already returns in `view_counts`. The tree is drawn as cards (each node's `ListRow` in a bordered design-system `Card` inside `BranchList`, under one `SectionCard` with Expand all, Collapse all and, once started from a lead, From the top), because the approved board draws a tree of cards; a lead's card starts it from them (⋯ → Show their reporting line). `/people/list`, `/people/units`, `/people/reporting-lines`, `?layout=list` and `?show=agents` redirect, so old links keep working. Every other page keeps one tab row.
+**Why:** The approved People design draws both rows and opens People on the organization's tree; folding the views into the Filter hid the four sets people pick most, and opening on the list hid the tree (R&D browser tests, 2026-11-08; decided under the product owner's delegation).
+**Source:** Design artifact "People" (board 8, Prototype v2), `web/src/routes/people/index.tsx`, `web/src/features/people/usePeopleListPage.tsx`
+**Superseded in part by D80:** the tree is served a branch at a time and has no Expand all.
+**Superseded in part by D81:** the tree is drawn as the board draws it, a top-down chart; the list of cards is the alternative.
+
+### D80: How does Reporting lines show a company of any size? (supersedes the Expand all part of D79)
+
+**Answer:** A branch at a time from `GET /api/directory/reporting-lines`, holding only the people in the directory (a line under it counts the accounts outside it). It opens on the top (fifty cards at a time, biggest branch first) and the viewer's line; the path to the viewer's card is inked with `BranchItem current` and the card says "(you)". A closed card counts who sits under it, **Show N more** loads the rest, **Find a person** pushes a history entry, **Collapse all** keeps the open line, and the tree uses `BranchList`'s tree mode: each card's row is the focused `treeitem` (one Tab stop, arrow keys and first-letter typeahead, focus kept in the tree when an item goes away), loading and failed parts are treeitems too, and the chevron is out of the tab order and hidden from assistive technology.
+**Why:** Paging the whole people search took nine requests and 2.5 s at 1,663 people and stopped above 2,000; Expand all on a large company could not finish (R&D audit B11).
+**Source:** `web/src/features/people/ReportingTree.tsx`, `web/src/patterns/BranchList.tsx` (tree mode), `src/people/tree.py`
+
+### D81: How does Reporting lines draw the organization? (supersedes the "drawn as cards" part of D79)
+
+**Answer:** As the approved board draws it, a top-down chart: cards joined by connector lines, an agent-led unit in a dashed frame with its name, "agent-led unit", who leads it and who is accountable, the start of a line highlighted, the path to the viewer's card inked and the card marked "(you)". It is the main view; **Show as list** switches to the list of cards (`BranchList` tree mode, D80) and the list is the default below 640px, where a chart is not usable, with **Show as chart** to switch back (`?layout=list|chart`). The chart is the shared pattern `OrgChart` (`web/src/patterns/OrgChart.tsx`, the pure `orgChartLayout.ts`, approved by Zdeněk 2026-11-13, relayed by the coordinating session) on `BranchList` tree mode, fed by `features/people/orgChartNodes.tsx`, so the keyboard is the list's (one Tab stop, arrow keys, Home and End, first-letter typeahead, focus kept when an item goes away; the order is the tree's reading order, not the screen's rows). It is not `FlowDiagram`: a flow diagram is a graph of steps with ports and zoom that loads React Flow, and has no tree semantics, collapsible branches or keyboard tree. It loads a branch at a time as D80 does, `Levels shown` (2 to 5, in the URL) sets the depth of the first call, and a wide company scrolls sideways inside the chart, never the page. Opened on a line (the viewer's, or the found person's), each person on the path stands alone with one stub card ("+ N more here", a `treeitem`) in place of their peers, so the top and the viewer fit one screen; the stub, or Expand all, shows the peers, and Collapse all returns to the path. Expand all opens level by level up to a stated card limit, then says "Showing N of M people" with Expand more, and the chart keeps the card in view (or focused) where it was on screen when branches open. A person's card counts people as reports and agents separately, from the API's `reports_count` and `agent_count` (every agent they are accountable for that the viewer may see, under any agent, the same number as their card), in the chart and the list alike, never agents as reports, and the chart has no legend (board 8 removed it). The chart draws only what the API returns: no count of agents the viewer may not see.
+**Why:** The board draws a tree of connected cards, and a vertical indented list of cards read as a different page; the first answer (D79) took the list for the board.
+**Source:** `web/src/patterns/OrgChart.tsx`, `web/src/patterns/orgChartLayout.ts`, Design artifact "People" (boards 5 and 8); product owner request, 2026-11-13
+**Superseded in part by D83:** the chart is a canvas, not a scrolling box; the list of cards is replaced by the focus view; the keyboard follows the drawing.
+
+### D82: How does the viewer's Comments panel take a passage, and how is it narrowed? (amends D70, D71)
+
+**Answer:** The composer sits at the top of the panel with Post always shown. While Comments is open, a finished selection in the artifact becomes the comment's passage at once; when the comment already has text, it stays on its passage and a `Note` offers **Move it there**. The list is narrowed with `PanelFilter`: Status (single choice, Open by default) and People (everyone who wrote or replied) in the Filter menu, and ordering in its compact Display menu: document order by default (whole-page comments, then passage comments by where their highlight sits, then passages not on the shown version), newest or oldest first on request. Clicking a highlight scrolls the panel to its comment only when the card is off screen. Reply is on every thread, whatever its status. This replaces D70's single `Open ▾` exception for comments and D71's "Reply on every open thread".
+**Why:** The product owner compared the viewer with the review page (2026-11-18): each selection needed another click on Comment, the composer sat collapsed at the bottom with no visible Post, comments could not be narrowed by person or ordered, and a resolved comment could not be answered.
+**Source:** `web/src/features/artifact-viewer/CommentsPanel.tsx`, `web/src/patterns/PanelFilter.tsx` (`display`); product owner (2026-11-18)
+
+### D83: How does the org chart move, and what replaces the list of cards? (supersedes the scrolling box, the list and the tree keyboard of D81)
+
+**Answer:** The chart is a canvas: one transform on a stage inside an `overflow: hidden` viewport, so the page never scrolls sideways. Drag pans, a pinch or Ctrl+wheel zooms at the pointer (0.15 to 2), and the bar above has zoom out and in, **Fit**, **100%**, **My place**, **Compact**, **Colour by unit**, **Export PNG** and **Export SVG**; a clickable minimap shows the view. The layout (`orgChartLayout.ts`, view math in `orgChartView.ts`, export in `orgChartExport.ts`, all pure) stacks four or more reports with nobody under them in one column and seven or more in two around a spine, keeps a manager with a team in the row, and has a detailed (224px, two-line titles) and a compact density. The view stays anchored on the card in view (or focused) when branches open, and Find a person, a breadcrumb crumb and My place fly to the card. `OrgChart` stays `BranchList` tree mode for assistive technology, but the arrow keys follow the drawing (capture phase, before the list's own): Up to the manager, Down to the first report (a closed card opens first, landing on its loading item), Left and Right between siblings in tree order, Shift+Up closes, Enter opens the person; Home, End and first-letter typeahead are the list's. Focus that the browser scrolls natively becomes a pan. Export is built in the client from the layout (a standalone SVG with the theme's resolved colours, rasterised on a canvas for PNG, capped at 8192px a side), with no server renderer; a PDF is the SVG printed. A photo is an optional `photoUrl` that falls back to the avatar, and the unit colour comes from the identity palette with `unit` as the key. The list of cards (`LinesTree`) and the Units tree display (`OrgTree`) are deleted: **Show focus view** (`?layout=focus`, the default below 640px, `?layout=list` still opens it) shows one person with their managers above, their reports and agents below and colleagues who share their manager, as `OrgChartFocus` fed by `features/people/FocusView.tsx`, which is also a profile's Team section; a card is a link that moves the focus. A unit links into the chart with **Open in chart** (`?focus=`).
+**Why:** A fixed-height scrolling box clipped names, showed one card and a half on a phone and made a wide team a long row (product review §03, W5); the list of cards read as a different page than the chart (D81) and the tree keyboard (arrows in reading order) did not match what is drawn.
+**Source:** `web/src/patterns/OrgChart.tsx`, `OrgChartFocus.tsx`, `orgChartLayout.ts`, `orgChartView.ts`, `orgChartExport.ts`, `web/src/features/people/FocusView.tsx`; People and Directory implementation brief, W5
+**Superseded in part by D88:** the People chart bar has no **My place**; people find their own card through the search.
+
+### D84: What do the People tabs and views do, and where did Units and the focus view go? (supersedes the tabs of D79 and the focus view of D83)
+
+**Answer:** People has two tabs, **Org chart** and **List** (`?view=chart|list`, the List by default, the last one remembered, a phone always on the List), and both carry the same views row: Everyone, My unit, Leads, Agents and, for an admin with admin rights active, Needs fixing (`?group=`). On the List a view filters; on the chart it is a lens that opens the paths to its matches by itself (the first 200, then Show the next N; the server's `highlight`, `unit`, `reveal` on `GET /api/directory/reporting-lines`), folds the other colleagues on each path into one "+ N more here" card (`stubs` keep every child on a path), fades what does not match (`muted`), counts the matches under every card and fits the view; a lens that only faded cards in place left most matches hidden in closed branches (product owner, 2026-11-16). A **Unit** filter (`?unit=`) narrows both tabs; the List's adds Not in the directory. Agents show by default (`?agents=0` hides them, from Display on the chart). A person's card or row opens a person panel (`IndexPage` `aside`, `?person=`) and an agent's an agent panel (`?agent=`), one at a time; Find a person opens the path, the card and the panel together, and **Open profile** or **Open agent** goes on to the full page; a profile's Team section lists the manager and reports. The Units tab, the focus view (`OrgChartFocus`), the breadcrumb, Compact and the Colour by unit toggle are gone: the unit tree's job is the Unit filter, the focus view's job is the panel, cards are always coloured by unit, and one **Export…** dialog replaces the two export buttons.
+**Why:** The first click-through (16 Nov 2026) found switches that did nothing or could not be turned off, a third tab for what is a filter, and a click that left the chart; the CRM's org chart showed lenses that keep the tree whole.
+**Source:** People review v4 (product owner, 2026-11-16), `web/src/features/people/usePeopleChartPage.tsx`, `web/src/features/people/PersonPanel.tsx`, `web/src/patterns/OrgChart.tsx`
+**Superseded in part by D87:** the views row, the Filter menu with its Unit filter and the Show agents chip are one toolbar, Who and Highlight (the highlights are the old views, `?hl=`, and `?who=`, `?unit=`).
+
+### D85: Which People tab and view open first? (supersedes the "List by default" part of D84)
+
+**Answer:** `/people` with nothing in the address opens the **Org chart** on the **My unit** view (`?view=chart&group=my_unit`); the last tab used in the browser still wins, and a phone still opens the List. A link that names a view or a group keeps it, so **Everyone** stays reachable as `?view=chart`.
+**Why:** The second click-through (16 Nov 2026) found that people come to People to see where they and their team sit, not to scan a list of everyone.
+**Source:** product owner, 2026-11-17; `web/src/features/people/peopleView.ts` (`DEFAULT_PEOPLE_VIEW`, `DEFAULT_PEOPLE_GROUP`)
+**Superseded in part by D87:** the first view is the Who choice My unit (`?who=mine`), not the group `my_unit`; the Org chart tab, the remembered tab and the phone rule stand.
+
+### D86: Where do groups show in People?
+
+**Answer:** As chips (`ResourceChip kind="group"`) on the person panel, the profile and the hover card (three and +N). A group page and a Groups list are `IndexPage`s reached from the chips and the People ⋯ menu, not a third tab (D83 stays two tabs). On the chart a **Group** view with a picker (`?group=access_group&access_group=`), not on the List.
+**Why:** Groups explain who sits where without competing with Units, and the two People tabs stay the places people already know.
+**Source:** product owner, 2026-11-18; `docs/superpowers/specs/2026-11-18-people-groups-design.md`
+**Superseded in part by D87:** groups are a Highlight on both tabs (`?hl=groups`), not a Group view of the chart alone; the chips, the group pages and the ⋯ menu stand.
+
+### D87: How do the People tabs share one toolbar, and how do groups show on the chart and the list? (supersedes the views row of D79 and D84 and the Group view of D86)
+
+**Answer:** One toolbar, identical and in the same place on both tabs, outside any chart card and directly under the tab switch (the `tabs` slot of `IndexPage` holds the tab strip and the toolbar, so the toolbar is the same element when the tab changes): one search, **Find a person, unit or group** (on the List it also narrows the rows; its matches offer a person, a unit or a group), **Who** (Whole company, My unit, or a unit you pick, plus Include agents) and **Highlight** (Nothing, Leads, Agents, Groups, Agent questions, Coverage gaps and, for an admin with admin rights active, Needs fixing), each Highlight option carrying its one-line explanation inside the menu. State lives in the address: `?who=mine|unit` with `?unit=`, `?agents=0`, `?hl=leads|agents|groups|questions|gaps|fixing` with `?groups=<id,id>` (`-` for none; absent means the reader's own groups, up to 8; if the reader is in no group, nothing is coloured and the legend says so and offers **Add a group…**; no largest groups are guessed); the old `group=`, `access_group=`, a bare `unit=` and the old view names map onto them, and a bare `/people` still opens the Org chart on My unit. The chart keeps its own small bar (Expand all, Collapse all, Display, zoom, Fit, 100%, My place, Export…) with the chart, and the chart frame reserves its height from the first render (`OrgChartReserve`) so the page does not stretch while data loads. On the List Who narrows the rows, a Highlight filters them to its matches and adds a column that says why (Groups with dots and names, Questions, Gap, Needs fixing). **Groups** colours at most 8 groups from the identity palette (`IDENTITY_COLORS`, never a literal): a person's card shows a dot per coloured group they belong to, named by the group as tooltip, and the card's accessible name says which ("Groups: Platform guild, CS leads and 3 more"); cards outside every coloured group fade. While the Groups highlight is on, cards drop the unit colour stripe (neutral), so a colour on a card always means a group; with any other highlight the unit colour stays. Each group's dot keeps a fixed position on the card by its colour slot so position helps, not hue alone. A legend beside the chart, and beside the table on the List (`IndexPage` `beside`, under them on narrow screens), names each colour, counts each group's members ("first 2,000 of 3,214 members" when a group has more than were loaded, and the List then says it is cut), toggles it, adds more through a search (with 8 coloured, Add a group… says why it is off and a group picked in the toolbar search says so instead of being dropped) and lists the overlaps between coloured groups ("Platform guild ∩ CS leads · 1", the first 3 by count and the rest behind Show N more); hovering a group lights its members and fades the rest. The legend keeps every group the reader has seen during the visit as a row, turned off ones too, so a switch works both ways; a group keeps its colour slot while it stays on, turning one off never recolours the others, and a group turned back on gets its old slot if it is still free, else the first free one (after a reload the colours follow the order in `?groups=`). The members come from `GET /api/directory/groups/{id}`, so the visibility rules of W12 (unlisted, sensitive and service-account groups, hidden members) are the server's and nothing here widens them; the chart also opens the paths to the members of the coloured groups through the existing `access_group` lens (up to 8 groups at once), and a card fades by that lens's answer, so it does not wait for the members to load. The views row, the Filter menu with its chips, the description line and the "Org chart" card heading are gone.
+**Why:** The views moved 180 px between the tabs and the page height changed while the chart loaded (4,043, 1,289, then 1,508 px), the Group view could show one group at a time, and the same choice (whose cards, what to light up) was asked three ways.
+**Source:** TEAG-2349 (product owner, 2026-11-20), `web/src/features/people/PeopleToolbar.tsx`, `web/src/features/people/useGroupsLayer.ts`, `web/src/patterns/OrgChart.tsx`
+**Superseded in part by D88:** Who and Highlight are one **Display** on the toolbar (a summary on its trigger, switches with at most one highlight on, no Nothing), the groups controls sit in it under the Groups switch, a key row of the coloured groups under the toolbar replaces the legend beside the chart and the table (and `IndexPage` `beside`), and the chart bar has no Display and no My place.
+
+### D88: Where do People's Who, highlight, groups and Levels shown live? (supersedes the Who and Highlight menus, the legend and the chart bar's Display and My place of D87, and My place of D83)
+
+**Answer:** In one **Display** (the shared `DisplayMenu`), the same element in the same place on both tabs, right after the search **Find a person, unit or group**. Its trigger says what is applied after the word ("Display · My unit · Groups", "Display · Whole company") and keeps the changed dot. Inside, top to bottom: **Who** (Whole company, My unit, or A unit… with a unit picker that filters as you type, on the List also Not in the directory, and Include agents, turned off with its reason while a highlight always shows agents); **Light up**, one switch per highlight (Leads, Agents, Groups, Agent questions, Coverage gaps, Away and, for an admin with admin rights active, Needs fixing), the lit one with its one-line explanation (the others are one line each) and at most one on: turning one on turns the previous one off and turning the lit one off leaves no highlight, so there is no **Nothing**; under **Groups**, while it is on, one line with the coloured groups' dots and how many are coloured, and **Choose groups** that unfolds the groups controls in place (a switch per group with its colour, name and member count, the stable colour slots and the groups seen during the visit of D87, and **Add a group…**); there are no Overlaps (product owner, 2026-11-20); **Levels shown** on the Org chart; and **Reset to default** (My unit, no highlight, agents included, 3 levels). While Groups is lit, a read-only key row sits directly under the toolbar on both tabs: one chip per coloured group (its dot in its slot colour, its name and member count) and nothing else; hovering or focusing a chip on the chart lights that group's members and fades the rest. The legend card beside the chart and the table and the `IndexPage` `beside` slot are gone, so the chart and the table take the full width. The chart bar keeps Expand all, Collapse all, zoom, Fit, 100% and Export… with the **From:** chip and **Up to**; it has no Display and no **My place**: people find their own card through the search. The address is unchanged (`who`, `unit`, `agents`, `hl`, `groups`, `levels` and every old link). **Away** (`?hl=away`, TEAG-2420) lights up the people who are away today, from the approved absences the directory imports (`highlight=away` on the chart, `view=away` on the List, which keeps those people and adds an **Away until** column); whatever the highlight, a chart card carries a small grey **Away** mark (a quiet `StatusMark` in the node's `badges`) while the person is away today, and the person panel and the profile say "Away until Fri 28 Nov" (the last day away, with ", midday" when it ends at midday) or "Away 1–5 Dec" for an absence that starts within 14 days. This is a deliberate exception, for People only, to D22's rule that Display arranges and never picks which records: on People, Who and the highlight are one choice about what the chart and the list show, so they are asked once, in one place.
+**Why:** Who, Highlight and the chart bar's own Display asked one question in three places with three looks, the legend took a column beside the chart and the table, and Nothing was an option whose only job was to turn the others off.
+**Source:** TEAG-2349, approved by the product owner on 2026-11-20; `web/src/features/people/PeopleDisplay.tsx`, `web/src/features/people/GroupsKey.tsx`, `web/src/patterns/DisplayMenu.tsx` (`summary`, `sections`)
+
+### D89: How does a list mark a record that is a special case of its kind, such as a Service app?
+
+**Answer:** With a second soft `Badge` next to the kind's own, never by replacing the kind or taking the record out of the other views. A Service app stays **Hosted** and adds a `Service app` badge (with "Runs as <account>" on the card); it is listed wherever the reader can see it. The Filter menu's **Type** facet (`Service app`, `Not a service app`, `?type=` in the URL) shows or hides them; the Apps page has no Service apps view since its tabs became places like Artifacts' (TEAG-2462), and an old `/apps?view=service` link opens with Type set to `Service app`, whatever Type it carried. Where apps are listed in Artifacts, the row carries a `Service app · Runs as <account>` badge, **Type** is an app-only facet beside Hosting, and `/apps?view=service` opens Artifacts filtered to `type=Service app`.
+**Why:** a first build gave Service apps their own view and left them out of the others, so "All I can see" hid apps the reader could see and a hosted app lost its Hosted badge; the product owner chose the badge, the narrowing view and the Type facet instead (2026-11-20).
+**Source:** `web/src/features/data-apps-index/columns.tsx`, `web/src/features/data-apps-index/state.ts` (`appType`), `web/src/routes/apps/index.tsx`, `web/src/features/artifacts-filters/rowFacets.ts`, `web/src/features/artifacts-filters/columns.tsx` (`rowFlags`)
+
+### D90: What does the sign-in page look like, and does it follow the new look switch?
+
+**Answer:** Every page of the way in (`/login`, `/login/password`, `/login/email`, the Log out confirmation, `/auth/password/reset`, `/auth/password/setup`, `/auth/email/verify`) is the `SignInPage` archetype (`web/src/patterns/SignInPage.tsx`): one glass panel centred over the Home page's `Iridescence` across the whole screen, with the dialog corner (`--ds-radius-2xl`, D21) because it stands alone over the backdrop like a dialog rather than sitting in a page as a card, the orb or the operator's logo, a title in the display face (28px, 600, -0.02em) with its lead 12px under it, an optional error, the actions as children and one quiet footnote. `/login` greets by the time of day (the chat greeting, without a name); the sign-in methods follow the instance, primary ones first, the rest under **or**, labelled in sentence case ("Continue with Google", "Use email and password", "Email me a sign-in link"). The password page is one form with **Forgot password?** beside the password label and **First time here? Request access** as its footnote (`?tab=signup`), never tabs. No feature list, claims or vendor line. The bare chrome always renders the new look (`data-look-mode="always"` with `data-look="next"` in `spa_document_bare.html`), whatever `new_look` says, so the first screen matches Home on every instance.
+**Why:** The old page sold features from an older product next to a form, the password-reset pages looked like a different product, and a switch on the first screen would show some instances a door that does not match the app behind it (product owner, 2026-11-21).
+**Source:** TEAG-2426, `web/src/patterns/SignInPage.tsx`, `web/src/features/login/`, `app/web/templates/spa_document_bare.html`, `app/web/templates/_theme_resolve.html`
+
+### D91: Where do service workflows and Agnes's built-in jobs show, and how is a service workflow marked?
+
+**Answer:** On `/workflows` an admin gets two view tabs (`ViewTabs`, `?view=service`). **Workflows** lists people's workflows and leaves service workflows out. **Service workflows** is an `IndexPage` with `sections` under one shared toolbar: the service workflows, then **Built-in jobs** (collapsed by default, its header carrying "N failed" when any last run failed; a section header is drawn larger than the groups inside it and aligned with them, so a section never reads as nested under the row above), the scheduler's rows, read-only, grouped by area with Knowledge, Memory, Data and Apps first and Maintenance last and collapsed (it opens while the list is searched or filtered, or when one of its jobs failed). Admins see the built-in jobs on every instance: with `agent_workflows` off, `/workflows` (page guard `workflows_page`) shows only **Built-in jobs**, titled so, with no tabs and no workflow call, and the Workflows menu entry stays hidden. A built-in job whose last run failed carries the Failed `StatusMark` before its time and links to the reader's open Inbox alert; a settled one carries nothing. Both tabs keep the same page chrome, so switching moves nothing above the list: one description, the count, the primary action labelled **New workflow** (it creates the open tab's kind), and one toolbar row with the tabs, search, Filter and Display. In the new look, `IndexPage` draws the view tabs inside the shared toolbar row of a page with sections, as it does for a single list. A person who is not an admin sees no tabs. Unlike D89, Service workflows is a place the Workflows tab leaves out, because no person owns a service workflow: admins operate it for the instance. A service workflow is marked by the `service` Agnes icon (a gear) only where it appears among people's workflows and runs: as its page header's `mark` and as its run card's mark; its row in the Service workflows list carries no icon, because the tab already says what it is and the Workflows list has none. It is not a kind (`KindGlyph`) and carries no kind colour.
+**Why:** Admins could not see what runs on their instance: service workflows were mixed into people's list, and about 500 built-in job runs a day showed nowhere (T4, 2026-11-21).
+**Source:** TEAG-2429, product owner decisions 2026-11-22; `web/src/routes/workflows/index.tsx`, `web/src/features/workflows/ServiceWorkflows.tsx`
+
+### D92: How does a data app's code look, and where does it open on the whole screen?
+
+**Answer:** On the app page the Code section (collapsed on a deployed app like the sections beside it, open on a draft, on an app never deployed and from a `?file=` link) first holds one row: **Open the code** and how many files the app has and how many changed in the draft, nothing else, the same on the live app and on a draft; a link with `?file=` opens it. Opened, the Code tab is one raised frame (the page surface with a `--ds-border-strong` edge and `--ds-shadow-md`; its bar and its files on `--ds-surface-sunken` and the code on the page background, so it reads as an editor window; the edge sits on the untinted surface, never on the tint), of a fixed height on the page (`min(72vh, 760px)`, at least 24rem, set in the feature because no pattern sizes an editor frame) that holds its own bar (whose code, Code and Changes, then **Hide code** right after them as a quiet down chevron, as an open section's header points; on the right Clone… as the one secondary action, whose commands check out your draft's branch only when you have a draft, **Full screen** as a quiet icon tool and Publish, per D68; every item is there from the first paint and keeps its place: whose code is a plain label such as Live when there is nothing to switch to, Clone… stays whichever code is shown, and on a draft Publish shows at once, disabled with its reason until the draft's changes have loaded), a note such as "You have a draft" under the bar, and the files on the left (every folder closed except the one holding the open file, `ContentsTree` `collapsed`) with the open file on the right, each scrolling on its own; in the app pane next to chat the same workspace fills the pane. An app with no code yet (its own tree is missing, whatever draft or comparison is picked) shows **No code yet** at once instead of the closed row, as the shared empty state straight in the section, with no frame of its own (a bordered box inside the section's card is the nested frame `web/gates/layout.spec.ts` rejects), with the push address and the first-push commands for whoever may push; once it has code, Clone… gives the address. While the update from live has conflicts, the conflict panel is the frame's body under the same bar. The open file has one header row (name, Unsaved changes, File or Changes in this file, Add to Agnes context, a ⋯ menu with Discard edits and Revert file, Save); Compare with shows only while the file's changes are shown; long lines scroll sideways, never wrap. Under 640px of its own width the frame shows the files or the open file, switched by **Files** and, over the list, **Back to** the open file. **Full screen** opens `/apps/detail/{slug}/code`, a `ViewerPage`, with the same file and the same code shown (`?view=live`, `main` or another person's draft, carried back by Exit full screen too); in the chat pane it waits, disabled with the reason, while Agnes works: `RecordBar` with the app as crumb, Clone…, an **Exit full screen** icon tool back to the open section with the same file, and Publish; the files in the left panel, the open file on the canvas, Changes in the side panel. **Live** in the draft menu and in Compare with is offered only once the app has been deployed (disabled with the reason in the menu).
+**Why:** The first version stacked the draft picker, the tabs, Publish, Clone… and five editor controls on separate rows, grew the editor with the file and wrapped code in a half-width column (product owner, 2026-11-22: "vypadá to strašně"). The second round followed the product owner's test: the editor open by default hid the push access under it, full screen had no way back where they looked for it, and Live failed on an app never deployed. The third round (same day): Full screen and Publish in the closed row were a second way in beside Open the code, the opened editor did not read as one thing apart from the page, and the live app showed push access under the closed row that its draft did not. The fourth round (23 Nov): Hide code was an up arrow among the tools on the right, the opposite of how an open section points, and the frame had the page's own background, so it did not read as an editor. Then every top-level folder opened by itself, so the list of files started long; the product owner asked for all of them closed. The next look (23 Nov): in dark mode the frame still barely stood apart from the page, and the bar changed under the cursor: Publish appeared half a second after the rest, the live app had no whose-code control, and Clone… went away while another draft was shown.
+**Source:** `web/src/features/data-app-code/CodeSection.tsx`, `CodeWorkspace.tsx`, `CodeView.tsx`, `FileEditor.tsx`, `useCodePage.tsx`, `web/src/routes/apps/detail.$slug_.code.tsx`
+
+### D93: Can an assistant be docked on the page it works on, outside `SidePanel`?
+
+**Answer:** Yes, the workflow designer's dock, and only it. It is an assistant bound to the page it changes: on a workflow's Diagram tab its chat proposes edits to the page's working copy, the diagram shows them as they land, and it knows the step open in the editor (the **About:** chip). It docks at the bottom, fixed across the diagram's column with the same room reserved under the page, or on the right, where the page's column narrows instead of being covered and the step panel opens left of it; a toggle in its header switches between them. Its edge resizes it by drag or the arrow keys (height 240 px to the window minus 120, width 320 to 720 px, always leaving the diagram 480 px of the column), and each viewer's browser remembers placement and size. A column with no room for the right docks it at the bottom without forgetting the choice, and on the right it stays below the app's top bar. Minimized, it is the **Ask the designer** pill at the bottom of the tab; **Ask the designer** in the page header's ⋯ menu opens the same dock from any tab, and the step panel has no entry of its own. On a phone it is a full-width sheet. It lives in the feature (`DesignerBubble`, `designerDock.ts`), not in `web/src/patterns/`, and a second assistant that needs the same is a pattern proposal (D47), not a copy. This is the one exception to D37's "no other docked panel".
+**Why:** The person and the designer work on the diagram together, so the designer stays open beside it, where and as big as the person wants it. `SidePanel` docks only in the pane a list or page gives it and is a record's panel with section tabs, so it cannot sit across the diagram or move between the bottom and the right. The product owner reviewed the bottom and right dock and kept it ("takhle mi to přijde dobré", 2026-11-23).
+**Source:** TEAG-2455, keboola/agnes-the-ai-analyst#8012; `web/src/features/workflows/DesignerBubble.tsx`, `web/src/features/workflows/designerDock.ts`

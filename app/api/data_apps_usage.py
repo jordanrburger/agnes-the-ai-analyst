@@ -67,7 +67,7 @@ def get_data_app_usage(
     opens, distinct people, share of the app's people and last opened time.
     """
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     _reject_linked(row)
     return usage.build_report(row, days)

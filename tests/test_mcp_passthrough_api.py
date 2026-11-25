@@ -10,6 +10,7 @@ Cover:
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -1040,6 +1041,14 @@ def test_list_tools_shows_the_data_app_tools_once_data_apps_are_on(seeded_app, m
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", *names}
 
 
+def test_secret_offer_stays_listed_for_app_secrets_while_agent_chat_setup_is_off(seeded_app, monkeypatch):
+    names = ("agent_secret_offer", "agent_settings_get")
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", "agent_secret_offer"}
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="0") == {"catalog"}
+    listed = _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1", AGNES_AGENT_PROFILES_ENABLED="0")
+    assert listed == {"catalog", "agent_secret_offer"}
+
+
 def test_list_tools_hides_the_agent_tools_while_agent_profiles_are_off(seeded_app, monkeypatch):
     names = ("agent_list", "agent_ask")
     assert _switch_listing(monkeypatch, names, AGNES_AGENT_PROFILES_ENABLED="0") == {"catalog"}
@@ -1388,3 +1397,249 @@ def test_the_exact_answer_tool_follows_its_own_switch(monkeypatch, switched_on):
     monkeypatch.setattr(instance_config, "get_value", configured)
     assert ("graph_aggregate" in feature_hidden_tool_names()) is not switched_on
 
+
+def test_invoke_409_when_the_source_is_disabled(seeded_app):
+    _seed_two_tools_two_groups()
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(
+        id="src_test", name="test-upstream", transport="stdio", command="/bin/true", args=[], enabled=False
+    )
+    conn.close()
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 409, r.text
+    assert "disabled or was removed" in r.json()["detail"]
+    mock.assert_not_called()
+
+
+def test_invoke_missing_reader_credential_at_forward_time_is_a_403(seeded_app):
+    from connectors.mcp.client import ReaderCredentialRequired
+
+    _seed_two_tools_two_groups()
+    with _patch_upstream_call(raise_exc=ReaderCredentialRequired("src_test")):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 403, r.text
+    assert "not connected to 'test-upstream'" in r.json()["detail"]
+
+
+def test_invoke_tool_error_stays_a_200_with_is_error(seeded_app):
+    _seed_two_tools_two_groups()
+    with _patch_upstream_call(text="upstream said no", is_error=True):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}, "for_model": True},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"is_error": True, "text": "upstream said no", "data": None, "images": []}
+
+
+def test_invoke_429_names_the_wait_in_whole_seconds(seeded_app):
+    from app.api.mcp_policy import reset_rate_buckets_for_tests
+
+    reset_rate_buckets_for_tests()
+    _seed_rate_limited_tool(cap=1)
+    with _patch_upstream_call(text="ok"):
+        for expected in (200, 429):
+            r = seeded_app["client"].post(
+                "/api/mcp/passthrough/tools/rl-up.search/call",
+                headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+                json={"arguments": {}},
+            )
+            assert r.status_code == expected, r.text
+    assert 1 <= int(r.headers["Retry-After"]) <= 61
+    assert "rate limit exceeded" in r.json()["detail"]
+    reset_rate_buckets_for_tests()
+
+
+def test_invoke_tool_error_on_a_pii_tool_masks_personal_fields(seeded_app):
+    from connectors.mcp.client import ToolCallResult
+
+    _seed_pii_tool()
+    document = '{"error": "denied", "email": "a@x.example"}'
+    result = ToolCallResult(text=document, data=None, is_error=True, error_text=document, error_document=document)
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(return_value=result)) as upstream:
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/pii-up.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["is_error"] is True
+    assert "a@x.example" not in r.text
+    assert "denied" in r.json()["text"]
+    assert "max_text_bytes" not in upstream.await_args.kwargs
+
+
+def _images_switch(monkeypatch, state: dict) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: state["on"] if name == "mcp_passthrough_images" else real(name),
+    )
+
+
+def _image_result(*, text="", data=None, is_error=False):
+    from connectors.mcp.client import RawImage, ToolCallResult
+    from tests.test_mcp_images import _encoded
+
+    return ToolCallResult(
+        text=text, data=data, is_error=is_error, images=(RawImage("image/png", _encoded(size=(8, 8))),)
+    )
+
+
+def _invoke(client, token, tool_id="test-upstream.lookup", for_model=True):
+    return client.post(
+        f"/api/mcp/passthrough/tools/{tool_id}/call",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"arguments": {}, "for_model": for_model},
+    )
+
+
+def _upstream_returns(result):
+    return patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(return_value=result))
+
+
+def test_invoke_delivers_an_image_with_a_summary_and_counts_it_in_the_audit(seeded_app, monkeypatch):
+    from src.repositories import audit_repo
+
+    _seed_two_tools_two_groups()
+    _images_switch(monkeypatch, {"on": True})
+    result = _image_result()
+    image = result.images[0]
+    with _upstream_returns(result):
+        for_model = _invoke(seeded_app["client"], seeded_app["admin_token"])
+        raw = _invoke(seeded_app["client"], seeded_app["admin_token"], for_model=False)
+    assert for_model.status_code == 200, for_model.text
+    body = for_model.json()
+    assert body["images"] == [{"mime_type": "image/png", "data": image.data}]
+    assert body["text"].startswith("The tool returned 1 image (image/png")
+    assert raw.json()["images"] == body["images"]
+    assert raw.json()["text"] == ""
+
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=1)
+    params = rows[0]["params"] if isinstance(rows[0]["params"], dict) else json.loads(rows[0]["params"])
+    assert params["images_received"] == 1
+    assert params["images_delivered"] == 1
+    assert params["image_bytes_delivered"] > 0
+    assert image.data not in json.dumps(params)
+
+
+def test_invoke_with_images_off_answers_exactly_as_before(seeded_app, monkeypatch):
+    _seed_two_tools_two_groups()
+    _images_switch(monkeypatch, {"on": False})
+    with _upstream_returns(_image_result(text='{"hit": 1}', data={"hit": 1})):
+        r = _invoke(seeded_app["client"], seeded_app["admin_token"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"is_error": False, "text": '{"hit": 1}', "data": {"hit": 1}, "images": []}
+
+
+def test_invoke_withholds_images_from_a_tool_with_personal_fields(seeded_app, monkeypatch):
+    _seed_pii_tool()
+    _images_switch(monkeypatch, {"on": True})
+    with _upstream_returns(_image_result(text='{"email": "a@x"}', data={"email": "a@x"})):
+        r = _invoke(seeded_app["client"], seeded_app["analyst_token"], tool_id="pii-up.lookup")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["images"] == []
+    assert body["data"]["email"] == "[REDACTED]"
+    assert "1 image withheld: this tool masks personal fields" in body["text"]
+
+
+def test_invoke_withholds_images_from_an_error_result_and_keeps_it_an_error(seeded_app, monkeypatch):
+    _seed_two_tools_two_groups()
+    _images_switch(monkeypatch, {"on": True})
+    with _upstream_returns(_image_result(text="view not found", is_error=True)):
+        r = _invoke(seeded_app["client"], seeded_app["admin_token"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["is_error"] is True
+    assert body["images"] == []
+    assert body["text"] == "view not found"
+
+
+def test_a_switch_change_during_a_call_applies_from_the_next_call(seeded_app, monkeypatch):
+    _seed_two_tools_two_groups()
+    state = {"on": True}
+    _images_switch(monkeypatch, state)
+    result = _image_result()
+
+    async def _flip(*_args, **_kwargs):
+        state["on"] = False
+        return result
+
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(side_effect=_flip)):
+        first = _invoke(seeded_app["client"], seeded_app["admin_token"])
+        second = _invoke(seeded_app["client"], seeded_app["admin_token"])
+    assert len(first.json()["images"]) == 1
+    assert second.json()["images"] == []
+
+
+def test_both_passthrough_paths_deliver_the_same_images_from_one_fixture(seeded_app, monkeypatch):
+    import asyncio
+
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp import tools_generator as tg
+    from cli.mcp._dynamic_passthrough import register_passthrough_tools
+
+    _seed_two_tools_two_groups()
+    _images_switch(monkeypatch, {"on": True})
+    result = _image_result()
+    with _upstream_returns(result):
+        rest = _invoke(seeded_app["client"], seeded_app["admin_token"]).json()
+
+    stdio = MCPServer("AgnesImages", instructions="t")
+    listing = [
+        {
+            "tool_id": "test-upstream.lookup",
+            "source_name": "test-upstream",
+            "exposed_name": "lookup",
+            "description": "Look up.",
+            "input_schema": {"type": "object", "properties": {}},
+        }
+    ]
+    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=listing):
+        with patch("cli.mcp._dynamic_passthrough.api_post_json", return_value=rest):
+            register_passthrough_tools(stdio)
+            path_a = stdio._tool_manager.get_tool("test-upstream.lookup").fn()
+
+    async def _upstream(*_args, **_kwargs):
+        return result
+
+    monkeypatch.setattr(tg, "call_tool_async", _upstream)
+    path_b = asyncio.run(
+        tg._forward_with_gates(
+            source={"id": "src1", "name": "fake"}, original_name="lookup", arguments={}, caller="admin1", tool_id=None
+        )
+    )
+    assert [block.type for block in path_a.content] == ["text", "image"]
+    assert path_a.content == path_b.content
+    assert path_b.content[1].data == result.images[0].data
+
+
+def test_invoke_withholds_images_from_an_error_shaped_result(seeded_app, monkeypatch):
+    from src.repositories import audit_repo
+
+    _seed_two_tools_two_groups()
+    _images_switch(monkeypatch, {"on": True})
+    with _upstream_returns(_image_result(text='{"error": "not found"}', data={"error": "not found"})):
+        r = _invoke(seeded_app["client"], seeded_app["admin_token"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["images"] == []
+    assert body["text"] == '{"error": "not found"}'
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=1)
+    params = rows[0]["params"] if isinstance(rows[0]["params"], dict) else json.loads(rows[0]["params"])
+    assert params["image_withheld_reasons"] == ["error_result"]

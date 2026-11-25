@@ -37,7 +37,9 @@ In the 2026-10 audit, 118 files held half of the suite's CPU time.
 
 Record these numbers. They go into the PR description as the "before" column.
 
-1. **Tests**: `pytest <area test files> --collect-only -q | tail -1`.
+1. **Tests**: `pytest <area test files> --collect-only -q | tail -1`, and the test IDs themselves for
+   the list check in section 5:
+   `pytest <area test files> --collect-only -q | grep '::' | sort > /tmp/area-before.txt`.
 2. **CPU seconds**: the sum of the area's `.test_durations` entries.
 3. **Features with a test**: which of the area's features (routes, CLI commands, pages, connectors, job kinds) at least one test exercises: `python3 scripts/dev/feature_coverage.py --feature <area path>`, and `--uncovered` for the gaps.
 4. **Mutation score**, as an overview, never a target: `python3 scripts/dev/mutation_probe.py --paths <area product files> --tests <area test files> --max-mutants 80 --json /tmp/area-before.json`.
@@ -75,7 +77,21 @@ test.
 3. Re-run the measurements at the end. No feature may lose its last test, and a deletion must not
    let a mutant survive that a deleted test used to kill; either means the deletion removed
    protection, so restore it or replace it with a better row. Do not add tests to raise the score.
-4. Then `verify-agnes-change`.
+4. Check the test list. Write the IDs you deleted or merged away to `/tmp/area-cut.txt` and the rows
+   your merges added to `/tmp/area-added.txt` (both sorted), collect `/tmp/area-after.txt` as in
+   section 2, and run:
+
+   ```bash
+   comm -23 <(comm -23 /tmp/area-before.txt /tmp/area-cut.txt) /tmp/area-after.txt
+   comm -13 <(sort -u /tmp/area-before.txt /tmp/area-added.txt) /tmp/area-after.txt
+   comm -12 /tmp/area-cut.txt /tmp/area-after.txt
+   ```
+
+   All three print nothing: no test went missing that you did not cut (a neighbour, a parametrize
+   row), none appeared that you did not add, and none you cut is still collected. The CPU seconds in
+   the report then compare the same tests minus the ones you cut, so a speedup cannot come from tests
+   that silently stopped being collected.
+5. Then `verify-agnes-change`.
 
 ## 6. Report in the PR description
 
@@ -92,3 +108,7 @@ For a large area, split it by test file and give each file to its own agent with
 merge their commits into one branch and measure once at the end. Agents never share a file. Use a
 mid-sized model with medium effort for the per-file work; the decisions are mechanical once the use
 cases are listed.
+
+Test files of a sensitive path (`agnes-test-pruning` section 2) go to two agents in different
+batches that do not see each other's verdicts. A test there is deleted only when both say delete;
+when they disagree, read it yourself with the product code open, and keep it if unsure.

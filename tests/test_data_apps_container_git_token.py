@@ -98,7 +98,7 @@ def test_a_failed_deploy_revokes_the_unused_container_token():
     """Symmetry with `_rollback_new_service_token`: a credential no container
     ever received is dead weight if left live."""
     src = SOURCE.read_text(encoding="utf-8")
-    up_block = src[src.index("        _runner().up(slug, spec, config_json)") :][:600]
+    up_block = src[src.index("        _up_with_host_memory_reclaim(slug, spec, config_json)") :][:600]
     assert "_revoke_quietly(git_token_id)" in up_block
     spec_block = src[src.index("        config_json = build_config_json(") :][:1400]
     assert "_revoke_quietly(git_token_id)" in spec_block
@@ -154,7 +154,7 @@ def test_superseded_container_tokens_are_revoked_after_a_successful_deploy():
     src = SOURCE.read_text(encoding="utf-8")
     call = "_revoke_container_git_tokens(holder, repo_slug, slug, keep=git_token_id)"
     assert call in src, "superseded container git tokens are never revoked"
-    assert src.index("_runner().up(slug, spec, config_json)") < src.index(call), (
+    assert src.index("_up_with_host_memory_reclaim(slug, spec, config_json)") < src.index(call), (
         "revoking before the runner accepts the deploy strands a sleeping container"
     )
 

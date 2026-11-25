@@ -25,7 +25,8 @@
      talkative each package's author was, and the column of names stops being
      scannable, which is the whole reason this is a table. */
   .adp-row__desc {
-    font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
+    font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12); color: var(--ds-text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* ── The table FITS. That is the fix; the scroll is the fallback ──
@@ -116,7 +117,7 @@
 
   .adp-num { font-variant-numeric: tabular-nums; }
   .adp-none { color: var(--ds-text-muted); }
-  .adp-cat { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+  .adp-cat { font-size: var(--fs-12, 12px); line-height: var(--lhr-12); color: var(--ds-text-muted); }
   .adp-cell--act { text-align: right; }
 
   /* Toolbars: one per list, each directly above the table it filters. The
@@ -125,8 +126,7 @@
   .adp-section .fbar { margin: 0 0 10px; }
   .adp-section .fbar-chips { margin: 0 0 10px; }
   .fbar__end { margin-left: auto; }
-  .fbar__count { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; }
-  .adp-noresults { padding: 22px 14px; text-align: center; color: var(--ds-text-muted); font-size: var(--fs-13, 13px); }
+  .fbar__count { font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); color: var(--ds-text-muted); white-space: nowrap; }
 
   /* The unpackaged pile used to be a page-local tray — a dashed amber card
      with a wall of up to 24 mono table-name chips in it. It said the same KIND

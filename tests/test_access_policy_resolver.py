@@ -26,7 +26,6 @@ import pytest
 from src.access_policy import (
     PoliciedRelation,
     PolicyError,
-    PolicyIdentityUnresolvable,
     policied_relation,
 )
 from src.sql_ident import quote_ident
@@ -118,17 +117,6 @@ def policy_env(e2e_env):
     }
 
 
-def _session_principal():
-    from app.auth.session_principal import SessionPrincipal
-
-    return SessionPrincipal(
-        session_id="sess-1",
-        participant_user_ids=["u_solo", "u_owner"],
-        participant_emails=["solo@example.com", "owner@example.com"],
-        intersection={},
-    )
-
-
 def _agent_principal(
     owner_user_id="u_owner",
     owner_email="owner@example.com",
@@ -163,13 +151,6 @@ class TestNoPolicyPassthrough:
             policied=False,
             table_id="tbl_orders",
         )
-
-    def test_no_policy_passthrough_also_holds_for_a_session_principal(self, policy_env):
-        """A co-drive session has no single identity, but that is only a
-        problem once a policy actually needs one."""
-        result = policied_relation("tbl_orders", _session_principal())
-        assert result.policied is False
-        assert result.params == {}
 
 
 class TestAdminBypass:
@@ -232,15 +213,6 @@ class TestSoloUserPolicied:
         result = policied_relation("tbl_invoices", policy_env["solo_user"])
 
         assert set(result.params.keys()) == {"user_groups"}
-
-
-class TestSessionPrincipalUnresolvable:
-    """(d) A co-drive session has no single identity to bind a policy
-    against and is refused outright, not guessed."""
-
-    def test_session_principal_raises_on_a_policied_table(self, policy_env):
-        with pytest.raises(PolicyIdentityUnresolvable):
-            policied_relation("tbl_invoices", _session_principal())
 
 
 class TestPatternPositionVariableRejected:

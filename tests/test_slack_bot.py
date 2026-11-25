@@ -178,7 +178,6 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
         updates.append(blocks)
         return True
 
-    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
     monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
     monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
     monkeypatch.setattr(sink_mod, "update_message", fake_update)
@@ -228,6 +227,32 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
     assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))
     assert not any(e.get("action_id") == "agnes_stop" for b in stripped for e in b.get("elements", []))
     assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
+
+
+def test_slack_card_shows_the_answer_card_number_and_basis():
+    from app.chat.reply_cards import build_reply_card, with_answer_card
+    from services.slack_bot.cards import card_blocks
+
+    answer = "Revenue was **4.2M EUR** in Q3 2026.\n\n- Without intercompany. [source: finance_revenue]"
+    sources = {
+        "claims": [{"kind": "table", "ref": "finance_revenue"}],
+        "card": {
+            "label": "Net revenue",
+            "value": "4.2M EUR",
+            "change": "↑ 6% vs Q2 2026",
+            "period": "Q3 2026",
+            "compare": "Q2 2026",
+            "filters": [],
+            "headline": "Revenue was 4.2M EUR in Q3 2026.",
+        },
+    }
+    card = with_answer_card(build_reply_card(answer), sources, web_base="https://agnes.test")
+    rendered = str(card_blocks(card))
+    reading_order = ["Revenue was", "↑ 6% vs Q2 2026", "Without intercompany", "Based on: Q3 2026"]
+    positions = [rendered.find(part) for part in reading_order]
+    assert -1 not in positions and positions == sorted(positions)
+    assert "https://agnes.test/catalog/t/finance_revenue" in rendered
+    assert "source:" not in rendered
 
 
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):

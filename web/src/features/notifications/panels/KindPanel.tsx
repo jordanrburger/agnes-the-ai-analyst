@@ -1,8 +1,15 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
+import { CapabilityEvidencePanel } from './CapabilityEvidencePanel'
+import { CapabilityProposalPanel } from './CapabilityProposalPanel'
+import { CorrectionConfirmPanel } from './CorrectionConfirmPanel'
 import { DeclinesPanel } from './DeclinesPanel'
+import { HelpRecordPanel } from './HelpRecordPanel'
 import { MentionPanel } from './MentionPanel'
+import { OwnershipOfferPanel } from './OwnershipOfferPanel'
+import { OwnerDigestPanel } from './OwnerDigestPanel'
+import { QuestionAskPanel } from './QuestionAskPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
 import type { PanelSpec } from './panelFor'
 import { SharePanel } from './SharePanel'
@@ -16,6 +23,7 @@ export interface KindPanelProps {
   agentProfiles: boolean
   now: Date
   onMarkRead: (item: NotificationItem) => void
+  onRemove: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onLeave: (href: string) => void
@@ -28,6 +36,7 @@ export function KindPanel({
   agentProfiles,
   now,
   onMarkRead,
+  onRemove,
   onViewDetails,
   onOpenPage,
   onLeave,
@@ -69,6 +78,25 @@ export function KindPanel({
       />
     )
   }
+  if (panel.name === 'ownership_offer') {
+    return (
+      <OwnershipOfferPanel
+        key={item.id}
+        api={api}
+        item={item}
+        transferId={panel.transferId}
+        now={now}
+      />
+    )
+  }
+  if (panel.name === 'question_ask') {
+    return <QuestionAskPanel key={item.id} api={api} item={item} askId={panel.askId} now={now} />
+  }
+  if (panel.name === 'owner_digest') {
+    return (
+      <OwnerDigestPanel key={item.id} api={api} item={item} now={now} onOpenPage={onOpenPage} />
+    )
+  }
   if (panel.name === 'agent_shared') {
     return (
       <AgentSharedPanel
@@ -93,6 +121,40 @@ export function KindPanel({
         now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'help_record') {
+    return <HelpRecordPanel key={item.id} item={item} recordId={panel.recordId} now={now} />
+  }
+  if (panel.name === 'capability_evidence') {
+    return (
+      <CapabilityEvidencePanel
+        key={item.id}
+        item={item}
+        evidenceKey={panel.key}
+        now={now}
+        onHide={onRemove}
+      />
+    )
+  }
+  if (panel.name === 'correction_confirm') {
+    return (
+      <CorrectionConfirmPanel
+        key={item.id}
+        item={item}
+        correctionId={panel.correctionId}
+        onOpenPage={onOpenPage}
+      />
+    )
+  }
+  if (panel.name === 'capability_proposal') {
+    return (
+      <CapabilityProposalPanel
+        key={item.id}
+        item={item}
+        capabilityId={panel.capabilityId}
+        onOpenPage={onOpenPage}
       />
     )
   }

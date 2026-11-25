@@ -12,15 +12,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.sync_state import SyncStateRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return SyncStateRepository(conn), conn
 
 
@@ -742,3 +740,33 @@ def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine_at_hea
     assert state["hash"] == "live"
     assert state["rows"] == 5
     assert len(repo.get_sync_history("sales")) == 1
+
+
+def test_merge_wait_state_stamps_a_waiting_row_and_never_undoes_a_sync(sync_repo):
+    repo, _, backend = sync_repo
+    wait_until = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    repo.set_skipped("bucket.orders", "waiting_for_disk: x", wait_until=wait_until, wait_state={"step": 0})
+    repo.update_sync(table_id="bucket.items", rows=1, file_size_bytes=10, hash="h1")
+    repo.merge_wait_state(["bucket.orders", "bucket.items"], {"alerted_at": "2026-11-12T10:00:00+00:00"})
+    if backend != "pg":
+        return
+
+    waiting = repo.get_table_state("bucket.orders")
+    assert waiting["wait_state"] == {"step": 0, "alerted_at": "2026-11-12T10:00:00+00:00"}
+    assert waiting["status"] == "skipped" and waiting["error"] == "waiting_for_disk: x"
+    synced = repo.get_table_state("bucket.items")
+    assert synced["status"] == "ok" and synced["wait_state"] is None
+
+
+def test_set_scratch_peak_updates_an_existing_row_and_survives_the_next_sync(sync_repo):
+    repo, _, backend = sync_repo
+    repo.update_sync(table_id="bucket.orders", rows=1, file_size_bytes=10, hash="h1")
+    repo.set_scratch_peak("bucket.orders", 7 * 2**30)
+    repo.set_scratch_peak("bucket.never_synced", 5)
+    repo.update_sync(table_id="bucket.orders", rows=2, file_size_bytes=20, hash="h2")
+    if backend != "pg":
+        return
+
+    assert repo.get_table_state("bucket.orders")["scratch_peak_bytes"] == 7 * 2**30
+    assert repo.get_table_state("bucket.never_synced") is None

@@ -49,7 +49,8 @@ feature and which case applies. `--uncovered` lists every feature with no test.
 - **Extend the owning test.** A new case is a `pytest.param` row in its table or a function in its
   file. A new test file only for a new feature or a new production module.
 - **One table, many cases.** Cases that differ in one input are rows of one parametrized test with
-  `pytest.param(..., id="...")`, not copies.
+  `pytest.param(..., id="...")`, not copies. A table is not conditional logic; a test whose
+  assertions branch on its input (`if` in the body) is two tests, or two tables.
 - **Search before you add.** A review round that asks for a test is answered by finding the owner
   first; review rounds and parallel fixes are how this suite got twin tests.
 
@@ -64,6 +65,9 @@ feature and which case applies. `--uncovered` lists every feature with no test.
 - **Make a wrong implementation unable to pass by coincidence**: seed decoys, seed the value a
   hard-coded constant would get wrong, and pair a negative check with a positive control.
 - **Prove visibility as a non-admin.** Admin short-circuits every check.
+- **Await what you check.** A coroutine that is created and never awaited does not run, and the
+  test passes without checking anything; `await` it in an `async def` test or run it with
+  `asyncio.run`.
 - **No comments, no docstrings.** The name states the behaviour; an issue id goes in the name or the
   `pytest.param` id.
 
@@ -126,6 +130,7 @@ assertion, a fixed sleep, a started process, an own app. Never raise a count in
 | A test of a hardcoded list or count, or a constant beside its declaration | test the behaviour the list or constant drives |
 | An existence-only test, or a test with no assertion | assert the outcome the use case depends on |
 | A mock of this repository's own code, or a CLI test against a mocked API | call the real endpoint through the app |
+| A test of the framework: FastAPI routing or request validation, Pydantic, SQLAlchemy or a library doing its own job | test the behaviour of this code that relies on it |
 | One test per field or variant, or a copy with one literal changed | one parametrized table |
 | A docstring narrating the test's history | the issue id in the name or the param id |
 | `time.sleep`, an own `create_app()`, a needless `subprocess` | section 5 |

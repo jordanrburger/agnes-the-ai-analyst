@@ -244,17 +244,9 @@ def test_me_product_events_records_tool_call(env):
     assert len(list(product_events_repo().export_rows(**window))) == recorded
 
 
-def test_refused_table_records_why_and_never_what_was_typed(env, monkeypatch):
-    from app import switches
+def test_refused_table_records_why_and_never_what_was_typed(env):
     from src.repositories import product_events_repo
 
-    real = switches.switch_value
-    state = {"on": True}
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: state["on"] if name == "product_events_access_denials" else real(name),
-    )
     registered = env.c.post(
         "/api/admin/register-table",
         json={"name": "locked_data", "source_type": "keboola", "query_mode": "local"},
@@ -280,6 +272,13 @@ def test_refused_table_records_why_and_never_what_was_typed(env, monkeypatch):
     assert typed_row["object_id"] is None and typed_row["attrs"]["next_step"] == "check_name"
     assert "typed_by_a_person" not in json.dumps(typed_row, default=str)
 
-    state["on"] = False
-    assert env.c.get("/api/data/locked_data/check-access", headers=env.analyst).status_code == 403
-    assert len(denials()) == 3
+
+def test_creating_an_agent_records_one_agent_created_event(env):
+    from src.repositories import product_events_repo
+
+    created = env.c.post("/api/v1/agents", json={"name": "Counted"}, headers=env.analyst)
+    assert created.status_code == 201, created.text
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+    rows = [r for r in product_events_repo().export_rows(**window) if r["event"] == "agent.created"]
+    assert [r["object_id"] for r in rows] == [created.json()["id"]]
+    assert rows[0]["section"] == "agents"

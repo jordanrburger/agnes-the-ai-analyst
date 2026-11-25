@@ -13,8 +13,9 @@ discovered by path; the orchestrator treats it as untrusted input.
    a view, because the orchestrator skips anything else. Check: the
    connector's own fixture test; `connectors/keboola/extractor.py` is the model.
 2. Publish atomically: build `extract.duckdb` beside the target and move it
-   over; write a parquet through `atomic_publish` (or `atomic_publish_temp_path`
-   + `atomic_publish_finalize`) from `src/parquet_publish.py`, never
+   over; write a parquet through `atomic_publish` (or `claim_publish_temp`
+   + `atomic_publish_finalize`, `discard_publish_temp` on failure) from
+   `src/parquet_publish.py`, never
    `pq.write_table`/`to_parquet`/`COPY … TO` onto the destination, which the
    hasher, views and `agnes pull` treat as complete. Check:
    `tests/test_review_gate_coverage.py` keeps the architecture reviewer on it.

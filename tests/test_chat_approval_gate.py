@@ -100,6 +100,21 @@ def test_ask_allow_roundtrip(tmp_path):
     asyncio.run(_run())
 
 
+def test_a_cut_command_is_flagged_on_the_request_frame(tmp_path):
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=0.05)
+        tail = "; rm -rf /data"
+        await gate.check(_bash("askme " + "x" * runner.APPROVAL_COMMAND_MAX_CHARS + tail), None, {})
+        await gate.check(_bash("askme whole"), None, {})
+        cut, whole = (f for f in emitted if f["type"] == "approval_request")
+        assert tail not in cut["command"]
+        assert cut["command_cut"] is True
+        assert "command_cut" not in whole
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("shadowed", [(), ("agnes",)])
 def test_the_request_frame_carries_shadowed_only_when_a_reserved_server_is_shadowed(tmp_path, monkeypatch, shadowed):
     monkeypatch.setattr(runner, "_AUTO_APPROVAL_SHADOWED_BY", shadowed)
@@ -242,6 +257,25 @@ def test_timeout_denies(tmp_path):
         assert "do not call any other tools" in reason
         resolved = [f for f in emitted if f["type"] == "approval_resolved"]
         assert resolved and resolved[0]["decision"] == "timeout"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("reply", [runner.TIMEOUT_REPLY_CARD, runner.TIMEOUT_REPLY_SENTENCE])
+@pytest.mark.parametrize(
+    "request_payload", [_bash("askme"), {"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}]
+)
+def test_timeout_reply_mode_decides_whether_the_turn_stops(tmp_path, reply, request_payload):
+    async def _run():
+        gate = ApprovalGate([].append, _write_hook(tmp_path), timeout_seconds=0.05, timeout_reply=reply)
+        out = await gate.check(request_payload, None, {})
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert _decision_of(out) == "deny"
+        if reply == runner.TIMEOUT_REPLY_CARD:
+            assert out["continue_"] is False
+            assert out["stopReason"] == reason
+        else:
+            assert "continue_" not in out
 
     asyncio.run(_run())
 

@@ -46,16 +46,36 @@ describe('the space context', () => {
     expect(onEdit).toHaveBeenCalledWith('m1')
   })
 
-  it('says some members are hidden when the list is partial', () => {
+  it('says how many artifacts in the space the viewer can’t open', () => {
     render(
       <SpaceContext
-        members={{ data: [item({})], partial: true }}
+        members={{ data: [item({})], partial: true, locked_count: 2 }}
         memberships={null}
         busy={false}
         onEdit={vi.fn()}
       />,
     )
-    expect(screen.getByText(/hidden/)).toBeTruthy()
+    expect(screen.getByText('2 more artifacts in this space you can’t open.')).toBeTruthy()
+  })
+
+  it('names the spaces it is in on one line, counting the locked ones', () => {
+    render(
+      <SpaceContext
+        members={null}
+        memberships={{
+          data: [item({ id: 'c1', title: 'Handbook' }), item({ id: 'c2', title: 'Policies' })],
+          partial: true,
+          locked_count: 1,
+        }}
+        busy={false}
+        onEdit={vi.fn()}
+      />,
+    )
+    const line = screen.getByText(/^In/)
+    expect(line.textContent).toBe('In Handbook, Policies and 1 space you can’t open')
+    expect(screen.getByRole('link', { name: 'Policies' }).getAttribute('href')).toBe(
+      '/artifacts/c2',
+    )
   })
 
   it('links the spaces the artifact belongs to', () => {

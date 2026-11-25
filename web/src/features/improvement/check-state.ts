@@ -45,6 +45,7 @@ const NEEDS_PERSON: Record<NonNullable<ProposalSummary['needs_person']>, string>
   revise_statement: 'it proposes the current statement unchanged',
   recheck_failed: "this applied item's check stopped passing",
   checks_out_of_tries: 'its checks were tried three times without a result',
+  group_unavailable: 'the group it is shared with was deleted or has no members',
 }
 
 const COULD_NOT_CHECK: Record<string, string> = {
@@ -55,6 +56,7 @@ const COULD_NOT_CHECK: Record<string, string> = {
   stale: 'the run never finished',
   abandoned: 'the run stopped',
   audience_not_checkable: 'it is shared with a group, and checks run only as everyone',
+  audience_group_unavailable: 'the group it is shared with was deleted or has no members',
   domains_deleted: 'every memory domain it names was deleted',
   no_domain: 'it is in no memory domain',
   directive_flagged: 'it reads as an instruction',

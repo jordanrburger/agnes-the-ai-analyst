@@ -11,6 +11,7 @@ import type { NotificationItem } from '../api'
 import { artifactPanelApi, type CommentReply, type CommentThread } from './api'
 import { bodyParts } from './panelFor'
 import { Unavailable } from './Unavailable'
+import { SectionTitle } from '../../../patterns/RecordTitle'
 
 export interface MentionPanelProps {
   api: ApiClient
@@ -97,7 +98,7 @@ function ReplyBox({
         disabled={pending}
       />
       {error && (
-        <p role="alert" className="tw:text-sm" style={{ color: 'var(--ds-danger)' }}>
+        <p role="alert" className="tw:text-sm tw:text-destructive">
           {error}
         </p>
       )}
@@ -177,12 +178,7 @@ export function MentionPanel({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4" style={WRAP_STYLE}>
       <div className="tw:flex tw:flex-col tw:gap-1">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
-          {item.title}
-        </h2>
+        <SectionTitle variant="lead">{item.title}</SectionTitle>
         <p className="tw:text-sm tw:text-muted-foreground">
           {sender ? `${sender} mentioned you in a comment` : 'You were mentioned in a comment'}
         </p>

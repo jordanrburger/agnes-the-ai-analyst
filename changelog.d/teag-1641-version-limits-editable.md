@@ -1,2 +1,0 @@
-### Fixed
-- **A publish refused by the daily version limit or the version cap now points to a setting an admin can change.** `artifacts.limits.max_versions_per_day` and `artifacts.limits.max_live_versions` are editable in Server config (1 to 100000), the error hints name Server config and say when the daily limit resets, the page and document refusals say the cap as a limit instead of a count, and the web editor tells the author to ask an admin.

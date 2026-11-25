@@ -28,7 +28,14 @@ reader_client = _fx.reader_client
 
 #: The reader paths whose body is author-controlled HTML. Mirrored by the
 #: ``_content_route`` markers in the router; the last test proves they match.
-CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
+CONTENT_ROUTES = [
+    "/p/{s}",
+    "/p/{s}/raw",
+    "/p/{s}/v/1",
+    "/p/{s}/review/frame",
+    "/p/{s}/guest/frame",
+    "/p/{s}/v/1/embed",
+]
 
 PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}": "/p/{s}/pages/{page}",
@@ -37,6 +44,7 @@ PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "/p/{s}/pages/{page}/v/1/raw",
     "/_pub/p/{share_id}/pages/{page_id}/export/markdown": "/p/{s}/pages/{page}/export/markdown",
     "/_pub/p/{share_id}/pages/{page_id}/review/frame": "/p/{s}/pages/{page}/review/frame",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{number}/embed": "/p/{s}/pages/{page}/v/1/embed",
 }
 
 CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}
@@ -59,7 +67,9 @@ SHARE = "sharE1"
 
 
 @pytest.mark.parametrize("path", CONTENT_ROUTES)
-def test_content_routes_carry_sandbox_csp(reader_client, path):
+def test_content_routes_carry_sandbox_csp(reader_client, path, monkeypatch):
+    if "/guest/" in path:
+        monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: True)
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
@@ -94,7 +104,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
         # X-Frame-Options, which cannot express an allowlist at all.
         assert f"frame-ancestors {_fx.MAIN_URL};" in csp + ";"
         assert "x-frame-options" not in response.headers
-    elif path.endswith("/review/frame"):
+    elif path.endswith("/review/frame") or path.endswith("/guest/frame"):
         assert "frame-ancestors 'self'" in csp
         # X-Frame-Options must agree, or the middleware's DENY default would
         # make the one embeddable route un-embeddable.
@@ -240,7 +250,7 @@ def _without_ai_snippet(body: bytes) -> bytes:
     snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
     body = _fx.strip_preview(body.decode()).encode()
     assert body.count(snippet) == 1
-    return body.replace(snippet, b"")
+    return body.replace(snippet, b"").replace(pages.passage_script_tag().encode(), b"", 1)
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
@@ -461,7 +471,7 @@ def two_versions(reader_state, monkeypatch):
     reader_state["repo"].versions.append(make_version(2))
     docs = {1: _V1, 2: _V2}
 
-    def _read_html(artifact_id, number=None):
+    def _read_html(artifact_id, number=None, *, version=None):
         yield docs[int(number)]
 
     monkeypatch.setattr(reader_state["service"], "read_html", _read_html, raising=False)
@@ -480,7 +490,7 @@ def _island(body: str) -> dict:
 def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
     docs = {1: _V1, 2: b"<p>a &lt;/script&gt;&lt;!-- b</p>"}
     monkeypatch.setattr(
-        two_versions["service"], "read_html", lambda artifact_id, number=None: iter([docs[int(number)]])
+        two_versions["service"], "read_html", lambda artifact_id, number=None, version=None: iter([docs[int(number)]])
     )
     body = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1").text
     raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
@@ -490,7 +500,7 @@ def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatc
 
 def test_embed_vs_marks_the_older_side(reader_client, two_versions):
     island = _island(reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2").text)
-    assert island == {"side": "old", "keys": ["Old finding."]}
+    assert island == {"side": "old", "keys": ["Old finding."], "words": {"Old finding.": [[0, 3]]}}
 
 
 @pytest.mark.parametrize("vs", ["", "abc", "1", "0", "99"])

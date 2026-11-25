@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0527_chat_session_model"
+  ],
+  "stamp": "0528_artifact_live_cursors"
+}

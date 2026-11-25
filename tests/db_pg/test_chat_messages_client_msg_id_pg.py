@@ -15,8 +15,7 @@ import pytest
 
 from app.chat.persistence import ChatRepository
 from app.chat.types import DuplicateClientMessage, Surface
-from src.db import _ensure_schema
-from src.duckdb_conn import _open_duckdb
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,8 +53,7 @@ def test_pg_append_message_without_client_msg_id_is_none(pg_repo):
 
 
 def test_duckdb_backend_accepts_and_drops_client_msg_id():
-    conn = _open_duckdb(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db(":memory:")
     repo = ChatRepository(conn)
     session = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
 
@@ -106,8 +104,7 @@ def test_pg_lookup_by_submit_id_returns_the_row_or_none(pg_repo):
 
 
 def test_duckdb_backend_cannot_look_a_submit_id_up():
-    conn = _open_duckdb(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db(":memory:")
     repo = ChatRepository(conn)
     session = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
     repo.append_message(session_id=session.id, role="user", content="hi", client_msg_id="tab-a-1")

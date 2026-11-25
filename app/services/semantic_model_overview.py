@@ -18,6 +18,14 @@ from app.web.semantic_layer_view import (
     warehouse_only_metric_count,
 )
 from src.semantic.dialect import is_unknown_dialect_metric, model_metrics
+from src.semantic.powerbi_context import import_notes
+from src.rbac import can_access_table
+from src.semantic.projection import (
+    RegistrySnapshot,
+    dataset_links_active,
+    dataset_table_status,
+    load_dataset_links,
+)
 
 SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
 
@@ -49,11 +57,19 @@ class SemanticOverviewCounts(BaseModel):
     glossary: int
 
 
+class SemanticOverviewDatasetTable(BaseModel):
+    status: Literal["linked", "unmapped"]
+    table_id: str | None = None
+    via: Literal["manual", "automatic"] | None = None
+    reason: str | None = None
+
+
 class SemanticOverviewDataset(BaseModel):
     name: str
     source: str | None = None
     description: str | None = None
     field_count: int
+    table: SemanticOverviewDatasetTable | None = None
 
 
 class SemanticOverviewMetric(BaseModel):
@@ -102,10 +118,12 @@ class SemanticModelOverview(BaseModel):
     status: str | None = None
     validation_errors: list[Any]
     detach_available: bool
+    dataset_links_enabled: bool = False
     active_tab: OverviewTab
     q: str
     counts: SemanticOverviewCounts
     warehouse_only_metric_count: int
+    import_notes: list[str] = []
     datasets: list[SemanticOverviewDataset]
     metrics: list[SemanticOverviewMetric]
     constraints: list[SemanticOverviewConstraint]
@@ -254,6 +272,27 @@ def build_semantic_model_overview(
 ) -> SemanticModelOverview:
     view = compute_overview_view(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
     header = overview_header_context(view, slug)
+    links_enabled = dataset_links_active()
+    links = load_dataset_links() if links_enabled else {}
+    snapshot = RegistrySnapshot() if links_enabled else None
+
+    def dataset_table(dataset: dict) -> SemanticOverviewDatasetTable | None:
+        if not links_enabled:
+            return None
+        status = dataset_table_status(
+            dataset,
+            view.row.get("source") or "",
+            model_id=header["resolved_model_id"],
+            links=links,
+            snapshot=snapshot,
+        )
+        table_id = status["table_id"]
+        if table_id and not can_access_table(user, table_id, conn):
+            table_id = None
+        return SemanticOverviewDatasetTable(
+            status=status["status"], table_id=table_id, via=status["via"], reason=status["reason"]
+        )
+
     return SemanticModelOverview(
         slug=slug,
         model_id=header["resolved_model_id"],
@@ -269,16 +308,19 @@ def build_semantic_model_overview(
         status=header["status"],
         validation_errors=list(header["validation_errors"]),
         detach_available=header["pg_backend"],
+        dataset_links_enabled=links_enabled,
         active_tab=view.active_tab,
         q=q,
         counts=SemanticOverviewCounts(**header["counts"]),
         warehouse_only_metric_count=header["warehouse_only_metric_count"],
+        import_notes=import_notes(view.model),
         datasets=[
             SemanticOverviewDataset(
                 name=str(d.get("name") or ""),
                 source=_text(d.get("source")),
                 description=_text(d.get("description")),
                 field_count=len(d.get("fields") or []),
+                table=dataset_table(d),
             )
             for d in view.datasets
         ],

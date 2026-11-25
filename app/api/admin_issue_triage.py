@@ -46,6 +46,10 @@ class ResponderBody(BaseModel):
         description="`group`: an instance group answers in Agnes. `support_tracker`: sent to the support tracker."
     )
     group_id: str | None = Field(default=None, description="The group, for a `group` responder.")
+    sensitive: bool = Field(
+        default=False,
+        description="Its reports skip the answer-first hold and go straight to it.",
+    )
 
 
 class RubricBody(BaseModel):

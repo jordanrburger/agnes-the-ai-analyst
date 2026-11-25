@@ -32,14 +32,14 @@ function GroupName({ row }: { row: GroupGrantRow }) {
       <span className="tw:block tw:size-4 tw:shrink-0 tw:text-muted-foreground">
         <KindGlyph kind="group" />
       </span>
-      {row.group.name}
+      {row.group.display_name || row.group.name}
       <OriginBadge row={row} />
     </span>
   )
 }
 
 export function searchText(row: GroupGrantRow): string[] {
-  return [row.group.name, row.group.description ?? '']
+  return [row.group.display_name || row.group.name, row.group.name, row.group.description ?? '']
 }
 
 export interface MutatingGrantColumn {
@@ -58,7 +58,7 @@ function mutatingColumn(
         <Checkbox
           checked={row.granted && row.allowMutating}
           disabled={!row.granted || pendingIds.includes(row.group.id)}
-          aria-label={`Allow ${row.group.name} to run mutating calls`}
+          aria-label={`Allow ${row.group.display_name || row.group.name} to run mutating calls`}
           onCheckedChange={() => mutating.onToggle(row)}
         />
       </span>
@@ -82,7 +82,7 @@ export function groupGrantColumns(
           <Checkbox
             checked={row.granted}
             disabled={pendingIds.includes(row.group.id)}
-            aria-label={`Grant ${row.group.name}`}
+            aria-label={`Grant ${row.group.display_name || row.group.name}`}
             onCheckedChange={() => onToggle(row)}
           />
         </span>

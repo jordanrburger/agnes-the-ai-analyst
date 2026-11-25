@@ -74,22 +74,33 @@ def _overlay(seeded_app) -> dict:
     return yaml.safe_load(path.read_text()) if path.exists() else {}
 
 
-def test_support_is_editable_with_its_three_known_fields(seeded_app):
+def test_support_is_editable_with_its_known_fields(seeded_app):
     body = _get(seeded_app)
     assert "support" in body["editable_sections"]
     fields = body["known_fields"]["support"]
-    assert set(fields) == {"intake_url", "cutover_at", "retry_interval"}
+    assert set(fields) == {"intake_url", "cutover_at", "retry_interval", "inbound", "pull_interval"}
     assert fields["retry_interval"]["kind"] == "int"
     assert fields["retry_interval"]["default"] == support_config.DEFAULT_RETRY_INTERVAL_SECONDS
+    assert (fields["inbound"]["default"], fields["pull_interval"]["default"]) == ("push", 300)
     assert not any(spec.get("env_locked") for spec in fields.values())
 
 
 def test_a_save_is_read_on_the_next_call_without_a_restart(seeded_app):
-    r = _post(
-        seeded_app,
-        {"intake_url": "https://intake.example.com/reports", "cutover_at": "2026-10-01", "retry_interval": 600},
+    support = {
+        "intake_url": "https://intake.example.com/reports",
+        "cutover_at": "2026-10-01",
+        "retry_interval": 600,
+        "inbound": "pull",
+        "pull_interval": 120,
+    }
+    r = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"support": support}},
+        headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.text
+    assert support_config.pull_interval_seconds() == 120
+    assert _overlay(seeded_app)["support"]["inbound"] == "pull"
     assert support_config.intake_url() == "https://intake.example.com/reports"
     assert support_config.cutover_at() is not None
     assert support_config.cutover_at().isoformat().startswith("2026-10-01")
@@ -177,6 +188,15 @@ def test_a_retry_interval_between_whole_minutes_is_refused(seeded_app, value):
     r = _post(seeded_app, {"retry_interval": value})
     assert r.status_code == 422, r.text
     assert "multiple of 60" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("inbound", "poll"), ("pull_interval", 59), ("pull_interval", 90)]
+)
+def test_an_unusable_pull_setting_is_refused(seeded_app, key, value):
+    r = _post(seeded_app, {key: value})
+    assert r.status_code == 422, r.text
+    assert f"support.{key}" in r.json()["detail"]
 
 
 @pytest.mark.parametrize("value", [60, 120, 3600])

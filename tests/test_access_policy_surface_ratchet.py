@@ -326,7 +326,15 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
         "column or value, and the metric's value is read through run_catalog_query, which applies the policies"
     ),
-    "app/api/semantic_models.py::semantic_auto_draft_sweep": (
+    "app/api/semantic_models.py::_table_reader": (
+        "asks only whether a caller may read a table, to hide that table's id from a semantic model dataset they "
+        "cannot read; it reads no row, column or value"
+    ),
+    "app/services/semantic_model_overview.py::dataset_table": (
+        "asks only whether a caller may read the table a dataset is linked to, to hide its id on the model page; it "
+        "reads no row, column or value"
+    ),
+    "app/api/semantic_models.py::_select_candidates": (
         "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
         "it reads no row, column or value, never drafts a table with a policy (draftable), and the drafting session "
         "it starts queries through the policied paths"
@@ -344,6 +352,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "answers one yes or no for the whole Entity List: whether the caller may read the list table. Its callers "
         "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
         "bypassed; it returns no row, column or value"
+    ),
+    "src/people/also_owns.py::_metrics": (
+        "asks only which tables a caller may read, to decide which of a person's metrics their card lists; it reads "
+        "no row, column or value and returns metric ids and display names only"
     ),
     "src/source_anchors.py::_metric_reader": (
         "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "
@@ -460,15 +472,10 @@ EXEMPT: frozenset[str] = frozenset(
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
         "src/data_apps/tables_store.py::_create_inner_view",
+        "app/api/admin.py::apply_table_update",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
-        # PUT /registry/{id} -- the get_analytics_db_readonly() call is
-        # Task 12's save-time LIMIT-0 policy probe, run by the admin
-        # AUTHORING the policy against the table they are about to gate,
-        # not a caller reading its content.
-        "app/api/admin.py::update_table",
         # Task 14 -- POST /registry/{id}/policy/preview (design doc §13.1).
-        # UNLIKE update_table's probe above, this endpoint DOES intentionally
         # hand back real row content -- that is the feature, not an
         # accidental leak: an admin choosing a persona (as_user/as_groups)
         # to check a stored or candidate policy before trusting it, audited

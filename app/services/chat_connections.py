@@ -54,6 +54,12 @@ def display_name(source: dict[str, Any]) -> str:
     return source_display_name(source, source_catalog_entry(source))
 
 
+def logo(source: dict[str, Any]) -> str | None:
+    from app.services.connection_popularity import source_logo
+
+    return source_logo(source)
+
+
 def is_admin(user: dict[str, Any]) -> bool:
     from app.api.mcp_policy import caller_authority
 
@@ -132,6 +138,7 @@ def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
             {
                 "source_id": source["id"],
                 "name": display_name(source),
+                "logo": logo(source),
                 "state": state,
                 "sign_in": auth_kind if auth_kind in ("oauth", "secret") else "none",
                 "attached": reachable and (attached is None or source["id"] in attached),
@@ -162,9 +169,23 @@ def connect_href(source_id: str, auth_kind: str, session_id: str) -> str:
     return library_connection_href(source_id)
 
 
+def agent_display_name(agent: dict[str, Any] | None) -> str | None:
+    if agent is None:
+        return None
+    if agent.get("is_default"):
+        from app.instance_config import get_instance_brand_short
+
+        return get_instance_brand_short()
+    return agent.get("name")
+
+
 def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> dict[str, Any]:
     agent = context.agent or {}
-    base = {"agent_id": agent.get("id"), "agent_name": agent.get("name"), "session_id": context.session_id}
+    base = {
+        "agent_id": agent.get("id"),
+        "agent_name": agent_display_name(context.agent),
+        "session_id": context.session_id,
+    }
     if offer is None:
         return {
             **base,
@@ -173,7 +194,13 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "admin": is_admin(context.user),
             "href": REGISTER_HREF,
         }
-    common = {**base, "source_id": offer["source_id"], "name": offer["name"], "owner": context.owns_agent}
+    common = {
+        **base,
+        "source_id": offer["source_id"],
+        "name": offer["name"],
+        "logo": offer.get("logo"),
+        "owner": context.owns_agent,
+    }
     if offer["state"] == SIGN_IN_NEEDED:
         return {
             **common,

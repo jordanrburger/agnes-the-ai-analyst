@@ -60,6 +60,7 @@ def test_builtin_plugin_skills_are_discoverable():
             "artifact-collaboration",
             "artifact-content-systems",
             "artifact-live-data",
+            "artifact-outreach",
             "artifact-publisher",
         ],
     }
@@ -548,3 +549,85 @@ def test_workflow_designer_is_served_only_while_agent_workflows_are_on(tmp_path,
     monkeypatch.setattr("app.switches.switch_value", lambda name: False)
     assert "workflow-designer" not in _served_plugin_names(conn, user)
     conn.close()
+
+
+def _duckdb_cache_template():
+    import importlib.util
+
+    template = Path(
+        "src/_builtin_marketplace/plugins/data-app-builder/skills/"
+        "dataapp-development/templates/duckdb-cache/python/cache.py"
+    )
+    spec = importlib.util.spec_from_file_location("duckdb_cache_template", template)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.init()
+    return module
+
+
+def test_duckdb_cache_preserves_pull_error_and_resets_refreshing():
+    import pytest
+
+    cache = _duckdb_cache_template()
+    error = RuntimeError("Snowflake pull refused: TEAG-1616")
+
+    def failed_pull(sql):
+        raise error
+
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            cache.refresh(failed_pull)
+        assert caught.value is error
+        assert cache.status()["last_error"] == str(error)
+        assert cache.status()["refreshing"] is False
+    finally:
+        cache._con.close()
+
+
+def test_duckdb_cache_write_failure_preserves_rows_and_can_refresh_again():
+    import duckdb
+    import pytest
+
+    cache = _duckdb_cache_template()
+    rows = [{"id": "1", "name": "original", "value": 12.5}]
+    try:
+        cache.refresh(lambda sql: rows)
+        previous = cache.status()
+        with pytest.raises(duckdb.BinderException) as caught:
+            cache.refresh(lambda sql: [{"id": "2", "value": 99}])
+        assert cache.query("SELECT * FROM items").to_dict("records") == rows
+        assert cache.status()["last_error"] == str(caught.value)
+        assert cache.status()["last_refresh"] == previous["last_refresh"]
+        assert cache.status()["row_count"] == 1
+        assert cache.status()["refreshing"] is False
+        cache.refresh(lambda sql: [])
+        assert cache.query("SELECT * FROM items").empty
+        assert cache.status()["row_count"] == 0
+        assert cache.status()["last_error"] is None
+        cache.refresh(lambda sql: rows)
+        assert cache.query("SELECT * FROM items").to_dict("records") == rows
+    finally:
+        cache._con.close()
+
+
+def test_duckdb_cache_preserves_failed_commit_error():
+    import duckdb
+    import pytest
+
+    from tests.test_duckdb_repo_commit_failure import _RacedCommit
+
+    cache = _duckdb_cache_template()
+    conn = cache._con
+    try:
+        conn.execute("DROP TABLE items")
+        conn.execute("CREATE TABLE items (id VARCHAR PRIMARY KEY, name VARCHAR, value DOUBLE)")
+        cache._con = _RacedCommit(conn, "INSERT INTO items VALUES (?, 'racing', 7)", ["1"])
+        with pytest.raises(duckdb.TransactionException, match="constraint violation") as caught:
+            cache.refresh(lambda sql: [{"id": "1", "name": "incoming", "value": 42}])
+        assert cache.status()["last_error"] == str(caught.value)
+        assert cache.status()["refreshing"] is False
+        assert cache.query("SELECT name FROM items")["name"].tolist() == ["racing"]
+        cache.refresh(lambda sql: [])
+        assert cache.status()["last_error"] is None
+    finally:
+        conn.close()

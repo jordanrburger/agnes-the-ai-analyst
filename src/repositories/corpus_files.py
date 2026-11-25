@@ -138,7 +138,11 @@ class CorpusFilesRepository:
         literally (see ``users.py::get_by_email_prefix`` for the same idiom)."""
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
-    def _filter_clause(self, corpus_id: str, q: str | None, status: str | None) -> tuple[str, list[Any]]:
+    _PATH_SQL = "LTRIM(COALESCE(path, ''), '/')"
+
+    def _filter_clause(
+        self, corpus_id: str, q: str | None, status: str | None, folder: str | None = None
+    ) -> tuple[str, list[Any]]:
         """Shared WHERE-clause builder for ``list_for_corpus``/``count_for_corpus``.
 
         Blank (``None``/empty/whitespace-only) ``q``/``status`` means "no
@@ -146,6 +150,14 @@ class CorpusFilesRepository:
         """
         where = ["corpus_id = ?"]
         params: list[Any] = [corpus_id]
+        if folder is not None:
+            folder_norm = folder.strip("/")
+            if folder_norm:
+                where.append(f"{self._PATH_SQL} LIKE ? ESCAPE '\\' AND {self._PATH_SQL} NOT LIKE ? ESCAPE '\\'")
+                prefix = self._escape_like(folder_norm) + "/"
+                params.extend([f"{prefix}%", f"{prefix}%/%"])
+            else:
+                where.append(f"strpos({self._PATH_SQL}, '/') = 0")
         q_norm = q.strip() if q else ""
         if q_norm:
             pattern = f"%{self._escape_like(q_norm)}%"
@@ -157,6 +169,14 @@ class CorpusFilesRepository:
             params.append(status_norm)
         return " AND ".join(where), params
 
+    def list_ids_outside_sharepoint(self, corpus_id: str) -> list[str]:
+        rows = self.conn.execute("SELECT id FROM corpus_files WHERE corpus_id = ?", [corpus_id]).fetchall()
+        return [r[0] for r in rows]
+
+    def has_files_outside_sharepoint(self, corpus_id: str) -> bool:
+        row = self.conn.execute("SELECT 1 FROM corpus_files WHERE corpus_id = ? LIMIT 1", [corpus_id]).fetchone()
+        return row is not None
+
     def list_for_corpus(
         self,
         corpus_id: str,
@@ -167,6 +187,7 @@ class CorpusFilesRepository:
         status: str | None = None,
         order: str = "oldest",
         scope: ReadScope | None = None,
+        folder: str | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
 
@@ -178,7 +199,7 @@ class CorpusFilesRepository:
         readable = _readable_ids(scope)
         if readable is not None and corpus_id not in readable:
             return []
-        where_sql, params = self._filter_clause(corpus_id, q, status)
+        where_sql, params = self._filter_clause(corpus_id, q, status, folder)
         order_sql = self._ORDER_SQL.get(order, self._ORDER_SQL["oldest"])
         sql = f"SELECT {self._SELECT} FROM corpus_files WHERE {where_sql} ORDER BY {order_sql}"
         if limit is not None:
@@ -197,15 +218,36 @@ class CorpusFilesRepository:
         q: str | None = None,
         status: str | None = None,
         scope: ReadScope | None = None,
+        folder: str | None = None,
     ) -> int:
         """Row count for ``list_for_corpus`` under the same ``q``/``status``
         filters (and nothing else — no limit/offset applies to a count)."""
         readable = _readable_ids(scope)
         if readable is not None and corpus_id not in readable:
             return 0
-        where_sql, params = self._filter_clause(corpus_id, q, status)
+        where_sql, params = self._filter_clause(corpus_id, q, status, folder)
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_files WHERE {where_sql}", params).fetchone()
         return int(row[0]) if row else 0
+
+    def subfolders(
+        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
+    ) -> list[dict[str, Any]]:
+        readable = _readable_ids(scope)
+        if readable is not None and corpus_id not in readable:
+            return []
+        folder_norm = folder.strip("/")
+        prefix = f"{folder_norm}/" if folder_norm else ""
+        rest = f"substr({self._PATH_SQL}, {len(prefix) + 1})"
+        rows = self.conn.execute(
+            f"SELECT split_part({rest}, '/', 1) AS name, COUNT(*) AS files, MAX(created_at) AS updated_at "
+            f"FROM corpus_files WHERE corpus_id = ? AND {self._PATH_SQL} LIKE ? ESCAPE '\\' "
+            f"AND strpos({rest}, '/') > 1 GROUP BY name ORDER BY LOWER(name), name LIMIT ?",
+            [corpus_id, f"{self._escape_like(prefix)}%", limit],
+        ).fetchall()
+        return [
+            {"name": name, "path": f"{prefix}{name}", "files": int(n), "updated_at": updated}
+            for name, n, updated in rows
+        ]
 
     def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
         row = self.conn.execute(

@@ -29,6 +29,14 @@ export interface ConnectionModule {
   render: (ctx: ConnectionContext) => ReactNode
 }
 
+export interface CardOverrides {
+  title?: string
+  about?: string
+  facts?: { label: string; value: ReactNode }[]
+  actions?: ReactNode
+  footer?: ReactNode
+}
+
 export const valueOf = (data: SettingsResponse, key: string): unknown =>
   data.settings.find((s) => s.key === key)?.value ?? null
 

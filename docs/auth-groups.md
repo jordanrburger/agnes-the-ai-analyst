@@ -202,6 +202,17 @@ access. Afterwards the address takes the ordinary path above — a group whose
 Leaving the variable set does nothing; nothing reads it at runtime. It is
 safe to remove from the environment at any point after upgrading.
 
+**MCP sources shared with Everyone (migration `0546`).** MCP Member Access
+and the default share of a new MCP source write the source's grant on the
+`Everyone` group with `scope='everyone'`, so it reaches every person, not the
+group's members. Their tool grants stay rows on the `Everyone` group in
+`tool_grants`, which has no scope column; a tool grant on that group reaches
+every person too, and every tool read still requires the source itself to be
+visible. Migration `0546` converts the MCP source grants written on the group
+before this, without the `0098` step 3 guard: every surface that wrote or
+shows them called the audience Everyone. Grants of a Purchased Access source
+are left alone, and the migration log counts them.
+
 `AGNES_GROUP_ADMIN_EMAIL` is **unaffected** and still maps the seeded `Admin`
 row: `Admin` is a capability, not an audience, so mapping it narrows nothing.
 

@@ -3,6 +3,7 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
+from app.auth.group_sources import group_labels
 from src.repositories import data_packages_repo, sync_state_repo, table_registry_repo
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.sync_state_key import sync_state_row_for_registry_row
@@ -432,7 +433,7 @@ def source_inventory(user: dict | None = None) -> dict:
         except Exception as e:
             logger.warning("data-sources pipelines: collection grants unavailable: %s", e)
         try:
-            group_names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+            group_names_by_id = {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all()}
         except Exception as e:
             logger.warning("data-sources pipelines: group names unavailable: %s", e)
         try:
@@ -619,12 +620,10 @@ def crawl_liveness_status(run: dict) -> str:
     stored = str(run.get("status") or "running")
     if stored != "running":
         return stored
-    from app.api.admin_extraction import _age_s, _stall_after_s
+    from app.api.admin_extraction import _age_s
+    from connectors.sharepoint.run_liveness import is_stalled
 
-    stale_s = _age_s(run.get("checkpoint_at"))
-    if stale_s is not None and stale_s > _stall_after_s():
-        return "stalled"
-    return "running"
+    return "stalled" if is_stalled(_age_s(run.get("checkpoint_at"))) else "running"
 
 
 def sharepoint_pipeline_cell(
@@ -832,7 +831,7 @@ def sharepoint_pipeline_cell(
             if names_by_id is None:
                 from src.repositories import user_groups_repo
 
-                names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+                names_by_id = {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all()}
             group_names = sorted(names_by_id[gid] for gid in matched_group_ids if gid in names_by_id)
         except Exception as e:
             logger.warning("sharepoint pipeline cell: group name lookup unavailable: %s", e)

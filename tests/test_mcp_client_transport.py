@@ -23,7 +23,6 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from connectors.mcp import client as mcp_client
 
-
 # ── _build_http_headers ────────────────────────────────────────────────────
 
 
@@ -334,3 +333,131 @@ def test_the_mcp_install_hint_carries_the_same_bound_as_pyproject():
         f"the install hint in cli/commands/mcp.py must offer {spec!r} -- "
         "pyproject's bound is what makes the resulting install usable"
     )
+
+
+RUN_TOKEN = "run-token-value-0123456789"
+
+
+@pytest.fixture
+def stub_methods(monkeypatch, tmp_path):
+    import io
+    import json
+
+    from src import mcp_source_health
+    from tests import _mcp_status_stub
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(mcp_source_health, "_status_repo", lambda: None)
+    serve = _mcp_status_stub._Handler.do_POST
+    seen: dict = {"methods": [], "fail_next_call": False}
+
+    def recording_post(handler):
+        body = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
+        method = json.loads(body or b"{}").get("method")
+        seen["methods"].append(method)
+        if method == "tools/call" and seen["fail_next_call"]:
+            seen["fail_next_call"] = False
+            handler.path = "/rpcerror"
+        connection = handler.rfile
+        handler.rfile = io.BytesIO(body)
+        try:
+            serve(handler)
+        finally:
+            handler.rfile = connection
+
+    monkeypatch.setattr(_mcp_status_stub._Handler, "do_POST", recording_post)
+    return seen
+
+
+def _run_source(base: str) -> dict:
+    return {
+        "id": "src_run",
+        "name": "run",
+        "transport": "http",
+        "url": f"{base}/ok",
+        "auth_method": "bearer",
+        "auth_secret_env": "RUN_SESSION_TOKEN",
+    }
+
+
+def test_a_run_reuses_one_http_session_until_the_credential_changes(monkeypatch, stub_methods):
+    from connectors.mcp.run_sessions import RunSessions
+    from tests._mcp_status_stub import stub_server
+
+    monkeypatch.setenv("RUN_SESSION_TOKEN", RUN_TOKEN)
+
+    async def scenario(source):
+        sessions = RunSessions()
+        try:
+            for _ in range(3):
+                await mcp_client.call_tool_async(source, "probe", {}, sessions=sessions)
+            monkeypatch.setenv("RUN_SESSION_TOKEN", RUN_TOKEN + "-rotated")
+            await mcp_client.call_tool_async(source, "probe", {}, sessions=sessions)
+        finally:
+            await sessions.aclose()
+        leftover = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+        return sessions.opened, leftover
+
+    with stub_server() as base:
+        opened, leftover = asyncio.run(scenario(_run_source(base)))
+    assert opened == 2 and leftover == []
+    assert stub_methods["methods"].count("initialize") == 2
+    assert stub_methods["methods"].count("tools/call") == 4
+
+
+def test_a_call_failing_on_a_reused_session_drops_it_and_still_scrubs_the_credential(monkeypatch, stub_methods):
+    from mcp.shared.exceptions import MCPError
+
+    from connectors.mcp.run_sessions import RunSessions
+    from tests._mcp_status_stub import stub_server
+
+    monkeypatch.setenv("RUN_SESSION_TOKEN", RUN_TOKEN)
+
+    async def scenario(source):
+        sessions = RunSessions()
+        try:
+            await mcp_client.call_tool_async(source, "probe", {}, sessions=sessions)
+            stub_methods["fail_next_call"] = True
+            with pytest.raises(MCPError) as failed:
+                await mcp_client.call_tool_async(source, "probe", {}, sessions=sessions)
+            await mcp_client.call_tool_async(source, "probe", {}, sessions=sessions)
+        finally:
+            await sessions.aclose()
+        return sessions.opened, failed.value
+
+    with stub_server() as base:
+        opened, exc = asyncio.run(scenario(_run_source(base)))
+    assert opened == 2
+    assert stub_methods["methods"].count("initialize") == 2
+    assert RUN_TOKEN not in (exc.mcp_diagnosis.message or "")
+
+
+def test_parallel_calls_open_their_own_sessions_at_the_same_time():
+    from contextlib import asynccontextmanager
+
+    from connectors.mcp.run_sessions import RunSessions
+
+    async def scenario():
+        sessions = RunSessions()
+        opening = {"now": 0}
+        both = asyncio.Event()
+
+        @asynccontextmanager
+        async def opener(relay):
+            opening["now"] += 1
+            if opening["now"] == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), timeout=5)
+            yield object()
+
+        async def call():
+            async with sessions.checkout("slot", "cred", opener, object()) as session:
+                return session
+
+        try:
+            first, second = await asyncio.gather(call(), call())
+        finally:
+            await sessions.aclose()
+        return sessions.opened, first is not second
+
+    assert asyncio.run(scenario()) == (2, True)

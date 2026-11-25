@@ -1,0 +1,17 @@
+{
+  "apply": [
+    "0517_powerbi_sync_groups",
+    "0518_teams_threads",
+    "0519_session_failure_signatures",
+    "0520_sa_issue_conversations",
+    "0521_data_app_path_usage_days",
+    "0522_data_app_owner_alerts",
+    "0523_data_app_jobs",
+    "0524_sync_state_disk_wait",
+    "0525_artifact_owner_transfers",
+    "0526_artifact_access_ends",
+    "0527_chat_session_model",
+    "0528_artifact_live_cursors"
+  ],
+  "stamp": "0529_data_app_trash"
+}

@@ -56,7 +56,7 @@ describe('the publish dialog', () => {
   it('for a page offers a summary and keywords but no cover, and never reads the home comments', async () => {
     const { api, captureCover } = mount('p1')
     await screen.findByLabelText(/What changed/)
-    expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
+    expect(screen.getByLabelText(/Tags/)).toBeTruthy()
     await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, 'p1'))
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await screen.findByText(/Version 4/)
@@ -74,12 +74,46 @@ describe('the publish dialog', () => {
     expect(screen.queryByRole('button', { name: 'Open the page' })).toBeNull()
   })
 
+  it('tells the author what the publish response notices say', async () => {
+    const { api } = mount(null)
+    const message = 'Embedded Google Sheets or Docs are not shown here; readers see a link instead.'
+    api.publish.mockResolvedValueOnce({
+      artifact_id: 'a1',
+      page_id: null,
+      version: 4,
+      pinned: false,
+      url: null,
+      notices: [
+        { code: 'embeds_google_hidden', message },
+        { code: 'other_notice', message: 'A second thing to know.' },
+      ],
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByText(/Version 4/)
+    expect(screen.getByText(message)).toBeTruthy()
+    expect(screen.getByText('A second thing to know.')).toBeTruthy()
+  })
+
   it('for the home page keeps the summary, keywords and open comments', async () => {
     const { api } = mount(null)
     await screen.findByLabelText(/What changed/)
-    expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
+    expect(screen.getByLabelText(/Tags/)).toBeTruthy()
     await waitFor(() => expect(api.openComments).toHaveBeenCalledWith('a1'))
     await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, null))
+  })
+
+  it('says readers still see the pinned version after a publish', async () => {
+    const { api } = mount(null)
+    api.publish.mockResolvedValueOnce({
+      artifact_id: 'a1',
+      page_id: null,
+      version: 4,
+      head_version: 2,
+      pinned: true,
+      url: 'https://reader.test/p1',
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
+    expect(await screen.findByText(/Readers still see version 2/)).toBeTruthy()
   })
 })
 

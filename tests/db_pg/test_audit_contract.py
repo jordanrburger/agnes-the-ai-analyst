@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -25,8 +26,6 @@ import sqlalchemy as sa
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.audit import AuditRepository
 
     # Route through _open_duckdb (not a bare duckdb.connect()) so this
@@ -36,8 +35,7 @@ def _make_duckdb_repo(tmp_path):
     # `current_timestamp` arithmetic rather than a Python-supplied
     # cutoff, so the boundary tests below need production's timezone
     # guarantee to be meaningful.
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return AuditRepository(conn), conn
 
 
@@ -264,6 +262,16 @@ def test_query_full_text_q(audit_repo):
     repo.log(action="x", params={"sql": "SELECT * FROM marketing"})
     rows, _ = repo.query(q="finance")
     assert len(rows) == 1
+
+
+def test_query_q_also_matches_action_and_resource(audit_repo):
+    repo, _, _ = audit_repo
+    repo.log(action="agent.create", resource="agent:a1", params={"name": "Biller"})
+    repo.log(action="table.update", resource="table:orders", params={"name": "other"})
+    rows, _ = repo.query(q="agent.create")
+    assert [r["action"] for r in rows] == ["agent.create"]
+    rows, _ = repo.query(q="table:orders")
+    assert [r["action"] for r in rows] == ["table.update"]
 
 
 def test_query_ordering_newest_first(audit_repo, monkeypatch):

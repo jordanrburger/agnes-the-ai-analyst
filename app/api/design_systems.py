@@ -13,7 +13,7 @@ any signed-in user (spec §12: "catalogue readable by every signed-in user"),
 so 404 is reserved for a row that genuinely does not exist, and a
 non-owner's mutation attempt answers 403 (existence is not a secret here,
 unlike an artifact). Every mutation needs a PERSON: a restricted principal
-(agent, co-session or data-app viewer credential) answers ``403
+(agent or data-app viewer credential) answers ``403
 principal_not_supported`` — a design system has no grant a principal's
 intersection could carry, so acting as its person would be that person's
 full authority (review #4). Handlers are plain ``def`` so the database and
@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
 
 from app.api.artifacts_models import (
+    DesignSystemCreated,
     DesignSystemDetail,
     DesignSystemExampleOut,
     DesignSystemExamplesResponse,
@@ -196,6 +197,7 @@ class DesignSystemCreate(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+    bundle: dict | None = None
 
     _name_visible = field_validator("name")(_visible_name)
 
@@ -346,7 +348,7 @@ def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo:
     }
 
 
-@router.post("", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
+@router.post("", status_code=201, response_model=DesignSystemCreated, response_model_exclude_unset=True)
 def create_design_system(
     body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
@@ -358,12 +360,30 @@ def create_design_system(
             status_code=429,
             detail={"error": "quota_exceeded", "message": f"you already own {limits.max_per_owner} design systems"},
         )
+    bundle = None
+    warnings = []
+    store = None
+    if body.bundle is not None:
+        try:
+            bundle, warnings = validate_bundle(body.bundle, limits=limits)
+        except BundleError as exc:
+            raise _bundle_error(exc) from exc
+        store = _store_or_503()
     try:
         ds = repo.create(slug=body.slug, name=body.name, description=body.description, owner_user_id=uid)
     except sa_exc.IntegrityError:
         raise HTTPException(
             status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
         ) from None
+    if bundle is not None:
+        version = _add_first_version(repo, store, ds["id"], _bundle_payload(bundle), uid)
+        ds = {**repo.get(ds["id"]), "version": {**version, "warnings": warnings}}
+        log_safe(
+            user_id=uid,
+            action="design_system.version",
+            resource=ds["id"],
+            params={"number": version["number"], "warnings": len(warnings)},
+        )
     log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
     return ds
 
@@ -694,9 +714,9 @@ def _add_bundle_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: 
         )
 
 
-def _add_first_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: str) -> None:
+def _add_first_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: str) -> dict:
     try:
-        _add_bundle_version(repo, store, ds_id, payload, uid)
+        return _add_bundle_version(repo, store, ds_id, payload, uid)
     except Exception:
         repo.delete_if_unversioned(ds_id)
         raise

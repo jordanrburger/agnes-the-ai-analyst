@@ -178,7 +178,7 @@ def _run_sync_with_errors(tmp_path, monkeypatch, errors):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": [],
             "skipped": [],
             "errors": errors,

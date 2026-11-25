@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _require_knowledge_spaces, _translate
+from app.api.artifacts_models import ArtifactThumb
 from app.artifacts.access import require_artifact_level, require_artifacts_enabled
 from src.artifacts import spaces
 from src.artifacts.errors import ArtifactError
@@ -25,6 +27,11 @@ class SpaceSettings(BaseModel):
 
 class SpaceMemberInput(BaseModel):
     position: int | None = Field(default=None, ge=0)
+    group_label: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.",
+    )
 
 
 class SpaceItem(BaseModel):
@@ -39,11 +46,19 @@ class SpaceItem(BaseModel):
         default=False,
         description="True when the viewer may open this artifact in the web editor: Editor level, editor switched on, not frozen.",
     )
+    navigation_enabled: bool | None = Field(
+        default=None,
+        description="GET /spaces only: the Space shows its navigation to readers. Absent elsewhere.",
+    )
 
 
 class SpaceItems(BaseModel):
     data: list[SpaceItem]
     partial: bool = False
+    locked_count: int = Field(
+        default=0,
+        description="How many more are there that the viewer can't open. They are left out of data; trashed ones are not counted.",
+    )
 
 
 @router.put("/{artifact_id}/space", status_code=204)
@@ -62,10 +77,10 @@ def set_space(artifact_id: str, body: SpaceSettings, user: Any = Depends(_requir
 @router.get("/{artifact_id}/space-members", response_model=SpaceItems)
 def list_space_members(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial = spaces.service().list_members(user=user[0], artifact_id=artifact_id)
+        rows, partial, locked = spaces.service().list_members(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"data": rows, "partial": partial}
+    return {"data": rows, "partial": partial, "locked_count": locked}
 
 
 @router.put("/{artifact_id}/space-members/{member_id}", status_code=204)
@@ -77,7 +92,11 @@ def put_space_member(
 ) -> Response:
     try:
         spaces.service().put_member(
-            user=user[0], artifact_id=artifact_id, member_artifact_id=member_id, position=body.position
+            user=user[0],
+            artifact_id=artifact_id,
+            member_artifact_id=member_id,
+            position=body.position,
+            group_label=body.group_label,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -96,10 +115,14 @@ def remove_space_member(artifact_id: str, member_id: str, user: Any = Depends(_r
 @router.get("/{artifact_id}/spaces", response_model=SpaceItems)
 def list_artifact_spaces(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial = spaces.service().list_spaces(user=user[0], artifact_id=artifact_id)
+        svc = spaces.service()
+        rows, partial, locked = svc.list_spaces(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"data": rows, "partial": partial}
+    for row in rows:
+        space = svc.repo.get(row["id"])
+        row["navigation_enabled"] = bool(space["navigation_enabled"]) if space else True
+    return {"data": rows, "partial": partial, "locked_count": locked}
 
 
 class SpaceCurationMember(BaseModel):
@@ -135,7 +158,12 @@ class SpaceIndexItem(BaseModel):
     url: str | None = None
     summary: str | None = None
     cover_url: str | None = None
+    cover_source: Literal["author", "extracted", "rendered", "generated"] | None = None
+    thumb: ArtifactThumb | None = None
+    updated_at: datetime | None = None
     group_label: str | None = None
+    locked: bool = False
+    request_access_url: str | None = None
 
 
 class SpaceIndexGroup(BaseModel):
@@ -222,10 +250,11 @@ def space_map(
     include_links: bool = False,
     user: Any = Depends(_require_read),
 ) -> dict:
-    from src.artifacts.space_map import parse_path
+    from src.artifacts.space_map import offer_access_request, parse_path
+    from src.repositories import artifacts_repo
 
     try:
-        return spaces.service().map(
+        value = spaces.service().map(
             user=user[0],
             artifact_id=artifact_id,
             focus_path=parse_path(focus_path),
@@ -238,6 +267,10 @@ def space_map(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    repo = artifacts_repo()
+    for node in value["nodes"]:
+        offer_access_request(node, user[0], repo)
+    return value
 
 
 @router.get("/{artifact_id}/space-curation", response_model=SpaceCuration)
@@ -267,12 +300,15 @@ def space_index(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=100000),
     q: str = Query(default="", max_length=200),
+    include_locked: bool = False,
     user: Any = Depends(_require_read),
 ) -> dict:
     from src.artifacts.space_index import index_markdown
 
     try:
-        projection = spaces.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q)
+        projection = spaces.service().index(
+            user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q, include_locked=include_locked
+        )
         if representation == "markdown":
             projection["markdown"] = index_markdown(projection)
         return projection

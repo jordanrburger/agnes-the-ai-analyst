@@ -21,9 +21,9 @@ views {
     }
 
     component worker "agnes-c4-component-data" "Inside role: worker — the data path and the document path, sharing one job runtime." {
-        include wkRuntime wkKeboola wkBigQuery wkDatabricks wkSnowflake wkOrchestrator wkExtractContract wkMirror
+        include wkRuntime wkKeboola wkBigQuery wkDatabricks wkSnowflake wkClaudeEnterprise wkOrchestrator wkExtractContract wkMirror
         include wkCrawler wkConvert wkAnonymize wkFacts wkLlmClient
-        include keboola bigquery databricks snowflake sharepoint anthropic vertex objectStore
+        include keboola bigquery databricks snowflake claudeAnalytics sharepoint anthropic vertex objectStore
         include extracts analytics appState
         autoLayout tb
     }

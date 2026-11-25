@@ -66,6 +66,24 @@ type Story = StoryObj<typeof meta>
 
 export const BuiltInViewsOnly: Story = {}
 
+export const WithHintsAndDescription: Story = {
+  args: {
+    views: [
+      { id: 'all', label: 'All', href: '#all', hint: 'Every artifact you can open' },
+      { id: 'mine', label: 'Mine', href: '#mine', hint: 'Artifacts you made' },
+      {
+        id: 'shared',
+        label: 'Shared with me',
+        href: '#shared',
+        hint: 'Artifacts others shared with you',
+      },
+    ],
+    activeId: 'mine',
+    description:
+      'Artifacts you made, newest first. Hover a view to see what it holds before you pick it.',
+  },
+}
+
 export const WithPlaces: Story = {
   args: { places: PLACES },
 }
@@ -86,6 +104,16 @@ export const PlaceOpen: Story = {
 
 export const IconOnlyPlaces: Story = {
   args: { views: [...VIEWS, ...SAVED], places: PLACES, compact: true },
+}
+
+export const IconOnlyPlacesWithOneOpen: Story = {
+  args: {
+    views: [...VIEWS, ...SAVED],
+    places: PLACES,
+    compact: true,
+    activeId: null,
+    activePlaceId: 'trash',
+  },
 }
 
 export const ManyViewsOverflow: Story = {

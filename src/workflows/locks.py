@@ -83,6 +83,10 @@ def chain_gates(conn: Any, run_ids: list[str]) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def activation_runs(activation_state: str | None, mode: str | None) -> bool:
+    return activation_state == "active" or (activation_state == "test" and mode == "test")
+
+
 def chain_problem(gates: list[dict[str, Any]]) -> str | None:
     if any(g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates):
         return "cancel"
@@ -91,7 +95,7 @@ def chain_problem(gates: list[dict[str, Any]]) -> str | None:
     if any(
         g["current_epoch"] != g["run_epoch"]
         or g["activation_epoch"] != g["run_epoch"]
-        or g["activation_state"] != "active"
+        or not activation_runs(g["activation_state"], g["mode"])
         for g in gates
     ):
         return "authority"

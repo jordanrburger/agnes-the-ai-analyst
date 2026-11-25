@@ -6,6 +6,27 @@ import { AppLink, ConfirmAction, DialogShell, Note } from '../../patterns'
 import { artifactDetailApi } from '../artifact-detail/api'
 import { newArtifactApi, type CreatedArtifact } from './newArtifactApi'
 
+export async function createSpaceArtifact(client: ApiClient, title: string) {
+  return newArtifactApi(client).create({
+    title: title.trim(),
+    markdown: `# ${title.trim()}`,
+    visibility: 'instance',
+  })
+}
+
+export async function setUpSpace(client: ApiClient, artifactId: string) {
+  const details = artifactDetailApi(client)
+  await details.setSpace(artifactId, true)
+  const current = await details.spaceCuration(artifactId)
+  await details.saveSpaceCuration(artifactId, {
+    base_revision: current.revision,
+    base_incarnation: current.incarnation,
+    home_mode: 'index',
+    index_layout: 'cards',
+    members: current.members,
+  })
+}
+
 export function NewSpaceDialog({
   client,
   onClose,
@@ -25,24 +46,11 @@ export function NewSpaceDialog({
     mutationFn: async () => {
       let artifact = retained.current
       if (!artifact) {
-        artifact = await newArtifactApi(client).create({
-          title: title.trim(),
-          markdown: `# ${title.trim()}`,
-          visibility: 'instance',
-        })
+        artifact = await createSpaceArtifact(client, title)
         retained.current = artifact
         setCreated(artifact)
       }
-      const details = artifactDetailApi(client)
-      await details.setSpace(artifact.id, true)
-      const current = await details.spaceCuration(artifact.id)
-      await details.saveSpaceCuration(artifact.id, {
-        base_revision: current.revision,
-        base_incarnation: current.incarnation,
-        home_mode: 'index',
-        index_layout: 'cards',
-        members: current.members,
-      })
+      await setUpSpace(client, artifact.id)
       return artifact
     },
     onSuccess: onCreated,
@@ -57,14 +65,14 @@ export function NewSpaceDialog({
       <DialogShell
         open
         title="New space"
-        body="Create a Space with an automatic Home Page and cards. You can change the layout or use authored content later."
+        body="A space gets a space home that shows its artifacts as cards. You can change the layout or write the space home yourself later."
         initialFocusId={titleId}
         onDismiss={close}
         error={
           create.error
             ? created
-              ? 'The Artifact was created, but space setup did not finish. Retry setup to continue with the same Artifact.'
-              : 'Could not create the space. Try again.'
+              ? 'The artifact was made, but the space didn’t finish setting up. Try again to finish it.'
+              : 'Couldn’t make the space. Try again.'
             : undefined
         }
         actions={
@@ -78,7 +86,7 @@ export function NewSpaceDialog({
               disabledReason={title.trim() ? undefined : 'Enter a title.'}
               onClick={() => create.mutate()}
             >
-              {create.isPending ? 'Creating…' : created ? 'Retry space setup' : 'Create space'}
+              {create.isPending ? 'Creating…' : created ? 'Finish setting up' : 'Create space'}
             </Button>
           </>
         }
@@ -94,12 +102,12 @@ export function NewSpaceDialog({
           />
         </FormGroup>
         <Note tone="neutral">
-          The Home Page starts with an automatic overview using cards. Each member keeps its own
-          sharing rules.
+          Each artifact you add keeps its own sharing. Being in a space doesn’t change who can open
+          it.
         </Note>
         {created && (
           <AppLink href={`/artifacts/${encodeURIComponent(created.id)}`}>
-            Open the created Artifact
+            Open the new artifact
           </AppLink>
         )}
       </DialogShell>
@@ -108,7 +116,7 @@ export function NewSpaceDialog({
         title={created ? 'Leave space setup?' : 'Discard space draft?'}
         body={
           created
-            ? 'The created Artifact remains available. You can finish space setup from its Spaces section.'
+            ? 'The new artifact stays. You can finish setting up the space from its Spaces section.'
             : 'The space has not been created.'
         }
         confirmLabel={created ? 'Leave setup' : 'Discard draft'}

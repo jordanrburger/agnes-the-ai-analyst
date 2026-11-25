@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -13,8 +13,10 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
+from app.chat.llm_main import live_config
 from app.chat.readiness import (
     ENV_ANTHROPIC,
+    PROVIDER_KEYS,
     get_llm_runtime_diagnostic,
     secret_status,
     test_anthropic_key,
@@ -156,6 +158,9 @@ class ChatReadinessResponse(BaseModel):
     enabled: bool
     provider: str
     llm_provider: str
+    follows_main: bool = False
+    gateway_provider: str | None = None
+    runs_without_claude: bool = False
     secrets: dict[str, ChatSecretState]
     missing: list[str]
     ready: bool
@@ -188,7 +193,7 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     when healthy — so the admin banner distinguishes an invalid/expired key, an
     unfunded account, and a provider outage instead of guessing from an opaque
     chat error (#884)."""
-    status = secret_status(getattr(request.app.state, "chat_config", None))
+    status = secret_status(live_config(getattr(request.app.state, "chat_config", None)))
     status["llm_runtime"] = get_llm_runtime_diagnostic(request.app.state)
     from app.secrets import server_env_value
 
@@ -243,7 +248,7 @@ async def set_chat_secrets(
     return {
         "changed": changed,
         "restart_required": True,
-        "status": secret_status(getattr(request.app.state, "chat_config", None)),
+        "status": secret_status(live_config(getattr(request.app.state, "chat_config", None))),
     }
 
 
@@ -302,10 +307,20 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     backing, and a red row for a credential the instance will never use is
     noise, not a signal.
     """
-    chat_config = getattr(request.app.state, "chat_config", None)
+    chat_config = live_config(getattr(request.app.state, "chat_config", None))
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic")
-    if llm_provider == "vertex":
+    status = secret_status(chat_config)
+    if status["runs_without_claude"] and PROVIDER_KEYS in status["missing"]:
+        anthropic_probe = {"ok": False, "detail": "the provider chat's models come from has no key"}
+    elif status["runs_without_claude"]:
+        anthropic_probe = {
+            "ok": True,
+            "detail": "chat runs only on models from named providers and needs no Claude key",
+        }
+    elif getattr(chat_config, "follows_main", False) and llm_provider != "vertex":
+        anthropic_probe = await _test_main_key(chat_config)
+    elif llm_provider == "vertex":
         anthropic_probe = await test_vertex_credentials(
             getattr(chat_config, "vertex_project_id", ""),
             getattr(chat_config, "vertex_region", ""),
@@ -320,6 +335,17 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     if getattr(chat_config, "provider", "kai-agent") == "docker":
         result["docker_sandbox"] = await test_docker_sandbox(getattr(chat_config, "docker_image", ""))
     return result
+
+
+async def _test_main_key(chat_config: Any) -> dict:
+    from app.chat.llm_main import NOT_CLAUDE, main_anthropic_key, refusal_message
+
+    if getattr(chat_config, "llm_provider", "") != "anthropic":
+        return {"ok": False, "detail": refusal_message(NOT_CLAUDE, getattr(chat_config, "main_kind", ""))}
+    key = await asyncio.to_thread(main_anthropic_key)
+    if not key:
+        return {"ok": False, "detail": "the main AI provider has no key"}
+    return await test_anthropic_key(key)
 
 
 @router.delete("/{chat_id}", status_code=204)
@@ -409,6 +435,8 @@ async def tail_ticket(
         raise HTTPException(status_code=404, detail="session_not_found")
     if getattr(session, "knowledge_repository_touched_at", None) is not None:
         raise HTTPException(status_code=403, detail="transcript_withheld")
+    if _tail_unrated(admin, chat_id):
+        raise HTTPException(status_code=403, detail=_TAIL_PENDING)
     ticket = _issue_admin_ticket(admin["id"])
     return AdminChatTailTicket(ticket=ticket, ws_url=f"/admin/chat/{chat_id}/tail?ticket={ticket}")
 
@@ -456,6 +484,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         return
     if getattr(s, "knowledge_repository_touched_at", None) is not None:
         await ws.close(code=4403, reason="transcript_withheld")
+        return
+    if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
+        await ws.close(code=4403, reason="transcript_pending")
         return
     await ws.accept()
     # The admin is now streaming ANOTHER user's live chat log. The ticket
@@ -505,6 +536,24 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
 
 
 _TAIL_BATCH_LINES = 200
+
+_TAIL_PENDING = {
+    "code": "transcript_pending",
+    "message": "Session analysis has not checked a live conversation for sensitive content, so its log is not "
+    "shown while session sensitivity is on.",
+}
+
+
+def _tail_unrated(actor: dict, chat_id: str) -> bool:
+    from app.auth.session_sensitivity import reads_as_participant, sensitivity_on
+
+    return sensitivity_on() and not reads_as_participant(actor, chat_id)
+
+
+def _tail_unrated_for(user_id: str, chat_id: str) -> bool:
+    from src.repositories import users_repo
+
+    return _tail_unrated(users_repo().get_by_id(user_id) or {"id": user_id}, chat_id)
 
 
 def _repository_touched_now(repo, chat_id: str) -> bool:

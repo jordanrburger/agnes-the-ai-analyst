@@ -38,6 +38,7 @@ export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
 ]
 
 export function stateWord(row: AdminAppRow): string {
+  if (row.trashed_at) return 'in trash'
   return row.kind === 'linked' ? 'linked' : row.state
 }
 
@@ -62,6 +63,7 @@ const HOSTED_MARK: Partial<Record<string, StatusMarkProps>> = {
 function StateCell({ row }: { row: AdminAppRow }) {
   const context = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
   const marks = context?.bootstrap?.switches?.admin_apps_status_marks === true
+  if (row.trashed_at) return <StatusMark tone="stopped" label="In trash" />
   const mark = marks && row.kind === 'hosted' ? HOSTED_MARK[row.state] : undefined
   if (mark) return <StatusMark {...mark} />
   if (row.kind === 'hosted' && row.state === 'error') return <StatusMark tone="failed" />

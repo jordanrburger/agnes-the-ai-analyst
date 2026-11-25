@@ -74,33 +74,20 @@ def _rows():
     return rows
 
 
-def test_edge_listing_holds_only_read_only_allowlisted_tools(seeded_app, edge_config):
-    _mcp, listing = _build()
-    reset = _as_client(edge.EDGE_CLIENT_ID)
-    try:
-        assert [t.name for t in asyncio.run(listing())] == ["read_thing"]
-    finally:
-        auth_context_var.reset(reset)
-
-
-def test_edge_refused_write_and_audited_read(seeded_app, edge_config):
+def test_edge_refused_unlisted_and_audited_call(seeded_app, edge_config):
     mcp, _ = _build()
     reset = _as_client(edge.EDGE_CLIENT_ID)
     try:
-        for name in ("write_thing", "read_unlisted", "no_such_tool"):
+        for name in ("read_unlisted", "no_such_tool"):
             with pytest.raises(EdgeToolNotAllowed):
                 asyncio.run(mcp.call_tool(name, {}, _context()))
         asyncio.run(mcp.call_tool("read_thing", {}, _context()))
     finally:
         auth_context_var.reset(reset)
     rows = _rows()
-    assert len(rows) == 4
+    assert len(rows) == 3
     refused = [r for r in rows if r["result"] == "error:tool_not_allowed"]
-    assert {r["resource"] for r in refused} == {
-        "mcp_tool:write_thing",
-        "mcp_tool:read_unlisted",
-        "mcp_tool:no_such_tool",
-    }
+    assert {r["resource"] for r in refused} == {"mcp_tool:read_unlisted", "mcp_tool:no_such_tool"}
     ok = next(r for r in rows if r["resource"] == "mcp_tool:read_thing")
     assert ok["result"] == "success"
     params = _params(ok)
@@ -109,6 +96,36 @@ def test_edge_refused_write_and_audited_read(seeded_app, edge_config):
     assert params["client"] == "edge"
     assert params["edge_client_ip"] == "203.0.113.9"
     assert set(params) == {"tool", "args_hash", "client", "edge_subject", "edge_request_id", "edge_client_ip"}
+
+
+def test_edge_serves_exactly_the_allowlisted_tools(seeded_app, edge_config):
+    mcp, listing = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        assert {t.name for t in asyncio.run(listing())} == {"read_thing", "write_thing"}
+        asyncio.run(mcp.call_tool("write_thing", {}, _context()))
+        with pytest.raises(EdgeToolNotAllowed):
+            asyncio.run(mcp.call_tool("read_unlisted", {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+    results = {r["resource"]: r["result"] for r in _rows()}
+    assert results == {"mcp_tool:write_thing": "success", "mcp_tool:read_unlisted": "error:tool_not_allowed"}
+
+
+def test_edge_refused_private_history_read_tool_is_audited(seeded_app, edge_config):
+    from src.artifacts.recent_opens import PRIVATE_HISTORY_READ_TOOL_NAMES
+
+    name = min(PRIVATE_HISTORY_READ_TOOL_NAMES)
+    mcp, _ = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        with pytest.raises(EdgeToolNotAllowed):
+            asyncio.run(mcp.call_tool(name, {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+    rows = [r for r in _rows() if r["resource"] == f"mcp_tool:{name}"]
+    assert [r["result"] for r in rows] == ["error:tool_not_allowed"]
+    assert "args_hash" not in _params(rows[0])
 
 
 def test_non_edge_caller_is_unchanged(seeded_app, edge_config):
@@ -145,3 +162,67 @@ def test_edge_profile_drops_admin_and_session_gated_tools(seeded_app, monkeypatc
     finally:
         auth_context_var.reset(reset)
     assert names == {"read_thing"}
+
+
+def _passthrough_rows(monkeypatch, rows):
+    from app.api.mcp import tools_generator as tg
+
+    catalog = tg.PassthroughCatalog(
+        serveable={row["exposed_name"]: row for row in rows},
+        by_tool_id={row["tool_id"]: row for row in rows},
+        sources={"src-1": {"name": "upstream"}},
+    )
+    monkeypatch.setattr(tg, "passthrough_catalog", lambda *_a, **_k: catalog)
+    monkeypatch.setattr(tg, "_visible_catalog_rows", lambda cat, *_a, **_k: list(cat.by_tool_id.values()))
+    calls = []
+
+    async def _forward(**kwargs):
+        calls.append(kwargs)
+        return "forwarded"
+
+    monkeypatch.setattr(tg, "_forward_with_gates", _forward)
+    return calls
+
+
+def _row(name, mutating=False):
+    return {
+        "tool_id": f"src-1.{name}",
+        "source_id": "src-1",
+        "exposed_name": name,
+        "original_name": name,
+        "mutating": mutating,
+        "input_schema": {"type": "object", "properties": {}},
+    }
+
+
+def test_edge_serves_allowlisted_passthrough_tools(seeded_app, monkeypatch):
+    calls = _passthrough_rows(monkeypatch, [_row("pt_read"), _row("pt_write", mutating=True), _row("pt_unlisted")])
+    cfg = edge.EdgeIdentityConfig("h", "r", "u", "i", "a", ("example.com",), ("read_thing", "pt_read", "pt_write"))
+    monkeypatch.setattr(edge, "load", lambda: cfg)
+    mcp, listing = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        assert {t.name for t in asyncio.run(listing())} == {"read_thing", "pt_read", "pt_write"}
+        asyncio.run(mcp.call_tool("pt_read", {}, _context()))
+        asyncio.run(mcp.call_tool("pt_write", {}, _context()))
+        with pytest.raises(EdgeToolNotAllowed):
+            asyncio.run(mcp.call_tool("pt_unlisted", {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+    assert [c["tool_id"] for c in calls] == ["src-1.pt_read", "src-1.pt_write"]
+
+
+def test_edge_hides_passthrough_tool_the_caller_is_not_granted(seeded_app, monkeypatch):
+    from app.api.mcp import tools_generator as tg
+
+    _passthrough_rows(monkeypatch, [_row("pt_read")])
+    monkeypatch.setattr(tg, "_visible_catalog_rows", lambda *_a, **_k: [])
+    cfg = edge.EdgeIdentityConfig("h", "r", "u", "i", "a", ("example.com",), ("read_thing", "pt_read"))
+    monkeypatch.setattr(edge, "load", lambda: cfg)
+    _mcp, listing = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        assert [t.name for t in asyncio.run(listing())] == ["read_thing"]
+    finally:
+        auth_context_var.reset(reset)
+

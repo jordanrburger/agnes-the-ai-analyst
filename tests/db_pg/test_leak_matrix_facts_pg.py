@@ -723,6 +723,24 @@ def test_the_remove_route_is_admin_only_refuses_while_on_and_is_audited(skills_m
 def exact_world(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("PG-only")
+    yield from _exact_world(seeded_app_both, document=False)
+
+
+@pytest.fixture
+def document_exact_world(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    yield from _exact_world(seeded_app_both, document=True)
+
+
+EXACT_OVERLAY = "graph:\n  enabled: true\n  exact_answers: true\n"
+DOCUMENT_EXACT_OVERLAY = (
+    "graph:\n  enabled: true\n  exact_answers: true\n  exact_answers_document_mode: true\n"
+    "sharepoint:\n  read_model: document\n"
+)
+
+
+def _exact_world(seeded_app_both, *, document):
     import itertools
     import os
 
@@ -736,19 +754,31 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         user_group_members_repo,
         user_groups_repo,
     )
+    from src.sharepoint_access import readability_cache
 
     state = Path(os.environ["DATA_DIR"]) / "state"
     state.mkdir(parents=True, exist_ok=True)
     overlay = state / "instance.yaml"
     original = overlay.read_text() if overlay.exists() else None
-    overlay.write_text("graph:\n  enabled: true\n  exact_answers: true\n")
+    overlay.write_text(DOCUMENT_EXACT_OVERLAY if document else EXACT_OVERLAY)
     reset_cache()
 
+    import sqlalchemy as sa
+
+    from src import db_pg
+
+    engine = db_pg.get_engine()
     repo = graph_repo()
     quotes = itertools.count()
     corpora, files = {}, {}
-    for name in ("open", "closed"):
-        corpora[name] = file_corpora_repo().create(
+    names = ("open", "closed", "unverified") if document else ("open", "closed")
+    shared = (
+        file_corpora_repo().create(name="exact-doc", slug="exact-doc", description=None, created_by="admin1")
+        if document
+        else None
+    )
+    for name in names:
+        corpora[name] = shared or file_corpora_repo().create(
             name=f"exact-{name}", slug=f"exact-{name}", description=None, created_by="admin1"
         )
         files[name] = corpus_files_repo().add(
@@ -759,6 +789,15 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
             size_bytes=1,
             storage_path=f"/blobs/{name}.md",
         )
+    if document:
+        _seed_one_permission_set("analyst1", "analyst@test.com")
+        _bind(files["open"], shared, 1)
+        _bind(files["closed"], shared, 2)
+        _bind(files["unverified"], shared, 1)
+        _sql(
+            "UPDATE sp_file_bindings SET binding_state = 'unverified' WHERE corpus_file_id = :f", f=files["unverified"]
+        )
+        readability_cache.invalidate()
 
     def claim(where: str, *, fact=None, edge=None, **attrs) -> None:
         repo.add_claim(
@@ -777,10 +816,20 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
             claim(where, fact=node_id, **attrs)
         return node_id
 
-    def edge(src: str, dst: str, where: str = "open", **attrs) -> str:
-        edge_id = repo.create_edge(src=src, type="uses", dst=dst)
+    def edge(src: str, dst: str, where: str = "open", edge_type: str = "uses", **attrs) -> str:
+        edge_id = repo.create_edge(src=src, type=edge_type, dst=dst)
         claim(where, edge=edge_id, **attrs)
         return edge_id
+
+    def withhold(kind: str, subject_id: str, verdict: str) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corrections (subject_kind, subject_id, natural_keys, verdict, reason, decided_by) "
+                    "VALUES (:kind, :subject, '[]'::jsonb, :verdict, 'test', 'admin1')"
+                ),
+                {"kind": kind, "subject": subject_id, "verdict": verdict},
+            )
 
     tool, other_tool = node("tool", price=10), node("tool", price=30)
     clients = [
@@ -798,6 +847,11 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         edge(clients[2], other_tool, annual_cost=90),
         edge(disputed, tool),
     ]
+    bare_tool = node("tool", price=50)
+    edge(clients[3], bare_tool, annual_cost=20)
+    vendors = [node("vendor", size=10, region="north"), node("vendor", size=20, region="south")]
+    edge(tool, vendors[0], edge_type="made_by")
+    edge(other_tool, vendors[1], edge_type="made_by")
 
     gid = user_groups_repo().ensure(name="exact-answer-readers", created_by="test")["id"]
     user_group_members_repo().add_member("analyst1", gid, source="admin")
@@ -810,14 +864,41 @@ def exact_world(state_backend, seeded_app_both, monkeypatch):
         claim("closed", edge=edges[0], annual_cost=5_000)
         edge(clients[0], other_tool, where="closed", annual_cost=6_000)
         edge(lonely, tool, where="closed", annual_cost=8_000)
+        add_hidden_second_hop()
+        if document:
+            claim("unverified", fact=clients[1], revenue=555, industry="unverified-only")
+            edge(clients[2], tool, where="unverified", annual_cost=9_000)
+
+    def add_hidden_second_hop() -> None:
+        edge(bare_tool, vendors[0], where="closed", edge_type="made_by")
+        claim("closed", fact=vendors[0], size=999, region="hidden-only")
+        alone = node("vendor", where="closed", size=7, region="only-hidden-here")
+        edge(other_tool, alone, where="closed", edge_type="made_by")
+
+    def add_withheld_second_hop() -> None:
+        withhold("edge", edge(bare_tool, vendors[1], edge_type="made_by"), "wrong")
+        withhold("edge", edge(tool, vendors[1], edge_type="made_by"), "restricted")
+        far = node("vendor", size=3, region="withheld")
+        edge(other_tool, far, edge_type="made_by")
+        withhold("fact", far, "restricted")
+
+    def add_edge_only_far_node() -> str:
+        far = node("vendor", where="closed", size=500, region="behind-an-edge")
+        edge(bare_tool, far, edge_type="made_by")
+        return far
 
     yield SimpleNamespace(
         http=seeded_app_both["client"],
         analyst=seeded_app_both["analyst_token"],
         admin=seeded_app_both["admin_token"],
         tool=tool,
+        vendors=vendors,
         add_hidden_rows=add_hidden_rows,
+        add_hidden_second_hop=add_hidden_second_hop,
+        add_withheld_second_hop=add_withheld_second_hop,
+        add_edge_only_far_node=add_edge_only_far_node,
     )
+    readability_cache.invalidate()
     if original is None:
         overlay.unlink()
     else:
@@ -893,8 +974,10 @@ def _assert_matches(answer, statuses, metric):
 @pytest.mark.parametrize("persona", ["analyst", "admin"])
 @pytest.mark.parametrize("metric", ["count", "sum", "avg", "median", "min", "max"])
 def test_exact_answer_equals_the_calculation_over_the_row_reads(exact_world, persona, metric):
-    world = exact_world
-    token = getattr(world, persona)
+    _assert_exact_answer_equals_the_row_reads(exact_world, getattr(exact_world, persona), metric)
+
+
+def _assert_exact_answer_equals_the_row_reads(world, token, metric):
     subjects = _node_rows(world, token, "client")
     assert subjects
 
@@ -981,15 +1064,154 @@ EXACT_QUERIES = [
 ]
 
 
+VIA = {"edge_type": "made_by", "from": "dst"}
+VIA_QUERIES = [
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA},
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}},
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}, "limit": 1},
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "limit": 1},
+    {
+        "metric": "sum",
+        "edge_type": "uses",
+        "of": "edge",
+        "attribute": "annual_cost",
+        "via": VIA,
+        "filters": [{"attribute": "size", "on": "far", "op": "gte", "value": 5}],
+    },
+    {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"attribute": "region", "on": "far"}},
+    {
+        "metric": "avg",
+        "edge_type": "uses",
+        "of": "src",
+        "attribute": "revenue",
+        "via": VIA,
+        "filters": [{"attribute": "size", "on": "far", "op": "lt", "value": 15}],
+    },
+]
+
+
+def _via_queries(world):
+    return [
+        *VIA_QUERIES,
+        {"metric": "count", "edge_type": "uses", "of": "src", "via": {**VIA, "far_id": world.vendors[0]}},
+        {"metric": "count", "edge_type": "uses", "of": "src", "via": {**VIA, "far_type": "vendor"}, "limit": 1},
+    ]
+
+
 def test_hidden_rows_change_nothing_in_an_exact_answer_including_its_limits(exact_world):
-    world = exact_world
-    before = [_exact(world, world.analyst, **query) for query in EXACT_QUERIES]
-    admin_before = [_exact(world, world.admin, **query) for query in EXACT_QUERIES]
+    _assert_hidden_rows_change_nothing(exact_world)
+
+
+def _assert_hidden_rows_change_nothing(world):
+    queries = [*EXACT_QUERIES, *_via_queries(world)]
+    before = [_exact(world, world.analyst, **query) for query in queries]
+    admin_before = [_exact(world, world.admin, **query) for query in queries]
 
     world.add_hidden_rows()
 
-    assert [_exact(world, world.analyst, **query) for query in EXACT_QUERIES] == before
-    assert [_exact(world, world.admin, **query) for query in EXACT_QUERIES] != admin_before
+    assert [_exact(world, world.analyst, **query) for query in queries] == before
+    admin_after = [_exact(world, world.admin, **query) for query in queries]
+    assert admin_after[: len(EXACT_QUERIES)] != admin_before[: len(EXACT_QUERIES)]
+    assert admin_after[len(EXACT_QUERIES) :] != admin_before[len(EXACT_QUERIES) :]
+
+
+def _second_hop_rows(world, token):
+    resp = world.http.post(
+        "/api/graph/edges",
+        json={"edge_type": "uses", "extend_edge_type": "made_by", "extend_from": "dst"},
+        headers=_bearer(token),
+    )
+    assert resp.status_code == 200, resp.text
+    assert not resp.json()["truncated"]["result"] and not resp.json()["truncated"]["extension"]
+    edges = resp.json()["edges"]
+    first = [e for e in edges if e["type"] == "uses"]
+    via = [e for e in edges if e["type"] == "made_by"]
+    reached = {}
+    for e in first:
+        near = e["dst"]
+        reached[e["id"]] = [v["dst"] if v["src"] == near else v["src"] for v in via if near in (v["src"], v["dst"])]
+    return first, reached
+
+
+@pytest.mark.parametrize("persona", ["analyst", "admin"])
+def test_second_hop_equals_the_calculation_over_the_extended_edge_read(exact_world, persona):
+    exact_world.add_hidden_rows()
+    _assert_second_hop_equals_the_row_reads(exact_world, getattr(exact_world, persona))
+
+
+def _assert_second_hop_equals_the_row_reads(world, token):
+    first, reached = _second_hop_rows(world, token)
+    by_unit: dict = {}
+    for e in first:
+        by_unit.setdefault(e["src"], []).extend(reached[e["id"]])
+
+    answer = _exact(world, token, metric="count", edge_type="uses", of="src", via=VIA, group_by={"node": "far"})
+    groups = Counter(far for fars in by_unit.values() for far in set(fars))
+    assert {g["group"]: g["value"] for g in answer["groups"] if g["group"]} == dict(groups)
+    assert answer["value"] == sum(1 for fars in by_unit.values() if fars)
+    assert answer["no_via"] == sum(1 for fars in by_unit.values() if not fars)
+    assert answer["groups_overlap"] is True
+
+    sizes = {far: _one_value(world, token, far, "size") for fars in by_unit.values() for far in fars}
+    passing = {
+        unit for unit, fars in by_unit.items() if any(sizes[f][0] == "counted" and sizes[f][1] >= 15 for f in fars)
+    }
+    filtered = _exact(
+        world,
+        token,
+        metric="count",
+        edge_type="uses",
+        of="src",
+        via=VIA,
+        filters=[{"attribute": "size", "on": "far", "op": "gte", "value": 15}],
+    )
+    assert {row["id"] for row in filtered["rows"]} == passing
+
+
+def test_a_hidden_second_hop_reads_like_no_second_hop(exact_world):
+    world = exact_world
+    query = {"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}}
+    absent = _exact(world, world.analyst, **query)
+    admin_absent = _exact(world, world.admin, **query)
+    assert absent["no_via"] >= 1
+
+    world.add_hidden_second_hop()
+
+    assert _exact(world, world.analyst, **query) == absent
+    hidden_for_admin = _exact(world, world.admin, **query)
+    assert hidden_for_admin["no_via"] == admin_absent["no_via"] - 1
+
+
+def test_a_withheld_second_hop_edge_or_far_node_drops_out(exact_world):
+    world = exact_world
+    queries = _via_queries(world)
+    before = {p: [_exact(world, getattr(world, p), **q) for q in queries] for p in ("analyst", "admin")}
+
+    world.add_withheld_second_hop()
+
+    for persona in ("analyst", "admin"):
+        assert [_exact(world, getattr(world, persona), **q) for q in queries] == before[persona]
+
+
+def test_a_far_node_seen_only_through_an_edge_shows_no_hidden_value(exact_world):
+    world = exact_world
+    far = world.add_edge_only_far_node()
+    query = {
+        "metric": "count",
+        "edge_type": "uses",
+        "of": "src",
+        "via": VIA,
+        "filters": [{"attribute": "size", "on": "far", "op": "gte", "value": 100}],
+    }
+
+    analyst = _exact(world, world.analyst, **query)
+    assert analyst["value"] == analyst["counted"] == 0
+    assert analyst["no_value"] == 1
+    grouped = _exact(
+        world, world.analyst, metric="count", edge_type="uses", of="src", via=VIA, group_by={"node": "far"}
+    )
+    assert far in {g["group"] for g in grouped["groups"]}
+    assert _exact(world, world.admin, **query)["value"] == 1
 
 
 def test_an_outsider_reading_nothing_gets_zero_with_no_hint_of_hidden_rows(exact_world):
@@ -1035,19 +1257,82 @@ def test_past_the_concurrency_limit_the_answer_is_busy_with_no_number(exact_worl
     assert "value" not in resp.json()
 
 
-def test_document_mode_refuses_rather_than_runs_unmeasured():
-    from src.sharepoint_access import graph_aggregate
-    from src.sharepoint_access.scope import ReadScope
+@pytest.mark.parametrize("persona", ["analyst", "admin"])
+def test_in_document_mode_an_exact_answer_equals_the_row_reads_past_files_the_reader_cannot_open(
+    document_exact_world, persona
+):
+    world = document_exact_world
+    world.add_hidden_rows()
+    token = getattr(world, persona)
+    for metric in ("count", "sum", "median"):
+        _assert_exact_answer_equals_the_row_reads(world, token, metric)
+    _assert_second_hop_equals_the_row_reads(world, token)
 
-    scope = ReadScope(principal=None, reader=None, sp_enforced=True, bypass=False, known_readable=frozenset())
-    with pytest.raises(graph_aggregate.AggregateUnavailable):
-        graph_aggregate.read(
-            None, scope, graph_aggregate.AggregateSpec(metric="count", node_type="client"), edge_gate=None
-        )
+
+def test_in_document_mode_files_a_reader_cannot_open_change_nothing_including_limits(document_exact_world):
+    _assert_hidden_rows_change_nothing(document_exact_world)
+
+
+def test_in_document_mode_a_value_from_a_file_the_reader_cannot_open_never_shows(document_exact_world):
+    world = document_exact_world
+    before = _exact(world, world.analyst, metric="sum", type="client", attribute="revenue")
+    world.add_hidden_rows()
+
+    after = _exact(world, world.analyst, metric="sum", type="client", attribute="revenue")
+    assert after == before
+    admin = _exact(world, world.admin, metric="sum", type="client", attribute="revenue")
+    assert admin["conflicted"] > before["conflicted"]
+    grouped = _exact(world, world.analyst, metric="count", type="client", group_by={"attribute": "industry"})
+    assert not {"only-hidden-here", "unverified-only"} & {g["group"] for g in grouped["groups"]}
+
+
+def _write_exact_overlay(text: str) -> None:
+    import os
+
+    from app.instance_config import reset_cache
+
+    (Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml").write_text(text)
+    reset_cache()
+
+
+def test_in_document_mode_an_exact_answer_refuses_under_all_evidence_or_with_its_switch_off(document_exact_world):
+    world = document_exact_world
+    query = {"metric": "count", "type": "client"}
+    assert _exact(world, world.analyst, **query)["counted"] >= 1
+
+    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY.replace("graph:\n", "graph:\n  visibility_mode: all_evidence\n"))
+    refused = world.http.post("/api/graph/aggregate", json=query, headers=_bearer(world.analyst))
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["reason"] == "graph_aggregate_unavailable"
+    assert "all_evidence" in refused.json()["detail"]["hint"] and "value" not in refused.json()
+
+    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY.replace("  exact_answers_document_mode: true\n", ""))
+    off = world.http.post("/api/graph/aggregate", json=query, headers=_bearer(world.analyst))
+    assert off.status_code == 409 and "value" not in off.json()
+
+    _write_exact_overlay(DOCUMENT_EXACT_OVERLAY)
+    assert _exact(world, world.analyst, **query)["counted"] >= 1
+
+
+def test_in_document_mode_a_read_that_runs_out_of_time_refuses_with_no_number(document_exact_world, monkeypatch):
+    from src.repositories import graph_pg
+
+    world = document_exact_world
+    monkeypatch.setattr(graph_pg, "_STATEMENT_TIMEOUT_MS", 1)
+    resp = world.http.post(
+        "/api/graph/aggregate",
+        json={"metric": "count", "edge_type": "uses", "of": "src", "via": VIA, "group_by": {"node": "far"}},
+        headers=_bearer(world.analyst),
+    )
+    assert resp.status_code == 504
+    assert resp.json()["detail"]["reason"] == "graph_aggregate_timeout"
+    assert "value" not in resp.json() and "counted" not in resp.text
 
 
 def _edge_subject(world, *, visible_to):
-    return [{"id": world.tool, "type": "tool", "edge_type": "uses", "visible_to": visible_to}]
+    return [
+        {"id": world.tool, "type": "tool", "edge_type": "uses", "via_edge_type": "made_by", "visible_to": visible_to}
+    ]
 
 
 def test_the_edge_and_exact_answer_probes_accept_a_correctly_scoped_reader(exact_world):

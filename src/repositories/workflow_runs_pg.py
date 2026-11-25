@@ -10,11 +10,12 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.repositories.workflow_engine_pg import OPEN_RUN_STATES
+from src.repositories.workflow_engine_pg import OPEN_RUN_STATES, OpenRunExists
 from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows import form as form_rules
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
+    NEEDS_REACTIVATION,
     ActivationInactive,
     FormChanged,
     FormIdempotencyConflict,
@@ -22,14 +23,17 @@ from src.workflows.errors import (
     FormNotAvailable,
     NestingTooDeep,
     ReplayRefused,
+    RerunRefused,
     RunCancelled,
     SeedNotAllowed,
     WorkflowPaused,
     new_id,
+    paused_message,
 )
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.grants import ReplayGrant, SeedGrant
 from src.workflows.locks import (
+    activation_runs,
     chain_gates,
     chain_problem,
     lock_root,
@@ -52,8 +56,81 @@ STATUS_GROUP_SQL: dict[str, str] = {
 }
 
 
+def last_live_finish_in(conn: Connection, artifact_id: str) -> datetime | None:
+    return conn.execute(
+        sa.text(
+            "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL "
+            "AND mode = 'live' AND finished_at IS NOT NULL"
+        ),
+        {"a": artifact_id},
+    ).scalar()
+
+
+def refuse_concurrent_live_run(
+    conn: Connection, activation: dict[str, Any], *, mode: str, trigger_kind: str, trigger_key: str | None
+) -> None:
+    if mode != "live" or not activation.get("schedule"):
+        return
+    if (
+        trigger_key is not None
+        and conn.execute(
+            sa.text(
+                "SELECT 1 FROM workflow_runs WHERE activation_id = :act AND trigger_kind = :kind AND trigger_key = :key"
+            ),
+            {"act": activation["id"], "kind": trigger_kind, "key": trigger_key},
+        ).first()
+    ):
+        return
+    if conn.execute(
+        sa.text(
+            "SELECT 1 FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL AND mode = 'live' "
+            "AND state = ANY(CAST(:states AS VARCHAR[])) LIMIT 1"
+        ),
+        {"a": activation["artifact_id"], "states": list(OPEN_RUN_STATES)},
+    ).first():
+        raise OpenRunExists("a run of this workflow is still open; it runs one at a time")
+
+
 def _row(mapping: Any) -> dict[str, Any] | None:
     return dict(mapping) if mapping is not None else None
+
+
+def refuse_rerun_of(source: Any) -> None:
+    if source["parent_run_id"] is not None:
+        raise RerunRefused("nested_run", "this run is nested in another; run that one again instead")
+    if source["mode"] != "live":
+        raise RerunRefused("test_run", "a test run is not run again; start a test from one of its steps instead")
+    if source["state"] != "failed":
+        raise RerunRefused("not_failed", "only a run that failed can be run again from its failed step")
+
+
+_IN_FLIGHT_SQL = """
+SELECT
+  (SELECT count(*) FROM workflow_invocations
+    WHERE root_run_id = :root AND state IN ('claimed', 'sent', 'outcome_unknown')) AS actions,
+  (SELECT count(*) FROM workflow_job_links WHERE root_run_id = :root AND settled_at IS NULL) AS jobs,
+  (SELECT count(*) FROM voice_outbound_calls
+    WHERE root_run_id = :root AND state NOT IN ('done', 'failed', 'cancelled', 'ended', 'result_pending')) AS calls,
+  (SELECT count(*) FROM workflow_step_runs s JOIN workflow_runs c ON c.id = s.run_id
+    WHERE c.root_run_id = :root AND ((s.finished_at IS NULL AND s.started_at IS NOT NULL)
+      OR (s.decision ->> 'stop_unconfirmed') = 'true')) AS steps,
+  (SELECT count(*) FROM workflow_runs c WHERE c.root_run_id = :root AND c.state IN {open}) AS runs
+"""
+
+
+def in_flight_in(conn: Connection, root_run_id: str) -> str | None:
+    row = conn.execute(sa.text(_IN_FLIGHT_SQL.replace("{open}", _OPEN_SQL)), {"root": root_run_id}).mappings().one()
+    words = (
+        ("actions", "an action whose outcome is not settled"),
+        ("jobs", "a job that is still running"),
+        ("calls", "a phone call that has not ended"),
+        ("steps", "a step that has not stopped"),
+        ("runs", "a nested run that is still open"),
+    )
+    for key, word in words:
+        if row[key]:
+            return word
+    return None
 
 
 class WorkflowRunsPgRepository:
@@ -64,7 +141,7 @@ class WorkflowRunsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def _runnable_activation(self, conn: Connection, activation_id: str) -> dict[str, Any]:
+    def _runnable_activation(self, conn: Connection, activation_id: str, mode: str = "live") -> dict[str, Any]:
         artifact_id = conn.execute(
             sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
         ).scalar()
@@ -74,18 +151,23 @@ class WorkflowRunsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT a.id, a.artifact_id, a.owner_user_id, a.authority_epoch, a.state AS activation_state, "
-                    "w.authority_epoch AS current_epoch, w.paused_at FROM workflow_activations a "
-                    "JOIN workflows w ON w.artifact_id = a.artifact_id WHERE a.id = :id FOR SHARE OF w"
+                    "a.activated_at, w.authority_epoch AS current_epoch, w.paused_at, w.paused_reason, "
+                    "v.definition->'trigger'->>'schedule' AS schedule FROM workflow_activations a "
+                    "JOIN workflows w ON w.artifact_id = a.artifact_id "
+                    "LEFT JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
+                    "AND v.version_number = a.version_number WHERE a.id = :id FOR SHARE OF w"
                 ),
                 {"id": activation_id},
             )
             .mappings()
             .first()
         )
-        if row is None or row["activation_state"] != "active" or row["current_epoch"] != row["authority_epoch"]:
+        if row is not None and row["paused_at"] is not None:
+            raise WorkflowPaused(paused_message(row["paused_reason"]))
+        if row is not None and row["current_epoch"] != row["authority_epoch"]:
+            raise ActivationInactive(NEEDS_REACTIVATION)
+        if row is None or not activation_runs(row["activation_state"], mode):
             raise ActivationInactive("the activation is not active at the current authority epoch")
-        if row["paused_at"] is not None:
-            raise WorkflowPaused("the workflow is paused")
         return dict(row)
 
     def create_root_run(
@@ -149,6 +231,65 @@ class WorkflowRunsPgRepository:
             expected_activation_id=expected_activation_id,
         )
 
+    def create_version_test_run(
+        self,
+        *,
+        artifact_id: str,
+        version_number: int,
+        expected_digest: str,
+        expected_epoch: int,
+        initiator_user_id: str,
+        pins: dict[str, Any],
+        execution_snapshot: dict[str, Any],
+        disclosure: list[Any],
+        trigger_key: str | None,
+        budget_cap_usd: Decimal | None,
+        input_value: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any], bool]:
+        from src.repositories import workflow_activations_repo
+
+        with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
+            existing: str | None = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id FROM workflow_runs r JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE r.artifact_id = :a AND r.parent_run_id IS NULL AND r.trigger_kind = 'manual' "
+                        "AND r.trigger_key = :key AND r.initiator_user_id = :by AND a.state = 'test' "
+                        "AND a.version_number = :n"
+                    ),
+                    {"a": artifact_id, "key": trigger_key, "by": initiator_user_id, "n": version_number},
+                ).scalar()
+                if trigger_key is not None
+                else None
+            )
+            run_id = existing
+            if run_id is None:
+                snapshot_id = workflow_activations_repo().insert_test_snapshot_in(
+                    conn,
+                    artifact_id=artifact_id,
+                    version_number=version_number,
+                    expected_digest=expected_digest,
+                    started_by=initiator_user_id,
+                    expected_epoch=expected_epoch,
+                    pins=pins,
+                    execution_snapshot=execution_snapshot,
+                    disclosure=disclosure,
+                )
+                run_id = self.insert_root_run_in(
+                    conn,
+                    activation_id=snapshot_id,
+                    initiator_user_id=initiator_user_id,
+                    trigger_kind="manual",
+                    trigger_key=trigger_key,
+                    mode="test",
+                    budget_cap_usd=budget_cap_usd,
+                    input_value=input_value,
+                )
+        found = self.get(run_id)
+        assert found is not None
+        return found, existing is None
+
     def insert_root_run_in(
         self,
         conn: Connection,
@@ -165,11 +306,13 @@ class WorkflowRunsPgRepository:
         input_value: dict[str, Any] | None = None,
         replay_grant: ReplayGrant | None = None,
         expected_activation_id: str | None = None,
+        rerun_of_run_id: str | None = None,
     ) -> str:
         run_id = new_id("wfr")
-        activation = self._runnable_activation(conn, activation_id)
+        activation = self._runnable_activation(conn, activation_id, mode)
         if guard is not None:
             guard(conn, activation)
+        refuse_concurrent_live_run(conn, activation, mode=mode, trigger_kind=trigger_kind, trigger_key=trigger_key)
         replay_context: dict[str, Any] | None = None
         replayed_from: str | None = None
         if seed_run_id is not None and grant is not None:
@@ -181,9 +324,9 @@ class WorkflowRunsPgRepository:
             sa.text(
                 "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
                 "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
-                "seeded_from_run_id, replayed_from_run_id, replay_context) VALUES (:id, :id, 0, :artifact_id, "
-                ":activation_id, :owner, :initiator, :mode, :kind, :key, :epoch, :cap, :seeded, :replayed, "
-                "CAST(:context AS jsonb))"
+                "seeded_from_run_id, replayed_from_run_id, replay_context, rerun_of_run_id) VALUES (:id, :id, 0, "
+                ":artifact_id, :activation_id, :owner, :initiator, :mode, :kind, :key, :epoch, :cap, :seeded, "
+                ":replayed, CAST(:context AS jsonb), :rerun_of)"
             ),
             {
                 "id": run_id,
@@ -199,9 +342,10 @@ class WorkflowRunsPgRepository:
                 "seeded": seed_run_id,
                 "replayed": replayed_from,
                 "context": json.dumps(replay_context) if replay_context is not None else None,
+                "rerun_of": rerun_of_run_id,
             },
         )
-        copy_from = replayed_from or seed_run_id
+        copy_from = replayed_from or seed_run_id or rerun_of_run_id
         if copy_from is not None:
             conn.execute(
                 sa.text(
@@ -260,6 +404,86 @@ class WorkflowRunsPgRepository:
         created = self.get(run_id)
         assert created is not None
         return created, True
+
+    def create_rerun(
+        self, *, source_run_id: str, actor_user_id: str, instance_admin: bool, budget_cap_usd: Decimal | None
+    ) -> dict[str, Any]:
+        from src.repositories import workflow_authority_repo
+
+        authority = workflow_authority_repo()
+        try:
+            with self._engine.begin() as conn:
+                artifact_id = conn.execute(
+                    sa.text("SELECT artifact_id FROM workflow_runs WHERE id = :id"), {"id": source_run_id}
+                ).scalar()
+                if artifact_id is None:
+                    raise RerunRefused("run_not_found", "no such run", 404)
+                lock_workflow(conn, artifact_id)
+                lock_root(conn, source_run_id)
+                source = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT id, activation_id, parent_run_id, mode, state FROM workflow_runs "
+                            "WHERE id = :id FOR UPDATE"
+                        ),
+                        {"id": source_run_id},
+                    )
+                    .mappings()
+                    .one()
+                )
+                role = authority.actor_role_in(conn, artifact_id, actor_user_id, instance_admin=instance_admin)
+                refuse_rerun_of(source)
+                existing = self.rerun_of_in(conn, source_run_id)
+                if existing is not None:
+                    raise RerunRefused("already_rerun", "this run was already run again", run_id=existing)
+                busy = in_flight_in(conn, source_run_id)
+                if busy:
+                    raise RerunRefused(
+                        "source_in_flight",
+                        f"this run still has {busy} in flight; wait until it settles, then run it again",
+                    )
+                run_id = self.insert_root_run_in(
+                    conn,
+                    activation_id=source["activation_id"],
+                    initiator_user_id=actor_user_id,
+                    trigger_kind="rerun",
+                    trigger_key=None,
+                    mode="live",
+                    budget_cap_usd=budget_cap_usd,
+                    rerun_of_run_id=source_run_id,
+                )
+                event_id = None
+                if role == "deputy":
+                    event_id = authority.record_deputy_event_in(
+                        conn,
+                        artifact_id=artifact_id,
+                        deputy_user_id=actor_user_id,
+                        action="rerun_failed",
+                        run_id=run_id,
+                        detail={"source_run_id": source_run_id},
+                    )
+        except IntegrityError:
+            existing = self.rerun_of(source_run_id)
+            if existing is None:
+                raise
+            raise RerunRefused("already_rerun", "this run was already run again", run_id=existing) from None
+        created = self.get(run_id)
+        assert created is not None
+        return {"run": created, "role": role, "event_id": event_id}
+
+    @staticmethod
+    def rerun_of_in(conn: Connection, source_run_id: str) -> str | None:
+        return conn.execute(
+            sa.text("SELECT id FROM workflow_runs WHERE rerun_of_run_id = :id"), {"id": source_run_id}
+        ).scalar()
+
+    def rerun_of(self, source_run_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return self.rerun_of_in(conn, source_run_id)
+
+    def rerun_in_flight(self, source_run_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return in_flight_in(conn, source_run_id)
 
     def create_form_run(
         self,
@@ -495,7 +719,7 @@ class WorkflowRunsPgRepository:
                     raise RunCancelled("the parent run is being cancelled")
                 if parent["depth"] + 1 > MAX_NESTING_DEPTH:
                     raise NestingTooDeep(f"workflows nest at most {MAX_NESTING_DEPTH} levels")
-                activation = self._runnable_activation(conn, activation_id)
+                activation = self._runnable_activation(conn, activation_id, parent["mode"])
                 if activation["owner_user_id"] != parent["owner_user_id"]:
                     raise ActivationInactive("a nested workflow has the same owner as its parent")
                 conn.execute(
@@ -543,6 +767,29 @@ class WorkflowRunsPgRepository:
                         "AND trigger_key = :key AND parent_run_id IS NULL"
                     ),
                     {"a": activation_id, "k": trigger_kind, "key": trigger_key},
+                )
+                .mappings()
+                .first()
+            )
+
+    def find_latest_by_trigger_family(
+        self, activation_id: str, trigger_kind: str, trigger_key: str
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_runs WHERE activation_id = :a AND trigger_kind = :k "
+                        "AND parent_run_id IS NULL AND (trigger_key = :key OR left(trigger_key, :n) = :prefix) "
+                        "ORDER BY created_at DESC, id DESC LIMIT 1"
+                    ),
+                    {
+                        "a": activation_id,
+                        "k": trigger_kind,
+                        "key": trigger_key,
+                        "prefix": f"{trigger_key}:",
+                        "n": len(trigger_key) + 1,
+                    },
                 )
                 .mappings()
                 .first()
@@ -629,6 +876,7 @@ class WorkflowRunsPgRepository:
             "WHERE t.root_run_id IN (SELECT id FROM roots) "
             "AND s.state IN ('running', 'waiting_for_approval', 'blocked', 'failed', 'succeeded') "
             "AND COALESCE(s.decision ->> 'seeded', 'false') <> 'true' "
+            "AND COALESCE(s.decision ->> 'taken_over', 'false') <> 'true' "
             "AND s.step_path <> '__input' AND s.step_path NOT LIKE :iter_suffix), "
             "cost AS (SELECT "
             "COALESCE(SUM(CASE WHEN b.state = 'settled' THEN COALESCE(b.actual_usd, b.reserved_usd) ELSE 0 END), 0) "

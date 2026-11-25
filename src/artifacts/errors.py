@@ -49,6 +49,10 @@ class ArtifactError(Exception):
         return f"{type(self).__name__}(code={self.code!r}, status={self.status}, message={self.message!r})"
 
 
+class CertifiedLockRefused(ArtifactError):
+    pass
+
+
 class _Coded(ArtifactError):
     """Base for the fixed (code, status) pairs: ``Finalized("...")``."""
 
@@ -345,6 +349,52 @@ class ModeMismatch(_Coded):
     STATUS = 422
 
 
+class KindMismatch(_Coded):
+    CODE = "kind_mismatch"
+    STATUS = 409
+
+
+class UnsupportedKind(_Coded):
+    CODE = "unsupported_kind"
+    STATUS = 409
+
+
+class NoSource(_Coded):
+    CODE = "no_source"
+    STATUS = 404
+
+
+class NoWorkbook(_Coded):
+    CODE = "no_workbook"
+    STATUS = 404
+
+
+class SheetStaleRevision(InvalidState):
+    CODE = "stale_revision"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class EngineVersionMismatch(_Coded):
+    CODE = "engine_version_mismatch"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class NoDraft(_Coded):
+    CODE = "no_draft"
+    STATUS = 404
+
+
+class SheetsDisabled(NotFound):
+    CODE = "artifact_sheets_disabled"
+    STATUS = 404
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 
@@ -380,6 +430,31 @@ class RequestDeclinedRecently(_Coded):
 
 class MessageTooLong(_Coded):
     CODE = "message_too_long"
+    STATUS = 422
+
+
+class TransferPending(_Coded):
+    CODE = "transfer_pending"
+    STATUS = 409
+
+
+class TransferClosed(_Coded):
+    CODE = "transfer_closed"
+    STATUS = 409
+
+
+class UseWorkflowHandover(_Coded):
+    CODE = "use_workflow_handover"
+    STATUS = 409
+
+
+class ArtifactTrashed(_Coded):
+    CODE = "artifact_trashed"
+    STATUS = 409
+
+
+class InvalidTransferTarget(_Coded):
+    CODE = "invalid_transfer_target"
     STATUS = 422
 
 
@@ -419,6 +494,11 @@ CODE_STATUS: dict[str, int] = {
         RequestClosed,
         RequestDeclinedRecently,
         MessageTooLong,
+        TransferPending,
+        TransferClosed,
+        UseWorkflowHandover,
+        ArtifactTrashed,
+        InvalidTransferTarget,
         StaleRevision,
         PublishInProgress,
         WorkingCopyNotFound,
@@ -426,6 +506,14 @@ CODE_STATUS: dict[str, int] = {
         EditorDisabled,
         NotMarkdownSource,
         ModeMismatch,
+        KindMismatch,
+        UnsupportedKind,
+        NoSource,
+        NoWorkbook,
+        SheetStaleRevision,
+        EngineVersionMismatch,
+        NoDraft,
+        SheetsDisabled,
         WorkingCopyLimit,
         AssistantNotConfigured,
         AssistInProgress,

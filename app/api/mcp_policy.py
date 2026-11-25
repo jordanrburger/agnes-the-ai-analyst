@@ -81,15 +81,41 @@ def check_mutating(
         return
     if is_admin:
         return
-    if group_ids:
-        from src.repositories import tool_registry_repo
-
-        if tool_registry_repo().is_mutating_granted_to_groups(str(tool.get("tool_id")), list(group_ids)):
-            return
+    if group_ids and _mutating_granted_to_groups(str(tool.get("tool_id")), list(group_ids)):
+        return
     raise MutatingNotAllowed(
         f"tool {tool.get('tool_id')!r} is marked mutating; it requires an admin caller "
         f"or a group grant with allow_mutating=TRUE"
     )
+
+
+def _granted_to_groups(tool_id: Any, group_ids: List[str]) -> bool:
+    from src import request_memo
+    from src.repositories import tool_registry_repo
+
+    if not group_ids:
+        return False
+    if not request_memo.active():
+        return tool_registry_repo().is_granted_to_groups(tool_id, group_ids)
+    ordered = sorted(group_ids)
+    granted = request_memo.memoized(
+        ("granted_tool_ids", tuple(ordered)), lambda: tool_registry_repo().granted_tool_ids_for_groups(ordered)
+    )
+    return tool_id in granted
+
+
+def _mutating_granted_to_groups(tool_id: str, group_ids: List[str]) -> bool:
+    from src import request_memo
+    from src.repositories import tool_registry_repo
+
+    if not request_memo.active():
+        return tool_registry_repo().is_mutating_granted_to_groups(tool_id, group_ids)
+    ordered = sorted(group_ids)
+    granted = request_memo.memoized(
+        ("mutating_granted_tool_ids", tuple(ordered)),
+        lambda: tool_registry_repo().mutating_granted_tool_ids_for_groups(ordered),
+    )
+    return tool_id in granted
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +155,7 @@ class CallerAuthority:
 
     ``enforce_passthrough_access`` and ``_visible_passthrough_tools`` both
     accept a bare user id (transports), a user dict (REST), or a restricted
-    ``Principal`` (co-session / agent-session token). This collapses all three
+    ``Principal`` (agent-session token). This collapses all three
     into the three facts the gates need, so the listing and the call seam can
     never disagree about who the caller is.
     """
@@ -189,8 +215,6 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 action_mode=caller.action_mode,
                 session_id=caller.session_id if caller.action_mode else None,
             )
-        # Co-session: no single owner whose per-user MCP credentials or tool
-        # grants could stand in for the session. Fail closed.
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
@@ -305,7 +329,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
       server-minted, and the owner check keeps a session of someone else's
       agent from lending that agent's credential.
 
-    A co-session principal, a co-session row, a session with no agent, or a
+    A session with no agent or a
     deleted agent → ``None``: the forward then uses the pre-existing
     credential chain, unchanged. A lookup that FAILS raises
     :class:`AgentIdentityUnavailable` — fail closed, since the session may
@@ -326,7 +350,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         from src.repositories import agents_repo, chat_session_repo
 
         session = chat_session_repo().get_session(chat_session_id)
-        if session is None or getattr(session, "is_co_session", False):
+        if session is None:
             return None
         from src.agent_action_policy import is_action_mode_session
 
@@ -449,7 +473,11 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
 
 
 def enforce_passthrough_access(
-    tool: Dict[str, Any], caller: Any, before_rate_limit: Optional[Callable[[], None]] = None
+    tool: Dict[str, Any],
+    caller: Any,
+    before_rate_limit: Optional[Callable[[], None]] = None,
+    *,
+    consume_rate_limit: bool = True,
 ) -> None:
     """Full authorization gate for a single passthrough invocation.
 
@@ -480,8 +508,8 @@ def enforce_passthrough_access(
 
     ``caller`` is a bare user id (transports), a user dict (REST), a restricted
     ``Principal``, or ``None`` when the transport could not resolve an identity
-    from the request (absent / invalid token). ``None`` — and a co-session
-    principal, which has no single owner — is treated as a non-admin caller
+    from the request (absent / invalid token). ``None`` — and a principal
+    with no single owner — is treated as a non-admin caller
     with no groups, so the grant check **fails closed**; an unauthenticated
     forward is never allowed. An ``AgentPrincipal`` resolves to its owner's
     groups with ``is_admin`` forced false, so an admin-owned agent gets the
@@ -494,6 +522,8 @@ def enforce_passthrough_access(
     """
     authority = caller_authority(caller)
     _enforce_access_gates(tool, authority)
+    if not consume_rate_limit:
+        return
     if before_rate_limit is not None:
         before_rate_limit()
     check_rate_limit(tool.get("tool_id"), authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
@@ -509,14 +539,13 @@ def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, i
 
 
 def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
-    from app.auth.access import _user_group_ids
-    from src.repositories import tool_registry_repo
+    from app.auth.access import tool_grant_group_ids
 
     tool_id = tool.get("tool_id")
     group_ids: List[str] = []
     if not authority.is_admin:
-        group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id else []
-        if not tool_registry_repo().is_granted_to_groups(tool_id, group_ids):
+        group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
+        if not _granted_to_groups(tool_id, group_ids):
             raise GrantDenied(f"no grant on tool {tool_id!r} for your groups")
         if not mcp_source_is_visible_to(authority.user_id, tool.get("source_id")):
             raise SourceNotGranted(
@@ -712,9 +741,9 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
         raise ReaderSignInRequired(label)
     if not user_may_use_tool(tool, reader):
         raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
 
-    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(reader)))
+    check_mutating(tool, is_admin=False, group_ids=list(tool_grant_group_ids(reader)))
     return reader
 
 
@@ -780,9 +809,16 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
         return False
     if not agent_id or (source.get("auth_method") or "").lower() == "oauth":
         return True
-    from src.agent_credentials import agent_mcp_credential
+    return not _agent_holds_mcp_credential(agent_id, source.get("id"))
 
-    return not agent_mcp_credential(agent_id, source.get("id"))
+
+def _agent_holds_mcp_credential(agent_id: str, source_id: Optional[str]) -> bool:
+    from src.agent_credentials import agent_mcp_credential
+    from src.request_memo import memoized
+
+    return memoized(
+        ("agent_mcp_credential_held", agent_id, source_id), lambda: bool(agent_mcp_credential(agent_id, source_id))
+    )
 
 
 def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
@@ -814,11 +850,11 @@ def forwarding_user_id(authority: CallerAuthority, source: Dict[str, Any]) -> Op
 def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     if not user_id:
         return False
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
     from src.repositories import tool_registry_repo
     from src.request_memo import memoized
 
-    group_ids = sorted(_user_group_ids(user_id))
+    group_ids = sorted(tool_grant_group_ids(user_id))
     tool_id = tool.get("tool_id")
     granted_ids = memoized(
         ("granted_tool_ids", tuple(group_ids)),
@@ -836,9 +872,9 @@ def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> No
         return
     if not driver_may_use_tool(tool, authority):
         raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
 
-    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(str(authority.driver_user_id))))
+    check_mutating(tool, is_admin=False, group_ids=list(tool_grant_group_ids(str(authority.driver_user_id))))
 
 
 class SignInUnavailable(GrantDenied):
@@ -904,8 +940,12 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     outright in the client's refresh path.
     """
     from src.repositories import mcp_user_oauth_tokens_repo
+    from src.request_memo import memoized
 
-    row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    row = memoized(
+        ("mcp_user_oauth_token", source_id, caller_user_id),
+        lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
+    )
     if row is None:
         return True
     expires_at = row.get("expires_at")
@@ -980,9 +1020,7 @@ def enforce_per_user_credential(
         return
     is_oauth = (source.get("auth_method") or "").lower() == "oauth"
     if agent_id and not is_oauth:
-        from src.agent_credentials import agent_mcp_credential
-
-        if agent_mcp_credential(agent_id, source.get("id")):
+        if _agent_holds_mcp_credential(agent_id, source.get("id")):
             return
     if is_oauth:
         if _read_or_refuse(source, lambda: _oauth_credential_missing(source["id"], caller_user_id)):
@@ -994,8 +1032,15 @@ def enforce_per_user_credential(
         return
 
     from src.repositories import per_user_secrets_repo
+    from src.request_memo import memoized
 
-    if not _read_or_refuse(source, lambda: per_user_secrets_repo().get(source["id"], caller_user_id)):
+    if not _read_or_refuse(
+        source,
+        lambda: memoized(
+            ("per_user_secret_held", source["id"], caller_user_id),
+            lambda: bool(per_user_secrets_repo().get(source["id"], caller_user_id)),
+        ),
+    ):
         raise PerUserCredentialMissing(
             source_label=source.get("name") or source["id"],
             source_id=source["id"],
@@ -1129,6 +1174,9 @@ def passthrough_forward_verdict(
     try:
         enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
+        person = authority.driver_user_id if authority.driven_by_non_owner else None
+        if person and forward_user_id != person:
+            return Refusal("owner_credential_missing", exc)
         return Refusal("credential_missing", exc)
     except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
         return Refusal("sign_in_unavailable", exc)

@@ -330,6 +330,11 @@ def apply_config(
         overlay_body.get("sections", {}),
         [*overlay_body.get("omitted_keys", []), *overlay_body.get("hidden_retired_keys", [])],
     )
+    for dotted in [*overlay_body.get("hidden_unknown_keys", []), *overlay_body.get("hidden_invalid_keys", [])]:
+        section, _, key = dotted.partition(".")
+        section_overlay = current_overlay.setdefault(section, {})
+        if isinstance(section_overlay, dict):
+            section_overlay.setdefault(key, _NOT_EXPORTED)
 
     skipped = _drop_retired_keys(sections, retired_keys)
     if skipped:
@@ -340,6 +345,11 @@ def apply_config(
     sections = {section: patch for section, patch in sections.items() if patch}
 
     if not sections:
+        if skipped and not unknown_sections and not warned:
+            typer.echo("Nothing to apply: the file holds only retired keys.", err=True)
+            if dry_run and as_json:
+                typer.echo("[]")
+            raise typer.Exit(0)
         typer.echo("Nothing to apply (no editable sections left after filtering).", err=True)
         raise typer.Exit(1)
 

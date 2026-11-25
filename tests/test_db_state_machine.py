@@ -80,7 +80,7 @@ def test_write_is_atomic(tmp_path, monkeypatch):
 
     write_backend_state(BackendState.SIDE_CAR, url="postgresql://x")
     assert overlay.exists()
-    assert not (tmp_path / "instance.yaml.tmp").exists()
+    assert [path.name for path in tmp_path.iterdir()] == ["instance.yaml"]
 
 
 def test_lock_acquire_release(tmp_path, monkeypatch):

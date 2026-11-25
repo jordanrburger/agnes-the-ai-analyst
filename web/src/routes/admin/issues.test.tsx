@@ -533,6 +533,60 @@ describe('AdminIssuesPage', () => {
   })
 })
 
+describe('AdminIssuesPage responder controls', () => {
+  const DATA = { id: 'data', name: 'Data team', kind: 'group' }
+  const COORDINATORS = { id: 'default', name: 'Coordinators', kind: 'group' }
+  const triage = (responder: typeof DATA, version: number) => ({
+    state: 'decided',
+    version,
+    responder,
+    moves: [],
+    reassign_to: [COORDINATORS],
+  })
+
+  it('shows the team, reassigns and resolves a report the admin does not hold', async () => {
+    let responder = DATA
+    let version = 3
+    const posted: Record<string, unknown> = {}
+    mount(
+      {
+        'GET /api/admin/issues': () => json({ data: [{ ...OPEN_ONE, responder }], count: 1 }),
+        'GET /api/issues/i1': () => json({ ...DETAIL, triage: triage(responder, version) }),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted.reassign = await req.json()
+          responder = COORDINATORS
+          version = 4
+          return json({ number: 42, version, responder })
+        },
+        'POST /api/issues/i1/resolve': async (req) => {
+          posted.resolve = await req.json()
+          return json({ ...OPEN_ONE, status: 'resolved' })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Team: Data team')
+    expect(screen.getByRole('columnheader', { name: 'Team', hidden: true })).toBeInTheDocument()
+    expect(within(rowOf('Export button does nothing')).getByText('Data team')).toBeInTheDocument()
+
+    await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Coordinators' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'misrouted')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
+    await toastShown('Moved #42 to Coordinators.')
+    expect(posted.reassign).toEqual({ to: 'default', reason: 'misrouted', version: 3 })
+    await within(panel).findByText('Team: Coordinators')
+    expect(within(panel).getByLabelText('Reason')).toHaveValue('')
+    await within(rowOf('Export button does nothing')).findByText('Coordinators')
+
+    await userEvent.click(within(panel).getByRole('button', { name: 'Resolve' }))
+    await toastShown('Resolved #42.', 'success')
+    expect(posted.resolve).toEqual({ resolution_note: null, version: 4 })
+    expect(calls.some((c) => c.path === '/api/admin/issues/i1/resolve')).toBe(false)
+  })
+})
+
 describe('AdminIssuesPage thread', () => {
   const THREAD = [
     { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import html
 import logging
 
 logger = logging.getLogger(__name__)
@@ -67,19 +66,35 @@ def _one_line(text: str) -> str:
 
 
 def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tuple[str, str, str]:
-    subject = f"{_one_line(sender)} replied in “{_one_line(title)}”"
-    text = f"{sender} replied in a comment thread you are part of on “{title}”:\n\n“{excerpt_text}”"
-    body = (
-        f"<p>{html.escape(sender)} replied in a comment thread you are part of on “{html.escape(title)}”:</p>"
-        f"<blockquote>{html.escape(excerpt_text)}</blockquote>"
+    from app.auth.email_templates import Quote, compose_email
+
+    sender, title = _one_line(sender), _one_line(title)
+    subject = f"{sender} replied in “{title}”"
+    text, body = compose_email(
+        kind="Reply",
+        preheader=_one_line(excerpt_text)[:140],
+        heading=f"{sender} replied in “{title}”",
+        blocks=[Quote(sender, excerpt_text)],
+        cta=("Open reply", link) if link else None,
+        why=(
+            "You're getting this because you're in this comment thread. "
+            "You can choose which comments email you on your profile, under Notifications."
+        ),
     )
-    if link:
-        text += f"\n\n{link}"
-        body += f'<p><a href="{html.escape(link)}">Open the reply</a></p>'
-    footer = "You can choose which artifact comments email you on your profile, under Notifications."
-    text += f"\n\n{footer}"
-    body += f"<p>{html.escape(footer)}</p>"
     return subject, text, body
+
+
+def _sender_name(reply: dict) -> str:
+    from src.artifacts.guests import guest_labels
+    from src.repositories import users_repo
+
+    if reply.get("author_user_id"):
+        sender = users_repo().get_by_id(reply["author_user_id"]) or {}
+        return str(sender.get("name") or sender.get("email") or "Someone")
+    guest_id = reply.get("author_guest_id")
+    if guest_id:
+        return guest_labels([guest_id]).get(str(guest_id), "A guest")
+    return "Someone"
 
 
 def run_reply_delivery(payload: dict) -> None:
@@ -115,9 +130,8 @@ def run_reply_delivery(payload: dict) -> None:
     recipient = users_repo().get_by_id(str(recipient_id))
     if not (recipient or {}).get("email"):
         return
-    sender = users_repo().get_by_id(reply["author_user_id"]) if reply.get("author_user_id") else None
     subject, text, body = _email(
-        str((sender or {}).get("name") or (sender or {}).get("email") or "Someone"),
+        _sender_name(reply),
         artifact.get("title") or "Untitled",
         excerpt(reply.get("body") or ""),
         service().comment_url(artifact, thread["id"], reply["id"], page_id=thread.get("page_id")),

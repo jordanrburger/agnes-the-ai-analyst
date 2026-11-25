@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { AdminUser } from '../admin-users/types'
+import { listAllAdminTokens } from '../tokens/api'
 import type {
   EffectiveAccess,
   LibraryPreview,
@@ -22,17 +23,20 @@ export function adminUserDetailApi(api: ApiClient) {
       unwrap(api.PATCH('/api/users/{user_id}', { ...path(user_id), body: { name } })),
     memberships: (user_id: string): Promise<Membership[]> =>
       unwrap(api.GET('/api/admin/users/{user_id}/memberships', path(user_id))),
-    addMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    addMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.POST('/api/admin/users/{user_id}/memberships', {
-          ...path(user_id),
+          params: { path: { user_id }, query: confirmOwned ? { confirm_owned: true } : undefined },
           body: { group_id },
         }),
       ),
-    removeMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    removeMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.DELETE('/api/admin/users/{user_id}/memberships/{group_id}', {
-          params: { path: { user_id, group_id } },
+          params: {
+            path: { user_id, group_id },
+            query: confirmOwned ? { confirm_owned: true } : undefined,
+          },
         }),
       ),
     effectiveAccess: (user_id: string): Promise<EffectiveAccess> =>
@@ -56,8 +60,8 @@ export function adminUserDetailApi(api: ApiClient) {
     shares: (user_id: string): Promise<UserShares> =>
       unwrap(api.GET('/api/admin/users/{user_id}/shares', path(user_id))),
     tokens: async (user_id: string): Promise<UserToken[]> => {
-      const all = await unwrap(api.GET('/auth/admin/tokens'))
-      return all.filter((token) => token.user_id === user_id)
+      const owned = await listAllAdminTokens(api, user_id)
+      return owned.filter((token) => token.user_id === user_id)
     },
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),

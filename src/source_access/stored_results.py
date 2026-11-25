@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from typing import Any
 
 from src.source_access.bq_references import NamedReference, RegistryTargets, SourceBases
@@ -207,17 +208,22 @@ def materialized_verdict(row: Mapping[str, Any] | None, *, resolver: Any = None)
     return MATERIALIZED_FROM_PASSTHROUGH if gate._targets.passthrough_labels(refs) else None
 
 
-def _query_names_passthrough(row: Mapping[str, Any] | None, gate: StoredResultGate) -> bool:
+@lru_cache(maxsize=64)
+def _source_query_references(sql: str, job_project: str | None) -> tuple[NamedReference, ...] | None:
     from src.source_access.bq_references import UnparseableStatement, named_references
 
+    try:
+        return named_references(sql, job_project=job_project)
+    except UnparseableStatement:
+        return None
+
+
+def _query_names_passthrough(row: Mapping[str, Any] | None, gate: StoredResultGate) -> bool:
     sql = (row or {}).get("source_query")
     if not isinstance(sql, str) or not sql.strip() or gate._targets is None:
         return False
-    try:
-        refs = named_references(sql, job_project=getattr(gate.resolver, "default_project", None))
-    except UnparseableStatement:
-        return False
-    return bool(gate._targets.passthrough_labels(refs))
+    refs = _source_query_references(sql, getattr(gate.resolver, "default_project", None))
+    return refs is not None and bool(gate._targets.passthrough_labels(refs))
 
 
 def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None) -> bool:

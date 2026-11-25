@@ -136,6 +136,7 @@ class PersonalAgentOutbox(Base):
     inbox_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
     slack_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
     telegram_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
+    google_chat_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
     target_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     target_client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
@@ -144,6 +145,7 @@ class PersonalAgentOutbox(Base):
         CheckConstraint(_in("inbox_state", DESTINATION_STATES), name="ck_personal_agent_outbox_inbox"),
         CheckConstraint(_in("slack_state", DESTINATION_STATES), name="ck_personal_agent_outbox_slack"),
         CheckConstraint(_in("telegram_state", DESTINATION_STATES), name="ck_personal_agent_outbox_telegram"),
+        CheckConstraint(_in("google_chat_state", DESTINATION_STATES), name="ck_personal_agent_outbox_google_chat"),
         CheckConstraint(_in("importance", ("normal", "high")), name="ck_personal_agent_outbox_importance"),
         CheckConstraint(
             "(intent_id IS NOT NULL AND digest_id IS NULL) OR (intent_id IS NULL AND digest_id IS NOT NULL)",

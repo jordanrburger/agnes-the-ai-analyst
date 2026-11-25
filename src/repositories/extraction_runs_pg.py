@@ -438,6 +438,20 @@ class ExtractionRunsPgRepository:
             )
         return _decode_row(dict(row)) if row else None
 
+    def list_running(self) -> List[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, connection_id, status, checkpoint_at FROM extraction_runs WHERE status = :running"
+                    ),
+                    {"running": RUNNING},
+                )
+                .mappings()
+                .all()
+            )
+        return [_decode_row(dict(r)) for r in rows]
+
     def list_latest_for_connections(
         self, connection_ids: List[str], *, running_only: bool = False
     ) -> Dict[str, Dict[str, Any]]:

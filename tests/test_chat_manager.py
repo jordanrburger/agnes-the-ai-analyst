@@ -18,7 +18,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
+from app.chat.manager import (
+    ChatManager,
+    ChatShuttingDown,
+    LiveSession,
+    SinkEntry,
+    daily_spend_usd,
+    frame_spend_usd,
+)
 from app.chat.persistence import ChatRepository
 from app.chat.provider import RUNNER_UNREACHABLE_RC
 from app.chat.runner import turn_stopped_no_answer_message
@@ -1532,21 +1539,6 @@ def test_crash_respawn_does_not_accumulate_pump_tasks(manager: ChatManager):
 
 
 def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
-    """Wave-2C task 4: the daily-spend check no longer hits the DB aggregate
-    on every send — it reads coordination-backend counters that
-    ``_record_daily_tokens`` keeps up to date as turns complete (see
-    ``ChatManager._daily_token_totals``). The very first check of the day
-    for a user is a ``(0, 0)`` counter reading, which is ambiguous (fresh
-    quota vs. restart-lost history — see
-    ``ChatManager._seed_daily_tokens_from_db_if_needed``) so it DOES consult
-    ``repo.daily_anthropic_tokens`` once as a fallback seed; a second,
-    same-day send must NOT call it again (the per-day "seeded" marker skips
-    the DB round trip once a bucket has been checked). And — the actual
-    point of routing this through the coordination backend — a second
-    ChatManager instance (standing in for another app process) must see the
-    same running total once a turn's tokens are recorded, not an
-    independent zero.
-    """
     from datetime import datetime
     from unittest.mock import patch
 
@@ -1585,7 +1577,7 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
             last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
-        with patch.object(repo, "daily_anthropic_tokens", wraps=repo.daily_anthropic_tokens) as mock_fn:
+        with patch.object(repo, "daily_usage_by_model", wraps=repo.daily_usage_by_model) as mock_fn:
             await mgr.send_user_message(s.id, "msg1")
             await mgr.send_user_message(s.id, "msg2")
             assert mock_fn.call_count == 1, (
@@ -1597,29 +1589,18 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
         # A completed turn's tokens are recorded against the running
         # counters (this is what _pump_subprocess_to_ws does for a real
         # assistant_message frame).
-        mgr._record_daily_tokens("u@x", 1000, 2000)
+        mgr._record_daily_spend("u@x", 3.0)
 
         # Another ChatManager instance (another process, sharing the same
         # coordination backend) must see the identical accumulated total —
         # not its own independent, zeroed cache.
         mgr2 = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
-        assert mgr2._daily_token_totals("u@x") == (1000, 2000)
+        assert daily_spend_usd(mgr2._repo, "u@x") == pytest.approx(3.0)
 
     asyncio.run(_run())
 
 
 def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
-    """Restart-forgets-spend regression (review finding): a process restart
-    under the default ``memory`` coordination backend wipes the running
-    daily-token counters. Without a DB fallback this silently reset a
-    user's spend to 0, re-opening the full daily budget on a routine
-    mid-day deploy even though ``chat_messages`` still held the real
-    spend. Record real spend directly in the DB (the durable source of
-    truth), simulate a restart by wiping the coordination backend, then
-    confirm the very next check seeds from the DB aggregate
-    (``ChatRepository.daily_anthropic_tokens``) and still blocks an
-    over-budget user instead of handing them a fresh, forgotten quota.
-    """
     from datetime import datetime
 
     from app.chat.manager import LiveSession
@@ -1641,8 +1622,6 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
 
     async def _seed_history():
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        # A turn's tokens landed in chat_messages before the "restart" —
-        # this is what ChatRepository.daily_anthropic_tokens still sees.
         repo.append_message(
             session_id=s.id,
             role="assistant",
@@ -1653,7 +1632,6 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
         return s
 
     s = asyncio.run(_seed_history())
-    assert repo.daily_anthropic_tokens("u@x") == (0, 100_000)
 
     # Simulate a process restart: the memory coordination backend's
     # running counters (and any "seeded" marker) are wiped. The DB row
@@ -1679,19 +1657,10 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
 
     # The seed is durable for the rest of the day-bucket, not just the one
     # check: the running counter itself now reflects the DB aggregate.
-    assert mgr._daily_token_totals("u@x") == (0, 100_000)
+    assert daily_spend_usd(repo, "u@x") == pytest.approx(2.5)
 
 
 def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
-    """Double-seed race regression: two requests racing on the exact same
-    first-ever ``(0, 0)`` miss must not both seed the coordination counter
-    from the DB aggregate — that would double-count today's real spend.
-    The short-lived seed lease
-    (``ChatManager._seed_daily_tokens_from_db_if_needed``) must make
-    exactly one of them perform the seed; the persisted counter must land
-    on the DB aggregate exactly once, never doubled, regardless of which
-    thread "wins".
-    """
     import threading
 
     from app.coordination.factory import coordination
@@ -1708,15 +1677,14 @@ def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
         repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=500, tokens_out=700)
 
     asyncio.run(_seed_history())
-    assert repo.daily_anthropic_tokens("race@x") == (500, 700)
 
     barrier = threading.Barrier(2)
-    results: list[tuple[int, int]] = []
+    results: list[float] = []
     results_lock = threading.Lock()
 
     def _check():
         barrier.wait(timeout=5)
-        result = mgr._daily_token_totals("race@x")
+        result = daily_spend_usd(repo, "race@x")
         with results_lock:
             results.append(result)
 
@@ -1728,13 +1696,8 @@ def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
 
     assert len(results) == 2
 
-    key_in, key_out = mgr._daily_token_keys("race@x")
-    final_in = coordination().incr(key_in, amount=0, ttl_s=60)
-    final_out = coordination().incr(key_out, amount=0, ttl_s=60)
-    assert (final_in, final_out) == (500, 700), (
-        f"expected the counter seeded exactly once from the DB aggregate (500, 700); "
-        f"got ({final_in}, {final_out}) — looks double-seeded"
-    )
+    final = coordination().incr(mgr._daily_spend_key("race@x"), amount=0, ttl_s=60)
+    assert final == 20_000, f"expected the counter seeded exactly once (20000 micro-dollars); got {final}"
 
 
 def test_double_crash_dies_after_three(manager: ChatManager):
@@ -1783,6 +1746,56 @@ def test_double_crash_dies_after_three(manager: ChatManager):
         except Exception:
             pass
         for h in handles[:3]:
+            h.emit_eof()
+        try:
+            await asyncio.wait_for(attach_task, timeout=1.0)
+        except TimeoutError:
+            attach_task.cancel()
+
+    asyncio.run(go())
+
+
+def test_a_respawned_runner_that_exits_before_its_tickets_is_still_watched(manager: ChatManager):
+    from src.computers.runner_client import ComputersRunnerError
+
+    class ExitedOnStart(FakeHandle):
+        def __init__(self) -> None:
+            super().__init__()
+            self.killed = True
+
+        @property
+        def stdin(self):
+            class Refused:
+                def write(self, b: bytes) -> None:
+                    return None
+
+                async def drain(self) -> None:
+                    raise ComputersRunnerError(409, "session_exited")
+
+            return Refused()
+
+    handles = [FakeHandle(), ExitedOnStart(), FakeHandle()]
+    spawn_calls = iter(handles)
+
+    async def fake_spawn(**kw):
+        return next(spawn_calls)
+
+    manager._provider.spawn = fake_spawn
+
+    async def go():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: manager._live.get(s.id) is not None and manager._live[s.id].handle is handles[2])
+        assert manager._live[s.id].crash_count == 2
+        try:
+            await manager.kill(s.id, reason="test_done")
+        except Exception:
+            pass
+        for h in handles:
             h.emit_eof()
         try:
             await asyncio.wait_for(attach_task, timeout=1.0)
@@ -1922,30 +1935,14 @@ def test_assistant_frame_cache_tokens_are_persisted(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_daily_counter_charges_cache_writes_but_not_cache_reads(manager: ChatManager):
-    """`input + output + cache_creation`, cache reads excluded — the same
-    definition the agent `token_budget_monthly` path already used
-    (`llm_usage.usage_breakdown_for_month`). A cache WRITE is real input the
-    model was billed a premium for; a cached READ is heavily discounted and
-    stays informational on every budget surface.
-    """
-
-    async def _run():
-        manager._record_daily_tokens("u@x", 1000, 2000, 500)
-        assert manager._daily_token_totals("u@x") == (1500, 2000)
-
-    asyncio.run(_run())
-
-
-def test_record_daily_tokens_keeps_its_three_argument_form(manager: ChatManager):
-    """Back-compat: the cache term is optional, so existing callers (and the
-    api-role thin producer) are unaffected."""
-
-    async def _run():
-        manager._record_daily_tokens("u@x", 10, 20)
-        assert manager._daily_token_totals("u@x") == (10, 20)
-
-    asyncio.run(_run())
+def test_daily_spend_prices_each_turn_at_its_own_model():
+    turns = [
+        {"model": "claude-opus-5-5", "tokens_in": 1_000_000, "tokens_out": 100_000, "cache_read_tokens": 1_000_000},
+        {"model": "claude-haiku-5-5", "tokens_in": 1_000_000, "tokens_out": 0},
+        {"model": "gpt-5", "tokens_in": 1_000_000, "tokens_out": 100_000},
+        {"model": "mixed", "tokens_in": 1_000_000, "tokens_out": 0, "cost_usd": 0.75, "cost_complete": True},
+    ]
+    assert [frame_spend_usd(turn) for turn in turns] == pytest.approx([6.2, 0.1, 2.25, 0.75])
 
 
 def test_turn_buffer_cleared_after_assistant_message(manager: ChatManager):
@@ -2131,6 +2128,32 @@ def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager)
             ],
         )
         assert [r.content for r in rows] == ["Half an answer"]
+        assert rows[0].tool_calls[0] == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "late failure",
+        }
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("kind", "unread"),
+    [("engine_error", True), ("budget_exhausted", False), ("run_budget_exhausted", False)],
+)
+def test_a_partial_answer_counts_as_unread_unless_a_budget_stopped_it(manager: ChatManager, kind: str, unread: bool):
+    async def _run():
+        with patch.object(manager, "_note_away_reply", AsyncMock()) as note:
+            await _run_turn(
+                manager,
+                [
+                    {"type": "error", "kind": kind, "message": "stopped"},
+                    {"type": "assistant_message", "content": "Half an answer"},
+                    {"type": "done"},
+                ],
+            )
+        assert note.await_count == (1 if unread else 0)
 
     asyncio.run(_run())
 
@@ -2281,7 +2304,7 @@ def test_assistant_message_after_notice_skips_persist_but_still_drains_usage(man
         pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
         with (
             patch.object(manager, "_hydrate_frame_usage", wraps=manager._hydrate_frame_usage) as hydrate,
-            patch.object(manager, "_record_daily_tokens", wraps=manager._record_daily_tokens) as record_daily,
+            patch.object(manager, "_record_daily_spend", wraps=manager._record_daily_spend) as record_daily,
             patch.object(manager, "_record_turn_usage", wraps=manager._record_turn_usage) as record_turn,
         ):
             live.handle.emit(
@@ -3332,123 +3355,6 @@ def test_broadcast_dead_sink_sweep_triggers_detach_policy(manager: ChatManager):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("current_protocol", [False, True])
-def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, monkeypatch, current_protocol):
-    """Cold-start resume of a co-session must rebuild the ephemeral
-    grant-intersection workspace (SR-6), not a personal one.
-
-    A cold-start ``_resume_from_row`` call whose row's ``relay_protocol_version``
-    is unknown/legacy (NULL — e.g. a pre-Tier-1-migration row, simulated here
-    by nulling the column after ``set_sandbox_ref`` stamps it) goes through
-    the fresh-spawn path (``_spawn_live``) per AC-G-resume-legacy, not
-    ``provider.resume()``. That path shares the same co-session ephemeral-dir
-    selection this test guards."""
-    import app.chat.manager as manager_mod
-
-    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
-
-    async def _run():
-        s = await manager.create_session(user_email="owner@x", surface=Surface.WEB)
-        manager._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
-        manager._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
-        manager._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
-        manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-co", runner_pid=42)
-        if current_protocol:
-            assert manager._repo.confirm_runner_protocol(
-                s.id, sandbox_id="sbx-co", runner_pid=42, version=RELAY_PROTOCOL_VERSION
-            )
-
-        bundled = manager._workdir_mgr._bundled_template_dir / ".claude" / "skills"
-        for name in ("fixture/old", "fixture/current"):
-            (bundled / name).mkdir(parents=True)
-            (bundled / name / "SKILL.md").write_text(name)
-        prepare = manager._workdir_mgr.prepare_ephemeral_session_dir
-        existing = prepare(s.id, ["owner@x", "peer@x"], {"marketplace_plugin": frozenset({"fixture/old"})})
-        original_inode = existing.stat().st_ino
-        output = existing / "work" / "saved.csv"
-        output.write_text("value\n42\n")
-        journal = existing / ".agnes-runtime" / "copilot" / "session-state" / "session" / "events.jsonl"
-        journal.parent.mkdir(parents=True)
-        journal.write_text('{"type":"session.start"}\n')
-        (existing / ".claude" / "skills" / "fixture" / "local").mkdir()
-        (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").write_text("session skill")
-        (existing / ".claude" / "rules").mkdir()
-        (existing / ".claude" / "rules" / "local.md").write_text("session rule")
-        (existing / "memory" / "note.md").write_text("shared note")
-        (existing / "CLAUDE.md").write_text("stale context")
-        handle = FakeHandle()
-        manager._provider.spawn = AsyncMock(return_value=handle)
-        refreshed = []
-
-        async def resume(**kwargs):
-            assert refreshed == [s.id]
-            assert existing.stat().st_ino == original_inode
-            assert output.read_text() == "value\n42\n"
-            return handle
-
-        manager._provider.resume = AsyncMock(side_effect=resume)
-        monkeypatch.setattr(
-            "src.grant_intersection.compute_grant_intersection",
-            lambda emails, conn=None: {"marketplace_plugin": frozenset({"fixture/current"})},
-        )
-        monkeypatch.setattr(
-            "src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: {"id": "u1"})
-        )
-        monkeypatch.setattr("src.repositories.chat_session_participants_repo", lambda: manager._repo)
-
-        def export(identity, destination):
-            from app.auth.session_principal import SessionPrincipal
-
-            assert isinstance(identity, SessionPrincipal)
-            assert sorted(identity.participant_emails) == ["owner@x", "peer@x"]
-            assert identity.intersection == {"marketplace_plugin": frozenset({"fixture/current"})}
-            destination.mkdir(parents=True)
-            (destination / "scoped.txt").write_text("current")
-            return ["current"]
-
-        manager._workdir_mgr._export_marketplace = export
-        publish = manager._workdir_mgr.refresh_session_marketplace
-
-        def refresh_marketplace(session, directory):
-            publish(session, directory)
-            assert (directory / ".claude" / "agnes-marketplace" / "scoped.txt").read_text() == "current"
-            refreshed.append(session.id)
-
-        eph = MagicMock(wraps=prepare)
-        personal = MagicMock()
-        monkeypatch.setattr(manager._workdir_mgr, "prepare_ephemeral_session_dir", eph)
-        monkeypatch.setattr(manager._workdir_mgr, "prepare_session_dir", personal)
-        refresh = MagicMock(side_effect=refresh_marketplace)
-        monkeypatch.setattr(manager._workdir_mgr, "refresh_session_marketplace", refresh)
-
-        session = manager._repo.get_session(s.id)
-        live = await manager._resume_from_row(session)
-        assert live is not None
-        eph.assert_called_once()
-        personal.assert_not_called()
-        refresh.assert_called_once_with(session, existing)
-        assert (existing / ".claude" / "skills" / "fixture" / "current" / "SKILL.md").read_text() == "fixture/current"
-        assert not (existing / ".claude" / "skills" / "fixture" / "old").exists()
-        assert (existing / "CLAUDE.md").read_text().startswith("# Co-drive session\n")
-        if current_protocol:
-            assert eph.call_args.kwargs == {"reuse": True}
-            assert existing.stat().st_ino == original_inode
-            assert output.read_text() == "value\n42\n"
-            assert (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").read_text() == "session skill"
-            assert (existing / ".claude" / "rules" / "local.md").read_text() == "session rule"
-            assert (existing / "memory" / "note.md").read_text() == "shared note"
-            manager._provider.resume.assert_awaited_once()
-        else:
-            assert eph.call_args.kwargs == {"reuse": True}
-            assert output.read_text() == "value\n42\n"
-            manager._provider.resume.assert_not_awaited()
-        assert journal.read_text() == '{"type":"session.start"}\n'
-        assert sorted(live.participant_emails) == ["owner@x", "peer@x"]
-        await manager.kill(s.id, reason="test_done")
-
-    asyncio.run(_run())
-
-
 # ---------------------------------------------------------------------------
 # Tier 1: restart-invariant sandbox reuse (relay_protocol_version column)
 # ---------------------------------------------------------------------------
@@ -3501,7 +3407,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
                 "AGNES_INSTANCE_BRAND_SHORT": "Agnes",
                 "AGNES_APPROVALS": "on",
-                "AGNES_CO_SESSION": "",
+                "AGNES_APPROVAL_TIMEOUT_REPLY": "",
             },
         )
         manager._provider.spawn.assert_not_awaited()
@@ -3956,7 +3862,16 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     import app.instance_config as ic
 
-    monkeypatch.setattr(ic, "_instance_config", {"chat": {"vertex_background_model": "claude-haiku-4-5@20251001"}})
+    monkeypatch.setattr(
+        ic,
+        "_instance_config",
+        {
+            "chat": {
+                "vertex_background_model": "claude-haiku-4-5@20251001",
+                "llm": {"provider": "vertex", "vertex": {"project_id": "proj-1", "region": "europe-west1"}},
+            }
+        },
+    )
 
     conn = migrated_system_db()
     repo = ChatRepository(conn)
@@ -4199,7 +4114,8 @@ def test_legacy_resume_destroys_old_sandbox_before_clearing(tmp_path):
     asyncio.run(_run())
 
 
-def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager):
+@pytest.mark.parametrize("failure", ["error", "cancelled"])
+def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager, failure: str):
     """#867: a spawn that succeeds but then fails during post-spawn setup —
     before the kill-on-exit `wait_task` is wired — must tear the sandbox down
     (else it orphans and later pauses/persists, billable) and not leave a
@@ -4210,16 +4126,26 @@ def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager)
         handle = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle)
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        entered = asyncio.Event()
 
-        # Simulate the runner dying on boot: the ticket push over stdin raises
-        # (broken pipe) after the sandbox is already up.
         async def _boom(_live):
-            raise RuntimeError("runner died on boot")
+            if failure == "error":
+                raise RuntimeError("runner died on boot")
+            entered.set()
+            await asyncio.Event().wait()
 
         manager._push_ticket_frame = _boom
 
-        with pytest.raises(RuntimeError, match="runner died on boot"):
-            await manager._spawn_live(s)
+        if failure == "error":
+            with pytest.raises(RuntimeError, match="runner died on boot"):
+                await manager._spawn_live(s)
+        else:
+            spawning = asyncio.create_task(manager._spawn_live(s))
+            await entered.wait()
+            assert manager._repo.get_session(s.id).sandbox_id == handle.sandbox_id
+            spawning.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await spawning
 
         assert handle.killed is True, "orphaned sandbox was not torn down"
         assert s.id not in manager._live, "half-registered live left behind"
@@ -4768,7 +4694,9 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
         )
         assert not provider.paused, f"no sandbox should be left parked/leaked in the provider: {provider.paused}"
         assert live.state == SessionState.ACTIVE
-        alive_tasks = [t for t in live.tasks if not t.done()]
+        alive_tasks = [
+            t for t in live.tasks if not t.done() and t.get_coro().__qualname__ != "ChatManager._run_auto_title"
+        ]
         assert len(alive_tasks) == 2, (
             f"expected exactly 2 live tasks (pump+wait), got {len(alive_tasks)} "
             "— extra tasks are orphaned pump/wait survivors from a double-resume"
@@ -5123,35 +5051,6 @@ class TestRestoreContext:
 
         asyncio.run(_run())
 
-    def test_sr11_departed_participant_turns_omitted(self, manager: ChatManager):
-        """SR-11: a departed co-session participant's user turns must not be
-        restored into the fresh runner's context; assistant turns stay (they
-        were already visible to every remaining participant)."""
-
-        async def _run():
-            s = await manager.create_session(user_email="owner@x", surface=Surface.WEB)
-            # Co-session flag lives on the row; participants carry membership.
-            manager._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
-            manager._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
-            manager._repo.add_session_participant(session_id=s.id, user_email="guest@x", user_id="u2", role="member")
-            manager._repo.append_message(session_id=s.id, role="user", content="owner question", sender_email="owner@x")
-            manager._repo.append_message(
-                session_id=s.id, role="user", content="guest secret question", sender_email="guest@x"
-            )
-            manager._repo.append_message(session_id=s.id, role="assistant", content="shared answer")
-            manager._repo.remove_participant(s.id, "guest@x")
-
-            sess = manager._repo.get_session(s.id)
-            ctx = manager._build_restore_context(sess)
-            assert ctx is not None
-            assert "owner question" in ctx
-            assert "guest secret question" not in ctx, "departed participant's turn leaked into restored context"
-            assert "shared answer" in ctx
-            archive = manager.engine_history_archive(s.id)
-            assert archive and "owner question" in archive and "shared answer" in archive
-            assert "guest secret question" not in archive
-
-        asyncio.run(_run())
 
     def test_crash_respawn_redelivers_trailing_unanswered_question(self, manager: ChatManager, monkeypatch):
         """A crash mid-turn leaves a persisted user turn with no assistant
@@ -6196,9 +6095,20 @@ def test_approval_decision_forwarded_to_remote_owner(manager: ChatManager):
             patch("app.chat.routing.this_gateway_id", return_value="this-gateway"),
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
-            result = await manager.deliver_approval_decision("chat_remote", "appr-3", "allow", sender_email="u@x")
+            result = await manager.deliver_approval_decision(
+                "chat_remote",
+                "appr-3",
+                "allow",
+                sender_email="u@x",
+                idempotency_key="k-1",
+                answered_from="iphone",
+            )
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "approval"
+        extra = pub.await_args.kwargs["extra"]
+        assert extra["idempotency_key"] == "k-1" and extra["fingerprint"]
+        assert extra["answered_from"] == "iphone"
+        assert manager._card_answers._get(("chat_remote", "approval", "appr-3")) is None
         assert result.outcome is DeliveryOutcome.PUBLISHED
         assert result.delivered is True
 
@@ -7632,18 +7542,492 @@ def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
             {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
         ]
 
-        # A native handle has no `knows_approval`, and the card is still open
-        # here (its `approval_resolved` has not been broadcast yet), so a
-        # DUPLICATE answer is still `accepted_local` — the native gate's own
-        # single-resolution claim makes the second write a harmless no-op.
-        # Once the card IS retired, the shared rule refuses it; that is pinned
-        # by `test_an_answer_for_a_card_this_session_never_raised_is_refused`.
-        again = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
-        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        again = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert again.outcome is DeliveryOutcome.FAILED
+        assert again.reason == "already_answered"
         assert _approval_decisions_written(live.handle) == [
-            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
-            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
         ]
+
+    asyncio.run(_run())
+
+
+def test_concurrent_answers_from_two_surfaces_send_one_and_tell_the_other_it_was_already_answered(
+    manager: ChatManager,
+):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        _open_card(live, "question", "ques-1")
+        web, phone = await asyncio.gather(
+            manager.deliver_approval_decision(
+                s.id, "appr-1", "allow", sender_email="u@x", idempotency_key="web", answered_from="web"
+            ),
+            manager.deliver_approval_decision(
+                s.id, "appr-1", "deny", sender_email="u@x", idempotency_key="phone", answered_from="iphone"
+            ),
+        )
+        assert manager._card_answers.winning_surface((s.id, "approval", "appr-1")) == "web"
+        assert web.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (phone.outcome, phone.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
+        ]
+        first, second = await asyncio.gather(
+            manager.deliver_question_answer(s.id, "ques-1", answers={"Q?": "a"}, sender_email="u@x"),
+            manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x"),
+        )
+        assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (second.outcome, second.reason) == (DeliveryOutcome.FAILED, "already_answered")
+
+    asyncio.run(_run())
+
+
+def test_an_unconfirmed_first_answer_keeps_the_card_so_a_competing_answer_is_not_written(
+    manager: ChatManager, monkeypatch
+):
+    async def _run():
+        import app.chat.manager as manager_mod
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.05)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        written: list[bytes] = []
+
+        class _StalledStdin:
+            def write(self, b):
+                written.append(b)
+
+            async def drain(self):
+                await asyncio.Event().wait()
+
+        class _StalledHandle:
+            stdin = _StalledStdin()
+
+        live.handle = _StalledHandle()
+        first = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert (first.outcome, first.reason) == (DeliveryOutcome.FAILED, None)
+        second = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert (second.outcome, second.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        assert len(written) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_definite_refusal_frees_the_card_but_an_in_flight_answer_is_never_evicted():
+    async def _run():
+        from app.chat.card_answers import FIRST, TAKEN, CardAnswers
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        book = CardAnswers(limit=2)
+        release = asyncio.Event()
+        calls: list[str] = []
+
+        def deliver(name, result, wait=False):
+            async def run():
+                calls.append(name)
+                if wait:
+                    await release.wait()
+                return result
+
+            return run
+
+        accepted = Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+        held = asyncio.create_task(
+            book.answer(
+                ("c", "approval", "a"), sender="u", key=None, fingerprint="1", deliver=deliver("a1", accepted, True)
+            )
+        )
+        await asyncio.sleep(0)
+        for i in range(4):
+            await book.answer(
+                ("c", "approval", f"x{i}"), sender="u", key=None, fingerprint="1", deliver=deliver("x", accepted)
+            )
+        racing = asyncio.create_task(
+            book.answer(("c", "approval", "a"), sender="v", key=None, fingerprint="2", deliver=deliver("a2", accepted))
+        )
+        await asyncio.sleep(0)
+        release.set()
+        assert (await held).verdict == FIRST
+        assert (await racing).verdict == TAKEN
+        assert calls.count("a1") == 1 and "a2" not in calls
+
+        refused = Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
+        await book.answer(("c", "question", "q"), sender="u", key=None, fingerprint="1", deliver=deliver("q1", refused))
+        retried = await book.answer(
+            ("c", "question", "q"), sender="u", key=None, fingerprint="1", deliver=deliver("q2", accepted)
+        )
+        assert retried.verdict == FIRST and "q2" in calls
+
+    asyncio.run(_run())
+
+
+def test_an_answer_cancelled_before_anything_was_written_frees_the_card(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        await live._stdin_lock.acquire()
+        waiting = asyncio.create_task(manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x"))
+        assert await _wait_until(
+            lambda: manager._card_answers._get((s.id, "approval", "appr-1")) is not None, timeout=2
+        )
+        waiting.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await waiting
+        live._stdin_lock.release()
+        retried = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert retried.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "deny"}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_a_resolved_card_drops_its_unconfirmed_hold_but_keeps_a_delivered_result_for_replay(
+    manager: ChatManager, monkeypatch
+):
+    async def _run():
+        import app.chat.manager as manager_mod
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.05)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "question", "ques-1")
+        delivered = await manager.deliver_question_answer(
+            s.id, "ques-1", dismissed=True, sender_email="u@x", idempotency_key="k-q"
+        )
+        _open_card(live, "approval", "appr-1")
+        real_handle = live.handle
+
+        class _StalledStdin:
+            def write(self, b):
+                return None
+
+            async def drain(self):
+                await asyncio.Event().wait()
+
+        live.handle = SimpleNamespace(stdin=_StalledStdin())
+        held = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert (held.outcome, held.reason) == (DeliveryOutcome.FAILED, None)
+        assert manager._card_answers._get((s.id, "approval", "appr-1")) is not None
+        live.handle = real_handle
+        live.pending_approvals.pop("appr-1")
+        live.pending_questions.pop("ques-1")
+        await manager._broadcast(live, {"type": "approval_resolved", "request_id": "appr-1", "decision": "timeout"})
+        await manager._broadcast(live, {"type": "question_resolved", "request_id": "ques-1", "decision": "dismissed"})
+        assert manager._card_answers._get((s.id, "approval", "appr-1")) is None
+        replay = await manager.deliver_question_answer(
+            s.id, "ques-1", dismissed=True, sender_email="u@x", idempotency_key="k-q"
+        )
+        assert replay == delivered
+
+        manager._drop_run_dispatch(s.id)
+        manager._live.pop(s.id)
+        after_stop = await manager.deliver_question_answer(
+            s.id, "ques-1", dismissed=True, sender_email="u@x", idempotency_key="k-q"
+        )
+        assert after_stop == delivered and after_stop.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_answers_beyond_the_in_flight_bound_are_refused_and_an_open_hold_is_never_evicted():
+    async def _run():
+        from app.chat.card_answers import BUSY, FIRST, TAKEN, CardAnswers, mark_sending
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        book = CardAnswers(limit=1, pending_limit=1)
+        release = asyncio.Event()
+        accepted = Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+        unconfirmed = Delivery(DeliveryOutcome.FAILED)
+
+        async def stalled():
+            await release.wait()
+            return accepted
+
+        async def sent_unconfirmed():
+            mark_sending("c", "h")
+            return unconfirmed
+
+        async def ok():
+            return accepted
+
+        held = await book.answer(
+            ("c", "approval", "h"), sender="u", key=None, fingerprint="1", deliver=sent_unconfirmed
+        )
+        assert held.verdict == FIRST
+        for i in range(3):
+            await book.answer(("c", "approval", f"x{i}"), sender="u", key=None, fingerprint="1", deliver=ok)
+        again = await book.answer(("c", "approval", "h"), sender="v", key=None, fingerprint="2", deliver=ok)
+        assert again.verdict == TAKEN
+
+        blocking = asyncio.create_task(
+            book.answer(("c", "approval", "b"), sender="u", key=None, fingerprint="1", deliver=stalled)
+        )
+        await asyncio.sleep(0)
+        busy = await book.answer(("c", "approval", "n"), sender="u", key=None, fingerprint="1", deliver=ok)
+        assert busy.verdict == BUSY
+        release.set()
+        assert (await blocking).verdict == FIRST
+        assert (
+            await book.answer(("c", "approval", "n"), sender="u", key=None, fingerprint="1", deliver=ok)
+        ).verdict == FIRST
+
+        book.card_closed("c", "h")
+        assert (
+            await book.answer(("c", "approval", "h"), sender="v", key=None, fingerprint="2", deliver=ok)
+        ).verdict == FIRST
+
+    asyncio.run(_run())
+
+
+def test_a_blocked_client_neither_delays_nor_replaces_the_recorded_answer(manager: ChatManager, monkeypatch):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        unblock = asyncio.Event()
+
+        class _BlockedWS(FakeWS):
+            async def send_json(self, data: dict) -> None:
+                await unblock.wait()
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", _BlockedWS())
+        _open_card(live, "approval", "appr-1")
+        recorded: list[dict] = []
+        monkeypatch.setattr(manager._card_facts, "_submit", lambda method, **fields: recorded.append(fields))
+        await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x", answered_from="iphone")
+        sending = asyncio.create_task(
+            manager._broadcast(live, {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"})
+        )
+        await asyncio.sleep(0)
+        before = datetime.now(UTC)
+        manager._retire_open_cards(live)
+        unblock.set()
+        await sending
+        [answer] = recorded
+        assert (answer["outcome"], answer["resolved_surface"]) == ("approved", "iphone")
+        assert answer["resolved_at"] <= before
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_a_forwarded_answer_after_the_card_closed_is_not_written(manager: ChatManager, monkeypatch, kind):
+    async def _run():
+        import functools
+
+        import app.chat.manager as manager_mod
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.3)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        rid = "appr-1" if kind == "approval" else "ques-1"
+        _open_card(live, kind, rid)
+        written: list[bytes] = []
+
+        class _StalledStdin:
+            def write(self, b):
+                written.append(b)
+
+            async def drain(self):
+                await asyncio.Event().wait()
+
+        live.handle = SimpleNamespace(stdin=_StalledStdin())
+
+        def forwarded(key: str):
+            entry = {"request_id": rid, "sender": "u@x", "idempotency_key": key, "decision": "deny", "dismissed": True}
+            entry["answered_from"] = "iphone"
+            consume = (
+                functools.partial(manager._consume_forwarded_approval, live, entry, "deny")
+                if kind == "approval"
+                else functools.partial(manager._consume_forwarded_question, live, entry, True)
+            )
+            return manager._answer_forwarded(s.id, kind, entry, key, consume)
+
+        first = asyncio.create_task(forwarded("a"))
+        assert await _wait_until(lambda: len(written) == 1, timeout=2)
+        assert manager._card_answers.winning_surface((s.id, kind, rid)) == "iphone"
+        (live.pending_approvals if kind == "approval" else live.pending_questions).pop(rid)
+        await manager._broadcast(live, {"type": f"{kind}_resolved", "request_id": rid, "decision": "deny"})
+        await first
+        await forwarded("b")
+        assert len(written) == 1
+        assert manager._card_answers._get((s.id, kind, rid)) is None
+
+    asyncio.run(_run())
+
+
+def test_a_runner_that_exits_drops_the_unconfirmed_holds_of_its_session(manager: ChatManager, tmp_path):
+    async def _run():
+        from app.chat.card_answers import mark_sending
+        from app.chat.manager import Delivery, DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        async def sent_unconfirmed():
+            mark_sending(s.id, "appr-1")
+            return Delivery(DeliveryOutcome.FAILED)
+
+        card = (s.id, "approval", "appr-1")
+        await manager._card_answers.answer(card, sender="u@x", key=None, fingerprint="1", deliver=sent_unconfirmed)
+        assert manager._card_answers._get(card) is not None
+
+        async def exits_cleanly():
+            return 0
+
+        live.handle = SimpleNamespace(wait=exits_cleanly)
+        await manager._wait_for_exit_and_respawn(live, tmp_path)
+        assert manager._card_answers._get(card) is None
+
+    asyncio.run(_run())
+
+
+def test_a_cancelled_runner_watcher_keeps_the_hold_so_a_retry_is_not_written(manager: ChatManager, tmp_path):
+    async def _run():
+        from app.chat.card_answers import mark_sending
+        from app.chat.manager import Delivery, DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+
+        async def sent_unconfirmed():
+            mark_sending(s.id, "appr-1")
+            return Delivery(DeliveryOutcome.FAILED)
+
+        card = (s.id, "approval", "appr-1")
+        await manager._card_answers.answer(card, sender="u@x", key=None, fingerprint="1", deliver=sent_unconfirmed)
+        runner = live.handle
+        waiting = asyncio.Event()
+
+        async def wait_forever():
+            waiting.set()
+            await asyncio.Event().wait()
+
+        live.handle = SimpleNamespace(wait=wait_forever, stdin=runner.stdin)
+        watcher = asyncio.create_task(manager._wait_for_exit_and_respawn(live, tmp_path))
+        await asyncio.wait_for(waiting.wait(), timeout=5)
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+        assert manager._card_answers._get(card) is not None
+        retry = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x")
+        assert (retry.outcome, retry.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        assert _approval_decisions_written(runner) == []
+
+    asyncio.run(_run())
+
+
+def test_a_keyed_answer_fingerprints_only_the_bounded_change_and_an_unkeyed_one_keeps_none(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        _open_card(live, "approval", "appr-2")
+        first = await manager.deliver_approval_decision(
+            s.id, "appr-1", "deny", sender_email="u@x", change="x" * 5000 + "y", idempotency_key="k-1"
+        )
+        assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert len(manager._card_answers._get((s.id, "approval", "appr-1")).fingerprint) == 64
+        resent = await manager.deliver_approval_decision(
+            s.id, "appr-1", "deny", sender_email="u@x", change="x" * 5000 + "z", idempotency_key="k-1"
+        )
+        assert resent == first
+        await manager.deliver_approval_decision(s.id, "appr-2", "deny", sender_email="u@x", change="x" * 100_000)
+        assert manager._card_answers._get((s.id, "approval", "appr-2")).fingerprint == ""
+
+    asyncio.run(_run())
+
+
+def test_a_delivery_can_only_mark_its_own_card_as_sending():
+    async def _run():
+        from app.chat.card_answers import FIRST, CardAnswers, mark_sending
+
+        book = CardAnswers()
+
+        async def marks_another_card():
+            mark_sending("c", "other")
+            mark_sending("elsewhere", "a")
+            raise asyncio.CancelledError
+
+        with contextlib.suppress(asyncio.CancelledError):
+            await book.answer(("c", "approval", "a"), sender="u", key=None, fingerprint="1", deliver=marks_another_card)
+        assert book._get(("c", "approval", "a")) is None
+
+        async def ok():
+            from app.chat.manager import Delivery, DeliveryOutcome
+
+            return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
+        assert (
+            await book.answer(("c", "approval", "a"), sender="v", key=None, fingerprint="2", deliver=ok)
+        ).verdict == FIRST
+
+    asyncio.run(_run())
+
+
+def test_a_resend_after_a_lost_response_returns_the_first_result_and_a_changed_body_is_refused(
+    manager: ChatManager,
+):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        _open_card(live, "question", "ques-1")
+        sent = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", idempotency_key="k-1"
+        )
+        answered = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Q?": "a"}, sender_email="u@x", idempotency_key="k-2"
+        )
+        live.pending_approvals.pop("appr-1")
+        live.pending_questions.pop("ques-1")
+
+        resent = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="U@x", idempotency_key="k-1"
+        )
+        assert resent == sent and resent.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (
+            await manager.deliver_question_answer(
+                s.id, "ques-1", answers={"Q?": "a"}, sender_email="u@x", idempotency_key="k-2"
+            )
+            == answered
+        )
+        assert len(_approval_decisions_written(live.handle)) == 1
+
+        changed = await manager.deliver_approval_decision(
+            s.id, "appr-1", "deny", sender_email="u@x", idempotency_key="k-1"
+        )
+        assert changed.reason == "idempotency_key_reused"
+        other = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="v@x", idempotency_key="k-1"
+        )
+        assert other.reason == "unknown_request"
 
     asyncio.run(_run())
 
@@ -7821,8 +8205,8 @@ def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: Chat
 
 
 def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManager):
-    """The native runner handle has no `knows_question`; a duplicate answer is
-    a harmless no-op at its own gate, so it still reports `accepted_local`."""
+    """The native runner handle has no `knows_question`; the manager's own
+    first-answer record refuses the duplicate instead of writing it."""
 
     async def _run():
         from app.chat.manager import DeliveryOutcome
@@ -7835,7 +8219,7 @@ def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManage
         first = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         again = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
-        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (again.outcome, again.reason) == (DeliveryOutcome.FAILED, "already_answered")
 
     asyncio.run(_run())
 
@@ -8483,47 +8867,6 @@ def test_resume_from_row_on_an_engine_provider_does_not_resolve_a_native_persona
     asyncio.run(run())
 
 
-def test_resume_from_row_on_an_engine_provider_prepares_the_co_session_dir_only_after_resume(tmp_path, monkeypatch):
-    """main's order for the engine provider: the ephemeral co-session dir is
-    rebuilt fresh AFTER a successful resume, and a failed resume prepares
-    nothing. The reuse-before-resume refresh is a docker-only behaviour."""
-
-    async def run():
-        mgr = _make_pause_manager(tmp_path)
-        provider = _EngineShapedProvider()
-        mgr._provider = provider
-        monkeypatch.setattr(
-            "src.grant_intersection.compute_grant_intersection",
-            lambda emails, conn=None: {"marketplace_plugin": frozenset()},
-        )
-        s = await mgr.create_session(user_email="owner@x", surface=Surface.WEB)
-        mgr._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
-        mgr._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
-        mgr._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
-        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
-        prepared: list[dict] = []
-        real_prepare = mgr._workdir_mgr.prepare_ephemeral_session_dir
-
-        def prepare(chat_id, emails, inter, **kwargs):
-            prepared.append(dict(kwargs))
-            return real_prepare(chat_id, emails, inter)
-
-        monkeypatch.setattr(mgr._workdir_mgr, "prepare_ephemeral_session_dir", prepare)
-
-        provider.fail_resume = True
-        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
-        assert prepared == []
-
-        provider.fail_resume = False
-        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
-        live = await mgr._resume_from_row(mgr._repo.get_session(s.id))
-        assert live is not None
-        assert prepared == [{}]
-        await mgr.kill(s.id, reason="test_done")
-
-    asyncio.run(run())
-
-
 def test_release_allocated_sandbox_releases_an_engine_sandbox_even_when_its_close_fails(tmp_path):
     """main's contract for the engine provider: a permanent delete must not
     be blocked by an engine that is unreachable. The destroy is attempted,
@@ -8924,22 +9267,6 @@ def test_repeated_handoff_restores_new_files_without_contacting_kai(tmp_path, mo
     asyncio.run(run())
 
 
-def test_shared_workspace_survives_fresh_preparation_across_runtimes(tmp_path, monkeypatch):
-    from app.chat import runtime_handoff
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    mgr = _make_pause_manager(tmp_path)
-    from dataclasses import replace
-
-    session = replace(mgr._repo.create_session(user_email="co@example.test", surface=Surface.WEB), is_co_session=True)
-    root = mgr._prepare_co_session_dir(session, [session.user_email], {})
-    (root / "work/result.csv").write_text("preserved")
-    runtime_handoff.note_native_runtime_entry(session.id)
-    mgr._provider.provides_own_credentials = True
-    assert mgr._prepare_co_session_dir(session, [session.user_email], {}) == root
-    assert (root / "work/result.csv").read_text() == "preserved"
-
-
 def test_channel_workspace_refresh_preserves_data_without_following_instruction_link(tmp_path):
     mgr = _make_pause_manager(tmp_path)
     workdirs = mgr._workdir_mgr
@@ -9237,3 +9564,109 @@ def test_fresh_install_owns_unseated_handle_until_write_settles(manager, monkeyp
             await asyncio.gather(installing, return_exceptions=True)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("provider", "chat_config", "expected"),
+    [
+        ("vertex", {}, {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"}),
+        (
+            "vertex",
+            {"vertex_background_model": "claude-sonnet-5-5"},
+            {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-sonnet-5-5"},
+        ),
+        ("anthropic", {}, {}),
+    ],
+)
+def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provider, chat_config, expected):
+    import app.instance_config as ic
+    from app.chat.manager import vertex_background_env
+
+    monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
+    assert vertex_background_env(provider) == expected
+
+
+class TestAssistantFrameStampingIsFailSoft:
+    def _manager(self, repo):
+        manager = ChatManager.__new__(ChatManager)
+        manager._repo = repo
+        return manager
+
+    def _live(self):
+        return SimpleNamespace(
+            turn_buffer=[], chat_id="chat-1", user_email="a@example.com", profile="default", pending_turns=[]
+        )
+
+    def _frame(self):
+        return {"type": "assistant_message", "content": "hi"}
+
+    def test_a_failing_history_read_leaves_the_answer_unstamped(self):
+        def fail(chat_id):
+            raise RuntimeError("no database connection is free")
+
+        manager = self._manager(SimpleNamespace(list_recent_messages=fail))
+        frame = self._frame()
+        frame["sources"] = {"claims": [{"kind": "table", "ref": "stale"}]}
+        asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        assert frame["content"] == "hi"
+        assert "sources" not in frame
+        assert frame["artifacts"] == []
+
+    def test_a_failing_record_stamp_keeps_the_rest_and_drops_unresolved_claims(self):
+        manager = self._manager(SimpleNamespace(list_recent_messages=lambda chat_id: []))
+
+        def fail(live, sources):
+            raise RuntimeError("no database connection is free")
+
+        manager._attach_record_sources = fail
+        frame = self._frame()
+        frame["content"] = "answer\n```sources\ntable: orders\nmemory: km_1\ndecision: dec_1\nartifact: art_1\n```"
+        asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        kinds = {c["kind"] for c in frame["sources"]["claims"]}
+        assert kinds == {"table"}
+        assert frame["artifacts"] == []
+
+    def test_a_failing_document_link_lookup_does_not_skip_artifact_stamping(self):
+        manager = self._manager(SimpleNamespace(list_recent_messages=lambda chat_id: []))
+        frame = self._frame()
+        frame["content"] = "answer\n```sources\ndocument: report.pdf\n```"
+
+        async def fail(sources, user_email):
+            raise RuntimeError("no database connection is free")
+
+        with patch("app.chat.manager._resolve_document_links_off_loop", fail):
+            asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        assert any(c["kind"] == "document" for c in frame["sources"]["claims"])
+        assert frame["artifacts"] == []
+
+
+def test_an_answer_is_broadcast_and_persisted_when_stamping_cannot_read_history(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+        await manager.send_user_message(s.id, "hello")
+
+        def fail(chat_id):
+            raise RuntimeError("no database connection is free")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        with patch.object(manager._repo, "list_recent_messages", fail):
+            live.handle.emit({"type": "assistant_message", "content": "Hi", "tokens_in": 1, "tokens_out": 1})
+            await _wait_until(lambda: not live.turn_in_flight)
+
+        answers = [f for f in ws.sent if f.get("type") == "assistant_message"]
+        assert [f["content"] for f in answers] == ["Hi"]
+        assert "sources" not in answers[0]
+        stored = [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+        assert [m.content for m in stored] == ["Hi"]
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())

@@ -1,11 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { spacePath, spaceViewHints, readerVersion } from '../../../features/artifact-detail/model'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, ViewerPage } from '../../../patterns'
 import {
   useArtifactDetailPage,
   type ArtifactDetailSearch,
   type ArtifactPage,
 } from '../../../features/artifact-detail/useArtifactDetailPage'
+import {
+  ViewerFailed,
+  ViewerUnavailable,
+  useArtifactViewer,
+} from '../../../features/artifact-viewer/useArtifactViewer'
 import { searchFlag } from '../../../searchParams'
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
@@ -33,23 +38,42 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
       ? { page: raw.page }
       : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
+    ...(typeof raw.q === 'string' && raw.q.trim() ? { q: raw.q.slice(0, 200) } : {}),
     ...(searchFlag(raw.edit) ? { edit: true } : {}),
   }),
   remountDeps: ({ params }) => params.artifact_id,
-  component: ArtifactDetailRoute,
+  component: ArtifactRoute,
 })
 
-function ArtifactDetailRoute() {
+function ArtifactRoute() {
   const { artifact_id } = Route.useParams()
   const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
-  const page = useArtifactDetailPage(
+  const viewerOn = bootstrap.artifacts?.viewer === true
+  const viewer = useArtifactViewer(api, bootstrap, artifact_id, viewerOn, search)
+  const detail = useArtifactDetailPage(
     api,
     artifact_id,
     search,
     bootstrap.instance.brand_short || 'Agnes',
     bootstrap.instance.name,
     bootstrap.flags?.guards.agent_profiles !== false,
+    bootstrap.artifacts?.sheets === true,
+    !viewerOn,
   )
-  return <DetailPage<ArtifactPage> {...page} />
+  if (viewerOn) {
+    const { page, overlays } = viewer
+    return (
+      <ViewerPage
+        {...page}
+        bar={bootstrap.framed ? (entity) => ({ ...page.bar(entity), back: undefined }) : page.bar}
+        loading="Loading artifact…"
+        failed={<ViewerFailed />}
+        notFound={<ViewerUnavailable back={!bootstrap.framed} />}
+      >
+        {overlays}
+      </ViewerPage>
+    )
+  }
+  return <DetailPage<ArtifactPage> {...detail} />
 }

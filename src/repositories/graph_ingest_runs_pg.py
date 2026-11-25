@@ -20,77 +20,30 @@ from __future__ import annotations
 import json
 import secrets
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+from src.llm_pricing import aggregate_cost_usd
 
 
 _LIST_JSON_FIELDS = ("corpus_ids", "claims_rejected", "source_urls_rejected", "deferred", "review_items")
 
 _LATEST_RUN_WINDOW = 500
 
-# Approximate per-million-token USD rates (input, output) for a handful of
-# common LLM families — cost-VISIBILITY only, never billing-grade: real
-# pricing varies by tier/region/contract and drifts over time. Prompt-cache
-# discounts/premiums are NOT modeled — a `cache_read_input_tokens` or
-# `cache_creation_input_tokens` token is folded into the plain input-token
-# bucket at the input rate (a deliberate simplification: it under-counts a
-# cache write and over-counts a cache read rather than guess at multipliers
-# this module cannot verify). Sampled from each vendor's public pricing
-# page, 2026-08-31. A model absent from this table (a fine-tune, a renamed
-# release, a non-Anthropic/OpenAI model) is left OUT of the cost estimate
-# entirely rather than assigned a guessed rate — see `_price_run_usd`.
-_LLM_RATE_CARD_USD_PER_MILLION_TOKENS: Dict[str, Tuple[float, float]] = {
-    "claude-opus-4": (15.0, 75.0),
-    "claude-sonnet-4": (3.0, 15.0),
-    "claude-3-7-sonnet": (3.0, 15.0),
-    "claude-3-5-sonnet": (3.0, 15.0),
-    "claude-3-5-haiku": (0.8, 4.0),
-    "claude-3-opus": (15.0, 75.0),
-    "claude-3-haiku": (0.25, 1.25),
-    "gpt-4o-mini": (0.15, 0.6),
-    "gpt-4o": (2.5, 10.0),
-    "gpt-4.1-mini": (0.4, 1.6),
-    "gpt-4.1": (2.0, 8.0),
-}
 
-
-def _lookup_rate(model: str) -> Optional[Tuple[float, float]]:
-    """Exact match first, then longest-known-prefix — a producer typically
-    reports a date-stamped or versioned model id (``claude-3-5-sonnet-
-    20241022``, ``gpt-4o-2024-08-06``) rather than the bare family name."""
-    key = (model or "").strip().lower()
-    if not key:
-        return None
-    if key in _LLM_RATE_CARD_USD_PER_MILLION_TOKENS:
-        return _LLM_RATE_CARD_USD_PER_MILLION_TOKENS[key]
-    for known in sorted(_LLM_RATE_CARD_USD_PER_MILLION_TOKENS, key=len, reverse=True):
-        if key.startswith(known):
-            return _LLM_RATE_CARD_USD_PER_MILLION_TOKENS[known]
-    return None
-
-
-def _price_run_usd(usage: Dict[str, Any]) -> Optional[float]:
-    """Best-effort single-run cost estimate in USD, or ``None`` when this
-    run cannot be HONESTLY priced: no model named, more than one model
-    named (there is no per-model token breakdown to split them by — a
-    fabricated split across mixed models would look precise while being
-    invented), or a model absent from the rate card above."""
+def _run_cost_usd(usage: Dict[str, Any]) -> Optional[float]:
     models = usage.get("models") or []
     if len(models) != 1:
         return None
-    rate = _lookup_rate(models[0])
-    if rate is None:
-        return None
-    rate_in, rate_out = rate
-    input_like = (
-        (usage.get("input_tokens") or 0)
-        + (usage.get("cache_read_input_tokens") or 0)
-        + (usage.get("cache_creation_input_tokens") or 0)
+    return aggregate_cost_usd(
+        model=models[0],
+        input_tokens=usage.get("input_tokens") or 0,
+        output_tokens=usage.get("output_tokens") or 0,
+        cache_read_tokens=usage.get("cache_read_input_tokens") or 0,
+        cache_creation_tokens=usage.get("cache_creation_input_tokens") or 0,
     )
-    output_tokens = usage.get("output_tokens") or 0
-    return (input_like / 1_000_000.0) * rate_in + (output_tokens / 1_000_000.0) * rate_out
 
 
 def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -319,8 +272,7 @@ class GraphIngestRunsPgRepository:
         A run whose ``llm_usage`` is ``NULL`` (never reported, or predates
         this feature) contributes nothing and is not counted in
         ``runs_with_usage``. ``estimated_cost_usd`` is ``None`` until at
-        least one run can be priced (see ``_price_run_usd``) — never a
-        fabricated number built from a guessed rate; ``priced_runs`` vs
+        least one run can be priced; ``priced_runs`` vs
         ``runs_with_usage`` tells the caller how much of the total the
         estimate actually covers.
         """
@@ -351,7 +303,7 @@ class GraphIngestRunsPgRepository:
                 totals[key] += usage.get(key) or 0
             wall_seconds += usage.get("wall_seconds") or 0
             models_seen.update(usage.get("models") or [])
-            cost = _price_run_usd(usage)
+            cost = _run_cost_usd(usage)
             if cost is not None:
                 priced_runs += 1
                 estimated_cost_usd += cost
@@ -364,10 +316,9 @@ class GraphIngestRunsPgRepository:
             "priced_runs": priced_runs,
             "estimated_cost_usd": round(estimated_cost_usd, 4) if priced_runs else None,
             "estimated_cost_note": (
-                "approximate — sampled vendor list pricing (see "
-                "_LLM_RATE_CARD_USD_PER_MILLION_TOKENS), not billing-grade; covers only priced_runs of "
-                "runs_with_usage (an unpriced run reported no model, more than one model, or a model absent "
-                "from the rate card)"
+                "approximate — list pricing from src/llm_pricing.py at synchronous rates (a batch run costs half), "
+                "not billing-grade; covers only priced_runs of runs_with_usage (an unpriced run reported no "
+                "model or more than one model)"
             ),
         }
 
@@ -458,10 +409,7 @@ class GraphIngestRunsPgRepository:
 
         Priced through :mod:`src.llm_pricing` (the SAME
         model-aware, cache-aware price table ``GET /api/admin/telemetry/
-        chat-cost`` uses), NOT the sampled rate card :func:`_price_run_usd`
-        above uses for the instance-wide rollup: a cache read/write here is
-        priced at its real ~0.1x/~1.25x rate rather than folded into the
-        plain input-token bucket. A run naming exactly one model is priced
+        chat-cost`` uses). A run naming exactly one model is priced
         at that model's rate (falling back to the same "most expensive
         general-purpose tier" guess every other cost surface in Agnes uses
         for an unrecognized model id, never a fabricated zero); a run
@@ -496,8 +444,6 @@ class GraphIngestRunsPgRepository:
         if not all_ids:
             return out
 
-        from src.llm_pricing import aggregate_cost_usd
-
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -527,15 +473,7 @@ class GraphIngestRunsPgRepository:
             if not usage:
                 continue
             models = usage.get("models") or []
-            run_cost: Optional[float] = None
-            if len(models) == 1:
-                run_cost = aggregate_cost_usd(
-                    model=models[0],
-                    input_tokens=usage.get("input_tokens") or 0,
-                    output_tokens=usage.get("output_tokens") or 0,
-                    cache_read_tokens=usage.get("cache_read_input_tokens") or 0,
-                    cache_creation_tokens=usage.get("cache_creation_input_tokens") or 0,
-                )
+            run_cost = _run_cost_usd(usage)
             run_corpus_ids = {str(c) for c in corpus_ids}
             for key in keys:
                 if not (run_corpus_ids & id_sets[key]):

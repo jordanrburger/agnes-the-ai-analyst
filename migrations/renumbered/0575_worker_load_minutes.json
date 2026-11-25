@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0575_artifact_open_as",
+    "0576_sharepoint_facts_docs"
+  ],
+  "stamp": "0577_worker_load_minutes"
+}

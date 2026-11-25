@@ -1,0 +1,14 @@
+[Unit]
+Description=Agnes computer desktop and agent
+Requires=agnes-computer-firstboot.service
+After=agnes-computer-firstboot.service docker.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tini -g -- /opt/agnes-computer/desktop.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

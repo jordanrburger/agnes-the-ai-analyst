@@ -87,14 +87,18 @@ class GroupSyncStatePgRepository:
             if current is not None and current > fetch_started_at:
                 return False
             conn.execute(
-                text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s"),
+                text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id, "s": source},
             )
             for group_id in group_ids:
                 conn.execute(
                     text(
                         "INSERT INTO user_group_members (user_id, group_id, source, added_by) "
-                        "VALUES (:u, :g, :s, :b) ON CONFLICT (user_id, group_id) DO NOTHING"
+                        "SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL "
+                        "ON CONFLICT (user_id, group_id) DO NOTHING"
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},
                 )
@@ -134,7 +138,10 @@ class GroupSyncStatePgRepository:
             if row is None:
                 return False
             conn.execute(
-                text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s"),
+                text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id, "s": source},
             )
         return True

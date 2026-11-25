@@ -1,5 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -183,7 +183,7 @@ function PersonName({ row }: { row: AdoptionUserRow }) {
   const named = row.name && row.name !== email
   const label = (
     <span className="tw:flex tw:items-center tw:gap-2">
-      <Avatar aria-hidden user={{ name: row.name ?? undefined, email }} size={32} />
+      <PersonAvatar aria-hidden user={{ name: row.name ?? undefined, email }} size={32} />
       <span className="tw:flex tw:flex-col">
         <strong>{named ? row.name : email || row.username}</strong>
         {named && email && <small className="tw:text-muted-foreground">{email}</small>}

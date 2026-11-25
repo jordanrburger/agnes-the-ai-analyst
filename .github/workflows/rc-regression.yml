@@ -804,7 +804,8 @@ jobs:
           if [ -f "${report}" ]; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
-          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
+          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ] \
+            && python3 scripts/rc/semaphore.py shard-finished "$(dirname "${baseline_report}")"; then
             python3 scripts/rc/junit_tools.py baseline-failed "${baseline_report}" > settled-nodes.txt
           fi
           grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]
@@ -1055,7 +1056,8 @@ jobs:
           if [ -f "${report}" ]; then
             python3 scripts/rc/junit_tools.py failed "${report}" > failed-nodes.txt
           fi
-          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ]; then
+          if [ "${INSTANCE}" = "baseline" ] && [ -f "${baseline_report}" ] \
+            && python3 scripts/rc/semaphore.py shard-finished "$(dirname "${baseline_report}")"; then
             python3 scripts/rc/junit_tools.py baseline-failed "${baseline_report}" > settled-nodes.txt
           fi
           grep -vxFf settled-nodes.txt failed-nodes.txt > rerun-nodes.txt || [ "$?" -eq 1 ]

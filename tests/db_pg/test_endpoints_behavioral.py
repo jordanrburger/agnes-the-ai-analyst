@@ -1347,9 +1347,8 @@ class TestToolUpdateSourceIdBehavioral:
 
 
 class TestFactsReadSurfaceSmoke:
-    def test_flag_off_404s_every_read_route(self, seeded_app_both):
-        """graph.enabled defaults off — the whole router disappears, on
-        either backend."""
+    def test_flag_off_404s_every_read_route(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         assert client.post("/api/graph/search", json={}, headers=headers).status_code == 404
@@ -1829,7 +1828,7 @@ class TestFactsResetNoClaimsSmoke:
 
     def test_404_when_facts_disabled(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         cid = self._connection("sp-facts-reset-off")
@@ -1933,7 +1932,8 @@ class TestFactsResetNoClaimsSmoke:
 
 
 class TestFactsWriteSurfaceSmoke:
-    def test_flag_off_404s_all_four_routes(self, seeded_app_both):
+    def test_flag_off_404s_all_four_routes(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         assert client.post("/api/graph/ingest", json={}, headers=headers).status_code == 404

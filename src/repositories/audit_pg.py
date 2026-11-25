@@ -290,7 +290,7 @@ class AuditPgRepository:
             if since is None:
                 where.append("timestamp >= :since")
                 params["since"] = datetime.now(timezone.utc) - timedelta(days=7)
-            where.append("CAST(params AS TEXT) LIKE :q")
+            where.append("(CAST(params AS TEXT) LIKE :q OR action LIKE :q OR resource LIKE :q)")
             params["q"] = f"%{q}%"
         return where, params
 

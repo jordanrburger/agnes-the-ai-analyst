@@ -79,5 +79,6 @@ export function triggerWords(
     return sha ? `Rollback of ${shortSha(sha)}` : 'Rollback'
   }
   if (d.trigger === 'wake-redeploy') return 'Redeploy after waking the app'
+  if (d.trigger === 'publish') return 'Published from a draft'
   return 'Manual deploy'
 }

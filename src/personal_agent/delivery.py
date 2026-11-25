@@ -20,6 +20,8 @@ SUGGESTION_MAX_CHARS = 500
 SUGGESTION_NOTE = "Open to review a draft request from your agent."
 DIGEST_TITLE = "Your artifact agent: daily digest"
 LINK_REMOVED = "[link removed]"
+EXTERNAL_DESTINATIONS: tuple[str, ...] = ("slack", "telegram", "google_chat")
+ALL_DESTINATIONS: tuple[str, ...] = ("inbox", *EXTERNAL_DESTINATIONS)
 _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
 
 
@@ -89,7 +91,7 @@ def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
 
 
 def _skip_unsent(repo: Any, row: dict[str, Any]) -> None:
-    for destination in ("inbox", "slack", "telegram"):
+    for destination in ALL_DESTINATIONS:
         if row[f"{destination}_state"] != "sent":
             repo.set_destination(str(row["id"]), destination, "skipped")
 
@@ -196,17 +198,42 @@ def _announce(row: dict[str, Any]) -> None:
         log.warning("personal agent: live notification failed", exc_info=True)
 
 
-def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
-    from app.artifacts import watch_delivery
+def _linked(destination: str, user_id: str) -> bool:
     from src.artifacts import watches
 
+    if destination == "slack":
+        return bool(watches.slack_user_id(user_id))
+    if destination == "telegram":
+        return watches.telegram_chat_id(user_id) is not None
+    from src.google_chat.sender import NOT_LINKED_REASONS, eligibility
+
+    return eligibility(user_id)[0] not in NOT_LINKED_REASONS
+
+
+def _send(destination: str, user_id: str, text: str, outbox_id: str) -> str | None:
+    from app.artifacts import watch_delivery
+
+    if destination == "google_chat":
+        from src.google_chat.sender import NOT_LINKED, SENT, send_dm
+
+        result = send_dm(user_id, text, request_id=f"agnes-pa-{outbox_id}")
+        if result.status == SENT:
+            return "sent"
+        if result.status == NOT_LINKED:
+            return "skipped"
+        log.warning("personal agent: google_chat send unconfirmed (%s)", result.reason)
+        return None
+    sender = watch_delivery.send_slack if destination == "slack" else watch_delivery.send_telegram
+    return "sent" if sender(user_id, text) else None
+
+
+def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
     outbox_id = str(row["id"])
     user_id = str(row["user_id"])
     if row["importance"] != "high":
         repo.set_destination(outbox_id, destination, "skipped")
         return
-    linked = watches.slack_user_id(user_id) if destination == "slack" else watches.telegram_chat_id(user_id)
-    if not linked:
+    if not _linked(destination, user_id):
         repo.set_destination(outbox_id, destination, "skipped")
         return
     blocked = _blocked(repo, outbox_id, user_id)
@@ -219,13 +246,12 @@ def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
     body = str(row["text"]) + (f"\n{row['url']}" if row.get("url") else "")
     text = neutralize_foreign_links(body, own_hosts())
     try:
-        sender = watch_delivery.send_slack if destination == "slack" else watch_delivery.send_telegram
-        confirmed = sender(user_id, text)
+        settled = _send(destination, user_id, text, outbox_id)
     except Exception:
         log.warning("personal agent: %s send unconfirmed", destination, exc_info=True)
         return
-    if confirmed:
-        repo.set_destination(outbox_id, destination, "sent")
+    if settled is not None:
+        repo.set_destination(outbox_id, destination, settled)
 
 
 def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
@@ -263,7 +289,7 @@ def _release_digest(row: dict[str, Any]) -> None:
 
 
 def _has_external_pending(row: dict[str, Any]) -> bool:
-    return row["slack_state"] == "pending" or row["telegram_state"] == "pending"
+    return any(row[f"{destination}_state"] == "pending" for destination in EXTERNAL_DESTINATIONS)
 
 
 def _covered_event_ids(repo: Any, outbox_id: str) -> list[str]:
@@ -294,7 +320,7 @@ def _deliver_message_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | N
             if not repo.claim_destination_on(conn, outbox_id, "inbox", inbox_state, "sent"):
                 return {"skipped": "claimed"}
             if not claim_for_message(conn, user_id, covered):
-                for destination in ("slack", "telegram") if stored else ("inbox", "slack", "telegram"):
+                for destination in EXTERNAL_DESTINATIONS if stored else ALL_DESTINATIONS:
                     repo.set_destination_on(conn, outbox_id, destination, "skipped")
                 return {"dropped": "notified_elsewhere"}
             fresh = False if stored else notifications_inbox_repo().add_on(conn, user_id=user_id, **envelope)
@@ -355,7 +381,7 @@ def _conversation_step(
                 if not repo.claim_destination_on(conn, outbox_id, "inbox", state, "sent"):
                     return {"skipped": "claimed"}, row
                 if not digest_id and not claim_for_message(conn, user_id, covered):
-                    for destination in ("inbox", "slack", "telegram"):
+                    for destination in ALL_DESTINATIONS:
                         repo.set_destination_on(conn, outbox_id, destination, "skipped")
                     return {"dropped": "notified_elsewhere"}, row
                 posted = conversation.post(conn, session_id, key, content)
@@ -435,7 +461,7 @@ def deliver(outbox_id: str) -> dict[str, Any]:
         verdict = _gate(repo, row)
         if verdict is not None:
             return verdict
-    for destination in ("slack", "telegram"):
+    for destination in EXTERNAL_DESTINATIONS:
         if row[f"{destination}_state"] == "pending":
             _external(repo, row, destination)
     return {"delivered": outbox_id}

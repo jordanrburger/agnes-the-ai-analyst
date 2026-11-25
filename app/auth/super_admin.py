@@ -7,6 +7,7 @@ import duckdb
 from fastapi import Depends, HTTPException, Request, status
 
 from app.auth.access import has_explicit_grant, is_user_admin, require_admin
+from app.auth.admin_gate import is_admin_capped_subject
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.resource_types import ResourceType
@@ -129,6 +130,8 @@ def _is_super_admin_member(user_id: str) -> bool:
 
 
 def _holds_super_admin(user_id: str) -> bool:
+    if is_admin_capped_subject(user_id):
+        return False
     row = _user_row(user_id)
     if not row:
         return False
@@ -299,6 +302,23 @@ def guard_protected_account(target_user_id: str, actor: dict, conn: Any = None) 
         _refuse(SUPER_ADMIN_REQUIRED)
 
 
+def owner_is_deactivated(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(str(user_id)) if user_id else None
+    return bool(row) and row.get("active") is False
+
+
+def guard_ownership_transfer(actor: dict, locked_owner_id: str, conn: Any = None) -> None:
+    guard_protected_account(locked_owner_id, actor, conn)
+    if admin_reaches_private_content(actor, conn) or owner_is_deactivated(locked_owner_id):
+        return
+    raise super_admin_refusal(
+        "With super admin mode on, only a super admin hands over an artifact of a person who is still active; "
+        "a content admin hands over a deactivated person's artifacts."
+    )
+
+
 def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
     listed = listed_super_admin_emails()
     if (email or "").strip().lower() not in listed:
@@ -309,6 +329,53 @@ def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
     elif not _is_restricted(actor) and str(actor.get("email") or "").strip().lower() in listed:
         return
     _refuse(SUPER_ADMIN_REQUIRED)
+
+
+PROTECTED_RIGHTS: frozenset[str] = frozenset(right.value for right in (*INTERNAL_DATA_RIGHTS, *EVIDENCE_RIGHTS))
+UNIT_GROUP_PROTECTED_RIGHT = "unit_group_protected_right"
+
+
+def _right_label(resource_type: str) -> str:
+    from app.resource_types import RESOURCE_TYPES
+
+    spec = RESOURCE_TYPES.get(ResourceType(resource_type))
+    return spec.display_name.lower() if spec else resource_type
+
+
+def unit_group_protected_right_refusal(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"error": UNIT_GROUP_PROTECTED_RIGHT, "message": message},
+    )
+
+
+def refuse_protected_right_on_unit_group(group_id: str, resource_type: str) -> None:
+    if resource_type not in PROTECTED_RIGHTS:
+        return
+    from src.directory.unit_groups import definitions
+
+    if group_id in definitions():
+        raise unit_group_protected_right_refusal(
+            f"A unit group follows the directory, so it can't hold {_right_label(resource_type)}. "
+            "Grant it to a group whose members you choose."
+        )
+
+
+def refuse_unit_group_holding_protected_right(group_id: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    held = sorted(
+        {
+            grant["resource_type"]
+            for grant in resource_grants_repo().list_for_groups([group_id], include_everyone=False)
+            if grant["resource_type"] in PROTECTED_RIGHTS
+        }
+    )
+    if held:
+        raise unit_group_protected_right_refusal(
+            f"This group holds {_right_label(held[0])}, which a group that follows the directory can't hold. "
+            "Revoke that grant, or grant it to a group whose members you choose."
+        )
 
 
 def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None:

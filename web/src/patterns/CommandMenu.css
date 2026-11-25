@@ -1,0 +1,62 @@
+.command-menu {
+  position: fixed;
+  z-index: 60;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  background: var(--ds-surface);
+  border-radius: var(--ds-radius-lg);
+  box-shadow: var(--ds-shadow-lg);
+  overflow: hidden;
+}
+
+.command-menu__list {
+  max-height: var(--command-menu-list-max, 560px);
+}
+
+.command-menu__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-menu__stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.command-menu__reason {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ds-text-muted);
+  white-space: normal;
+}
+
+.command-menu__hint {
+  flex-shrink: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.command-menu__empty {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+.command-menu__footer {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+  background: var(--ds-surface-sunken);
+}

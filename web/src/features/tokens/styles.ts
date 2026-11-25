@@ -19,7 +19,7 @@ export const AVATAR: CSSProperties = {
   width: 32,
   height: 32,
   borderRadius: '50%',
-  background: 'var(--ds-primary)',
+  background: 'var(--ds-action)',
   color: 'var(--ds-text-inverse)',
   fontSize: 12,
   fontWeight: 600,

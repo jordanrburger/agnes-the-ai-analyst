@@ -179,6 +179,25 @@ def test_telemetry_arriving_while_a_projection_runs_queues_another(pg_factories)
     assert sorted(_jobs(pg_factories)) == [("queued", "s-1"), ("queued", "s-2"), ("running", "s-1")]
 
 
+def test_a_job_a_person_waits_for_is_claimed_before_older_sweeps_and_projections(pg_factories, tmp_path):
+    from app.chat import pdf_conversion
+    from app.chat.sandbox_uploads import UploadEntry
+    from app.worker.kinds_client_session_projection import KIND, enqueue_projection
+    from src.repositories import jobs_repo
+
+    assert enqueue_projection("s-1") is True
+    jobs_repo().enqueue("workflow-sweep", {})
+    entry = UploadEntry(name="a.docx", path=tmp_path / "a.docx", size=1, mtime_ns=1, inode=1)
+    pdf_conversion._enqueue("anna@example.com", "chat-1", "up-1", entry)
+    with pg_factories.begin() as conn:
+        conn.execute(sa.text("update jobs set run_after = null"))
+
+    kinds = [KIND, "workflow-sweep", pdf_conversion.JOB_KIND]
+    claimed = [jobs_repo().claim_next(kinds=kinds, worker_id="t")["kind"] for _ in kinds]
+
+    assert claimed == [pdf_conversion.JOB_KIND, "workflow-sweep", KIND]
+
+
 def test_a_revision_that_moves_during_the_build_is_projected_before_the_job_ends(pg_factories, monkeypatch):
     from src.repositories import client_sessions_repo
     from src.session_telemetry import projection
@@ -460,7 +479,7 @@ def _stream(rng: random.Random, csid: str) -> list[SessionEvent]:
     for turn in range(rng.randint(4, 14)):
         clock += rng.choice([5.0, 40.0, 200.0, 700.0, 1500.0])
         at = _T0 + timedelta(seconds=clock)
-        command = {"command_name": rng.choice(["review", "x:y"])} if rng.random() < 0.15 else {}
+        command = {"command_name": rng.choice(["review", "x:y"])} if rng.random() < 0.4 else {}
         emit(clock, make_event("claude_code", csid, f"p:{csid}-{turn}", "prompt", at, content="hi", attrs=command))
         for step in range(rng.randint(1, 3)):
             agent = rng.choice([None, None, "agent-1", "agent-2"])
@@ -612,6 +631,18 @@ class _Lookup(MarketplaceItemLookup):
         self._curated_plugins = self._curated_plugins | type(self).plugins
 
 
+_FILE_FIELDS = (
+    "model",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "agent",
+    "tool_name",
+    "ref",
+    "is_error",
+    "content",
+)
 _ACTIONS = (
     *["deliver"] * 6,
     *["deliver_and_project"] * 8,
@@ -619,10 +650,12 @@ _ACTIONS = (
     "assign_identity",
     "mark_private",
     "reprocess",
-    "toggle_lookup",
+    *["toggle_lookup"] * 4,
     "hold_elsewhere",
     "release_elsewhere",
     "merge_upload",
+    "flip_reattribution",
+    "flip_merged",
 )
 
 
@@ -637,6 +670,9 @@ class _Scenario:
         self.pending = _stream(self.rng, self.csid)
         self.session_id: str | None = None
         self.paths: list[tuple[str, str | None]] = []
+        self.reattributed: list[int] = []
+        self.merged_incremental = 0
+        self.switch.update(reattribution=True, merged=True)
         self.identity = f"ident-{self.csid}" if owner == "identity" else None
         if self.identity:
             with engine.begin() as conn:
@@ -670,11 +706,25 @@ class _Scenario:
 
         if self.session_id is None:
             return
+        session = self.store.get(self.session_id)
+        stored = self.store.projection_checkpoint(self.session_id)
+        moved = stored is not None and stored["lookup_fingerprint"] != _Lookup().fingerprint
         self.switch["on"] = True
         result = project_session(self.session_id)
         if result["skipped"]:
             return
         self.paths.append((result["projection"], result["fallback"]))
+        if self.switch["merged"]:
+            assert result["fallback"] != "merged_upload", result
+            self.merged_incremental += bool(session["has_file"]) and result["projection"] == "incremental"
+        elif session["has_file"]:
+            assert result["fallback"] == "merged_upload", result
+        if self.switch["reattribution"]:
+            assert result["fallback"] != "changed_lookup_fingerprint", result
+            self.reattributed.append(result["reattributed"])
+        else:
+            assert "reattributed" not in result, result
+            assert not moved or result["projection"] == "full", result
         session_file = self.store.get(self.session_id)["legacy_key"]
         got = _rows(self.engine, session_file)
         self.switch["on"] = False
@@ -709,10 +759,38 @@ class _Scenario:
     def toggle_lookup(self) -> None:
         _Lookup.plugins = set() if _Lookup.plugins else {"x"}
 
+    def flip_reattribution(self) -> None:
+        self.switch["reattribution"] = not self.switch["reattribution"]
+
+    def flip_merged(self) -> None:
+        self.switch["merged"] = not self.switch["merged"]
+
     def merge_upload(self) -> None:
-        if self.session_id:
-            event = make_event("claude_code", self.csid, f"p:file-{self.csid}", "prompt", _T0, content="from file")
-            self.store.append([event], source="file")
+        from src.repositories.client_sessions_pg import Owner
+
+        if not self.session_id:
+            return
+        events = [make_event("claude_code", self.csid, f"p:file-{self.csid}", "prompt", _T0, content="from file")]
+        rows = self.store.events(self.session_id)
+        for row in self.rng.sample(rows, min(len(rows), self.rng.choice([1, 5, 20]))):
+            attrs = dict(row.get("attrs") or {})
+            if self.rng.random() < 0.7:
+                attrs["cwd"] = self.rng.choice(["/w/a", "/w/b"])
+            if row["kind"] == "usage" and self.rng.random() < 0.7:
+                attrs["message_id"] = "msg-" + row["event_key"]
+            fields = {name: row[name] for name in _FILE_FIELDS if row.get(name) is not None}
+            events.append(
+                make_event(
+                    "claude_code", self.csid, row["event_key"], row["kind"], row["occurred_at"], attrs=attrs, **fields
+                )
+            )
+        self.store.append_adopting_key(
+            events,
+            legacy_key=f"u-anna/{self.csid}.jsonl",
+            source="file",
+            owner=Owner("u-anna", "upload"),
+            drop_hashed_usage=True,
+        )
 
     def hold_elsewhere(self) -> None:
         from src.repositories import usage_turns_repo
@@ -744,19 +822,33 @@ def test_an_incremental_projection_leaves_the_rows_a_full_projection_writes(pg_f
 
     real = app.switches.switch_value
     switch = {"on": False}
-    monkeypatch.setattr(
-        app.switches,
-        "switch_value",
-        lambda name: switch["on"] if name == "session_projection_incremental" else real(name),
-    )
+    names = {
+        "session_projection_incremental": "on",
+        "session_projection_reattribution": "reattribution",
+        "session_projection_merged_incremental": "merged",
+    }
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: switch[names[name]] if name in names else real(name))
     monkeypatch.setattr(projection, "MarketplaceItemLookup", _Lookup)
     monkeypatch.setattr(projection, "CHECKPOINT_MARGIN", margin)
     paths: list[tuple[str, str | None]] = []
+    reattributed: list[int] = []
+    merged_incremental: list[int] = []
 
     @example(
         seed=6,
         owner="verified",
         actions=["hold_elsewhere", *["deliver_and_project"] * 4, "release_elsewhere", *["deliver_and_project"] * 3],
+    )
+    @example(
+        seed=29,
+        owner="verified",
+        actions=[
+            *["deliver_and_project"] * 6,
+            "toggle_lookup",
+            *["deliver_and_project"] * 3,
+            "merge_upload",
+            *["deliver_and_project"] * 8,
+        ],
     )
     @given(
         seed=st.integers(0, 2**32 - 1),
@@ -778,10 +870,14 @@ def test_an_incremental_projection_leaves_the_rows_a_full_projection_writes(pg_f
             scenario.deliver_and_project()
         scenario.project()
         paths.extend(scenario.paths)
+        reattributed.extend(scenario.reattributed)
+        merged_incremental.append(scenario.merged_incremental)
 
     run()
     assert {"incremental", "full"} <= {path for path, _reason in paths}, paths
     assert not margin or "elsewhere_changed" in {reason for _path, reason in paths}, paths
+    assert not margin or max(reattributed, default=0) > 0, reattributed
+    assert not margin or sum(merged_incremental) > 0, paths
 
 
 def test_with_the_switch_off_a_projection_keeps_no_checkpoint(pg_factories):

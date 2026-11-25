@@ -10,13 +10,17 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
+  groupEndsBody,
   needsSharingSave,
   newModel,
   peopleBody,
   removePerson,
   savedToast,
+  setGroupEnds,
+  setPersonEnds,
   setPersonLevel,
   sharingSaveError,
+  withArrivals,
 } from './model'
 
 const GROUPS = [
@@ -153,7 +157,7 @@ describe('direct people in the artifact dialog', () => {
   it('lists them once, as editable people, when the dialog edits people', () => {
     expect(buildRows(own(true)).some((r) => r.id === 'user:u1')).toBe(false)
     expect(own(true).people).toEqual([
-      { id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' },
+      { id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute', endsAt: null },
     ])
   })
 
@@ -195,5 +199,139 @@ describe('sharing save refusal', () => {
   it.each([true, false])('sends an expired session to sign in again (agent=%s)', (agent) => {
     expect(sharingSaveError(401, undefined, agent)).toBe(statusMessage(401))
     expect(sharingSaveError(500, undefined, agent)).not.toBe(statusMessage(401))
+  })
+})
+
+describe('access end dates in the artifact dialog', () => {
+  const END = '2099-02-01T00:00:00+01:00'
+  const STATE = {
+    group_ids: ['g_fin', 'everyone'],
+    users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'read', ends_at: END }],
+    group_ends: { g_fin: { ends_at: END, ended: false } },
+  }
+  const open = () =>
+    newModel({ resourceType: 'artifact', resourceId: 'x1', editPeople: true }, GROUPS, STATE)
+
+  it('starts clean with the stored ends', () => {
+    const m = open()
+    expect(m.people[0]?.endsAt).toBe(END)
+    expect(groupEndsBody(m)).toBeNull()
+    expect(needsSharingSave(m)).toBe(false)
+  })
+
+  it('takes in people granted while the dialog is open without marking a change', () => {
+    const later = {
+      ...STATE,
+      users: [
+        ...STATE.users,
+        { user_id: 'u3', email: 'olga@x.io', name: 'Olga', level: 'contribute', ends_at: null },
+      ],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people.map((p) => p.name)).toEqual(['Ana', 'Olga'])
+    expect(needsSharingSave(m)).toBe(false)
+    const removed = removePerson(open(), 'u1')
+    expect(withArrivals(removed, STATE)).toEqual(removed)
+  })
+
+  it('refreshes the role and end of a person nobody touched here', () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(m.peopleAtOpen[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(needsSharingSave(m)).toBe(false)
+    expect(peopleBody(setPersonLevel(m, 'u1', 'read'))).toEqual([
+      { email: 'ana@x.io', level: 'read' },
+    ])
+  })
+
+  it("keeps the person's local edits when the stored access changes", () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const edited = setPersonLevel(open(), 'u1', 'contribute')
+    const m = withArrivals(edited, later)
+    expect(m.people[0]?.level).toBe('contribute')
+    expect(m.peopleAtOpen[0]?.level).toBe('manage')
+    const ended = setPersonEnds(open(), 'u1', null)
+    expect(withArrivals(ended, STATE)).toEqual(ended)
+  })
+
+  it('keeps what this dialog still wants when someone else changed the sharing', () => {
+    const mine = addPerson(
+      addPerson(addGroup(removePerson(open(), 'u1'), 'g_ops'), {
+        id: 'u2',
+        email: 'bo@example.test',
+        name: 'Bo',
+        level: 'manage',
+      }),
+      { id: 'u4', email: 'ed@example.test', name: 'Ed', level: 'read' },
+    )
+    const m = withArrivals(mine, {
+      group_ids: ['everyone'],
+      users: [
+        ...STATE.users,
+        { user_id: 'u2', email: 'bo@example.test', name: 'Bo', level: 'read', ends_at: null },
+        { user_id: 'u3', email: 'cy@example.test', name: 'Cy', level: 'contribute', ends_at: null },
+      ],
+      group_ends: {},
+      share_generation: 7,
+    })
+    expect(m.people.map((p) => [p.name, p.level])).toEqual([
+      ['Bo', 'manage'],
+      ['Ed', 'read'],
+      ['Cy', 'contribute'],
+    ])
+    expect(m.granted).toEqual(['everyone'])
+    expect(desiredGroupIds(m)).toEqual(['everyone', 'g_ops'])
+    expect(m.generation).toBe(7)
+    const stale = withArrivals(m, { ...STATE, share_generation: 6 })
+    expect(stale).toBe(m)
+  })
+
+  it('sends only the group ends that changed, Everyone under its literal key', () => {
+    const m = setGroupEnds(setGroupEnds(open(), 'g_fin', null), 'everyone', END)
+    expect(groupEndsBody(m)).toEqual({ g_fin: null, everyone: END })
+    expect(needsSharingSave(m)).toBe(true)
+    expect(changeSummary(m).text).toContain('changes 2 access end dates')
+  })
+
+  it("sends a person's end only when it changed", () => {
+    const m = setPersonEnds(open(), 'u1', null)
+    expect(peopleBody(m)).toEqual([{ email: 'ana@x.io', level: 'read', ends_at: null }])
+    const added = addPerson(open(), { id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' })
+    expect(peopleBody(added)).toEqual([
+      { email: 'ana@x.io', level: 'read' },
+      { email: 'bo@x.io', level: 'read' },
+    ])
+  })
+
+  it('never sends ends for other resource types', () => {
+    const m = newModel({ resourceType: 'data_app', resourceId: 'd1' }, GROUPS, STATE)
+    expect(groupEndsBody(setGroupEnds(m, 'g_fin', null))).toBeNull()
+  })
+
+  it("keeps a person's stored end when they are removed and added back", () => {
+    const back = addPerson(removePerson(open(), 'u1'), {
+      id: 'u1',
+      email: 'ana@x.io',
+      name: 'Ana',
+      level: 'read',
+    })
+    expect(back.people[0]?.endsAt).toBe(END)
+    expect(needsSharingSave(back)).toBe(false)
+  })
+
+  it('names the end-date problem instead of asking to try again', () => {
+    expect(sharingSaveError(422, { error: 'access_end_in_past' }, false)).toBe(
+      'Pick a date that is still ahead.',
+    )
+    expect(sharingSaveError(403, { error: 'group_not_shareable' }, false)).toContain(
+      'groups you are in',
+    )
   })
 })

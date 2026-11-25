@@ -48,6 +48,8 @@ _VALIDATION_STUB_CONTEXT = {
     "cant_answer_reports": {"enabled": True},
     "metric_governance": {"enabled": True},
     "short_answers": {"enabled": True},
+    "texting_style": {"enabled": True},
+    "data_app_agent_access": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},
     "agent_chat_setup": {"enabled": True},

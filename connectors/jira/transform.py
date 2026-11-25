@@ -1131,18 +1131,6 @@ def write_parquet_atomic(table: pa.Table, dest: Path) -> Path:
     revisits only tickets whose ``status_category != 'Done'``, a small minority
     of any month, so the rest never come back without an operator re-running the
     batch transform.
-
-    The actual publish mechanism — per-process temp, ``chmod 0644``,
-    ``os.replace``, cleanup-on-failure-not-``finally`` — moved to
-    `src.parquet_publish.atomic_publish` (#1359), shared by every other
-    extract-layout writer; see that module's docstring for the full mechanism
-    and the #1274 / #203 incidents behind it. This function keeps its name and
-    two-argument shape so its callers (`write_hive_parquet`,
-    `connectors/jira/organizations.py`, `connectors/jira/incremental_transform.py`)
-    and tests are undisturbed, and keeps Jira's own `PARQUET_WRITE_OPTIONS`
-    (ZSTD + page index + statistics) exactly as they were — the shared helper
-    has no opinion on compression, so moving to it does not silently
-    re-compress Jira's partitions to whatever another caller uses.
     """
     dest = Path(dest)
     with atomic_publish(dest) as tmp_dest:

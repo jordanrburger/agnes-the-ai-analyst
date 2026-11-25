@@ -21,18 +21,19 @@ def migrated_system_db(path: str | Path = ":memory:") -> duckdb.DuckDBPyConnecti
     """Open ``path`` (in-memory by default) at the current system schema."""
     import tests.conftest as harness
     from src.db import _ensure_schema
+    from src.duckdb_conn import _open_duckdb
 
     template = harness._system_db_template() if harness._TEMPLATE_ENABLED else None
     target = str(path)
     if template is None or (target != ":memory:" and Path(target).exists()):
-        conn = duckdb.connect(target)
+        conn = _open_duckdb(target)
         _ensure_schema(conn)
         return conn
     if target != ":memory:":
         Path(target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(template, target)
-        return duckdb.connect(target)
-    conn = duckdb.connect(target)
+        return _open_duckdb(target)
+    conn = _open_duckdb(target)
     conn.execute(f"ATTACH '{template}' AS agnes_template (READ_ONLY)")
     try:
         conn.execute("COPY FROM DATABASE agnes_template TO memory")

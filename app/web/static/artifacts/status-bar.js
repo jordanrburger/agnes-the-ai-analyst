@@ -34,17 +34,26 @@
  * '<link>' the same look, and so the rules are reviewable as CSS rather than
  * as a JS string.
  *
- * Every background is written 'var(--token, #hex)': the bar lands in a
- * document that has none of Agnes's design tokens (a self-contained
- * artifact, possibly with its own '--*' names), so a working fallback is
- * mandatory. Dark values live under 'prefers-color-scheme', the only theme
- * signal available inside somebody else's document.
- *
  * Class prefix 'pubstatus-' and a z-index just under the reader menu's
  * (2147483100): the bar sits ABOVE the document but BELOW the menu, so the
  * menu button always stays reachable.
  */
 
+:where(:root) {
+  --pubstatus-line: #d8e0ea;
+  --pubstatus-badge-line: #d8e0ea;
+  --pubstatus-draft-bg: #fdf3d8;
+  --pubstatus-draft-ink: #6b4e00;
+  --pubstatus-muted-bg: #eef2f7;
+  --pubstatus-muted-ink: #4a5768;
+  --pubstatus-danger-bg: #fbe1e1;
+  --pubstatus-danger-ink: #7a1414;
+  --pubstatus-hold-bg: #e7ecfd;
+  --pubstatus-hold-ink: #1a2a63;
+  --pubstatus-badge-bg: #0d1622;
+  --pubstatus-badge-ink: #ffffff;
+  --pubstatus-lift: rgba(13, 22, 34, .22);
+}
 .pubstatus-stack {
   position: fixed;
   top: 0;
@@ -65,25 +74,26 @@
   font-size: .82rem;
   line-height: 1.4;
   text-align: center;
-  border-bottom: 1px solid var(--pubstatus-line, #d8e0ea);
+  border-bottom: 1px solid var(--pubstatus-line);
 }
 .pubstatus-bar[hidden] { display: none; }
 .pubstatus-bar--draft {
-  background: var(--pubstatus-draft-bg, #fdf3d8);
-  color: var(--pubstatus-draft-ink, #6b4e00);
+  background: var(--pubstatus-draft-bg);
+  color: var(--pubstatus-draft-ink);
 }
 .pubstatus-bar--valid {
-  background: var(--pubstatus-muted-bg, #eef2f7);
-  color: var(--pubstatus-muted-ink, #4a5768);
+  background: var(--pubstatus-muted-bg);
+  color: var(--pubstatus-muted-ink);
 }
 .pubstatus-bar--expired {
-  background: var(--pubstatus-danger-bg, #fbe1e1);
-  color: var(--pubstatus-danger-ink, #7a1414);
+  background: var(--pubstatus-danger-bg);
+  color: var(--pubstatus-danger-ink);
 }
 .pubstatus-bar--held,
-.pubstatus-bar--disconnected {
-  background: var(--pubstatus-hold-bg, #e7ecfd);
-  color: var(--pubstatus-hold-ink, #1a2a63);
+.pubstatus-bar--disconnected,
+.pubstatus-bar--design {
+  background: var(--pubstatus-hold-bg);
+  color: var(--pubstatus-hold-ink);
 }
 .pubstatus-action {
   font-weight: 600;
@@ -102,16 +112,16 @@
   left: 1rem;
   bottom: 1rem;
   z-index: 2147483000;
-  border: 1px solid var(--pubstatus-line, #d8e0ea);
+  border: 1px solid var(--pubstatus-badge-line);
   border-radius: 999px;
-  background: var(--pubstatus-badge-bg, #0d1622);
-  color: var(--pubstatus-badge-ink, #ffffff);
+  background: var(--pubstatus-badge-bg);
+  color: var(--pubstatus-badge-ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .74rem;
   font-weight: 600;
   padding: .3rem .7rem;
   cursor: pointer;
-  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+  box-shadow: 0 6px 22px var(--pubstatus-lift);
 }
 .pubstatus-badge[hidden] { display: none; }
 
@@ -127,9 +137,9 @@
   gap: .35rem;
   padding: .3rem .7rem;
   border: 0;
-  border-bottom: 1px solid var(--pubstatus-line, #d8e0ea);
-  background: var(--pubstatus-draft-bg, #fdf3d8);
-  color: var(--pubstatus-draft-ink, #6b4e00);
+  border-bottom: 1px solid var(--pubstatus-line);
+  background: var(--pubstatus-draft-bg);
+  color: var(--pubstatus-draft-ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .74rem;
   font-weight: 600;
@@ -201,14 +211,20 @@ html.agnes-presenting .pubstatus-badge {
 }
 
 @media (prefers-color-scheme: dark) {
-  .pubstatus-stack { border-color: #22303f; }
-  .pubstatus-bar { border-bottom-color: #22303f; }
-  .pubstatus-bar--draft { background: #4a3900; color: #f5d67a; }
-  .pubstatus-draft-toggle { background: #4a3900; color: #f5d67a; }
-  .pubstatus-bar--valid { background: #16233d; color: #b3c0d1; }
-  .pubstatus-bar--expired { background: #3d1616; color: #f5a9a9; }
-  .pubstatus-bar--held, .pubstatus-bar--disconnected { background: #16233d; color: #9dbaff; }
-  .pubstatus-badge { background: #e7edf5; color: #0b1119; }
+  :where(:root) {
+    --pubstatus-line: #22303f;
+    --pubstatus-draft-bg: #4a3900;
+    --pubstatus-draft-ink: #f5d67a;
+    --pubstatus-muted-bg: #16233d;
+    --pubstatus-muted-ink: #b3c0d1;
+    --pubstatus-danger-bg: #3d1616;
+    --pubstatus-danger-ink: #f5a9a9;
+    --pubstatus-hold-bg: #16233d;
+    --pubstatus-hold-ink: #9dbaff;
+    --pubstatus-badge-bg: #e7edf5;
+    --pubstatus-badge-ink: #0b1119;
+  }
+  .pubstatus-bar--held { background: var(--pubstatus-hold-bg); color: var(--pubstatus-hold-ink); }
 }
 `;
   /* --- end status-bar.css --- */
@@ -548,6 +564,28 @@ html.agnes-presenting .pubstatus-badge {
   }
   if (holdState) { renderHeld(holdState, holdMessage); }
 
+  var markdownUrl = script.getAttribute("data-markdown-url") || "";
+  var designFallback = "";
+  try {
+    designFallback = window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback");
+  } catch (err) {
+    designFallback = "";
+  }
+  if (designFallback && designFallback.trim()) {
+    var designBar = el("div", "pubstatus-bar pubstatus-bar--design");
+    designBar.setAttribute("role", "status");
+    designBar.appendChild(el("span", null,
+      "This document uses a design system that does not exist on this instance, so it is shown in a default look." +
+      (mayFinalize ? " Import or create that design system here, then publish the document again with it." : "")));
+    if (markdownUrl) {
+      var markdownLink = el("a", "pubstatus-action", "View as Markdown");
+      markdownLink.href = markdownUrl;
+      designBar.appendChild(markdownLink);
+    }
+    collapsibleGroup.appendChild(designBar);
+    updateBadge();
+  }
+
   // --- the "live data disconnected" bar ---
   /* The live-data helper could not renew its data token (access changed, or
      the page slept past the token's expiry), so nothing more will load. This
@@ -567,6 +605,114 @@ html.agnes-presenting .pubstatus-badge {
     updateBadge();
   });
 
+  var connectBase = script.getAttribute("data-connect-base") || "";
+  var fetchBar = null;
+  function renderFetchNotice(freshness) {
+    var queries = (freshness && freshness.queries) || [];
+    var notes = [];
+    var connect = null;
+    function note(text) { if (notes.indexOf(text) < 0) { notes.push(text); } }
+    for (var i = 0; i < queries.length; i++) {
+      var q = queries[i];
+      if (!q || !(q.refusal || q.completeness)) { continue; }
+      var refusal = q.refusal || null;
+      var source = refusal && typeof refusal.source === "string" && refusal.source ? refusal.source : "the source";
+      if (refusal && refusal.kind === "needs_connection") {
+        note("Connect " + source + " to see these numbers.");
+        if (!connect && typeof refusal.source_id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(refusal.source_id)) {
+          connect = { id: refusal.source_id, source: source };
+        }
+      } else if (refusal && (refusal.kind === "forbidden" || refusal.kind === "unavailable")) {
+        note("No access to " + source + " for these numbers.");
+      } else if (refusal && refusal.kind === "budget_exhausted") {
+        note("Daily limit reached for these numbers.");
+      } else if (q.completeness && q.completeness.complete === false && !q.last_error) {
+        note("Numbers may be incomplete.");
+      }
+    }
+    if (!notes.length) {
+      if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; }
+      return;
+    }
+    if (!fetchBar) {
+      fetchBar = el("div", "pubstatus-bar pubstatus-bar--held");
+      fetchBar.setAttribute("role", "status");
+      stack.insertBefore(fetchBar, collapsibleGroup);
+    }
+    fetchBar.textContent = "";
+    fetchBar.appendChild(el("span", null, notes.join(" ")));
+    if (connect && connectBase) {
+      var link = el("a", null, "Connect " + connect.source);
+      link.href = connectBase + encodeURIComponent(connect.id);
+      link.target = "_blank";
+      link.rel = "noopener";
+      fetchBar.appendChild(el("span", null, " "));
+      fetchBar.appendChild(link);
+    }
+  }
+
+  var progressBar = null;
+  var progressPhase = null;
+
+  function joinNames(names) {
+    if (names.length < 2) { return names.join(""); }
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function progressText(progress) {
+    if (!progress || progress.state !== "running") { return null; }
+    if (progress.phase === "computing") { return "Computing numbers…"; }
+    var fetches = Array.isArray(progress.fetches) ? progress.fetches : [];
+    if (!fetches.length) { return null; }
+    var names = [];
+    var pending = {};
+    var received = 0;
+    var expected = 0;
+    var allKnown = true;
+    for (var i = 0; i < fetches.length; i++) {
+      var f = fetches[i] || {};
+      var name = typeof f.source === "string" && f.source ? f.source : "the source";
+      if (names.indexOf(name) < 0) { names.push(name); }
+      if (f.state !== "done" && f.state !== "failed") { pending[name] = true; }
+      received += Number(f.pages_received) || 0;
+      if (typeof f.pages_expected === "number") { expected += f.pages_expected; } else { allKnown = false; }
+    }
+    var finished = 0;
+    for (var j = 0; j < names.length; j++) {
+      if (!pending[names[j]]) { finished += 1; }
+    }
+    var pages = allKnown
+      ? received + " of " + expected + (expected === 1 ? " page" : " pages")
+      : received + (received === 1 ? " page received" : " pages received");
+    return "Fetching numbers from " + joinNames(names) + ": " + finished + " of " + names.length +
+      (names.length === 1 ? " source done, " : " sources done, ") + pages;
+  }
+
+  function renderProgress(progress) {
+    var text = progressText(progress);
+    if (!text) {
+      if (progressBar) { progressBar.parentNode.removeChild(progressBar); progressBar = null; resize(); }
+      progressPhase = null;
+      return;
+    }
+    if (!progressBar) {
+      progressBar = el("div", "pubstatus-bar pubstatus-bar--valid");
+      progressBar.setAttribute("role", "status");
+      stack.insertBefore(progressBar, collapsibleGroup);
+    }
+    progressBar.textContent = text;
+    var phase = progress.phase === "computing" ? "computing" : "fetching";
+    if (phase !== progressPhase) {
+      progressPhase = phase;
+      announce(phase === "computing" ? "Computing numbers…" : "Fetching numbers");
+    }
+    resize();
+  }
+
+  document.addEventListener("agnes:data-progress", function (event) {
+    renderProgress(event && event.detail);
+  });
+
   /* `agnes-artifact.js`'s tag is appended AFTER this one (`_tail`'s order),
      so `window.Agnes` does not exist yet when this script first runs; poll
      for it rather than assuming it never arrives, and give up after 10s so a
@@ -576,6 +722,7 @@ html.agnes-presenting .pubstatus-badge {
       window.Agnes.onData(function (freshness) {
         var held = freshness && freshness.held;
         renderHeld(held ? held.state : null, held ? held.message : null);
+        renderFetchNotice(freshness);
       });
       return;
     }

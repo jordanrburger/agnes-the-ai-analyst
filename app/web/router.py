@@ -20,7 +20,6 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
-    get_hidden_login_features,
     get_home_automode_visibility,
     get_home_dashboard_enabled,
     get_home_route,
@@ -40,6 +39,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_connect_page_enabled,
     get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
@@ -85,6 +85,15 @@ from app.web.shell_templates import _SilentUndefined, templates
 from app.web.static_assets import static_url
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
+
+
+def _directory_enabled() -> bool:
+    try:
+        from src.directory.resolve import directory_enabled
+
+        return directory_enabled()
+    except Exception:
+        return False
 
 
 def _resolved_home_route() -> str:
@@ -175,6 +184,13 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
+def _artifact_data_approvals_nav_enabled() -> bool:
+    from app.web.nav_availability import artifacts_nav_enabled
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _app_usage_nav_enabled() -> bool:
     from app.switches import switch_value
 
@@ -214,6 +230,7 @@ templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
+templates.env.globals["connect_page_enabled"] = get_connect_page_enabled
 
 
 @jinja2.pass_context
@@ -472,7 +489,6 @@ def _config_proxy() -> type:
         LOGO_MARK_SVG = get_instance_logo_mark_svg()
         INSTANCE_OVERVIEW = get_instance_overview()
         INSTANCE_SUPPORT = get_instance_support()
-        HIDE_LOGIN_FEATURES = get_hidden_login_features()
         TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "")
         SSH_ALIAS = "data-analyst"
         SERVER_HOST = os.environ.get("SERVER_HOST", "")
@@ -643,14 +659,13 @@ def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
         from app.auth.access import is_admin_session
         from app.services.memory_queue_counts import cached_count
         from src.corporate_memory.curation import (
-            curator_tools_on,
             explicit_curated_domain_ids,
             memory_review_reachable,
             metric_owner_scope,
         )
         from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
 
-        if not curator_tools_on() or is_admin_session(user):
+        if is_admin_session(user):
             return None
         if memory_review_reachable(user):
             if _curator_work_in_knowledge(user):
@@ -745,6 +760,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # in _build_context so the palette on a _chrome_ctx page agrees with
         # the palette everywhere else.
         "can_news": get_news_enabled(),
+        "can_directory": _directory_enabled(),
         "can_agnes_features": get_agnes_features_enabled(),
         "can_knowledge_digests": get_knowledge_digests_ui_enabled(),
         "can_contribute_skill": get_contribute_skill_enabled(),
@@ -757,6 +773,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         "can_app_usage": _app_usage_nav_enabled(),
+        "can_artifact_data_approvals": _artifact_data_approvals_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),

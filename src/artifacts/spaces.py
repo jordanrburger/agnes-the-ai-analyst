@@ -129,7 +129,7 @@ class Spaces:
         except SpaceNotEmpty as exc:
             raise InvalidState("remove the space's members before disabling it") from exc
 
-    def _visible(self, user: Any, rows: list[dict], id_key: str) -> tuple[list[dict], bool]:
+    def _visible(self, user: Any, rows: list[dict], id_key: str) -> tuple[list[dict], bool, int]:
         from app.artifacts.access import at_least, effective_level
         from app.auth.session_principal import PRINCIPAL_TYPES
         from app.switches import switch_value
@@ -138,11 +138,13 @@ class Spaces:
         final_frozen = not switch_value("artifact_settings_redesign")
         visible = []
         partial = False
+        locked = 0
         for row in rows:
             artifact = self.artifacts.get(row[id_key])
             level = effective_level(user, artifact) if artifact is not None else None
             if artifact is None or artifact.get("status") == "trashed" or level is None:
                 partial = True
+                locked += int(artifact is not None and artifact.get("status") != "trashed")
                 continue
             visible.append(
                 {
@@ -164,14 +166,14 @@ class Spaces:
             for item in visible:
                 item["group_label"] = by_id[item["id"]].get("group_label")
                 item["url"] = reader_urls_for(item, artifacts_config()).get("url")
-        return visible, partial
+        return visible, partial, locked
 
-    def list_members(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool]:
+    def list_members(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool, int]:
         self._require(user, artifact_id)
         self._require_space(artifact_id)
         return self._visible(user, self.repo.list_members(artifact_id), "member_artifact_id")
 
-    def list_spaces(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool]:
+    def list_spaces(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool, int]:
         self._require(user, artifact_id)
         return self._visible(user, self.repo.list_spaces(artifact_id), "space_artifact_id")
 
@@ -182,6 +184,7 @@ class Spaces:
         artifact_id: str,
         member_artifact_id: str,
         position: int | None = None,
+        group_label: str | None = None,
     ) -> dict:
         from app.artifacts.access import human_id
 
@@ -192,10 +195,19 @@ class Spaces:
             raise InvalidContent("a Space cannot contain itself")
         if position is not None and (isinstance(position, bool) or not isinstance(position, int) or position < 0):
             raise InvalidContent("position must be a non-negative integer")
+        if group_label is not None and (not isinstance(group_label, str) or len(group_label) > 200):
+            raise InvalidContent("Group labels must have at most 200 characters")
         try:
             with self._mutation(user, artifact_id, member_artifact_id) as (conn, member, _fresh):
+                if not self.repo.has_member(artifact_id, member_artifact_id, conn=conn):
+                    self._refuse_loop(artifact_id, [member_artifact_id], conn)
                 row = self.repo.put_member(
-                    artifact_id, member_artifact_id, position=position, created_by=human_id(user), conn=conn
+                    artifact_id,
+                    member_artifact_id,
+                    position=position,
+                    group_label=group_label.strip() or None if group_label is not None else None,
+                    created_by=human_id(user),
+                    conn=conn,
                 )
         except SpaceNotFound as exc:
             raise NotFound("no such Space") from exc
@@ -206,6 +218,24 @@ class Spaces:
             "status": member["status"],
             "position": row["position"],
         }
+
+    def _refuse_loop(self, artifact_id: str, member_ids: list[str], conn: Connection) -> None:
+        if not member_ids:
+            return
+        self.repo.lock_nesting(conn=conn)
+        inside = self.repo.containing(artifact_id, member_ids, conn=conn)
+        if not inside:
+            return
+        space = self.artifacts.get_in(conn, artifact_id)
+        member = self.artifacts.get_in(conn, inside[0])
+        space_title = (space or {}).get("title") or "This space"
+        member_title = (member or {}).get("title") or "that space"
+        raise ArtifactError(
+            "space_loop",
+            409,
+            f"{space_title} is already inside {member_title}, so {member_title} can't go inside it",
+            hint="Remove it from the other space first, or pick a different space.",
+        )
 
     def remove_member(self, *, user: Any, artifact_id: str, member_artifact_id: str) -> None:
         self._require(user, artifact_id, editor=True)
@@ -225,7 +255,7 @@ class Spaces:
             rows = self.repo.list_index_members(artifact_id, conn=conn)
             if len(rows) > 1000:
                 raise curation_conflict()
-            visible, partial = self._visible(user, rows, "member_artifact_id")
+            visible, partial, _locked = self._visible(user, rows, "member_artifact_id")
         labels = {row["member_artifact_id"]: row.get("group_label") for row in rows}
         return {
             "home_mode": current["home_mode"],
@@ -287,6 +317,8 @@ class Spaces:
             existing = self.repo.list_index_members(artifact_id, conn=conn)
             if len(existing) > 1000:
                 raise curation_conflict()
+            current_ids = {row["member_artifact_id"] for row in existing}
+            self._refuse_loop(artifact_id, [key for key in ids if key not in current_ids], conn)
             for row in existing:
                 member = self.artifacts.get_in(conn, row["member_artifact_id"])
                 if member is None or member.get("status") == "trashed" or effective_level(fresh, member) is None:
@@ -313,17 +345,27 @@ class Spaces:
         limit: int,
         offset: int = 0,
         q: str = "",
+        with_locked: bool = False,
     ) -> dict:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
         from src.artifacts.space_index import project_index, validate_memberships
-        from src.artifacts.covers import cover_extension
+        from src.artifacts import thumbs
+        from src.artifacts.covers import cover_extension, cover_source_of
+        from src.artifacts.previews import MEMBER, apply_rendered
         from src.artifacts.service import reader_urls_for
 
         validate_memberships(memberships)
         metadata = self.artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
         levels = effective_levels(user, metadata, repo=self.artifacts)
         config = artifacts_config()
+        thumb_rows = [
+            thumbs.index_cover_row(member)
+            for member_id, member in metadata.items()
+            if member.get("status") != "trashed" and levels.get(member_id) is not None
+        ]
+        thumbs.thumb_fields(user, thumb_rows, levels)
+        thumb_of = {row["id"]: row.get("thumb") for row in thumb_rows}
 
         def resolve(member_id: str) -> dict | None:
             member = metadata.get(member_id)
@@ -332,13 +374,26 @@ class Spaces:
             if member.get("index_head_state") != "live":
                 return None
             url = reader_urls_for(member, config).get("url")
+            cover = apply_rendered(
+                {**member, "head_cover_key": member.get("index_head_cover_key")}, audience=MEMBER
+            )
             return {
-                **member,
+                **{k: v for k, v in member.items() if not k.startswith("preview_")},
                 "summary": member.get("index_summary"),
-                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}"
-                if url
-                else None,
+                "thumb": thumb_of.get(member_id),
+                "cover_source": cover_source_of(cover),
+                "cover_url": f"{url}/cover.{cover_extension(cover)}" if url else None,
             }
+
+        def resolve_locked(member_id: str) -> dict | None:
+            from src.artifacts.space_map import access_request_url
+
+            member = metadata.get(member_id)
+            if member is None or member.get("status") == "trashed" or levels.get(member_id) is not None:
+                return None
+            if member.get("index_head_state") != "live":
+                return None
+            return {**member, "request_access_url": access_request_url(member, user)}
 
         return project_index(
             space,
@@ -349,9 +404,21 @@ class Spaces:
             limit=limit,
             offset=offset,
             q=q,
+            resolve_locked=resolve_locked if with_locked else None,
         )
 
-    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
+    def index(
+        self,
+        *,
+        user: Any,
+        artifact_id: str,
+        limit: int = 50,
+        offset: int = 0,
+        q: str = "",
+        include_locked: bool = False,
+    ) -> dict:
+        from src.artifacts.space_map import map_enabled
+
         require_reader_enabled()
         artifact = self._require(user, artifact_id)
         space, memberships = self.repo.index_state(artifact_id)
@@ -365,6 +432,7 @@ class Spaces:
             limit=limit,
             offset=offset,
             q=q,
+            with_locked=include_locked and map_enabled(),
         )
 
     def knowledge_index(self, *, user: Any, artifact_id: str) -> dict:

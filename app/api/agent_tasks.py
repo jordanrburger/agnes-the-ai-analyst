@@ -92,6 +92,7 @@ class TaskQuestion(BaseModel):
     expires_at: str
     answer: str | None = None
     note: str | None = None
+    handed_to: list[dict[str, str | None]] | None = None
 
 
 class WaitTaskBody(BaseModel):

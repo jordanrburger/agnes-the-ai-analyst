@@ -441,22 +441,6 @@ def test_the_sessions_own_uploads_are_read_only_under_work(tmp_path: Path, profi
     asyncio.run(_run())
 
 
-def test_ephemeral_co_session_mounts_only_the_ephemeral_dir(tmp_path: Path):
-    """SR-6: a co-drive session must never see a personal workspace — with
-    bind mounts that invariant is structural (there is no second mount)."""
-
-    async def _run():
-        client = _fake_client()
-        prov = _provider(client)
-        sdir = tmp_path / "ephemeral_sessions" / "chat1"
-        sdir.mkdir(parents=True)
-        await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
-        _, spec = client.up.await_args.args
-        assert spec["mounts"] == [{"source": str(sdir), "target": "/work", "mode": "rw"}]
-
-    asyncio.run(_run())
-
-
 def test_spawn_stages_runner_py_into_the_session_dir(tmp_path: Path):
     """/work is the bind-mounted session dir, so runner.py is a plain host
     write — no docker round trip, and it stays owned by the gateway uid."""
@@ -1079,6 +1063,17 @@ def test_spawn_cap_raises_the_typed_capacity_error(tmp_path: Path):
         prov = _provider(client, max_total_sandboxes=2)
         with pytest.raises(SandboxCapacityError):
             await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
+
+        from app.chat.sandbox_runner_client import SandboxRunnerError
+
+        for detail, expected in (
+            ("host_memory_capacity_exceeded", SandboxCapacityError),
+            ("host_memory_admission_unavailable", SandboxRunnerError),
+        ):
+            client = _fake_client(up=AsyncMock(side_effect=SandboxRunnerError(503, detail)))
+            with pytest.raises(RuntimeError) as raised:
+                await _provider(client).spawn(workdir=_session_dir(tmp_path / detail), env=dict(ENV), argv=list(ARGV))
+            assert type(raised.value) is expected
 
     asyncio.run(_run())
 

@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import fork_guard, graph_client, process_tree
+from connectors.sharepoint import failure_class, fork_guard, graph_client, process_tree, site_registration
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -120,6 +120,7 @@ from connectors.sharepoint.drive_paths import (
     under_prefix,
 )
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
+from connectors.sharepoint import purview_labels
 from connectors.sharepoint.listing_reconcile import (
     GRAPH_STABLE_ID_PREFIX,
     SCOPE_REL_ROOT_KEY,
@@ -135,7 +136,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
+from connectors.sharepoint.source_link import is_older_revision, item_modified_at, item_source_url, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -1903,6 +1904,7 @@ def _skip_total(stats: "CrawlStats") -> int:
         + stats.permission_skips
         + stats.filtered_by_age
         + stats.skipped_doomed
+        + stats.label_skips
     )
 
 
@@ -1934,7 +1936,7 @@ def _retry_backlog_snapshot(state: Dict[str, Any]) -> Dict[str, Any]:
         (entry, reason_type)
         for entry in failed_items.values()
         if isinstance(entry, dict)
-        and (reason_type := _doomed_classification(entry.get("error_class"), int(entry.get("attempts", 0)))) is not None
+        and (reason_type := _doomed_classification(entry)) is not None
     ]
     return {
         "pending": pending,
@@ -2072,6 +2074,8 @@ class CrawlStats:
     convert_failed: int = 0
     anonymize_failed: int = 0
     excluded_subtree_skips: int = 0
+    label_skips: int = 0
+    label_reads: int = 0
     permission_skips: int = 0
     #: Files skipped by the ``extraction.crawl.min_modified`` age filter
     #: (strictly before the connection's cutoff) / kept because this crawl
@@ -2514,6 +2518,8 @@ class CrawlStats:
             # `skipped_unsupported_by_extension`'s docstring.
             "skipped_unsupported_by_extension": dict(self.skipped_unsupported_by_extension),
             "excluded_subtree_skips": self.excluded_subtree_skips,
+            "label_skips": self.label_skips,
+            "label_reads": self.label_reads,
             "permission_skips": self.permission_skips,
             "filtered_by_age": self.filtered_by_age,
             "age_unknown": self.age_unknown,
@@ -3456,9 +3462,9 @@ def _route_collection(path: str, drive_id: str, ctx: _ScopeContext) -> str:
 def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(method)
     def bounded(*args: Any, **kwargs: Any) -> Any:
-        from src.db_pg import bounded_statements
+        from src.db_pg import capped_statements
 
-        with bounded_statements(_item_timeout_seconds() * 1000):
+        with capped_statements(_item_timeout_seconds() * 1000):
             return method(*args, **kwargs)
 
     return bounded
@@ -3532,25 +3538,28 @@ class _Ingestor:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
-        stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
-        existed = self._sources_repo.resolve(collection_id, stable_id) is not None
-        file_id, needs_processing, _claims_purged = _upsert_corpus_file(
-            collection_id,
-            path=path,
-            stable_id=stable_id,
-            # The content hash of the ORIGINAL source bytes, not of the
-            # markdown — `corpus_files.sha256` already holds the latter.
-            source_doc_id=source_sha256[:16],
-            source_sha256_meta=source_sha256,
-            filename=filename,
-            sha256=stored.sha256,
-            file_type=stored.ext.lstrip(".") or None,
-            size_bytes=stored.size_bytes,
-            storage_path=stored.storage_path,
-            sources_repo=self._sources_repo,
-            sp_origin="sharepoint",
-        )
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
+        with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
+            current_id = self._sources_repo.resolve(collection_id, stable_id)
+            if current_id is not None and is_older_revision(modified_at, stored_modified_at):
+                logger.info("sharepoint ingest: a revision older than the stored one was not written")
+                return current_id, False
+            existed = current_id is not None
+            stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
+            file_id, needs_processing, _claims_purged = _upsert_corpus_file(
+                collection_id,
+                path=path,
+                stable_id=stable_id,
+                source_doc_id=source_sha256[:16],
+                source_sha256_meta=source_sha256,
+                filename=filename,
+                sha256=stored.sha256,
+                file_type=stored.ext.lstrip(".") or None,
+                size_bytes=stored.size_bytes,
+                storage_path=stored.storage_path,
+                sources_repo=self._sources_repo,
+                sp_origin="sharepoint",
+            )
+            sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
         if needs_processing:
             from src.ingest.runner import ingest_file
 
@@ -3567,8 +3576,7 @@ class _Ingestor:
                 from src.repositories import corpus_files_repo
 
                 row = corpus_files_repo().get(file_id)
-                reason = ((row or {}).get("processing_detail") or {}).get("reason", "unknown reason")
-                raise RuntimeError(f"ingest_file rejected {filename}: {reason}")
+                raise failure_class.IngestRejected(filename, (row or {}).get("processing_detail"))
         return file_id, not existed
 
     @_within_item_db_bound
@@ -5233,27 +5241,10 @@ def _clear_empty(state: Dict[str, Any], stable_id: str) -> bool:
         return empty_items.pop(stable_id, None) is not None
 
 
-def _doomed_classification(error_class: Optional[str], attempts: int) -> Optional[str]:
-    """Whether ``(error_class, attempts)`` ALONE — no cTag, no
-    ``force_reprocess`` — is trusted doomed, and under which rule.
-
-    Returns a ``reason_type`` (``"doomed"`` for a
-    ``src.ingest.convert.DETERMINISTIC_ERROR_CLASSES`` member at
-    :data:`_DOOMED_SKIP_MIN_ATTEMPTS`, or ``"doomed_after_repeated_<class>"``
-    for a :data:`_REPEATED_FAILURE_ERROR_CLASSES` member — ``timeout``,
-    ``memory_kill``, ``worker_crash`` — at
-    :data:`_DOOMED_SKIP_MIN_ATTEMPTS_REPEATED`, TCRD-296 gap #74), or
-    ``None`` when neither threshold is met yet.
-
-    Shared by :func:`_doomed_skip_reason` (which adds the cTag and
-    ``force_reprocess`` gate before turning this into a live skip decision)
-    and :func:`_retry_backlog_snapshot` (the STANDING backlog view, which is
-    deliberately cTag-blind — see its own docstring): one place decides
-    "is this entry's history enough to trust", so the live skip and the
-    reported backlog count can never silently drift apart.
-    """
+def _doomed_classification(entry: Dict[str, Any]) -> Optional[str]:
     from src.ingest.convert import DETERMINISTIC_ERROR_CLASSES
 
+    error_class, attempts = failure_class.effective_error_class(entry), int(entry.get("attempts", 0))
     if error_class in DETERMINISTIC_ERROR_CLASSES:
         return "doomed" if attempts >= _DOOMED_SKIP_MIN_ATTEMPTS else None
     if error_class in _REPEATED_FAILURE_ERROR_CLASSES:
@@ -5303,7 +5294,7 @@ def _doomed_skip_reason(
         return None
     error_class = entry.get("error_class")
     attempts = int(entry.get("attempts", 0))
-    reason_type = _doomed_classification(error_class, attempts)
+    reason_type = _doomed_classification(entry)
     if reason_type is None:
         return None
     recorded_item = entry.get("item") or {}
@@ -5394,8 +5385,7 @@ async def _process_item(
     convert/anonymize/ingest section on a worker thread; at ``None`` the
     calls are inline, i.e. the pre-parallel path exactly.
     """
-    from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_INGEST_ERROR, ERROR_CLASS_OTHER
-    from src.db_pg import exceeded_statement_bound
+    from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_OTHER
 
     name = str(item.get("name") or "")
     stable_id = f"graph:{item['id']}"
@@ -5549,13 +5539,6 @@ async def _process_item(
 
     name_suffix = Path(name).suffix.lower()
     if name_suffix.lstrip(".") in _unsupported_extensions():
-        # Known-in-advance dead end for the converter (see
-        # `_DEFAULT_UNSUPPORTED_EXTENSIONS`) — classified BEFORE the download
-        # that `convert_unsupported` below still pays for, so a media/BI/
-        # code file never enters the download queue OR the `failed_items`
-        # retry backlog (it would otherwise fail `markitdown` identically on
-        # every future run, forever). Same counters `convert_unsupported`
-        # uses, never `errors`/`convert_failed`.
         stats.note_skipped_unsupported(
             path=None if ctx.anonymize else path,
             item_id=str(item.get("id") or ""),
@@ -5566,13 +5549,10 @@ async def _process_item(
         logger.info("sharepoint crawl: skipping %s — unsupported file type, no download attempted", path)
         return
 
+    if await purview_labels.screen(item, target, ctx, transport, ingestor, pool, stats, state):
+        return
+
     mime = str((item.get("file") or {}).get("mimeType") or "")
-    # In flight from here to the end of the function — the download/convert/
-    # ingest span, i.e. the part slow enough to be worth SHOWING an admin
-    # watching live (owner-frustration fix, 2026-09-01). `outcome_label`
-    # names how it ended for the `activity.recent` list; the `finally`
-    # guarantees exactly one `exit_item_activity` per `enter_item_activity`,
-    # whatever branch below returns or raises.
     activity_token = stats.enter_item_activity(path)
     outcome_label = "error"
     #: Which conversion-rescue-chain rung succeeded for THIS item, if any —
@@ -5770,7 +5750,7 @@ async def _process_item(
                 target=target,
                 item=item,
                 path=path,
-                error_class=ERROR_CLASS_OTHER if exceeded_statement_bound(exc) else ERROR_CLASS_INGEST_ERROR,
+                error_class=failure_class.ingest_error_class(exc),
                 detail=detail,
                 content_sha=prepared.source_sha256,
             )
@@ -6182,7 +6162,7 @@ async def _retry_failed_items(
     failed_items: Dict[str, Any] = state.setdefault("failed_items", {})
     pending = [
         (stable_id, entry)
-        for stable_id, entry in failed_items.items()
+        for stable_id, entry in sorted(failed_items.items(), key=lambda pair: pair[1].get("last_failed_at") or "")
         if entry.get("state_key") == target.state_key
         and isinstance(entry.get("item"), dict)
         and (include_given_up or not entry.get("given_up"))
@@ -7186,13 +7166,12 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     """
     from connectors.sharepoint.facts_extraction import (
         enqueue_facts_extraction_passes,
-        facts_extraction_readiness,
         streamed_pass_suppressed_by_provider_limit,
     )
+    from connectors.sharepoint.facts_gate import streamed_pass_ready
 
     try:
-        usable, _error = facts_extraction_readiness()
-        if not usable:
+        if not streamed_pass_ready():
             logger.debug(
                 "sharepoint crawl: connection %s — extraction.facts.stream_every is set but facts extraction "
                 "is not usable yet — not enqueueing a streamed pass",
@@ -7385,14 +7364,6 @@ async def _run_crawl_async(
     run_generation: Optional[int] = None,
 ) -> Dict[str, Any]:
     connection_id = str(connection["id"])
-    # The stale-stop clear used to happen HERE, but that only ever covered
-    # the inline path — a large site's auto-parallel planner (2026-09-03
-    # design §4.3) never calls this function at all, so its own trigger
-    # never cleared anything. It now happens exactly ONCE, in
-    # `run_builtin_crawl` (`_clear_stale_stop_for_trigger`), before the
-    # inline-vs-sharded decision is even made, so both paths are covered by
-    # the same call — never repeated here.
-    #
     # `run_generation` is what that same trigger CLAIMED (issue #2333).
     # Carrying it into the watcher is what stops THIS handler once a newer
     # trigger claims the connection — an inline crawl has no shard children
@@ -7498,6 +7469,7 @@ async def _run_crawl_async(
                 for target in targets:
                     if target.root_item_id == source_scope_id:
                         _remember_scope_rel_root(connection_id, scope, target.root_path)
+                site_registration.remember_site_drive_ids(connection_id, scope, targets)
 
                 min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
                 ctx = _ScopeContext(
@@ -7551,6 +7523,8 @@ async def _run_crawl_async(
             # processes before the (potentially long) facts stage below runs,
             # rather than leaving them idle for its whole duration.
             convert_pool.shutdown()
+
+        site_check = await site_registration.check_revoked_after_crawl(connection, scopes, scope_errors)
 
         # `extraction.facts.stream_every`'s tail flush — once more, right as
         # enumeration finishes, so a remainder of ingested files smaller than
@@ -7623,6 +7597,7 @@ async def _run_crawl_async(
     report = stats.report(max_file_mb=max_file_mb)
     report["connection_id"] = connection_id
     report["scope_errors"] = scope_errors
+    report.update(site_registration.report_fields(site_check))
     report["retry_backlog"] = _retry_backlog_snapshot(state)
     # Both LLM stages' numbers ride in the SAME report and the SAME
     # `extraction_runs` row: one run, one set of counters. `ner_usage` and
@@ -7983,6 +7958,7 @@ def run_builtin_crawl(payload: dict) -> dict:
 
     if payload.get("resync"):
         _apply_resync(str(connection_id), job_id=payload.get("job_id"))
+    site_registration.sweep_purged_site_leftovers(str(connection_id))
 
     # Exactly ONCE per top-level trigger (before the inline-vs-sharded
     # decision, so both branches of `_plan_or_run_inline` are covered by the
@@ -8544,13 +8520,10 @@ async def _plan_or_run_inline(
         try:
             targets = await _drive_targets(transport, scope)
         except (CrawlError, SharePointGraphError) as exc:
-            # One scope's misconfiguration (or a Graph outage) is exactly
-            # the case the inline path's own per-scope isolation already
-            # handles (`scope_errors`) — a half-built plan missing one
-            # scope's coverage would be worse than falling all the way back.
             recorder.finish_planning_as_inline_fallback(reason=f"scope resolution failed: {exc}")
             return await _inline()
         targets_of_scope[str(scope.get("source_scope_id"))] = list(targets)
+        site_registration.remember_site_drive_ids(connection_id, scope, targets)
         for target in targets:
             all_targets.append(target)
             scope_of_state_key[target.state_key] = scope
@@ -9347,6 +9320,8 @@ _AGGREGATE_COUNTER_FIELDS = (
     "permission_skips",
     "delta_resyncs",
     "excluded_subtree_skips",
+    "label_skips",
+    "label_reads",
     "filtered_by_age",
     "age_unknown",
     "item_retry_given_up",

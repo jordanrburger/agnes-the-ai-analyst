@@ -400,7 +400,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     """The collection ids the caller may access (fail-closed).
 
     Resolves the set **once** via ``accessible_collection_ids`` (admin -> None
-    => every collection; ``SessionPrincipal`` co-session callers get their
+    => every collection; restricted principals get their
     intersection set; other non-admins get granted collections plus the ones
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.
@@ -653,7 +653,7 @@ async def search_collections(
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
     turn_marks.note_files(r.get("file_id") for r in results)
-    payload: dict = {"results": results, "retrieval": retrieval_mode()}
+    payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -1128,6 +1128,7 @@ def delete_collection(
         file_corpora_repo().soft_delete(collection_id)
     try:
         _schedule_derived_purge(collection_id)
+        _schedule_content_purge(collection_id)
     except Exception:
         file_corpora_repo().restore(collection_id)
         raise
@@ -1187,6 +1188,16 @@ def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None
             delete_corpus_file(blob)
 
 
+def _schedule_content_purge(collection_id: str, mode: str = "all", release: dict | None = None) -> None:
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "collections-purge",
+        payload={"corpus_id": collection_id, "purge_content": mode, **(release or {})},
+        idempotency_key=f"collections-purge:{collection_id}:content:{mode}",
+    )
+
+
 def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:
     """Post-step (outside the deleting transaction, spec §6) after a
     ``corpus_files`` row is hard-deleted here: its claims already cascaded
@@ -1212,9 +1223,9 @@ def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:
     immediate-delete behavior an admin deleting a file expects is both safe
     and correct here.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not graph_enabled():
         return
     try:
         from src.repositories import RequiresPostgresBackend, graph_repo
@@ -1257,9 +1268,9 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
     a no-op with zero DB round trips when the ``facts`` flag is off, and a
     DuckDB-backed instance can never have claims to begin with.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not graph_enabled():
         return 0
     try:
         from src.repositories import RequiresPostgresBackend, graph_repo

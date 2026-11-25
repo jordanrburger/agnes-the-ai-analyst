@@ -1,4 +1,4 @@
-import { Avatar } from '@keboola/design'
+import { PersonAvatar } from '../../../patterns/PersonAvatar'
 import { AgentAvatar } from '../../../patterns/AgentAvatar'
 import type { MentionOption } from './mentions'
 
@@ -7,7 +7,7 @@ export const MentionRow = ({ option, agentId }: { option: MentionOption; agentId
     {option.kind === 'agent' ? (
       <AgentAvatar seed={agentId} size={20} />
     ) : (
-      <Avatar aria-hidden size={20} user={{ name: option.label, email: option.detail }} />
+      <PersonAvatar aria-hidden size={20} user={{ name: option.label, email: option.detail }} />
     )}
     <span className="tw:truncate tw:font-medium" title={option.label}>
       {option.label}

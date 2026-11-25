@@ -527,6 +527,7 @@ class TestSharePointSourceCard:
         from src.repositories import source_connections_repo
 
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         configured: dict = {}
 
         def _fake_get_value(*keys, default=None):
@@ -561,7 +562,7 @@ class TestSharePointSourceCard:
             assert g["facts_extraction_ready"] is False
             assert g["facts_extraction_unready_switch"] == "graph.enabled"
 
-            configured["facts"] = {"enabled": True}
+            monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
             g = _gate()
             assert g["facts_extraction_ready"] is True
             assert g["facts_extraction_unready_switch"] is None

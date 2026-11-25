@@ -31,7 +31,7 @@
   font-size: var(--fs-18, 18px);
   font-weight: var(--fw-650, 650);
   letter-spacing: -0.01em;
-  line-height: 24px;
+  line-height: var(--lh-18, 24px);
 }
 
 .list-pane-header__actions {
@@ -127,6 +127,7 @@
   margin-left: 5px;
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   font-variant-numeric: tabular-nums;
   font-weight: var(--fw-500, 500);
 }
@@ -137,11 +138,15 @@
   align-self: center;
   margin-left: 6px;
   border-radius: var(--ds-radius-pill);
-  background: var(--ds-primary);
+  background: var(--ds-action);
 }
 
 .list-pane-header__search {
   padding: 0 var(--lph-edge) 8px;
+}
+
+.list-pane-header__bar + .list-pane-header__search {
+  padding-top: 12px;
 }
 
 .list-pane-header__search input[type='search']::-webkit-search-cancel-button {

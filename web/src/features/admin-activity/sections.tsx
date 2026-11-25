@@ -99,16 +99,23 @@ function resourceTypeOf(resource: string | null | undefined): string | undefined
   return at > 0 ? resource.slice(0, at + 1) : undefined
 }
 
-function asText(value: unknown): string {
+function asText(value: unknown, labels?: Record<string, string>): string {
   if (value == null || value === '') return ''
+  let text: string
   if (typeof value === 'string') {
     try {
-      return JSON.stringify(JSON.parse(value), null, 2)
+      text = JSON.stringify(JSON.parse(value), null, 2)
     } catch {
-      return value
+      text = value
     }
-  }
-  return JSON.stringify(value, null, 2)
+  } else text = JSON.stringify(value, null, 2)
+  for (const [key, label] of Object.entries(labels ?? {}))
+    text = text.split(JSON.stringify(key)).join(JSON.stringify(`${label} (${key})`))
+  return text
+}
+
+function resourceOf(row: ActivityRow): string {
+  return (row.resource && row.group_labels?.[row.resource]) || row.resource || '—'
 }
 
 function userOf(row: ActivityRow): string {
@@ -193,7 +200,7 @@ const COLUMNS: Column<ActivityRow>[] = [
   },
   { id: 'source', header: 'Source', cell: (row) => row.source || '—' },
   { id: 'action', header: 'Action', cell: (row) => row.action || '—' },
-  { id: 'resource', header: 'Resource', cell: (row) => row.resource || '—' },
+  { id: 'resource', header: 'Resource', cell: (row) => resourceOf(row) },
   { id: 'duration', header: 'Duration', cell: durationOf },
   { id: 'result', header: 'Result', cell: (row) => row.result || '—' },
 ]
@@ -212,9 +219,9 @@ function EventDetail({
     onClose()
   }
   const resourceType = resourceTypeOf(row?.resource)
-  const params = asText(row?.params)
-  const before = asText(row?.params_before)
-  const outcome = asText(row?.result_payload)
+  const params = asText(row?.params, row?.group_labels)
+  const before = asText(row?.params_before, row?.group_labels)
+  const outcome = asText(row?.result_payload, row?.group_labels)
   return (
     <SidePanel
       open={row !== null}
@@ -252,7 +259,7 @@ function EventDetail({
               { label: 'When', value: <Timestamp value={row.timestamp ?? null} /> },
               { label: 'User', value: userOf(row) },
               { label: 'Source', value: row.source || '—' },
-              { label: 'Resource', value: row.resource || '—' },
+              { label: 'Resource', value: resourceOf(row) },
               { label: 'Duration', value: durationOf(row) },
               {
                 label: 'Result',

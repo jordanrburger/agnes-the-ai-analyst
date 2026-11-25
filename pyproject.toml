@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "2026.46.0"
+version = "2026.48.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -118,6 +118,7 @@ dependencies = [
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
     "kbcstorage>=0.9.0",
+    "playwright>=1.40.0",
     "defusedxml>=0.7.1",
     "boto3>=1.34",
     "eth-account>=0.13.0",
@@ -136,7 +137,9 @@ server = [
     "adbc-driver-snowflake>=1.0.0",
     "soxr>=0.5",
     "resvg-py>=0.5.0",
+    "ironcalc==0.9.1+agnes.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "websockets>=13",
+    "regex>=2026.5.9",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release
@@ -401,12 +404,7 @@ dev = [
     # too; see the matching entry in `[tool.uv] dev-dependencies` below).
     "boto3>=1.34",
     "aiohttp>=3.14.4",
-    # mypy — required, not optional tooling: tests/test_exhaustiveness_gate.py
-    # runs it over the typed core (scripts/typecheck-core.sh) so that
-    # `typing.assert_never` blocks a dropped dispatch arm in CI instead of
-    # only tripping if the missing arm is reached at runtime. The repo-wide
-    # mypy step in ci.yml stays advisory; this is the part that gates.
-    "mypy>=1.11",
+    "mypy==2.3.1",
     # ruff — the post-edit hook (`scripts/post-edit-quality.sh`) and the
     # pre-push lint run whatever ruff the venv has. Without it here a plain
     # `uv pip install ".[dev,server]"` venv has none, the hook fails on every
@@ -449,7 +447,17 @@ exclude = ["src/_builtin_marketplace"]
 # `src/initial_workspace.py::resolve_seed_file`. See
 # `docs/seed-repo-contract.md` for the contract.
 
+[tool.mypy]
+ignore_missing_imports = true
+explicit_package_bases = true
+follow_imports = "silent"
+exclude = [
+    "^src/_builtin_marketplace/",
+    "^app/initial_workspace_default/",
+]
+
 [tool.ruff]
+required-version = "==0.16.8"
 line-length = 120
 target-version = "py313"
 
@@ -520,6 +528,14 @@ override-dependencies = ["urllib3>=2.7.0", "google-auth>=2.56.0,<3", "cryptograp
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+ironcalc = [
+    { url = "https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-0.9.1%2Bagnes.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'" },
+    { url = "https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-0.9.1%2Bagnes.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'" },
+    { url = "https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-0.9.1%2Bagnes.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'" },
+    { url = "https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-0.9.1%2Bagnes.1-cp311-cp311-macosx_11_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.11'" },
+    { url = "https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-0.9.1%2Bagnes.1-cp312-cp312-macosx_11_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.12'" },
+    { url = "https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-0.9.1%2Bagnes.1-cp313-cp313-macosx_11_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.13'" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
@@ -527,4 +543,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "f32d9ad1f47781ae814e889ef16b98102333507c09b6ab2fff8bd788def1a80b"
+released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"

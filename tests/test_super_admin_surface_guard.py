@@ -141,7 +141,7 @@ OWNER_SCOPED_MODULES = (
 )
 
 ADMIN_PREDICATES = frozenset(
-    {"is_user_admin", "_is_admin", "is_admin_session", "is_unrestricted_admin", "caller_admin"}
+    {"is_user_admin", "_is_admin", "is_admin_session", "is_unrestricted_admin", "caller_admin", "admin_reach"}
 )
 
 PRIVATE_REACH_HELPERS = frozenset(
@@ -160,40 +160,66 @@ PRIVATE_REACH_HELPERS = frozenset(
 )
 
 ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
+    "app/api/agent_builder_page.py:_page_context": "viewer flag on the caller's own builder page",
     "app/api/agent_runtime.py:require_agent_usage_principal": "loads the agent for usage totals; the run transcript "
     "behind it is gated by Transcript access",
     "app/api/agent_runtime.py:get_agent_usage": "per-caller token counts, Agnes usage that content admins keep",
     "app/api/agent_runtime.py:list_agent_runs": "the admin flag only decides whether a cancel button shows",
     "app/api/agent_runtime.py:get_agent_run": "the admin flag only decides whether a cancel button shows",
+    "app/api/agent_settings_changes.py:change_agent_settings": "the admin flag only widens where the caller may place the agent in the org structure",
+    "app/api/agent_settings_changes.py:confirm_settings_change": "the admin flag only widens where the caller may place their own agent in the org structure",
+    "app/api/agent_settings_changes.py:undo_settings_change": "the admin flag only widens where the caller may place their own agent in the org structure",
+    "app/api/agent_settings_changes.py:undo_settings_change_in_chat": "the admin flag only widens where the owner may place their agent in the org structure",
+    "app/api/agent_settings_fields.py:_artifact_plan": "goes through effective_level, which applies the reach rule",
+    "app/api/agent_settings_fields.py:_share_targets": "group names the agent's owner may share into",
     "app/api/agent_templates.py:list_agent_templates": "whether the caller's own share needs approval",
     "app/api/agent_templates.py:_data_matches": "whether the caller reaches a suggested data package",
     "app/api/agents_admin.py:_instructions_artifact": "goes through effective_level, which applies the reach rule",
+    "app/api/agents_admin.py:_validated_place_values": "the admin flag only widens where the caller may place an agent in the org structure",
+    "app/api/agents_admin.py:_refuse_beyond_creator": "write gate on the caller's own agent, no content returned",
     "app/api/agents_admin.py:_agent_picker_rows": "manage flag on system agents",
     "app/api/agents_admin.py:agents_index": "phase timing for admins",
     "app/api/agents_admin.py:save_agent_as_template": "share targets for the caller's own template",
     "app/api/agents_admin.py:duplicate_agent": "keeps attachments after _load_agent applied the reach rule",
     "app/api/agents_admin.py:set_agent_scope": "owner-only write",
     "app/api/agents_admin.py:caller_admin": "the cached flag; disclosure uses caller_reaches",
+    "app/api/artifact_watches.py:list_watches": "watch rows of an artifact the read gate admitted, no content returned",
     "app/api/artifacts.py:rerun_code_review": "re-runs a review on an artifact the caller manages",
-    "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; the route needs a super admin",
+    "app/api/artifacts.py:_viewer_context": "the caller's admin flag for the viewer's menu on an artifact the read "
+    "gate admitted; it grants nothing and every admin action re-checks on the server",
+    "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; guard_ownership_transfer limits a "
+    "content admin to a deactivated owner's artifacts",
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
+    "app/api/artifacts_handover.py:_transfer_one": "moves through guard_ownership_transfer and returns an outcome, an error and warning codes, never a title; titles come from the read-aware title view",
+    "app/api/artifacts_handover.py:precheck": "the same re-check under the lock for each artifact of a bulk reassign",
     "app/api/collections.py:_maybe_auto_share_admin_upload": "the admin's own upload",
     "app/api/data_apps.py:_require_owner_or_admin": "delete, no content returned",
     "app/api/data_apps.py:_require_admin_for_size": "runtime size of the caller's app",
     "app/api/data_apps.py:_collaborator_subject": "data identity of an app the caller already edits",
     "app/api/data_apps.py:list_data_apps": "rows are filtered by can_view_data_app",
     "app/api/data_apps.py:create_data_app": "quota for the caller's own app",
+    "app/api/data_apps.py:_refuse_taken_slug": "answers only that a slug is taken, no content returned",
+    "app/api/data_apps.py:_trash_visible_to": "decides who sees a trashed app's row; admin_reach is the elevation-aware check",
+    "app/api/data_apps.py:restore_data_app": "owner or admin write, no content returned",
     "app/api/data_apps_identity.py:plan_identity_change": "only an admin binds an app the caller already edits to a service account; no content returned",
     "app/api/data_apps_tables.py:delete_data_app_table": "purge of an orphaned table, no content returned",
     "app/api/data_apps_tables.py:_packages_visible_to": "package names in an error",
     "app/artifacts/access.py:admin_level_narrowed": "only picks the wording of a refusal, grants nothing",
+    "app/artifacts/page_context.py:page_context": "page flags on an artifact the read gate admitted",
+    "app/artifacts/page_context.py:_data_panel": "page flags on an artifact the read gate admitted",
     "app/artifacts/watch_delivery.py:_subscriber_level": "goes through effective_level, which applies the reach rule",
-    "app/chat/approval_actions.py:_group_label": "labels for the caller's own approval card",
+    "app/chat/approval_actions.py:_group_target": "labels for the caller's own approval card",
     "app/chat/approval_actions.py:_user_label": "labels for the caller's own approval card",
     "app/chat/workspace_prompt.py:resolve_prompt_user": "the caller's own workspace prompt",
+    "app/chat/workflow_designer.py:_session_owner": "only sets the designer session owner's admin flag; "
+    "require_designer_access reads the workflow through effective_level, which applies the reach rule",
     "app/api/sharing.py:list_share_targets": "group names the caller may share into",
+    "app/api/sharing.py:_refuse_if_trashed_data_app": "refuses a share change on a trashed app, no content returned",
     "app/api/sharing.py:_locked_groups": "group names on an item _require_owned admitted",
     "app/api/sharing.py:put_share_state": "share targets after _require_owned applied the reach rule",
+    "app/api/sharing.py:_guard_service_app_share": "only refuses a non-admin who adds a group to a Service app "
+    "_require_owned already admitted; returns no content",
+    "app/api/store.py:list_owners": "admin_listing_scope applies the reach rule",
     "app/api/store.py:list_entities": "store_audience leaves out private items",
     "app/api/store.py:entity_detail_payload": "after _enforce_visibility applied the reach rule",
     "app/api/store.py:update_entity_from_markdown": "write, no content returned",
@@ -203,7 +229,7 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/store.py:_update_entity_locked": "write, no content returned",
     "app/api/store.py:_restore_version_locked": "write, no content returned",
     "app/api/store.py:request_entity_verification": "write, no content returned",
-    "app/api/store.py:delete_entity": "delete, no content returned",
+    "app/api/store.py:_delete_entity_locked": "delete, no content returned",
 }
 
 

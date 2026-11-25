@@ -1,0 +1,16 @@
+{
+  "apply": [
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed",
+    "0553_artifact_guest_reads",
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role",
+    "0556_graph_match_keys",
+    "0557_graph_match_key_sources",
+    "0558_issue_connectors",
+    "0559_issue_connector_filing",
+    "0560_issue_connector_feed",
+    "0561_issue_connector_responder"
+  ],
+  "stamp": "0562_kr_share_stops"
+}

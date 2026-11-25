@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 from src.db_transient import is_transient_db_error
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicRun
@@ -23,6 +24,7 @@ from src.session_analysis.naming import (
 )
 from src.session_analysis.signals import ORGANISATION_KINDS
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
+from src.session_telemetry.clients import STORED_CLIENTS
 
 PLACEMENTS = ("placed", "unplaced", "probe")
 _REBUILD_ATTEMPTS = 5
@@ -43,9 +45,51 @@ CURRENT_SIGNAL_SQL = (
     "AND cap.thread_id = ms.thread_id AND cap.status = 'complete'), ms.prompt_version)"
 )
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
+_STORED = ", ".join(f"'{client}'" for client in STORED_CLIENTS)
+
+
+_EFFECTIVE_SQL = (
+    "CASE WHEN sc.owner_restricted AND coalesce(sc.override_decision, sc.decision) = 'normal' THEN 'restrict' "
+    "ELSE coalesce(sc.override_decision, sc.decision) END"
+)
+
+
+_CHECKED_SQL = "sc.rated_at IS NOT NULL AND sc.content_seen_at IS NOT NULL AND sc.error_mark IS NOT TRUE"
+
+
+def _sensitivity_gate_active() -> bool:
+    from app.instance_config import get_session_sensitivity_config
+
+    return get_session_sensitivity_config() is not None
+
+
+def not_held_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    cleared = (
+        f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source AND sc.thread_id = {alias}.thread_id"
+    )
+    channel = (
+        f"({alias}.source = 'chat' AND EXISTS (SELECT 1 FROM chat_sessions ch WHERE ch.id = {alias}.thread_id "
+        "AND ch.channel_thread_id IS NOT NULL))"
+    )
+    return (
+        f"({alias}.source NOT IN ('analyst', 'chat') OR {channel} "
+        f"OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal' AND {_CHECKED_SQL}))"
+    )
 
 
 def not_private_sql(alias: str) -> str:
+    return not_held_sql(alias) + " AND " + not_private_only_sql(alias)
+
+
+def session_content_visible_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    return f"({alias}.source IS NULL OR {not_held_sql(alias)})"
+
+
+def not_private_only_sql(alias: str) -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
@@ -53,12 +97,29 @@ def not_private_sql(alias: str) -> str:
         f"(SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' AND pf.thread_id = {alias}.thread_id) "
         "IS NOT NULL THEN pc.user_id = (SELECT pf.user_id FROM session_facets pf WHERE pf.source = 'analyst' "
         f"AND pf.thread_id = {alias}.thread_id) "
-        "WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ('claude_code', 'codex') "
+        f"WHEN EXISTS (SELECT 1 FROM client_sessions ps WHERE ps.client IN ({_STORED}) "
         f"AND ps.client_session_id = {alias}.thread_id AND ps.owner_user_id IS NOT NULL) "
         "THEN pc.user_id IN (SELECT ps.owner_user_id FROM client_sessions ps "
-        f"WHERE ps.client IN ('claude_code', 'codex') AND ps.client_session_id = {alias}.thread_id) "
+        f"WHERE ps.client IN ({_STORED}) AND ps.client_session_id = {alias}.thread_id) "
         "ELSE true END)"
     )
+
+
+def started_by_sql(facet: str) -> str:
+    unattended = ", ".join(f"'{kind}'" for kind in sorted(UNATTENDED_TRIGGER_KINDS))
+    return (
+        f"CASE WHEN {facet}.source <> 'chat' THEN 'person' ELSE coalesce("
+        "(SELECT CASE WHEN bool_or(r.trigger_kind IN ('chat', 'manual')) THEN 'person' "
+        f"WHEN bool_or(r.trigger_kind IN ({unattended})) THEN 'automated' "
+        "WHEN bool_or(r.trigger_kind = 'api') THEN 'api' END "
+        f"FROM agent_runs r WHERE r.session_id = {facet}.thread_id), "
+        f"(SELECT 'automated' FROM chat_sessions s WHERE s.id = {facet}.thread_id "
+        "AND s.delegated_from IS NOT NULL), 'person') END"
+    )
+
+
+def interactive_sql(facet: str) -> str:
+    return f"({started_by_sql(facet)} = 'person' AND coalesce({facet}.turn_count, 1) > 0)"
 
 
 WindowOn = Literal["conversation_end", "conversation_start"]
@@ -66,7 +127,8 @@ WindowOn = Literal["conversation_end", "conversation_start"]
 
 def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
     return (
-        "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
+        "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, f.turn_count, "
+        "f.conversation_start, "
         "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
         "p.theme_id, "
         "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
@@ -81,7 +143,8 @@ def _window_conversations(window_on: WindowOn = "conversation_end") -> str:
 def _conversation_outcomes_sql(window_on: WindowOn) -> sa.TextClause:
     return sa.text(
         "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
-        "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id "
+        "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id, "
+        f"{interactive_sql('c')} AS interactive "
         f"FROM ({_window_conversations(window_on)}) c "
         "LEFT JOIN session_topics t ON t.run_id = c.run_id AND t.topic_id = c.cluster_id "
         "ORDER BY c.source, c.thread_id"
@@ -134,6 +197,16 @@ def _unplaced_health_sql(window_on: WindowOn) -> sa.TextClause:
         + _HEALTH_COLUMNS
         + "FROM (SELECT 1) one LEFT JOIN health h ON TRUE LEFT JOIN failure_mix fm ON TRUE "
         "LEFT JOIN signal_mix sm ON TRUE"
+    )
+
+
+def _weekly_trend_sql(path_column: str) -> sa.TextClause:
+    return sa.text(
+        f"SELECT w.{path_column} AS node_id, "
+        "CAST(floor(extract(epoch FROM (w.conversation_start - CAST(:since AS timestamptz))) / 604800) AS integer) "
+        "AS bucket, count(*) AS conversations, count(*) FILTER (WHERE w.task_succeeded) AS succeeded "
+        f"FROM ({_window_conversations('conversation_start')}) w WHERE w.{path_column} IS NOT NULL "
+        "GROUP BY 1, 2"
     )
 
 
@@ -516,6 +589,18 @@ class SessionTaxonomyPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(_health_sql(path_column, window_on), params).mappings().all()
         return [_node_health(dict(row)) for row in rows]
+
+    def node_weekly_trend(self, *, level: str, since: datetime, until: datetime) -> dict[str, dict[int, dict[str, int]]]:
+        path_column = HEALTH_LEVELS[level]
+        trends: dict[str, dict[int, dict[str, int]]] = {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(_weekly_trend_sql(path_column), {"since": since, "until": until}).mappings()
+            for row in rows:
+                trends.setdefault(row["node_id"], {})[int(row["bucket"])] = {
+                    "conversations": int(row["conversations"]),
+                    "succeeded": int(row["succeeded"]),
+                }
+        return trends
 
     def unplaced_health(
         self, *, since: datetime, until: datetime, window_on: WindowOn = "conversation_end"

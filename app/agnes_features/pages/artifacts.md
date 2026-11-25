@@ -321,8 +321,9 @@ describe how an assistant should read and comment on an artifact;
   with a standing instruction, or to a URL.
 - **Assistant skills** — the built-in `artifact-publisher` plugin (skills
   `artifact-publisher`, `artifact-live-data`, `artifact-collaboration`,
-  `artifact-content-systems`) teaches Claude Code and other assistants to
-  publish, review and wire live data.
+  `artifact-content-systems`, `artifact-outreach`) teaches Claude Code and
+  other assistants to publish, review, wire live data and send documents to
+  people outside the organisation.
 
 ## What's next {#next}
 

@@ -39,6 +39,8 @@ const KINDS: Record<string, KindStyle> = {
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
+  artifact_ownership_offer: { label: 'Ownership offer', glyph: 'doc', tone: 'library' },
+  artifact_ownership_answered: { label: 'Offer answered', glyph: 'doc', tone: 'library' },
   artifact_share: { label: 'Shared with you', glyph: 'doc', tone: 'library' },
   artifact_watch: { label: 'Watch', glyph: 'doc', tone: 'library' },
   store_verification: { label: 'Store', glyph: 'plugins', tone: 'plugin' },
@@ -52,10 +54,17 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   service_problem: { label: 'Service problem', glyph: 'connection', tone: 'neutral' },
+  telemetry_identities_unowned: {
+    label: 'Telemetry identities',
+    glyph: 'connection',
+    tone: 'neutral',
+  },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
   issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },
   issue_responder: { label: 'Assigned to your team', glyph: 'flag', tone: 'neutral' },
+  issue_responder_reply: { label: 'New reply', glyph: 'flag', tone: 'neutral' },
+  issue_connector_paused: { label: 'Issue Connector', glyph: 'flag', tone: 'neutral' },
   data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
@@ -69,6 +78,9 @@ const KINDS: Record<string, KindStyle> = {
   memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  memory_question_ask: { label: 'Question you may know', glyph: 'memory', tone: 'memory' },
+  memory_owner_digest: { label: 'Waiting on you', glyph: 'memory', tone: 'memory' },
+  open_question_resolved: { label: 'Your question was answered', glyph: 'memory', tone: 'memory' },
   memory_sensitive_archive: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   decision_confirmation_requested: {
     label: 'Decision waiting for your confirmation',
@@ -94,6 +106,11 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   metric_owner: { label: 'Metric needs your attention', glyph: 'metric', tone: 'neutral' },
+  certified_query_recertified: {
+    label: 'Certified query certified again',
+    glyph: 'metric',
+    tone: 'neutral',
+  },
   certification_request_resolved: {
     label: 'Your certification request',
     glyph: 'metric',
@@ -102,6 +119,13 @@ const KINDS: Record<string, KindStyle> = {
   semantic_sync_prune_skipped: { label: 'Semantic layer sync', glyph: 'metric', tone: 'neutral' },
   knowledge_report: { label: 'Reported in Brain', glyph: 'flag', tone: 'neutral' },
   knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
+  help_record: { label: 'Did it help?', glyph: 'agent', tone: 'agent' },
+  directory_correction_decided: { label: 'Directory correction', glyph: 'flag', tone: 'neutral' },
+  capability_evidence: { label: 'Did it help?', glyph: 'agent', tone: 'agent' },
+  directory_correction_confirm: { label: 'Confirm a correction', glyph: 'flag', tone: 'neutral' },
+  capability_proposal: { label: 'Capability', glyph: 'agent', tone: 'neutral' },
+  chat_approval: { label: 'Approval in a conversation', glyph: 'chat', tone: 'agent' },
+  chat_question: { label: 'Question in a conversation', glyph: 'chat', tone: 'agent' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
@@ -115,6 +139,8 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   semantic_reports: { label: 'Wrong-answer report', glyph: 'flag', tone: 'neutral' },
   certification_requests: { label: 'Certification request', glyph: 'metric', tone: 'neutral' },
   data_requests: { label: 'Data request', glyph: 'flag', tone: 'neutral' },
+  directory_corrections: { label: 'Directory correction', glyph: 'flag', tone: 'neutral' },
+  orphaned_agents: { label: 'Agent without an active owner', glyph: 'agent', tone: 'agent' },
   source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
   open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
   memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
@@ -143,6 +169,8 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   semantic_reports: 'Wrong-answer reports',
   certification_requests: 'Certification requests',
   data_requests: 'Data requests',
+  directory_corrections: 'Directory corrections',
+  orphaned_agents: 'Agents without an active owner',
   source_gaps: 'Source gaps',
   open_questions: 'Open questions',
   memory_review: 'Memory review',
@@ -160,6 +188,8 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
   semantic_reports: ['wrong-answer report', 'wrong-answer reports'],
   certification_requests: ['certification request', 'certification requests'],
   data_requests: ['data request', 'data requests'],
+  directory_corrections: ['directory correction', 'directory corrections'],
+  orphaned_agents: ['agent without an active owner', 'agents without an active owner'],
 }
 
 export function olderLabel(queue: string, count: number | null): string {

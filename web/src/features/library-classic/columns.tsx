@@ -1,4 +1,5 @@
-import { Avatar, Tooltip } from '@keboola/design'
+import { Tooltip } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { Building2, Lock, User } from '@keboola/design/icons'
 import { displayName, isOrganizationOwner, ORGANIZATION_OWNER } from './display'
 import { Fragment, type MouseEvent, type ReactNode } from 'react'
@@ -528,7 +529,7 @@ export function cardAttention(entry: Entry): string {
 function WhoMark({ who }: { who: string }) {
   if (who === 'You') return <User {...ICON} />
   if (who === ORGANIZATION_OWNER) return <Building2 {...ICON} />
-  return <Avatar aria-hidden user={{ name: who, email: undefined }} size={20} />
+  return <PersonAvatar aria-hidden user={{ name: who, email: undefined }} size={20} />
 }
 
 function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {

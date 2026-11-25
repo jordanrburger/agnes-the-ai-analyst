@@ -24,7 +24,6 @@ export interface IssueQueuePage {
   categorizes?: boolean | null
   mirrorGap: MirrorGap[]
   responderQueue: boolean
-  sharedWithMe: boolean
 }
 
 export interface IssueMutationResult {
@@ -37,14 +36,12 @@ function toPage(envelope: {
   categorizes?: boolean | null
   mirror_gap?: MirrorGap[] | null
   responder_queue?: boolean | null
-  shared_with_me?: boolean | null
 }): IssueQueuePage {
   return {
     rows: envelope.data,
     categorizes: envelope.categorizes,
     mirrorGap: envelope.mirror_gap ?? [],
     responderQueue: envelope.responder_queue === true,
-    sharedWithMe: envelope.shared_with_me === true,
   }
 }
 
@@ -105,6 +102,12 @@ export function issuesApi(api: ApiClient) {
           body: { resolution_note: note === '' ? null : note, version },
         }),
       ) as Promise<IssueMutationResult>,
+    escalate: (id: string): Promise<{ report: IssueQueueRow }> =>
+      unwrap(
+        api.POST('/api/issues/{issue_id}/escalate', {
+          params: { path: { issue_id: id } },
+        }),
+      ),
     awaitingReporterAssigned: (
       id: string,
       waiting: boolean,

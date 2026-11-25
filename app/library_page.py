@@ -37,9 +37,9 @@ def show_unverified_trust() -> bool:
 
 
 def facts_repo_if_available() -> Any | None:
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not graph_enabled():
         return None
     try:
         from src.repositories import graph_repo
@@ -58,10 +58,10 @@ _ENTITY_FACET_LABELS = {
 
 
 def _entity_facet_spec() -> list[tuple[str, str, str]]:
-    from app.api.graph import DEFAULT_FACET_TYPES
+    from app.api.graph import configured_facet_types, ontology_facet_types
 
     out: list[tuple[str, str, str]] = []
-    for fact_type in DEFAULT_FACET_TYPES:
+    for fact_type in configured_facet_types() or ontology_facet_types():
         mapped = _ENTITY_FACET_LABELS.get(fact_type)
         if mapped:
             out.append((fact_type, mapped[0], mapped[1]))
@@ -294,6 +294,7 @@ class LibraryPageModel:
 
 def load_library_page(user: dict, request, conn, destination) -> LibraryPageModel:
     from app.auth_context import CREDENTIAL_SESSION, build_auth_context
+    from app.instance_config import get_knowledge_enabled
     from app.library_model import LibraryQuery, build_library_model
     from app.services.journey import mark_journey
 
@@ -301,7 +302,16 @@ def load_library_page(user: dict, request, conn, destination) -> LibraryPageMode
     if auth.credential == CREDENTIAL_SESSION:
         mark_journey(auth.account_id, explored_stack=True)
     narrowed_to = destination.sections if destination is not None else ()
-    model = build_library_model(auth, LibraryQuery(sections=narrowed_to, with_graph_detail=True), conn)
+    model = build_library_model(
+        auth,
+        LibraryQuery(
+            sections=narrowed_to,
+            with_graph_detail=not narrowed_to or "files" in narrowed_to,
+            with_definitions=(destination is None and not get_knowledge_enabled())
+            or (destination is not None and destination.show_definitions),
+        ),
+        conn,
+    )
     items = model["library_items"]
     if narrowed_to:
         items = [c for c in items if c.get("type_key") in narrowed_to]

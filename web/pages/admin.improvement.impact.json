@@ -12,6 +12,6 @@
     "section_tabs": true
   },
   "gate": {
-    "skip": "Impact is part of Health & impact since improvement_five_tabs went on by default; this path redirects to /admin/improvement/health."
+    "skip": "Impact is part of Health & impact; this path redirects to /admin/improvement/health."
   }
 }

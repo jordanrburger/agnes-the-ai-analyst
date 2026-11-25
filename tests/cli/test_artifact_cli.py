@@ -128,6 +128,83 @@ def test_cli_share_user_adds_without_touching_groups(runner, api):
     assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
 
 
+def _outcome(uid: str, disposition: str, data: str, level: str | None) -> dict:
+    return {
+        "email": f"{uid}@example.com",
+        "user_id": uid,
+        "disposition": disposition,
+        "data": data,
+        "effective_level": level,
+    }
+
+
+def test_cli_share_names_the_people_left_out(runner, api):
+    state = {"group_ids": [], "levels": {}, "users": [], "share_generation": 4}
+    api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json=state))
+    saved = {
+        **state,
+        "outcomes": [
+            _outcome("ann", "apply", "will_see_data", "read"),
+            _outcome("bob", "skip", "needs_data_approval", None),
+            _outcome("cy", "skip", "needs_data_approval", "read"),
+        ],
+        "not_added": ["bob"],
+        "blockers": [],
+    }
+    api.route("PUT", "/api/sharing/artifact/p1", httpx.Response(200, json=saved))
+    args = ["artifact", "share", "p1", "--skip-uncovered"]
+    for uid in ("ann", "bob", "cy"):
+        args += ["--user", f"{uid}@example.com"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    body = api.calls[-1][2]["json"]
+    assert body["skip_uncovered"] is True and body["expected_share_generation"] == 4
+    assert "Sharing saved in part" in result.output
+    assert "bob@example.com  needs data approval; not added" in result.output
+    assert "cy@example.com  needs data approval; keeps Reader" in result.output
+
+
+@pytest.mark.parametrize("verb", ["list", "approve"])
+def test_cli_access_requests_say_what_approving_gives(runner, api, verb, monkeypatch):
+    import cli.commands.artifact_access as access_mod
+
+    monkeypatch.setattr(access_mod, "api_get", api.get)
+    monkeypatch.setattr(access_mod, "api_post", api.post)
+    row = {
+        "id": "r1",
+        "status": "pending",
+        "requester": {"name": "Ann", "email": "ann@example.com"},
+        "data_outcome": {"data": "needs_data_approval", "approvable": False, "blockers": []},
+    }
+    api.route("GET", "/api/artifacts/access-requests", httpx.Response(200, json={"items": [row]}))
+    api.route(
+        "POST",
+        "/api/artifacts/access-requests/r1/decision",
+        httpx.Response(409, json={"detail": {"error": "audience_exceeded", "message": "not covered"}}),
+    )
+    result = runner.invoke(app, ["artifact", "access-requests", verb, *(["r1"] if verb == "approve" else [])])
+    assert result.exit_code == (1 if verb == "approve" else 0)
+    assert "live data: needs data approval; approving is refused" in result.output
+
+
+def test_cli_share_check_saves_nothing(runner, api):
+    state = {"group_ids": ["g1"], "levels": {}, "users": [], "share_generation": 4}
+    api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json=state))
+    checked = {
+        "share_generation": 4,
+        "shared_data": True,
+        "refused": None,
+        "people": [_outcome("ann", "apply", "blocked", "read")],
+        "blockers": [{"kind": "group", "id": "g1", "name": "Operations"}],
+    }
+    api.route("POST", "/api/sharing/artifact/p1/outcome", httpx.Response(200, json=checked))
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "ann@example.com", "--check"])
+    assert result.exit_code == 0, result.output
+    assert [c[0] for c in api.calls if c[0] == "PUT"] == []
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "ann@example.com", "level": "read"}]}
+    assert "ann@example.com  data is blocked" in result.output and "Operations" in result.output
+
+
 def test_cli_remove_group_sends_remove_group_ids(runner, api):
     """``--remove G`` names the group explicitly, so a group an Admin added
     outside the caller's own groups is removed, not preserved (PR #2969)."""
@@ -258,7 +335,10 @@ def test_data_shows_manifest(runner, api):
     result = runner.invoke(app, ["artifact", "data", "p1"])
     assert result.exit_code == 0, result.output
     assert "data_mode=shared" in result.output
-    assert "rev" in result.output
+    assert "rev — refreshed_at=2026-09-22T00:00:00Z rows=3" in result.output
+    assert api.calls[-1][2]["params"] == {"rows": "false"}
+    assert runner.invoke(app, ["artifact", "data", "p1", "--json"]).exit_code == 0
+    assert api.calls[-1][2]["params"] is None
 
 
 def test_data_settings_public_snapshot_switch(runner, api):
@@ -935,3 +1015,26 @@ def test_knowledge_while_switched_off_shows_the_server_answer_without_a_not_foun
     assert result.exit_code == 1
     assert "artifact_knowledge_spaces_disabled" in result.output
     assert "agnes artifact list" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("document", "sent"),
+    [
+        pytest.param(
+            {"schema": 1, "fetches": [{"name": "issues"}], "queries": [{"name": "n", "over": "fetches"}]},
+            {"schema": 1, "fetches": [{"name": "issues"}], "queries": [{"name": "n", "over": "fetches"}]},
+            id="object-with-fetches-sent-whole",
+        ),
+        pytest.param({"schema": 1, "queries": [{"name": "one"}]}, [{"name": "one"}], id="object-without-fetches"),
+        pytest.param([{"name": "one"}], [{"name": "one"}], id="bare-array"),
+    ],
+)
+def test_create_sends_the_queries_file_and_never_drops_fetches(runner, api, tmp_path, document, sent):
+    page = tmp_path / "doc.md"
+    page.write_text("# Issues")
+    bundle = tmp_path / "queries.json"
+    bundle.write_text(json.dumps(document))
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "title": "Issues", "head_version": 1}))
+    result = runner.invoke(app, ["artifact", "create", "--markdown", str(page), "--queries", str(bundle)])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["queries"] == sent

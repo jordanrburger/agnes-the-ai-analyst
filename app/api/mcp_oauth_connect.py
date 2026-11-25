@@ -465,6 +465,7 @@ async def oauth_connect_callback(
             refresh_token=token_set.refresh_token,
             expires_at=expires_at,
             scopes=token_set.scopes,
+            reconnected=True,
         )
     except VaultKeyNotConfiguredError:
         return _err_redirect(

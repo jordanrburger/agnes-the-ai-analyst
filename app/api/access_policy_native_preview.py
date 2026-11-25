@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import math
 import random
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -27,7 +26,6 @@ _HISTORY_PROBE_OFFSETS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
 
 _MIB = 2**20
 _DAY_WINDOW_TYPES = ("VIEW", "MATERIALIZED_VIEW")
-_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
 
 SAMPLE_SKIPPED_REASONS = (
     "identity_only_policy",
@@ -267,12 +265,13 @@ class NativePolicyPreview:
     def _relation(self) -> tuple[str, str, str]:
         if self.filter_column is None:
             return "", self.native_sql, ""
-        quoted = f"`{self.filter_column}`"
         if self.shadowed_sql is not None:
-            source = f"SELECT * FROM {self.path} WHERE {quoted} IS NOT NULL"
-            ctes = ", ".join(f"`{n}` AS ({source})" for n in (self.view_name, *self.alias_names))
-            return f"WITH {ctes} ", self.shadowed_sql, ""
-        return "", self.native_sql, f" WHERE {quoted} IS NOT NULL"
+            return self._shadow(self.full_probe_sql()), self.shadowed_sql, ""
+        return "", self.native_sql, self._source_where()
+
+    def _shadow(self, source: str) -> str:
+        ctes = ", ".join(f"`{n}` AS ({source})" for n in (self.view_name, *self.alias_names))
+        return f"WITH {ctes} "
 
     def _source_where(self) -> str:
         return f" WHERE `{self.filter_column}` IS NOT NULL" if self.filter_column else ""
@@ -299,10 +298,14 @@ class NativePolicyPreview:
         sample = f" TABLESAMPLE SYSTEM ({percent:g} PERCENT)" if percent is not None else ""
         return f"SELECT * FROM {self.path}{sample}{self._source_where()} LIMIT {int(self.sample_limit)}"
 
+    def _shadowed_sample(self, source: str) -> str:
+        return (
+            f"{self._shadow(source)}SELECT * FROM ({self.shadowed_sql}) AS __agnes_policy_preview__ "
+            f"LIMIT {int(self.sample_limit)}"
+        )
+
     def shadowed_sample_sql(self) -> str:
-        base = f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})"
-        ctes = ", ".join(f"`{n}` AS ({base})" for n in (self.view_name, *self.alias_names))
-        return f"WITH {ctes} SELECT * FROM ({self.shadowed_sql}) AS __agnes_policy_preview__ LIMIT {int(self.sample_limit)}"
+        return self._shadowed_sample(f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})")
 
     def _dry_run(self, sql: str, query_parameters: list | None = None) -> Any:
         from connectors.bigquery.access import dry_run_query_job
@@ -313,7 +316,18 @@ class NativePolicyPreview:
             raise NativePreviewFailed(exc) from exc
 
     def _run(self, sql: str, query_parameters: list, *, max_bytes: int, sink: dict[str, Any]) -> Any:
-        from connectors.bigquery.access import run_bq_query_to_arrow
+        self._assert_service_statement(sql, query_parameters)
+        return self._execute(sql, query_parameters, max_bytes=max_bytes, sink=sink)
+
+    def _run_shadowed_sample(
+        self, persona: NativePersona, base_param: Any, *, max_bytes: int, sink: dict[str, Any]
+    ) -> Any:
+        self._assert_service_statement(self._shadowed_sample(self.full_probe_sql()), self._query_parameters(persona))
+        return self._execute(
+            self.shadowed_sample_sql(), self._query_parameters(persona, [base_param]), max_bytes=max_bytes, sink=sink
+        )
+
+    def _assert_service_statement(self, sql: str, query_parameters: list) -> None:
         from src.source_access import bq_references
         from src.source_access.refusals import SourceAccessRefusal
 
@@ -321,6 +335,16 @@ class NativePolicyPreview:
             bq_references.assert_service_statement(
                 self.user, self.bq, sql, labels=self.labels, query_parameters=query_parameters
             )
+        except SourceAccessRefusal:
+            raise
+        except Exception as exc:
+            raise NativePreviewFailed(exc) from exc
+
+    def _execute(self, sql: str, query_parameters: list, *, max_bytes: int, sink: dict[str, Any]) -> Any:
+        from connectors.bigquery.access import run_bq_query_to_arrow
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
             table, job_info = run_bq_query_to_arrow(
                 self.bq,
                 sql,
@@ -517,6 +541,8 @@ class NativePolicyPreview:
         self.filter_column = column
 
     def _price_counts(self, first: NativePersona) -> tuple[Any, int | None, int | None]:
+        from connectors.bigquery.access import partition_filter_column
+
         for _attempt in range(2):
             try:
                 probe = self._dry_run(self.probe_sql(), self._query_parameters(first))
@@ -524,7 +550,7 @@ class NativePolicyPreview:
                 total_estimate = _estimate_of(self._dry_run(self.total_sql()))
                 return probe, count_estimate, total_estimate
             except NativePreviewFailed as exc:
-                required = _partition_filter_column(exc.cause)
+                required = partition_filter_column(exc.cause)
                 if required is None:
                     raise
                 if self.filter_column is not None:
@@ -558,14 +584,7 @@ class NativePolicyPreview:
         )
         sample_rows: list[dict[str, Any]] = []
         if window is not None and base_param is not None:
-            sample_rows = _records(
-                self._run(
-                    self.shadowed_sample_sql(),
-                    self._query_parameters(persona, [base_param]),
-                    max_bytes=max_bytes,
-                    sink=sink,
-                )
-            )
+            sample_rows = _records(self._run_shadowed_sample(persona, base_param, max_bytes=max_bytes, sink=sink))
         elif window is not None:
             sample_rows = _records(
                 self._run(self.policied_sample_sql(), self._query_parameters(persona), max_bytes=max_bytes, sink=sink)
@@ -574,6 +593,16 @@ class NativePolicyPreview:
 
     def run(
         self, personas: list[NativePersona], *, with_samples: bool = True, continue_on_persona_error: bool = False
+    ) -> NativePreviewResult:
+        from src.source_access import bq_references
+
+        with bq_references.statement_scope():
+            return self._run_personas(
+                personas, with_samples=with_samples, continue_on_persona_error=continue_on_persona_error
+            )
+
+    def _run_personas(
+        self, personas: list[NativePersona], *, with_samples: bool, continue_on_persona_error: bool
     ) -> NativePreviewResult:
         from connectors.bigquery.access import BqRowsUnencodable, bq_rows_query_parameter, bq_table_metadata
 
@@ -703,11 +732,6 @@ def _estimate_of(job: Any) -> int | None:
         return int(total)
     except (TypeError, ValueError):
         return None
-
-
-def _partition_filter_column(cause: Exception) -> str | None:
-    found = _PARTITION_FILTER_ERROR.search(str(cause))
-    return found.group(1) if found else None
 
 
 def _bytes_of(job: Any) -> int:

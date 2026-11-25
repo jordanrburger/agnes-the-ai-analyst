@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
+from itertools import batched
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -22,6 +24,7 @@ CANDIDATE_LIMIT = 200
 CHAT_PIN_QUERY = "value"
 CHAT_PIN_ARTIFACT_LIMIT = 20
 FROM_QUERY_PER_MINUTE = 10
+logger = logging.getLogger(__name__)
 
 UnavailableReason = Literal[
     "removed", "no_access", "query_gone", "no_live_data", "held", "usage_off", "metrics_off", "metric_gone"
@@ -147,9 +150,9 @@ def _live() -> Any:
     return live_data_service()
 
 
-def _head_queries(pub: dict) -> dict[str, str | None]:
+def _head_queries(pub: dict, live: Any = None) -> dict[str, str | None]:
     try:
-        manifest = _live().manifest(pub)
+        manifest = (live or _live()).manifest(pub)
     except ArtifactError:
         return {}
     return {q.name: q.description for q in manifest.queries}
@@ -161,7 +164,7 @@ def _usage_view(user: Any, base: dict) -> HomePin:
     number = usage.find(base["query_name"])
     if number is None:
         return HomePin(**base, kind="usage", available=False, unavailable_reason="removed")
-    info = {"kind": "usage", "usage_scope": number.scope, "artifact_title": usage.USAGE_SOURCE}
+    info: dict[str, Any] = {"kind": "usage", "usage_scope": number.scope, "artifact_title": usage.USAGE_SOURCE}
     info["query_description"] = number.label
     if not usage.enabled():
         return HomePin(**base, **info, available=False, unavailable_reason="usage_off")
@@ -176,7 +179,11 @@ def _metric_view(user: Any, base: dict) -> HomePin:
     metric = metrics.find(base["query_name"])
     if metric is None:
         return HomePin(**base, kind="metric", available=False, unavailable_reason="metric_gone")
-    info = {"kind": "metric", "artifact_title": metrics.SOURCE, "query_description": metrics.label(metric)}
+    info: dict[str, Any] = {
+        "kind": "metric",
+        "artifact_title": metrics.SOURCE,
+        "query_description": metrics.label(metric),
+    }
     if not metrics.enabled():
         return HomePin(**base, **info, available=False, unavailable_reason="metrics_off")
     if not metrics.may_read(user, metric):
@@ -198,8 +205,12 @@ def _view(user: Any, row: dict) -> HomePin:
     pub = artifacts_repo().get(row["artifact_id"])
     if pub is None or pub.get("status") == "trashed":
         return HomePin(**base, available=False, unavailable_reason="removed")
-    if pub_access.effective_level(user, pub) is None:
+    level = pub_access.effective_level(user, pub)
+    if level is None:
         return HomePin(**base, available=False, unavailable_reason="no_access")
+    from src.artifacts.code_review import as_seen_at
+
+    pub = as_seen_at(pub, level)
     title = pub.get("title")
     if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
         return HomePin(**base, artifact_title=title, available=False, unavailable_reason="no_live_data")
@@ -235,6 +246,7 @@ def _usage_value(user: Any, key: str) -> ArtifactQueryResult | None:
 
 
 def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResult | None:
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.agent_access import read_query
 
     if pin.kind == "usage":
@@ -258,6 +270,7 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
             schedule_review=False,
             http_request=request,
             compute=False,
+            reader=browser_reader(request, user),
         )
     except (ArtifactError, HTTPException):
         return None
@@ -280,25 +293,71 @@ def list_pins(
     return out
 
 
-@router.post("/pins", response_model=HomePin, status_code=201)
-def create_pin(
-    body: HomePinCreate,
-    response: Response,
-    user: Any = Depends(get_current_user),
-    svc: Any = Depends(_service),
-) -> HomePin:
-    pub = artifacts_repo().get(body.artifact_id)
-    if pub is not None and pub.get("status") == "trashed":
-        pub = _restore_chat_pin(svc, user, pub)
-    if pub is None or pub.get("status") == "trashed" or pub_access.effective_level(user, pub) is None:
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
-        raise HTTPException(status_code=400, detail={"error": "no_live_data"})
-    if body.query_name not in _head_queries(pub):
-        raise HTTPException(status_code=400, detail={"error": "unknown_query"})
+def add_home_pin(
+    source: dict,
+    user: Any,
+    request: Request | None = None,
+    svc: Any = None,
+    *,
+    allow_monitoring_credential: bool = False,
+) -> tuple[dict, bool]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user):
+        raise HTTPException(status_code=403, detail={"error": "person_credential_required"})
+    if allow_monitoring_credential:
+        from src.monitoring.credentials import require_monitoring_credential
+
+        require_monitoring_credential(request, user)
+    elif request is not None:
+        require_person_credential(request, user)
     uid = human_id(user)
+    kind = source.get("kind")
+    if kind == "metric":
+        from app.services import home_metric_numbers as metrics
+
+        metric = metrics.find(source["metric_id"])
+        if not metrics.enabled() or metric is None or not metrics.may_read(user, metric):
+            raise HTTPException(status_code=404, detail={"error": "metric_not_found"})
+        existing = next(
+            (p for p in _repo().list_for_user(uid) if p.get("kind") == "metric" and p["query_name"] == metric["id"]),
+            None,
+        )
+        if existing is not None:
+            return existing, False
+        current = metrics.value(user, uid, metric, request)
+        if current["error"]:
+            raise HTTPException(status_code=422, detail={"error": "metric_not_a_number", "message": current["error"]})
+        artifact_id, query_name = "", metric["id"]
+        resource, params = f"metric:{metric['id']}", {"metric_id": metric["id"]}
+    elif kind == "usage":
+        from app.services import home_usage_numbers as usage
+
+        number = usage.find(source["key"])
+        if not usage.enabled() or number is None or not usage.may_see(user, number):
+            raise HTTPException(status_code=404, detail={"error": "usage_number_not_found"})
+        artifact_id, query_name = "", number.key
+        resource, params = f"usage:{number.key}", {"usage_key": number.key}
+    elif kind == "artifact":
+        from src.artifacts.code_review import as_seen_at
+
+        pub = artifacts_repo().get(source["artifact_id"])
+        if pub is not None and pub.get("status") == "trashed":
+            pub = _restore_chat_pin(svc if svc is not None else _service(), user, pub)
+        level = pub_access.effective_level(user, pub) if pub is not None and pub.get("status") != "trashed" else None
+        if pub is None or level is None:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+        if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
+            raise HTTPException(status_code=400, detail={"error": "no_live_data"})
+        if source["query_name"] not in _head_queries(as_seen_at(pub, level)):
+            raise HTTPException(status_code=400, detail={"error": "unknown_query"})
+        artifact_id, query_name = pub["id"], source["query_name"]
+        resource, params = f"artifact:{pub['id']}", {"query_name": query_name}
+    else:
+        raise HTTPException(status_code=422, detail={"error": "invalid_pin_source"})
     try:
-        row, created = _repo().add(uid, pub["id"], body.query_name, limit=HOME_PIN_LIMIT)
+        row, created = _repo().add(uid, artifact_id, query_name, limit=HOME_PIN_LIMIT, kind=kind)
     except HomePinLimitReached:
         raise HTTPException(
             status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
@@ -307,43 +366,54 @@ def create_pin(
         log_safe(
             user_id=uid,
             action="home.pin.add",
-            resource=f"artifact:{pub['id']}",
-            params={"pin_id": row["id"], "query_name": body.query_name},
+            resource=resource,
+            params={"pin_id": row["id"], **params},
         )
-    else:
+    return row, created
+
+
+def _sync_monitored_pins(user_id: str) -> None:
+    from app.switches import switch_value
+
+    if not switch_value("monitored_indicators"):
+        return
+    from src.monitoring.home_pins import sync_existing_home_pins
+    from src.monitoring.notifications import reconcile_safely
+
+    sync_existing_home_pins(user_id)
+    reconcile_safely(user_id=user_id)
+
+
+@router.post("/pins", response_model=HomePin, status_code=201)
+def create_pin(
+    body: HomePinCreate,
+    request: Request,
+    response: Response,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> HomePin:
+    uid = human_id(user)
+    row, created = add_home_pin({"kind": "artifact", **body.model_dump()}, user, request, svc)
+    if not created:
         response.status_code = 200
+    _sync_monitored_pins(uid)
     return _view(user, row)
 
 
 @router.post("/pins/usage", response_model=HomePin, status_code=201)
 def create_usage_pin(
     body: HomePinUsage,
+    request: Request,
     response: Response,
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> HomePin:
     """Pin one counted usage number to the caller's Home; no artifact is involved."""
-    from app.services import home_usage_numbers as usage
-
-    number = usage.find(body.key)
-    if not usage.enabled() or number is None or not usage.may_see(user, number):
-        raise HTTPException(status_code=404, detail={"error": "usage_number_not_found"})
     uid = human_id(user)
-    try:
-        row, created = _repo().add(uid, "", number.key, limit=HOME_PIN_LIMIT, kind="usage")
-    except HomePinLimitReached:
-        raise HTTPException(
-            status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
-        ) from None
-    if created:
-        log_safe(
-            user_id=uid,
-            action="home.pin.add",
-            resource=f"usage:{number.key}",
-            params={"pin_id": row["id"], "usage_key": number.key},
-        )
-    else:
+    row, created = add_home_pin({"kind": "usage", **body.model_dump()}, user, request, svc)
+    if not created:
         response.status_code = 200
+    _sync_monitored_pins(uid)
     return _view(user, row)
 
 
@@ -369,37 +439,11 @@ def create_metric_pin(
     `422 metric_not_a_number` when the metric's current result is not one number or a series of
     `(period, number)` rows, with the reason in `message`.
     """
-    from app.services import home_metric_numbers as metrics
-
-    metric = metrics.find(body.metric_id)
-    if not metrics.enabled() or metric is None or not metrics.may_read(user, metric):
-        raise HTTPException(status_code=404, detail={"error": "metric_not_found"})
     uid = human_id(user)
-    existing = next(
-        (p for p in _repo().list_for_user(uid) if p.get("kind") == "metric" and p.get("query_name") == metric["id"]),
-        None,
-    )
-    if existing is not None:
+    row, created = add_home_pin({"kind": "metric", **body.model_dump()}, user, request, svc)
+    if not created:
         response.status_code = 200
-        return _view(user, existing)
-    current = metrics.value(user, uid, metric, request)
-    if current["error"]:
-        raise HTTPException(status_code=422, detail={"error": "metric_not_a_number", "message": current["error"]})
-    try:
-        row, created = _repo().add(uid, "", metric["id"], limit=HOME_PIN_LIMIT, kind="metric")
-    except HomePinLimitReached:
-        raise HTTPException(
-            status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
-        ) from None
-    if created:
-        log_safe(
-            user_id=uid,
-            action="home.pin.add",
-            resource=f"metric:{metric['id']}",
-            params={"pin_id": row["id"], "metric_id": metric["id"]},
-        )
-    else:
-        response.status_code = 200
+    _sync_monitored_pins(uid)
     return _view(user, row)
 
 
@@ -450,9 +494,21 @@ def _trash_if_chat_pin(svc: Any, user: Any, uid: str, artifact_id: str, repo: An
     if not exempt.owner_only_chat_live_data(pub, artifacts.get_version(artifact_id, pub["head_version"])):
         return
     try:
+        if svc is None:
+            svc = _service()
         svc.trash(actor=_actor(user), artifact_id=artifact_id)
     except ArtifactError:
         return
+
+
+def cleanup_removed_home_pins(user: Any, rows: list[dict], *, svc: Any = None) -> None:
+    uid = human_id(user)
+    repo = home_pins_repo()
+    for artifact_id in {row["artifact_id"] for row in rows if row["kind"] == "artifact" and row["artifact_id"]}:
+        try:
+            _trash_if_chat_pin(svc, user, uid, artifact_id, repo)
+        except HTTPException:
+            logger.exception("Could not clean up a removed chat number")
 
 
 def _restore_chat_pin(svc: Any, user: Any, pub: dict) -> dict:
@@ -598,6 +654,7 @@ def create_pin_from_query(
     else:
         response.status_code = 200
     _prime_value(user, pub, request)
+    _sync_monitored_pins(uid)
     return _view(user, row)
 
 
@@ -627,6 +684,7 @@ def reorder_pins(
     if rows is None:
         raise HTTPException(status_code=400, detail={"error": "ids_mismatch"})
     log_safe(user_id=uid, action="home.pin.reorder", resource=f"user:{uid}", params={"ids": body.ids})
+    _sync_monitored_pins(uid)
     return _pin_list(user, rows)
 
 
@@ -637,13 +695,17 @@ def delete_pin(pin_id: str, user: Any = Depends(get_current_user), svc: Any = De
     row = next((p for p in repo.list_for_user(uid) if p["id"] == pin_id), None)
     if row is None or not repo.delete(uid, pin_id):
         raise HTTPException(status_code=404, detail={"error": "pin_not_found"})
-    _trash_if_chat_pin(svc, user, uid, row["artifact_id"], repo)
+    cleanup_removed_home_pins(user, [row], svc=svc)
     log_safe(user_id=uid, action="home.pin.remove", resource=f"user:{uid}", params={"pin_id": pin_id})
+    _sync_monitored_pins(uid)
     return Response(status_code=204)
 
 
 @router.get("/tile-candidates", response_model=TileCandidateList)
+@read_once_per_request
 def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> TileCandidateList:
+    from src.artifacts.live_data import MANIFEST_PREFETCH_WORKERS
+
     uid = human_id(user)
     filters = _list_filters(user, view="all", tag=None, keyword=None, watching=False, made_by_agents=False)
     rows, _total = artifacts_repo().list_view(
@@ -658,24 +720,29 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
     pins = _repo().list_for_user(uid)
     pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") == "artifact"}
     out: list[TileCandidate] = []
-    for row in rows:
-        mode = row.get("data_mode")
-        if mode not in ("shared", "viewer") or row.get("status") == "trashed":
-            continue
-        for name, description in _head_queries(row).items():
-            if len(out) >= CANDIDATE_LIMIT:
-                break
-            out.append(
-                TileCandidate(
-                    artifact_id=row["id"],
-                    artifact_title=row.get("title"),
-                    query_name=name,
-                    description=description,
-                    data_mode=mode,
-                    pinned=(row["id"], name) in pinned,
-                    artifact_updated_at=row.get("updated_at"),
-                )
-            )
+    rows = [r for r in rows if r.get("data_mode") in ("shared", "viewer") and r.get("status") != "trashed"]
+    live = None
+    for batch in batched(rows, MANIFEST_PREFETCH_WORKERS):
+        if live is None:
+            live = _live()
+        with live.prefetch_manifests(batch):
+            for row in batch:
+                for name, description in _head_queries(row, live).items():
+                    if len(out) >= CANDIDATE_LIMIT:
+                        break
+                    out.append(
+                        TileCandidate(
+                            artifact_id=row["id"],
+                            artifact_title=row.get("title"),
+                            query_name=name,
+                            description=description,
+                            data_mode=row["data_mode"],
+                            pinned=(row["id"], name) in pinned,
+                            artifact_updated_at=row.get("updated_at"),
+                        )
+                    )
+                if len(out) >= CANDIDATE_LIMIT:
+                    break
         if len(out) >= CANDIDATE_LIMIT:
             break
     return TileCandidateList(

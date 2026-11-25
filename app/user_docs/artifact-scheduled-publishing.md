@@ -27,13 +27,16 @@ next time they open the link.
 ## 1. The admin creates the service account and its token
 
 [Admin guide: service accounts](/documentation/service-accounts) covers service
-accounts in full. In short, from the CLI:
+accounts in full. In short, create the account from the CLI:
 
 ```bash
 agnes admin service-account create "Daily sales report" --slug sales-report \
   --purpose "Publishes the daily sales report artifact"
-agnes admin service-account token sales-report --name nightly-publish --ttl 365d --raw
 ```
+
+Then mint its token with **Mint token** on the account's page in
+[People](/admin/users). A token is minted only from your signed-in session in
+the browser, so the CLI, which signs in with a token, cannot mint it.
 
 `--purpose` needs **Service accounts for automations** on in Instance settings;
 without it, leave `--purpose` out.
@@ -42,11 +45,11 @@ without it, leave `--purpose` out.
   account may create an artifact, becomes its owner, and may publish new
   versions of what it owns or is an Editor of. Grant its group only what the
   job reads besides, such as a data package.
-- Mint the token **without token scopes**. In the **Mint token** dialog untick
-  **Only read data**; on the CLI leave out `--scope`. A `read:data` token reads
+- Mint the token **without token scopes**: in the **Mint token** dialog untick
+  **Only read data**. A `read:data` token reads
   data but cannot publish: the script is refused with "Token scope does not
   allow this request".
-- Set the lifetime with `--ttl` or the dialog's expiry: 90 days unless your
+- Set the lifetime in the dialog's **Expires after**: 90 days unless your
   instance changed it, at most 365 days. A longer one is refused with
   "expires_in_days must not exceed 365 (1 year)". Note when it expires.
 - The token is shown once. Put it straight into the secret store of the system
@@ -251,8 +254,9 @@ expired token" and the report stops updating. Readers keep seeing the last versi
   latest`, without the service account's token. Changing who it is shared with
   stays with the owner (the service account's token) or an admin.
 - **Hand it over** by moving it to another owner with `agnes admin artifacts
-  transfer <id> --to <user id>` (where super admin mode is on, a super admin
-  does this). Shares stay. The old service account stops being the owner and
+  transfer <id> --to <user id>` (any admin can; where super admin mode is on, a
+  super admin does this, except that any admin can hand over a deactivated
+  person's artifact). Shares stay. The old service account stops being the owner and
   keeps only the access it is otherwise shared. To keep the job running under a
   new service account, move the artifact to that account and give the job its
   token.

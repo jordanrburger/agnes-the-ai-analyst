@@ -126,7 +126,7 @@ def test_anonymous_reads_collapse_onto_one_row_per_window(repos, pg_engine):
 
     rows = reads.list(pub["id"])
     assert len(rows) == 2
-    assert all(r["user_id"] is None and "guest_id" not in r and r["anonymous"] for r in rows)
+    assert all(r["user_id"] is None and r["guest_id"] is None and r["anonymous"] for r in rows)
 
 
 def test_a_new_version_inside_the_window_does_not_re_record(repos):

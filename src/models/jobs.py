@@ -69,4 +69,5 @@ class Job(Base):
             postgresql_ops={"idempotency_key": "text_pattern_ops"},
             postgresql_where=text("idempotency_key IS NOT NULL AND status IN ('queued', 'running')"),
         ),
+        Index("idx_jobs_finished", "finished_at", postgresql_where=text("status IN ('done', 'failed')")),
     )

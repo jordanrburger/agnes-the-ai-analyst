@@ -15,17 +15,15 @@ from pathlib import Path
 
 import pytest
 
-from src.duckdb_conn import _open_duckdb
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.store_lint import StoreLintRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return StoreLintRepository(conn), conn
 
 

@@ -107,5 +107,7 @@ def mentionable_people(
 
 
 def excerpt(body: str) -> str:
-    text = " ".join((body or "").split())
+    from src.artifacts.comment_images import plain
+
+    text = " ".join(plain(body).split())
     return text if len(text) <= EXCERPT_CHARS else text[: EXCERPT_CHARS - 1].rstrip() + "…"

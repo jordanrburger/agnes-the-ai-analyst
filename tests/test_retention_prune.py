@@ -156,6 +156,7 @@ class TestRunRetentionPruneEndpoint:
                 "otlp_inbox",
                 "session_analysis_orphans",
                 "notifications",
+                "artifact_recent_opens",
             ):
                 assert trail_result == {"pruned": 0, "skipped": False}
             else:

@@ -9,7 +9,15 @@ describe('activityMoment', () => {
   })
 
   it('keeps the words the orb is labelled with', () => {
-    expect(activityLabel({ kind: 'starting', tool: null })).toBe('Getting the agent ready…')
+    expect(activityLabel({ kind: 'starting', tool: null })).toBe('Thinking…')
     expect(activityLabel(null)).toBe('Thinking…')
+    expect(activityLabel({ kind: 'tool_input', tool: 'mcp__agnes__query' })).toBe(
+      'Looking up data…',
+    )
+    expect(activityLabel({ kind: 'tool_input', tool: 'mcp__agnes__catalog' })).toBe(
+      'Checking which data is available…',
+    )
+    expect(activityLabel({ kind: 'tool_input', tool: 'Bash' })).toBe('Thinking…')
+    expect(activityLabel({ kind: 'tool_input', tool: 'mcp__agnes__server_info' })).toBe('Thinking…')
   })
 })

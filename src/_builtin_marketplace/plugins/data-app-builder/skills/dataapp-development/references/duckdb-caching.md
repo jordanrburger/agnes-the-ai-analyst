@@ -176,17 +176,20 @@ def refresh(run_snowflake, *, force=False):
     try:
         df = pd.DataFrame(list(run_snowflake(SNOWFLAKE_PULL_SQL)))
         _con.execute("BEGIN")
-        _con.execute("DELETE FROM items")
-        if not df.empty:
-            _con.register("incoming", df)
-            _con.execute("INSERT INTO items SELECT id, name, TRY_CAST(value AS DOUBLE) FROM incoming")
-            _con.unregister("incoming")
+        try:
+            _con.execute("DELETE FROM items")
+            if not df.empty:
+                _con.register("incoming", df)
+                _con.execute("INSERT INTO items SELECT id, name, TRY_CAST(value AS DOUBLE) FROM incoming")
+                _con.unregister("incoming")
+        except Exception:
+            _con.execute("ROLLBACK")
+            raise
         _con.execute("COMMIT")
         _row_count = int(_con.execute("SELECT COUNT(*) FROM items").fetchone()[0])
         _last_refresh = time.time()
         _last_error = None
     except Exception as e:
-        _con.execute("ROLLBACK")
         _last_error = str(e)
         raise
     finally:

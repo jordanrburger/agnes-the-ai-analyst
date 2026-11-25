@@ -1,0 +1,2008 @@
+#cloud-config
+package_update: true
+no_ssh_fingerprints: true
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - jq
+write_files:
+  - path: /opt/agnes-computer/provision.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      export DEBIAN_FRONTEND=noninteractive
+      SRC=/opt/agnes-computer
+      RUNNER=/opt/agnes-runner
+      export PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+      apt-get update
+      apt-get install -y --no-install-recommends \
+          ca-certificates curl git jq gnupg openssl sudo tini \
+          xvfb openbox x11vnc websockify novnc x11-utils tint2 feh python3-pil xterm \
+          fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-wqy-zenhei fontconfig
+
+      install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+      chmod a+r /etc/apt/keyrings/docker.asc
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+          > /etc/apt/sources.list.d/docker.list
+      apt-get update
+      apt-get install -y --no-install-recommends \
+          docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+      if [[ ! -x /usr/local/bin/uv ]]; then
+          curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+      fi
+      export UV_PYTHON_INSTALL_DIR=/opt/uv-python
+      uv python install 3.13
+      install -d -m 0755 "$RUNNER"
+      uv venv --python 3.13 --seed --allow-existing "$RUNNER/.venv"
+      "$RUNNER/.venv/bin/python" -m pip --version
+      uv pip install --python "$RUNNER/.venv/bin/python" -r "$SRC/runner-requirements.txt"
+      COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot "$RUNNER/.venv/bin/python" -m copilot download-runtime
+      ln -sf "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime
+      chmod -R a+rX /opt/agnes-copilot
+      chmod -R a+rX "$RUNNER" /opt/uv-python
+
+      if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" != "22" ]]; then
+          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+          apt-get install -y --no-install-recommends nodejs
+      fi
+      npm install -g @anthropic-ai/claude-code@2.1.286 @playwright/mcp@0.0.83
+
+      install -d -m 0755 "$PLAYWRIGHT_BROWSERS_PATH"
+      (cd "$(npm root -g)/@playwright/mcp" && npx --no-install playwright install --with-deps chromium)
+      chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
+
+      install -d -m 0755 /usr/local/lib/agnes-vault-extension
+      install -m 0644 "$SRC"/vault-extension/manifest.json "$SRC"/vault-extension/background.js \
+          "$SRC"/vault-extension/content.js "$SRC"/vault-extension/recorder.js "$SRC"/vault-extension/store.js \
+          /usr/local/lib/agnes-vault-extension/
+
+      install -d -m 0755 /etc/cloud/cloud.cfg.d
+      printf 'users: []\n' > /etc/cloud/cloud.cfg.d/90-agnes-computer.cfg
+
+      install -d -m 0755 /etc/profile.d
+      cat > /etc/profile.d/agnes-computer.sh <<'PROFILE'
+      export PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+      export PATH=/opt/agnes-runner/.venv/bin:$PATH
+      PROFILE
+
+      if ! id agent >/dev/null 2>&1; then
+          existing="$(getent passwd 1000 | cut -d: -f1 || true)"
+          if [[ -n "$existing" ]]; then
+              usermod -l agent -d /home/agent -m -s /bin/bash -G docker "$existing"
+              groupmod -n agent "$(id -gn agent)"
+          else
+              useradd --uid 1000 --create-home --home-dir /home/agent --shell /bin/bash --groups docker agent
+          fi
+      fi
+      usermod -aG docker agent
+      printf 'agent ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/agnes-agent
+      chmod 0440 /etc/sudoers.d/agnes-agent
+      visudo -cf /etc/sudoers.d/agnes-agent
+      chown -R agent: /home/agent
+      chown -R agent:agent "$RUNNER"
+      install -d -o agent -g agent -m 0755 /work
+
+      chmod 0755 "$SRC"/desktop.sh "$SRC"/firstboot.sh "$SRC"/computer-agent.py "$SRC"/owner-browser.py "$SRC"/wallpaper.py \
+          "$SRC"/launch.sh "$SRC"/provision.sh
+      install -m 0644 "$SRC/agnes-computer-firstboot.service" /etc/systemd/system/agnes-computer-firstboot.service
+      install -m 0644 "$SRC/agnes-computer-agent.service" /etc/systemd/system/agnes-computer-agent.service
+      install -d -m 0700 /etc/agnes-computer
+      systemctl daemon-reload
+      systemctl enable docker.service agnes-computer-firstboot.service agnes-computer-agent.service
+
+      apt-get clean
+      rm -rf /var/lib/apt/lists/*
+  - path: /opt/agnes-computer/desktop.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      ENV_FILE=/etc/agnes-computer/env
+      WALLPAPER=/run/agnes-computer/wallpaper.png
+      LAUNCHER_FLAG=/etc/agnes-computer/launcher
+      PANEL=/opt/agnes-computer/tint2rc
+      export DISPLAY=:99
+
+      install -d -m 0700 "$(dirname "$ENV_FILE")"
+      touch "$ENV_FILE"
+      chmod 600 "$ENV_FILE"
+      set -a
+      . "$ENV_FILE"
+      set +a
+
+      if [[ -z "${COMPUTER_ACCESS_TOKEN:-}" ]]; then
+          COMPUTER_ACCESS_TOKEN="$(openssl rand -hex 32)"
+          if [[ -s "$ENV_FILE" && -n "$(tail -c 1 "$ENV_FILE")" ]]; then
+              printf '\n' >> "$ENV_FILE"
+          fi
+          printf 'COMPUTER_ACCESS_TOKEN=%s\n' "$COMPUTER_ACCESS_TOKEN" >> "$ENV_FILE"
+      fi
+
+      export COMPUTER_ACCESS_TOKEN
+
+      rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+
+      pids=()
+      Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac &
+      pids+=($!)
+      for _ in $(seq 1 100); do
+          if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
+              break
+          fi
+          sleep 0.1
+      done
+
+      openbox &
+      pids+=($!)
+      x11vnc -display "$DISPLAY" -forever -shared -nopw -localhost -rfbport 5900 -quiet -noxdamage &
+      pids+=($!)
+      websockify --web /usr/share/novnc --web-auth --auth-plugin BasicHTTPAuth --auth-source "agnes:${COMPUTER_ACCESS_TOKEN}" \
+          "0.0.0.0:6080" "127.0.0.1:5900" &
+      pids+=($!)
+      python3 /opt/agnes-computer/computer-agent.py &
+      pids+=($!)
+      (
+          timeout 20 python3 /opt/agnes-computer/wallpaper.py "$WALLPAPER" || true
+          for socket in /tmp/.X11-unix/X*; do
+              DISPLAY=":${socket##*X}" timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
+          done
+          if [[ ! -e "$LAUNCHER_FLAG" ]]; then
+              bare=/run/agnes-computer/tint2rc
+              if sed 's/^panel_items = .*/panel_items = TC/' "$PANEL" > "$bare" 2>/dev/null; then
+                  PANEL="$bare"
+              fi
+          fi
+          while true; do
+              tint2 -c "$PANEL" >/dev/null 2>&1 || true
+              sleep 2
+          done
+      ) &
+
+      wait -n "${pids[@]}" || true
+      exit 1
+  - path: /opt/agnes-computer/firstboot.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      ENV_FILE=/etc/agnes-computer/env
+      AGENT_USER=agent
+      SOCKET=/dev/incus/sock
+
+      if [[ -f "$ENV_FILE" ]]; then
+          set -a
+          . "$ENV_FILE"
+          set +a
+      fi
+
+      answered=0
+      requested=""
+      for _ in $(seq 1 10); do
+          if [[ -S "$SOCKET" ]]; then
+              code="$(curl -s --max-time 3 --unix-socket "$SOCKET" -o /run/agnes-uid.body -w '%{http_code}' http://custom/1.0/config/user.agnes.uid || true)"
+              if [[ "$code" == 200 ]]; then
+                  requested="$(tr -d '[:space:]' < /run/agnes-uid.body)"
+                  answered=1
+                  break
+              fi
+              if [[ "$code" == 404 ]]; then
+                  answered=1
+                  break
+              fi
+          fi
+          sleep 1
+      done
+      rm -f /run/agnes-uid.body
+
+      if [[ "$answered" == 1 ]]; then
+          target_uid="${requested:-1000}"
+          if [[ ! "$target_uid" =~ ^[0-9]+$ ]] || (( target_uid < 1 || target_uid > 65533 )); then
+              echo "agnes-computer-firstboot: refusing user.agnes.uid '$target_uid' (must be 1 to 65533)" >&2
+              exit 1
+          fi
+          holder="$(getent passwd "$target_uid" | cut -d: -f1 || true)"
+          if [[ -n "$holder" && "$holder" != "$AGENT_USER" ]]; then
+              echo "agnes-computer-firstboot: uid $target_uid is already held by '$holder'" >&2
+              exit 1
+          fi
+          current_uid="$(id -u "$AGENT_USER")"
+          if [[ "$current_uid" != "$target_uid" ]]; then
+              usermod -u "$target_uid" "$AGENT_USER"
+              chown -R -h "$target_uid" "/home/$AGENT_USER" /opt/agnes-runner
+          fi
+      else
+          echo "agnes-computer-firstboot: the Incus guest API did not answer, leaving the agent uid as it is" >&2
+      fi
+
+      install -d -o "$AGENT_USER" -g "$AGENT_USER" -m 0750 "/home/$AGENT_USER"
+      chown "$AGENT_USER:$AGENT_USER" "/home/$AGENT_USER"
+      install -d -o "$AGENT_USER" -g "$AGENT_USER" -m 0755 /work
+      chown "$AGENT_USER:$AGENT_USER" /opt/agnes-runner /opt/agnes-runner/.venv
+      chown "$AGENT_USER:$AGENT_USER" /work
+
+      install -d -m 0755 /etc/docker
+      python3 - <<'PY'
+      import json
+      import os
+
+      proxies = {}
+      for key, name in (("http-proxy", "HTTP_PROXY"), ("https-proxy", "HTTPS_PROXY"), ("no-proxy", "NO_PROXY")):
+          value = os.environ.get(name, "")
+          if value:
+              proxies[key] = value
+
+      path = "/etc/docker/daemon.json"
+      try:
+          with open(path) as handle:
+              config = json.load(handle)
+      except (OSError, ValueError):
+          config = {}
+      if proxies:
+          config["proxies"] = proxies
+      else:
+          config.pop("proxies", None)
+      descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+      os.fchmod(descriptor, 0o600)
+      with os.fdopen(descriptor, "w") as handle:
+          json.dump(config, handle, indent=2)
+          handle.write("\n")
+      PY
+  - path: /opt/agnes-computer/computer-agent.py
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env python3
+      import json
+      import os
+      import re
+      import socket
+      import subprocess
+      import threading
+      import time
+      from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+      from urllib.parse import parse_qs, urlsplit
+
+      DISPLAY = ":99"
+      PORT = 8900
+      SCREEN_COUNT = 8
+      SCREEN_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+      OWNER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+      SCREEN_SIZE = "1280x800x24"
+      SCREEN_READY_SECONDS = 10
+      REAP_SECONDS = 5
+      WALLPAPER = "/run/agnes-computer/wallpaper.png"
+
+
+      class ScreenError(Exception):
+          def __init__(self, status, code):
+              super().__init__(code)
+              self.status = status
+              self.code = code
+
+
+      class Screens:
+          def __init__(self):
+              self.lock = threading.Lock()
+              self.items = {}
+
+          def _free_index(self):
+              used = {item["index"] for item in self.items.values()}
+              for index in range(1, SCREEN_COUNT + 1):
+                  if index not in used:
+                      return index
+              return None
+
+          def _launch(self, index):
+              display = f":{99 + index}"
+              env = dict(os.environ, DISPLAY=display)
+              token = os.environ.get("COMPUTER_ACCESS_TOKEN", "")
+              if not token:
+                  raise ScreenError(503, "screen_token_missing")
+              for stale in (f"/tmp/.X{99 + index}-lock", f"/tmp/.X11-unix/X{99 + index}"):
+                  try:
+                      os.remove(stale)
+                  except OSError:
+                      pass
+              procs = []
+
+              def spawn(cmd):
+                  proc = subprocess.Popen(
+                      cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                  )
+                  procs.append(proc)
+
+              try:
+                  spawn(["Xvfb", display, "-screen", "0", SCREEN_SIZE, "-nolisten", "tcp", "-ac"])
+                  deadline = time.monotonic() + SCREEN_READY_SECONDS
+                  while not display_ready(display):
+                      if time.monotonic() > deadline or procs[0].poll() is not None:
+                          raise ScreenError(503, "screen_display_failed")
+                      time.sleep(0.1)
+                  spawn(["openbox"])
+                  set_wallpaper(env)
+                  spawn(
+                      ["x11vnc", "-display", display, "-forever", "-shared", "-nopw", "-localhost"]
+                      + ["-rfbport", str(5900 + index), "-quiet", "-noxdamage"]
+                  )
+                  spawn(
+                      ["websockify", "--web", "/usr/share/novnc", "--web-auth", "--auth-plugin", "BasicHTTPAuth"]
+                      + ["--auth-source", f"agnes:{token}", f"0.0.0.0:{6080 + index}", f"127.0.0.1:{5900 + index}"]
+                  )
+              except (OSError, ScreenError):
+                  self._stop(procs, index)
+                  raise
+              return display, procs
+
+          def _stop(self, procs, index):
+              for proc in reversed(procs):
+                  try:
+                      proc.terminate()
+                  except OSError:
+                      pass
+              for proc in procs:
+                  try:
+                      proc.wait(timeout=3)
+                  except (subprocess.TimeoutExpired, OSError):
+                      try:
+                          proc.kill()
+                      except OSError:
+                          pass
+              for stale in (f"/tmp/.X{99 + index}-lock", f"/tmp/.X11-unix/X{99 + index}"):
+                  try:
+                      os.remove(stale)
+                  except OSError:
+                      pass
+
+          def allocate(self, key, owner, pid, agent_id, session_id):
+              if not SCREEN_KEY_RE.match(key or "") or not OWNER_RE.match(owner or "") or not isinstance(pid, int):
+                  raise ScreenError(400, "bad_screen_request")
+              with self.lock:
+                  item = self.items.get(key)
+                  if item is None:
+                      index = self._free_index()
+                      if index is None:
+                          raise ScreenError(409, "no_free_screen")
+                      display, procs = self._launch(index)
+                      item = {
+                          "key": key,
+                          "index": index,
+                          "display": display,
+                          "port": 6080 + index,
+                          "procs": procs,
+                          "owners": {},
+                      }
+                      self.items[key] = item
+                  item["owners"][owner] = pid
+                  item["agent_id"] = agent_id if isinstance(agent_id, str) else None
+                  item["session_id"] = session_id if isinstance(session_id, str) else owner
+                  return self.public(item)
+
+          def release(self, key, owner):
+              with self.lock:
+                  item = self.items.get(key)
+                  if item is None:
+                      return False
+                  item["owners"].pop(owner, None)
+                  if not item["owners"]:
+                      self._drop(key)
+                  return True
+
+          def _drop(self, key):
+              item = self.items.pop(key)
+              self._stop(item["procs"], item["index"])
+
+          def reap(self):
+              with self.lock:
+                  for key in list(self.items):
+                      item = self.items[key]
+                      for owner, pid in list(item["owners"].items()):
+                          if not os.path.exists(f"/proc/{pid}"):
+                              del item["owners"][owner]
+                      if not item["owners"] or any(proc.poll() is not None for proc in item["procs"]):
+                          self._drop(key)
+
+          def reap_forever(self):
+              while True:
+                  time.sleep(REAP_SECONDS)
+                  self.reap()
+
+          def public(self, item):
+              return {
+                  "key": item["key"],
+                  "index": item["index"],
+                  "display": item["display"],
+                  "port": item["port"],
+                  "agent_id": item.get("agent_id"),
+                  "session_id": item.get("session_id"),
+              }
+
+          def listing(self):
+              with self.lock:
+                  return [self.public(item) for item in sorted(self.items.values(), key=lambda item: item["index"])]
+
+
+      SCREENS = Screens()
+
+
+      def set_wallpaper(env) -> None:
+          try:
+              subprocess.run(
+                  ["feh", "--no-fehbg", "--bg-fill", WALLPAPER],
+                  env=env,
+                  stdin=subprocess.DEVNULL,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  timeout=5,
+                  check=False,
+              )
+          except (OSError, subprocess.SubprocessError):
+              pass
+
+
+      def docker_ready() -> bool:
+          try:
+              result = subprocess.run(
+                  ["docker", "info"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  timeout=4,
+                  check=False,
+              )
+          except (OSError, subprocess.SubprocessError):
+              return False
+          return result.returncode == 0
+
+
+      def display_ready(display: str = DISPLAY) -> bool:
+          try:
+              result = subprocess.run(
+                  ["xdpyinfo", "-display", display],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  timeout=4,
+                  check=False,
+              )
+          except (OSError, subprocess.SubprocessError):
+              return False
+          return result.returncode == 0
+
+
+      def screen_ready() -> bool:
+          try:
+              with socket.create_connection(("127.0.0.1", 6080), timeout=2):
+                  return True
+          except OSError:
+              return False
+
+
+      class Handler(BaseHTTPRequestHandler):
+          timeout = 5
+
+          def answer(self, status, payload):
+              body = json.dumps(payload).encode()
+              self.send_response(status)
+              self.send_header("Content-Type", "application/json")
+              self.send_header("Content-Length", str(len(body)))
+              self.end_headers()
+              self.wfile.write(body)
+
+          def do_GET(self):
+              if self.path == "/screens":
+                  self.answer(200, SCREENS.listing())
+                  return
+              if self.path != "/health":
+                  self.send_error(404)
+                  return
+              ok = display_ready() and screen_ready()
+              self.answer(200, {"ok": ok, "display": DISPLAY, "docker": docker_ready()})
+
+          def do_POST(self):
+              if self.path != "/screens":
+                  self.send_error(404)
+                  return
+              try:
+                  length = int(self.headers.get("Content-Length") or 0)
+                  if length > 4096:
+                      raise ScreenError(413, "body_too_large")
+                  body = json.loads(self.rfile.read(length) or b"{}")
+                  if not isinstance(body, dict):
+                      raise ScreenError(400, "bad_screen_request")
+                  screen = SCREENS.allocate(
+                      body.get("key"), body.get("owner"), body.get("pid"), body.get("agent_id"), body.get("session_id")
+                  )
+              except ScreenError as exc:
+                  self.answer(exc.status, {"error": exc.code})
+                  return
+              except ValueError:
+                  self.answer(400, {"error": "bad_screen_request"})
+                  return
+              self.answer(200, screen)
+
+          def do_DELETE(self):
+              parts = urlsplit(self.path)
+              match = re.fullmatch(r"/screens/([A-Za-z0-9_-]{1,64})", parts.path)
+              owner = (parse_qs(parts.query).get("owner") or [""])[0]
+              if not match or not OWNER_RE.match(owner):
+                  self.send_error(404)
+                  return
+              self.answer(200, {"released": SCREENS.release(match.group(1), owner)})
+
+          def log_message(self, format, *args):
+              return
+
+
+      if __name__ == "__main__":
+          threading.Thread(target=SCREENS.reap_forever, daemon=True).start()
+          ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+  - path: /opt/agnes-computer/owner-browser.py
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env python3
+      import glob
+      import os
+      import shutil
+      import subprocess
+      import sys
+
+      HOME = "/home/agent"
+      DISPLAY = ":99"
+      EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
+      EXTENSION_DIR = f"{HOME}/.agnes-owner-extension"
+      CONFIG_SOURCE = f"{HOME}/.agnes-owner-extension.json"
+      PROFILE = f"{HOME}/.agnes-browser/owner"
+      PROXY_FILE = f"{HOME}/.agnes-owner-browser-proxy"
+      SAVED = "--saved"
+      BROWSER_GLOBS = (
+          "chromium-*/chrome-linux64/chrome",
+          "chromium-*/chrome-linux-arm64/chrome",
+          "chromium-*/chrome-linux/chrome",
+      )
+
+
+      def browser_path():
+          root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright")
+          for pattern in BROWSER_GLOBS:
+              found = sorted(glob.glob(os.path.join(root, pattern)))
+              if found:
+                  return found[-1]
+          return None
+
+
+      def running():
+          result = subprocess.run(
+              ["pgrep", "-f", "--", f"--user-data-dir={PROFILE}"],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+              check=False,
+          )
+          return result.returncode == 0
+
+
+      def saved_proxy():
+          try:
+              with open(PROXY_FILE, encoding="utf-8") as handle:
+                  return handle.read().strip()
+          except OSError:
+              return ""
+
+
+      def remember_proxy(proxy):
+          try:
+              descriptor = os.open(PROXY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+              with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                  handle.write(proxy + "\n")
+          except OSError:
+              pass
+
+
+      def main():
+          argument = sys.argv[1] if len(sys.argv) > 1 else ""
+          if argument == SAVED:
+              proxy = saved_proxy()
+          else:
+              proxy = argument
+              remember_proxy(proxy)
+          executable = browser_path()
+          if executable is None:
+              print("no_browser", file=sys.stderr)
+              return 2
+          if not os.path.isfile(CONFIG_SOURCE) or not os.path.isfile(os.path.join(EXTENSION_SOURCE, "manifest.json")):
+              print("no_extension_config", file=sys.stderr)
+              return 3
+          shutil.copytree(EXTENSION_SOURCE, EXTENSION_DIR, dirs_exist_ok=True)
+          config = os.path.join(EXTENSION_DIR, "config.json")
+          shutil.copyfile(CONFIG_SOURCE, config)
+          os.chmod(config, 0o600)
+          if running():
+              return 0
+          os.makedirs(PROFILE, exist_ok=True)
+          args = [
+              executable,
+              f"--user-data-dir={PROFILE}",
+              "--no-sandbox",
+              f"--disable-extensions-except={EXTENSION_DIR}",
+              f"--load-extension={EXTENSION_DIR}",
+              "--no-first-run",
+              "--no-default-browser-check",
+              "--window-position=0,0",
+              "--window-size=1280,768",
+          ]
+          if proxy:
+              args.append(f"--proxy-server={proxy}")
+          args.append("about:blank")
+          subprocess.Popen(
+              args,
+              env=dict(os.environ, DISPLAY=DISPLAY, HOME=HOME),
+              stdin=subprocess.DEVNULL,
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+              start_new_session=True,
+          )
+          return 0
+
+
+      if __name__ == "__main__":
+          sys.exit(main())
+  - path: /opt/agnes-computer/launch.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -u
+
+      AGENT_USER=agent
+      AGENT_HOME=/home/agent
+      SRC=/opt/agnes-computer
+
+      agent_env=(
+          "HOME=$AGENT_HOME" "USER=$AGENT_USER" "LOGNAME=$AGENT_USER" "SHELL=/bin/bash"
+          "PATH=/usr/local/bin:/usr/bin:/bin" "DISPLAY=${DISPLAY:-:99}" "LANG=C.UTF-8" "TERM=xterm-256color"
+          "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"
+      )
+      proxy_env=()
+      for name in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+          if [[ -n "${!name:-}" ]]; then
+              proxy_env+=("$name=${!name}")
+          fi
+      done
+
+      as_agent() {
+          if [[ "$(id -u)" == 0 ]]; then
+              setpriv --reuid="$AGENT_USER" --regid="$AGENT_USER" --init-groups -- env -i "${agent_env[@]}" "$@"
+          else
+              env -i "${agent_env[@]}" "$@"
+          fi
+      }
+
+      cd "$AGENT_HOME" 2>/dev/null || cd /
+
+      case "${1:-}" in
+          browser)
+              if ! as_agent python3 "$SRC/owner-browser.py" --saved; then
+                  as_agent xmessage -center -title Browser -buttons OK \
+                      "The browser did not open. Hand back, then Take control again to open it." || true
+              fi
+              ;;
+          terminal)
+              agent_env+=("${proxy_env[@]}")
+              as_agent xterm -u8 -title Terminal -geometry 100x28 -fa "DejaVu Sans Mono" -fs 11 \
+                  -bg "#1b2030" -fg "#e6e9f0" -xrm "XTerm*selectToClipboard: true" -xrm "XTerm*scrollBar: false" \
+                  -e bash -l || true
+              ;;
+      esac
+      exit 0
+  - path: /opt/agnes-computer/wallpaper.py
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env python3
+      import os
+      import subprocess
+      import sys
+
+      from PIL import Image, ImageDraw, ImageFont
+
+      BRAND_FILE = "/etc/agnes-computer/brand"
+      SIZE = (1280, 800)
+      PANEL_HEIGHT = 32
+      TOP = (27, 32, 46)
+      BOTTOM = (15, 18, 27)
+      INK = (232, 235, 242)
+      MUTED = (139, 147, 167)
+      ACCENT = (104, 134, 235)
+      FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+      BRAND_MAX = 48
+      LATIN_END = 0x250
+
+
+      def brand():
+          try:
+              with open(BRAND_FILE, encoding="utf-8", errors="replace") as handle:
+                  line = handle.readline()
+          except OSError:
+              return ""
+          return "".join(char for char in line if char.isprintable()).strip()[:BRAND_MAX]
+
+
+      def font(name, size):
+          try:
+              return ImageFont.truetype(name if os.path.isabs(name) else os.path.join(FONT_DIR, name), size)
+          except OSError:
+              return None
+
+
+      def covering(char):
+          try:
+              result = subprocess.run(
+                  ["fc-list", "-f", "%{file}\n", f":charset={ord(char):x}"],
+                  stdin=subprocess.DEVNULL,
+                  capture_output=True,
+                  text=True,
+                  timeout=3,
+                  check=False,
+              )
+          except (OSError, subprocess.SubprocessError):
+              return []
+          return sorted(
+              (line for line in result.stdout.splitlines() if line),
+              key=lambda file: (not file.startswith(FONT_DIR), "unifont" in file, "Bold" not in file, file),
+          )
+
+
+      def runs(text, name, size):
+          base = font(name, size) or ImageFont.load_default()
+          made = {}
+          files = {}
+          out = []
+          previous = None
+          for char in text:
+              if ord(char) < LATIN_END or char.isspace():
+                  file = None
+              else:
+                  if char not in files:
+                      files[char] = covering(char)
+                  candidates = files[char]
+                  if previous in candidates:
+                      candidates = [previous]
+                  file = None
+                  for candidate in candidates:
+                      if candidate not in made:
+                          made[candidate] = font(candidate, size)
+                      if made[candidate] is not None:
+                          file = candidate
+                          break
+                  if file is None:
+                      continue
+                  previous = file
+              face = base if file is None else made[file]
+              if char.isspace() and (not out or out[-1][1][-1].isspace()):
+                  continue
+              if out and (out[-1][0] is face or (char.isspace() and file is None)):
+                  out[-1][1] += char
+              else:
+                  out.append([face, char])
+          return out
+
+
+      def fitted(draw, text, name, size, width):
+          while True:
+              parts = runs(text, name, size)
+              total = sum(draw.textlength(chunk, font=face) for face, chunk in parts)
+              if total <= width or size <= 18:
+                  return parts, total
+              size -= 4
+
+
+      def draw_centred(draw, parts, total, middle, y, fill):
+          x = middle - total / 2
+          for face, chunk in parts:
+              draw.text((x, y), chunk, font=face, fill=fill, anchor="lm")
+              x += draw.textlength(chunk, font=face)
+
+
+      def render(path):
+          width, height = SIZE
+          image = Image.new("RGB", SIZE, BOTTOM)
+          draw = ImageDraw.Draw(image)
+          for row in range(height):
+              share = row / (height - 1)
+              draw.line(
+                  [(0, row), (width, row)],
+                  fill=tuple(round(top + (bottom - top) * share) for top, bottom in zip(TOP, BOTTOM)),
+              )
+
+          middle = width // 2
+          centre = (height - PANEL_HEIGHT) // 2
+          screen = (middle - 60, centre - 150, middle + 60, centre - 70)
+          draw.rounded_rectangle(screen, radius=10, outline=ACCENT, width=5)
+          draw.line([(middle, centre - 68), (middle, centre - 48)], fill=ACCENT, width=5)
+          draw.line([(middle - 34, centre - 46), (middle + 34, centre - 46)], fill=ACCENT, width=5)
+
+          name = brand()
+          title = f"{name} Computer" if name else "Computer"
+          parts, total = fitted(draw, title, "DejaVuSans-Bold.ttf", 46, width - 160)
+          draw_centred(draw, parts, total, middle, centre + 4, INK)
+          parts, total = fitted(draw, "Nothing is open on this screen yet", "DejaVuSans.ttf", 18, width - 160)
+          draw_centred(draw, parts, total, middle, centre + 56, MUTED)
+
+          os.makedirs(os.path.dirname(path), exist_ok=True)
+          temporary = f"{path}.{os.getpid()}.tmp"
+          image.save(temporary, "PNG")
+          os.replace(temporary, path)
+
+
+      if __name__ == "__main__":
+          render(sys.argv[1])
+  - path: /opt/agnes-computer/tint2rc
+    permissions: '0644'
+    content: |
+      rounded = 0
+      border_width = 0
+      background_color = #262c3d 100
+      border_color = #262c3d 0
+
+      rounded = 4
+      border_width = 0
+      background_color = #ffffff 8
+      border_color = #ffffff 0
+
+      rounded = 4
+      border_width = 0
+      background_color = #6886eb 45
+      border_color = #6886eb 0
+
+      panel_items = PPTC
+      panel_monitor = all
+      panel_position = bottom center horizontal
+      panel_size = 100% 32
+      panel_margin = 0 0
+      panel_padding = 8 4 8
+      panel_dock = 0
+      panel_layer = top
+      panel_background_id = 1
+      wm_menu = 0
+      strut_policy = follow_size
+      autohide = 0
+
+      taskbar_mode = single_desktop
+      taskbar_padding = 0 0 6
+      taskbar_background_id = 0
+      taskbar_active_background_id = 0
+      taskbar_name = 0
+
+      task_text = 1
+      task_icon = 1
+      task_centered = 0
+      task_tooltip = 1
+      task_maximum_size = 240 24
+      task_padding = 8 2 6
+      task_font = DejaVu Sans 9
+      task_font_color = #c9cedb 100
+      task_active_font_color = #ffffff 100
+      task_background_id = 2
+      task_active_background_id = 3
+      mouse_left = toggle_iconify
+      mouse_middle = none
+      mouse_right = none
+      mouse_scroll_up = none
+      mouse_scroll_down = none
+
+      button = new
+      button_text = Browser
+      button_tooltip = Open your browser
+      button_lclick_command = /opt/agnes-computer/launch.sh browser
+      button_font = DejaVu Sans 9
+      button_font_color = #ffffff 100
+      button_padding = 10 2
+      button_background_id = 2
+      button_centered = 1
+      button_max_icon_size = 0
+
+      button = new
+      button_text = Terminal
+      button_tooltip = Open a terminal
+      button_lclick_command = /opt/agnes-computer/launch.sh terminal
+      button_font = DejaVu Sans 9
+      button_font_color = #ffffff 100
+      button_padding = 10 2
+      button_background_id = 2
+      button_centered = 1
+      button_max_icon_size = 0
+
+      time1_format = %H:%M %Z
+      time1_font = DejaVu Sans 9
+      clock_font_color = #c9cedb 100
+      clock_padding = 8 0
+      clock_background_id = 0
+      clock_tooltip = %A %d %B %Y
+  - path: /opt/agnes-computer/runner-requirements.txt
+    permissions: '0644'
+    content: |
+      claude-agent-sdk>=0.2.163,<0.3.0
+      github-copilot-sdk==1.0.28
+      mcp>=2.3.0,<3
+      duckdb>=1.5.2
+      httpx>=0.27.0
+      pyyaml>=6.0
+      PyJWT>=2.13.0
+      typer>=0.12.0
+      rich>=13.0.0
+      filelock>=4.2.1
+      pyarrow>=12.0.0
+      pandas>=2.0.0
+      numpy>=1.24.0
+      sqlglot>=30.17.0,<31.0.0
+      matplotlib>=3.8
+      python-pptx>=1.0
+      python-docx>=1.1
+      openpyxl>=3.1
+  - path: /opt/agnes-computer/agnes-computer-firstboot.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Agnes computer first boot (agent uid, docker proxy)
+      After=local-fs.target incus-agent.service cloud-init.service
+      Before=docker.service agnes-computer-agent.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/opt/agnes-computer/firstboot.sh
+
+      [Install]
+      WantedBy=multi-user.target
+  - path: /opt/agnes-computer/agnes-computer-agent.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Agnes computer desktop and agent
+      Requires=agnes-computer-firstboot.service
+      After=agnes-computer-firstboot.service docker.service network-online.target
+      Wants=docker.service
+
+      [Service]
+      Type=simple
+      ExecStart=/usr/bin/tini -g -- /opt/agnes-computer/desktop.sh
+      Restart=always
+      RestartSec=2
+
+      [Install]
+      WantedBy=multi-user.target
+  - path: /opt/agnes-computer/vault-extension/manifest.json
+    permissions: '0644'
+    content: |
+      {
+        "manifest_version": 3,
+        "name": "Agnes computer helper",
+        "version": "1.0.0",
+        "description": "Types the logins a computer's owner saved in Agnes into the computer's browser, when Agnes asks, and records and replays a taught task.",
+        "minimum_chrome_version": "120",
+        "background": {
+          "service_worker": "background.js"
+        },
+        "permissions": [
+          "alarms",
+          "cookies",
+          "storage",
+          "tabs",
+          "webNavigation"
+        ],
+        "host_permissions": [
+          "<all_urls>"
+        ],
+        "web_accessible_resources": [],
+        "content_scripts": [
+          {
+            "matches": [
+              "https://*/*"
+            ],
+            "js": [
+              "store.js"
+            ],
+            "all_frames": false,
+            "run_at": "document_start"
+          },
+          {
+            "matches": [
+              "https://*/*"
+            ],
+            "js": [
+              "content.js",
+              "recorder.js"
+            ],
+            "all_frames": true,
+            "run_at": "document_idle"
+          }
+        ]
+      }
+  - path: /opt/agnes-computer/vault-extension/background.js
+    permissions: '0644'
+    content: |
+      const API = "/api/v1/computers/";
+      const NAV_WAIT_MS = 20000;
+      const FLUSH_MS = 1000;
+      const FLUSH_AT = 10;
+      const MAX_QUEUE = 400;
+      const HELLO_RETRIES = 6;
+      const STORE_KEY = "agnesStore";
+      const SNAPSHOT_KEY = "agnesLocalSnapshot";
+      const MAX_SNAPSHOT_BYTES = 400000;
+      const CAPTURE_BACKOFF_MS = [0, 2000, 5000, 10000, 20000, 40000];
+      const VISITED_KEY = "agnesVisited";
+      const MAX_VISITED = 200;
+      const MAX_CAPTURED_SITES = 100;
+      const STORE_SYNC_MS = 10000;
+      const STORE_WAIT_MS = 5000;
+      let teaching = false;
+      let teachQueue = [];
+      let flushTimer = null;
+      let sending = false;
+      let recordingKey = "";
+      const replayed = new Set();
+      const WAKE_ALARM = "agnes-logins-wake";
+      const RETRY_MS = 3000;
+      const LABEL_ORDER = ["username", "password"];
+      const handled = new Set();
+      let polling = false;
+      let storeSync = null;
+      let storeSyncedAt = 0;
+      let markReady;
+      const storeReady = new Promise((resolve) => {
+        markReady = resolve;
+      });
+
+      class FillRefused extends Error {
+        constructor(code) {
+          super(code);
+          this.code = code;
+        }
+      }
+
+      async function settings() {
+        const response = await fetch(chrome.runtime.getURL("config.json"), { cache: "no-store" });
+        const config = await response.json();
+        if (!config.agnesUrl || !config.computerId || !config.token) throw new FillRefused("extension_not_configured");
+        return config;
+      }
+
+      function endpoint(config, path) {
+        return `${config.agnesUrl.replace(/\/+$/, "")}${API}${encodeURIComponent(config.computerId)}/logins/extension/${path}`;
+      }
+
+      function headers(config) {
+        const result = { "Content-Type": "application/json", "X-Agnes-Computer-Token": config.token };
+        if (config.profile) result["X-Agnes-Profile"] = config.profile;
+        return result;
+      }
+
+      function httpsOrigin(url) {
+        try {
+          const parsed = new URL(url);
+          return parsed.protocol === "https:" ? parsed.origin : null;
+        } catch {
+          return null;
+        }
+      }
+
+      async function fillTab(origin) {
+        const matching = (tabs) => tabs.filter((tab) => httpsOrigin(tab.url) === origin);
+        const active = matching(await chrome.tabs.query({ active: true }));
+        if (active.length === 1) return active[0];
+        const all = matching(await chrome.tabs.query({}));
+        if (all.length === 1) return all[0];
+        if (active.length === 0 && all.length === 0) throw new FillRefused("origin_mismatch");
+        throw new FillRefused("tab_mismatch");
+      }
+
+      async function redeem(config, grant, pageOrigin) {
+        let response;
+        try {
+          response = await fetch(endpoint(config, "redeem"), {
+            method: "POST",
+            headers: headers(config),
+            body: JSON.stringify({ grant, page_origin: pageOrigin }),
+            credentials: "omit",
+            cache: "no-store",
+          });
+        } catch {
+          throw new FillRefused("agnes_unreachable");
+        }
+        const body = await response.json().catch(() => null);
+        if (!response.ok) throw new FillRefused(body?.detail?.code || `redeem_http_${response.status}`);
+        return body;
+      }
+
+      async function sendToFrame(tabId, frameId, message) {
+        try {
+          return await chrome.tabs.sendMessage(tabId, message, { frameId });
+        } catch {
+          return null;
+        }
+      }
+
+      async function fill(config, request) {
+        const origin = httpsOrigin(request.origin);
+        if (!origin) throw new FillRefused("origin_mismatch");
+        const tab = await fillTab(origin);
+        const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+        const released = await redeem(config, request.grant, httpsOrigin(tab.url));
+        const values = { username: released.username, password: released.password };
+        const filled = new Map();
+        const refused = [];
+        try {
+          for (const frame of frames) {
+            if (httpsOrigin(frame.url) !== released.origin) continue;
+            const answer = await sendToFrame(tab.id, frame.frameId, {
+              type: "agnes-logins-fill",
+              nonce: released.nonce,
+              values,
+              origin: released.origin,
+            });
+            for (const label of answer?.filled || []) if (!filled.has(label)) filled.set(label, frame.frameId);
+            for (const item of answer?.refused || []) refused.push(item);
+          }
+        } finally {
+          values.username = values.password = null;
+          released.username = released.password = null;
+        }
+        const done = LABEL_ORDER.filter((label) => filled.has(label));
+        const refusedPassword = refused.find((item) => item.label === "password");
+        if (refusedPassword && !filled.has("password")) throw new FillRefused(refusedPassword.code);
+        if (!done.length) throw new FillRefused(refused[0]?.code || "no_login_fields");
+        return done;
+      }
+
+      async function report(config, nonce, filled, error) {
+        try {
+          await fetch(endpoint(config, "result"), {
+            method: "POST",
+            headers: headers(config),
+            body: JSON.stringify({ nonce, filled, error }),
+            credentials: "omit",
+            cache: "no-store",
+          });
+        } catch {}
+      }
+
+      async function handle(config, request) {
+        try {
+          const filled = await fill(config, request);
+          await report(config, request.nonce, filled, null);
+        } catch (error) {
+          await report(config, request.nonce, [], error instanceof FillRefused ? error.code : "extension_error");
+        }
+      }
+
+      async function pollOnce(config) {
+        const response = await fetch(endpoint(config, "poll"), {
+          method: "GET",
+          headers: headers(config),
+          credentials: "omit",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new FillRefused(`poll_http_${response.status}`);
+        const request = await response.json();
+        if (request?.grant && request?.nonce && !handled.has(request.nonce)) {
+          handled.add(request.nonce);
+          if (handled.size > 50) handled.delete(handled.values().next().value);
+          await handle(config, request);
+        }
+      }
+
+      function storeEndpoint(config, path) {
+        return `${config.agnesUrl.replace(/\/+$/, "")}${API}${encodeURIComponent(config.computerId)}/login-store/${path}`;
+      }
+
+      async function injectCookies(sites) {
+        for (const site of sites || []) {
+          for (const cookie of site.cookies || []) {
+            const host = String(cookie.domain || "").replace(/^\./, "") || new URL(site.origin).hostname;
+            const path = cookie.path || "/";
+            const details = {
+              url: `https://${host}${path}`,
+              name: cookie.name,
+              value: cookie.value,
+              path,
+              secure: Boolean(cookie.secure),
+              httpOnly: Boolean(cookie.httpOnly),
+            };
+            if (!cookie.hostOnly && cookie.domain) details.domain = cookie.domain;
+            if (cookie.sameSite) details.sameSite = cookie.sameSite;
+            if (cookie.expirationDate) details.expirationDate = cookie.expirationDate;
+            try {
+              await chrome.cookies.set(details);
+            } catch {}
+          }
+        }
+      }
+
+      function syncStore(config) {
+        if (storeSync) return storeSync;
+        storeSyncedAt = Date.now();
+        storeSync = (async () => {
+          try {
+            const have = (await chrome.storage.session.get(STORE_KEY))[STORE_KEY];
+            const since = encodeURIComponent(have?.capturedAt || "");
+            const response = await fetch(`${storeEndpoint(config, "extension/values")}?since=${since}`, {
+              method: "GET",
+              headers: headers(config),
+              credentials: "omit",
+              cache: "no-store",
+            });
+            if (!response.ok) return;
+            const body = await response.json();
+            if (body.unchanged) return;
+            await injectCookies(body.sites);
+            const local = {};
+            for (const site of body.sites || []) local[site.origin] = site.local || {};
+            await chrome.storage.session.set({ [STORE_KEY]: { capturedAt: body.captured_at || "", local } });
+          } catch {
+          } finally {
+            storeSync = null;
+            markReady();
+          }
+        })();
+        return storeSync;
+      }
+
+      async function wakeStore() {
+        if (Date.now() - storeSyncedAt < STORE_SYNC_MS) return;
+        try {
+          const config = await settings();
+          if (config.store && config.role === "agent") await syncStore(config);
+        } catch {}
+      }
+
+      async function localFor(origin) {
+        try {
+          const config = await settings();
+          if (!config.store || config.role !== "agent") return {};
+          await Promise.race([storeReady, new Promise((resolve) => setTimeout(resolve, STORE_WAIT_MS))]);
+          const have = (await chrome.storage.session.get(STORE_KEY))[STORE_KEY];
+          return have?.local?.[httpsOrigin(origin)] || {};
+        } catch {
+          return {};
+        }
+      }
+
+      function cookieScopes(host) {
+        const labels = host.split(".");
+        const scopes = [];
+        for (let index = 0; index <= labels.length - 2; index += 1) scopes.push(labels.slice(index).join("."));
+        return scopes;
+      }
+
+      function cookieAppliesTo(cookie, host) {
+        const domain = String(cookie.domain || "").replace(/^\./, "");
+        return cookie.hostOnly ? domain === host : host === domain || host.endsWith(`.${domain}`);
+      }
+
+      async function cookiesFor(origin) {
+        const host = new URL(origin).hostname;
+        const found = new Map();
+        for (const scope of cookieScopes(host)) {
+          for (const cookie of await chrome.cookies.getAll({ domain: scope })) {
+            if (!cookieAppliesTo(cookie, host)) continue;
+            found.set(`${cookie.name}|${cookie.domain}|${cookie.path}|${cookie.storeId}`, cookie);
+          }
+        }
+        return [...found.values()];
+      }
+
+      async function rememberLocal(origin, local) {
+        const have = (await chrome.storage.session.get(SNAPSHOT_KEY))[SNAPSHOT_KEY] || {};
+        delete have[origin];
+        have[origin] = local;
+        let origins = Object.keys(have);
+        while (origins.length > MAX_VISITED || JSON.stringify(have).length > MAX_SNAPSHOT_BYTES) {
+          delete have[origins.shift()];
+          if (!origins.length) break;
+        }
+        await chrome.storage.session.set({ [SNAPSHOT_KEY]: have });
+      }
+
+      async function capture(config, nonce) {
+        const visited = (await chrome.storage.local.get(VISITED_KEY))[VISITED_KEY] || [];
+        const remembered = (await chrome.storage.session.get(SNAPSHOT_KEY))[SNAPSHOT_KEY] || {};
+        const locals = new Map();
+        for (const tab of await chrome.tabs.query({})) {
+          const origin = httpsOrigin(tab.url);
+          if (!origin || locals.has(origin)) continue;
+          try {
+            const answer = await chrome.tabs.sendMessage(tab.id, { type: "agnes-store-dump" }, { frameId: 0 });
+            if (answer?.local) locals.set(origin, answer.local);
+          } catch {}
+        }
+        const sites = [];
+        for (const origin of new Set([...visited, ...locals.keys(), ...Object.keys(remembered)])) {
+          const cookies = await cookiesFor(origin);
+          sites.push({
+            origin,
+            cookies: cookies.map((cookie) => ({
+              name: cookie.name,
+              value: cookie.value,
+              domain: cookie.domain,
+              path: cookie.path,
+              secure: cookie.secure,
+              httpOnly: cookie.httpOnly,
+              sameSite: cookie.sameSite,
+              hostOnly: cookie.hostOnly,
+              expirationDate: cookie.expirationDate,
+            })),
+            local: locals.get(origin) || remembered[origin] || {},
+          });
+        }
+        const response = await fetch(storeEndpoint(config, "capture"), {
+          method: "POST",
+          headers: headers(config),
+          body: JSON.stringify({ nonce, sites: sites.slice(0, MAX_CAPTURED_SITES) }),
+          credentials: "omit",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error(`capture_http_${response.status}`);
+      }
+
+      async function captureWithRetry(config, nonce) {
+        for (const wait of CAPTURE_BACKOFF_MS) {
+          try {
+            await capture(config, nonce);
+            return;
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, wait));
+          }
+        }
+      }
+
+      async function captureLoop(config) {
+        for (;;) {
+          try {
+            const response = await fetch(storeEndpoint(config, "extension/poll"), {
+              method: "GET",
+              headers: headers(config),
+              credentials: "omit",
+              cache: "no-store",
+            });
+            if (!response.ok) throw new Error(`store_poll_http_${response.status}`);
+            const state = await response.json();
+            if (state.capture && state.nonce) await captureWithRetry(config, state.nonce);
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+          }
+        }
+      }
+
+      function startStore(config) {
+        if (config.role === "owner") captureLoop(config);
+        else if (config.role === "agent") syncStore(config);
+        else markReady();
+      }
+
+      async function pollLoop() {
+        if (polling) return;
+        polling = true;
+        try {
+          const config = await settings();
+          if (config.teach) teachLoop(config);
+          if (config.store) startStore(config);
+          else markReady();
+          if (!config.logins) return;
+          for (;;) {
+            try {
+              await pollOnce(config);
+            } catch {
+              await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+            }
+          }
+        } catch {
+          polling = false;
+        }
+      }
+
+      function teachEndpoint(config, path) {
+        return `${config.agnesUrl.replace(/\/+$/, "")}${API}${encodeURIComponent(config.computerId)}/teach/extension/${path}`;
+      }
+
+      async function broadcastTeach() {
+        const tabs = await chrome.tabs.query({});
+        for (const tab of tabs) {
+          chrome.tabs.sendMessage(tab.id, { type: "agnes-teach-state", recording: teaching }).catch(() => {});
+        }
+      }
+
+      function setTeaching(value) {
+        if (teaching === value) return;
+        teaching = value;
+        if (!value) {
+          teachQueue = [];
+          recordingKey = "";
+          chrome.storage.session.remove("recordingKey").catch(() => {});
+        }
+        broadcastTeach();
+      }
+
+      async function flushSteps(config) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+        if (sending || !teachQueue.length) return;
+        sending = true;
+        const batch = teachQueue.splice(0, 50);
+        try {
+          const response = await fetch(teachEndpoint(config, "steps"), {
+            method: "POST",
+            headers: { ...headers(config), "X-Agnes-Recording-Key": recordingKey },
+            body: JSON.stringify({ steps: batch }),
+            credentials: "omit",
+            cache: "no-store",
+          });
+          if (response.status === 403 || response.status === 409) setTeaching(false);
+          else if (!response.ok) throw new Error(`steps_http_${response.status}`);
+          else if (!(await response.json()).recording) setTeaching(false);
+        } catch {
+          teachQueue = batch.concat(teachQueue).slice(0, MAX_QUEUE);
+        } finally {
+          sending = false;
+        }
+        if (teachQueue.length) flushTimer = setTimeout(() => flushSteps(config), FLUSH_MS);
+      }
+
+      function queueStep(config, step) {
+        if (!teaching) return;
+        teachQueue.push(step);
+        if (teachQueue.length >= FLUSH_AT) flushSteps(config);
+        else if (!flushTimer) flushTimer = setTimeout(() => flushSteps(config), FLUSH_MS);
+      }
+
+      async function replayTab() {
+        const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (active) return active;
+        const [any] = await chrome.tabs.query({});
+        return any || chrome.tabs.create({ url: "about:blank" });
+      }
+
+      function loaded(tabId) {
+        return new Promise((resolve) => {
+          const done = (ok) => {
+            chrome.tabs.onUpdated.removeListener(listener);
+            clearTimeout(timer);
+            resolve(ok);
+          };
+          const listener = (id, info) => {
+            if (id === tabId && info.status === "complete") done(true);
+          };
+          const timer = setTimeout(() => done(false), NAV_WAIT_MS);
+          chrome.tabs.onUpdated.addListener(listener);
+        });
+      }
+
+      async function replayStep(step) {
+        const tab = await replayTab();
+        if (step.kind === "navigate") {
+          const wait = loaded(tab.id);
+          await chrome.tabs.update(tab.id, { url: step.url });
+          if (!(await wait)) return "navigation_failed";
+          const after = await chrome.tabs.get(tab.id);
+          return new URL(after.url).origin === new URL(step.url).origin ? null : "page_mismatch";
+        }
+        for (let attempt = 0; attempt < HELLO_RETRIES; attempt += 1) {
+          try {
+            const answer = await chrome.tabs.sendMessage(tab.id, { type: "agnes-teach-do", step });
+            return answer?.ok ? null : answer?.error || "step_failed";
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+        }
+        return "no_recorder_in_page";
+      }
+
+      async function handleReplay(config, command) {
+        const id = `${command.recording_id}:${command.nonce}:${command.index}`;
+        if (replayed.has(id)) return;
+        replayed.add(id);
+        if (replayed.size > 400) replayed.delete(replayed.values().next().value);
+        let error = null;
+        try {
+          error = await replayStep(command.step);
+        } catch {
+          error = "extension_error";
+        }
+        try {
+          await fetch(teachEndpoint(config, "result"), {
+            method: "POST",
+            headers: headers(config),
+            body: JSON.stringify({
+              recording_id: command.recording_id,
+              nonce: command.nonce,
+              index: command.index,
+              ok: !error,
+              error,
+            }),
+            credentials: "omit",
+            cache: "no-store",
+          });
+        } catch {}
+      }
+
+      async function teachLoop(config) {
+        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+          if (sender.id !== chrome.runtime.id) return false;
+          if (message?.type === "agnes-teach-hello") sendResponse({ recording: teaching });
+          else if (message?.type === "agnes-teach-step" && message.step) queueStep(config, message.step);
+          return false;
+        });
+        recordingKey = (await chrome.storage.session.get("recordingKey").catch(() => ({}))).recordingKey || "";
+        for (;;) {
+          try {
+            const response = await fetch(`${teachEndpoint(config, "poll")}?recording=${teaching ? "true" : "false"}`, {
+              method: "GET",
+              headers: headers(config),
+              credentials: "omit",
+              cache: "no-store",
+            });
+            if (!response.ok) throw new Error(`teach_poll_http_${response.status}`);
+            const state = await response.json();
+            if (state.recording_key) {
+              recordingKey = state.recording_key;
+              chrome.storage.session.set({ recordingKey }).catch(() => {});
+            }
+            if (state.recording !== teaching) {
+              setTeaching(Boolean(state.recording));
+            }
+            if (state.command) await handleReplay(config, state.command);
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+          }
+        }
+      }
+
+      chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+        if (sender.id !== chrome.runtime.id) return false;
+        if (message?.type === "agnes-store-snapshot") {
+          settings()
+            .then((config) => {
+              if (config.store && config.role === "owner" && message.origin === httpsOrigin(message.origin)) {
+                return rememberLocal(message.origin, message.local || {});
+              }
+            })
+            .catch(() => {});
+          return false;
+        }
+        if (message?.type !== "agnes-store-local") return false;
+        localFor(message.origin).then((items) => sendResponse({ items }));
+        return true;
+      });
+
+      chrome.webNavigation.onCompleted.addListener(async (details) => {
+        if (details.frameId !== 0) return;
+        const origin = httpsOrigin(details.url);
+        if (!origin) return;
+        try {
+          const config = await settings();
+          if (!config.store || config.role !== "owner") return;
+          const visited = (await chrome.storage.local.get(VISITED_KEY))[VISITED_KEY] || [];
+          if (visited.includes(origin)) return;
+          visited.push(origin);
+          await chrome.storage.local.set({ [VISITED_KEY]: visited.slice(-MAX_VISITED) });
+        } catch {}
+      });
+
+      chrome.webNavigation.onBeforeNavigate.addListener((details) => {
+        if (details.frameId === 0) wakeStore();
+      });
+
+      function start() {
+        chrome.alarms.create(WAKE_ALARM, { periodInMinutes: 0.5 });
+        pollLoop();
+      }
+
+      chrome.runtime.onInstalled.addListener(start);
+      chrome.runtime.onStartup.addListener(start);
+      chrome.alarms.onAlarm.addListener((alarm) => {
+        if (alarm.name !== WAKE_ALARM) return;
+        pollLoop();
+        wakeStore();
+      });
+      pollLoop();
+  - path: /opt/agnes-computer/vault-extension/content.js
+    permissions: '0644'
+    content: |
+      (() => {
+        const TEXT_TYPES = new Set(["text", "email", "tel", ""]);
+        const USERNAME_HINT = /user|login|email|account|identifier/i;
+        const MIN_FIELD_PX = 4;
+
+        function visible(input) {
+          if (input.type === "hidden" || input.disabled || input.readOnly) return false;
+          const style = getComputedStyle(input);
+          if (style.visibility !== "visible" || style.display === "none" || Number(style.opacity) < 0.1) return false;
+          if (parseFloat(style.width) < MIN_FIELD_PX || parseFloat(style.height) < MIN_FIELD_PX) return false;
+          const box = input.getBoundingClientRect();
+          if (box.width < MIN_FIELD_PX || box.height < MIN_FIELD_PX) return false;
+          const clip = style.clipPath && style.clipPath !== "none" ? style.clipPath : style.clip;
+          return !/inset\(50%|rect\(0(px)?,? ?0(px)?,? ?0(px)?,? ?0(px)?\)/.test(clip || "");
+        }
+
+        function formTarget(input, origin) {
+          const form = input.form;
+          if (!form || !form.hasAttribute("action")) return true;
+          let target;
+          try {
+            target = new URL(form.action, location.href);
+          } catch {
+            return false;
+          }
+          if (target.protocol === "javascript:") return true;
+          return target.protocol === "https:" && target.origin === origin;
+        }
+
+        function hints(input) {
+          return [input.name, input.id, input.placeholder, input.getAttribute("aria-label")].filter(Boolean).join(" ");
+        }
+
+        function detect() {
+          const inputs = Array.from(document.querySelectorAll("input")).filter(visible);
+          const password =
+            inputs.find((i) => i.type === "password" && i.autocomplete !== "new-password") ||
+            inputs.find((i) => i.type === "password");
+          const texts = inputs.filter((i) => TEXT_TYPES.has(i.type));
+          let username =
+            texts.find((i) => /\b(username|email)\b/.test(i.autocomplete || "")) ||
+            texts.find((i) => i.type === "email") ||
+            texts.find((i) => USERNAME_HINT.test(hints(i)));
+          if (!username && password) {
+            const before = texts.filter((i) => i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING);
+            username = before[before.length - 1];
+          }
+          if (!username && !password && texts.length === 1) username = texts[0];
+          const found = { username, password };
+          return Object.fromEntries(Object.entries(found).filter(([, el]) => el));
+        }
+
+        function setValue(input, value) {
+          input.focus();
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        function guardPassword(input) {
+          const observer = new MutationObserver(() => {
+            if (input.type === "password") return;
+            observer.disconnect();
+            setValue(input, "");
+          });
+          observer.observe(input, { attributes: true, attributeFilter: ["type"] });
+        }
+
+        function fillHere(message) {
+          if (location.origin !== message.origin) return { filled: [], refused: [{ code: "origin_mismatch" }] };
+          const filled = [];
+          const refused = [];
+          for (const [label, input] of Object.entries(detect())) {
+            const value = message.values?.[label];
+            if (!value) continue;
+            let code = null;
+            if (label === "password" && input.type !== "password") code = "not_a_password_field";
+            else if (!formTarget(input, message.origin)) code = "form_posts_elsewhere";
+            if (code) {
+              refused.push({ label, code });
+              continue;
+            }
+            setValue(input, value);
+            if (label === "password") guardPassword(input);
+            filled.push(label);
+          }
+          return { filled, refused };
+        }
+
+        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+          if (sender.id !== chrome.runtime.id || sender.tab) return false;
+          if (message?.type === "agnes-logins-fill") sendResponse(fillHere(message));
+          return false;
+        });
+      })();
+  - path: /opt/agnes-computer/vault-extension/recorder.js
+    permissions: '0644'
+    content: |
+      (() => {
+        if (window !== window.top) return;
+
+        const SNAPSHOT_CHARS = 2000;
+        const NAME_CHARS = 80;
+        const WAIT_MS = 5000;
+        const TICK_MS = 250;
+        const ROLES = {
+          a: "link",
+          button: "button",
+          select: "combobox",
+          textarea: "textbox",
+          h1: "heading",
+          h2: "heading",
+          h3: "heading",
+          summary: "button",
+          img: "img",
+          nav: "navigation",
+          main: "main",
+          form: "form",
+          label: "label",
+          li: "listitem",
+        };
+        const INPUT_ROLES = {
+          button: "button",
+          submit: "button",
+          reset: "button",
+          checkbox: "checkbox",
+          radio: "radio",
+          search: "searchbox",
+          range: "slider",
+        };
+        const SENSITIVE_AUTOCOMPLETE = /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/i;
+        const SENSITIVE_HINT = /pass(word|wd|code)|pwd|secret|otp|cvv|cvc|card.?number/i;
+        const CLICKABLE = "a,button,input,select,textarea,summary,label,[role],[onclick],[tabindex]";
+
+        let recording = false;
+        let lastUrl = null;
+        const sensitive = new WeakSet();
+
+        function roleOf(el) {
+          const explicit = el.getAttribute("role");
+          if (explicit) return explicit;
+          const tag = el.tagName.toLowerCase();
+          if (tag === "input") return INPUT_ROLES[(el.type || "text").toLowerCase()] || "textbox";
+          return ROLES[tag] || "";
+        }
+
+        function nameOf(el) {
+          const tag = el.tagName.toLowerCase();
+          let name = el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title") || "";
+          if (!name && el.labels && el.labels.length) name = el.labels[0].textContent;
+          if (!name && tag === "input" && ["button", "submit", "reset"].includes(el.type)) name = el.value;
+          if (!name) name = el.getAttribute("placeholder") || "";
+          if (!name && !["input", "textarea", "select"].includes(tag)) name = el.textContent || "";
+          return name.replace(/\s+/g, " ").trim().slice(0, NAME_CHARS);
+        }
+
+        function isSensitive(el) {
+          if (sensitive.has(el)) return true;
+          if ((el.type || "").toLowerCase() === "password") return true;
+          if (SENSITIVE_AUTOCOMPLETE.test(el.getAttribute("autocomplete") || "")) return true;
+          return SENSITIVE_HINT.test([el.name, el.id, el.placeholder, el.getAttribute("aria-label")].filter(Boolean).join(" "));
+        }
+
+        function snapshot() {
+          const lines = [];
+          let size = 0;
+          const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
+          for (let node = walker.nextNode(); node && size < SNAPSHOT_CHARS; node = walker.nextNode()) {
+            const role = roleOf(node);
+            if (!role || node.hidden || node.getAttribute("aria-hidden") === "true") continue;
+            const box = node.getBoundingClientRect();
+            if (box.width < 1 || box.height < 1) continue;
+            let depth = 0;
+            for (let p = node.parentElement; p && depth < 6; p = p.parentElement) depth += roleOf(p) ? 1 : 0;
+            const line = `${"  ".repeat(depth)}- ${role}${nameOf(node) ? ` "${nameOf(node)}"` : ""}`;
+            lines.push(line);
+            size += line.length + 1;
+          }
+          return lines.join("\n").slice(0, SNAPSHOT_CHARS);
+        }
+
+        function cssOf(el) {
+          if (el.id && document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1) return `#${CSS.escape(el.id)}`;
+          const parts = [];
+          for (let node = el; node && node.nodeType === 1 && parts.length < 4; node = node.parentElement) {
+            const tag = node.tagName.toLowerCase();
+            if (node.id && document.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1) {
+              parts.unshift(`#${CSS.escape(node.id)}`);
+              break;
+            }
+            const same = node.parentElement ? Array.from(node.parentElement.children).filter((c) => c.tagName === node.tagName) : [];
+            parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(node) + 1})` : tag);
+          }
+          return parts.join(" > ");
+        }
+
+        function base(kind) {
+          return { kind, url: location.href, title: document.title.slice(0, 120) };
+        }
+
+        function emit(step) {
+          if (!recording) return;
+          try {
+            chrome.runtime.sendMessage({ type: "agnes-teach-step", step });
+          } catch {}
+        }
+
+        function target(event) {
+          const el = event.target instanceof Element ? event.target : null;
+          return el ? el.closest(CLICKABLE) || el : null;
+        }
+
+        function describe(kind, el) {
+          return {
+            ...base(kind),
+            snapshot: snapshot(),
+            role: roleOf(el),
+            name: nameOf(el),
+            css: cssOf(el),
+            aria: `${roleOf(el)}|${nameOf(el)}`,
+          };
+        }
+
+        function noteNavigation() {
+          if (location.href === lastUrl) return;
+          lastUrl = location.href;
+          emit({ ...base("navigate"), snapshot: snapshot() });
+        }
+
+        function onClick(event) {
+          if (!recording || !event.isTrusted) return;
+          const el = target(event);
+          if (!el || isSensitive(el)) return;
+          emit(describe("click", el));
+        }
+
+        function onFocus(event) {
+          const el = event.target;
+          if (el instanceof HTMLInputElement && isSensitive(el)) sensitive.add(el);
+        }
+
+        function onChange(event) {
+          if (!recording || !event.isTrusted) return;
+          const el = event.target;
+          if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
+          if (isSensitive(el)) {
+            emit(base("sign_in"));
+            return;
+          }
+          if (el instanceof HTMLInputElement && ["checkbox", "radio", "file"].includes(el.type)) return;
+          const text = el instanceof HTMLSelectElement ? el.selectedOptions[0]?.textContent || "" : el.value;
+          emit({ ...describe("type", el), text });
+        }
+
+        function candidates(step) {
+          const found = [];
+          if (step.css) {
+            try {
+              found.push(...document.querySelectorAll(step.css));
+            } catch {}
+          }
+          if (!found.length && step.aria) {
+            const [role, ...rest] = step.aria.split("|");
+            const name = rest.join("|");
+            for (const el of document.querySelectorAll(CLICKABLE)) {
+              if (roleOf(el) === role && nameOf(el) === name) found.push(el);
+            }
+          }
+          return found;
+        }
+
+        async function locate(step) {
+          const deadline = Date.now() + WAIT_MS;
+          for (;;) {
+            const el = candidates(step).find((c) => !isSensitive(c));
+            if (el) return el;
+            if (Date.now() > deadline) return null;
+            await new Promise((resolve) => setTimeout(resolve, TICK_MS));
+          }
+        }
+
+        function setValue(input, value) {
+          input.focus();
+          const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, "value").set.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        async function perform(step) {
+          if (location.origin !== step.origin) return { ok: false, error: "page_mismatch" };
+          const el = await locate(step);
+          if (!el) return { ok: false, error: "element_not_found" };
+          el.scrollIntoView({ block: "center" });
+          if (step.kind === "click") {
+            el.click();
+            return { ok: true };
+          }
+          if (step.kind === "type") {
+            if (el instanceof HTMLSelectElement) {
+              const option = Array.from(el.options).find((o) => o.textContent === step.text);
+              if (!option) return { ok: false, error: "option_not_found" };
+              el.value = option.value;
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+            } else {
+              setValue(el, step.text || "");
+            }
+            return { ok: true };
+          }
+          return { ok: false, error: "unknown_step" };
+        }
+
+        function setRecording(value) {
+          recording = Boolean(value);
+          lastUrl = null;
+          if (recording) noteNavigation();
+        }
+
+        document.addEventListener("click", onClick, true);
+        document.addEventListener("focusin", onFocus, true);
+        document.addEventListener("input", onFocus, true);
+        document.addEventListener("change", onChange, true);
+        setInterval(() => {
+          if (recording) noteNavigation();
+        }, 1000);
+
+        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+          if (sender.id !== chrome.runtime.id || sender.tab) return false;
+          if (message?.type === "agnes-teach-state") setRecording(message.recording);
+          else if (message?.type === "agnes-teach-do") {
+            perform(message.step).then(sendResponse, () => sendResponse({ ok: false, error: "step_failed" }));
+            return true;
+          }
+          return false;
+        });
+
+        try {
+          chrome.runtime.sendMessage({ type: "agnes-teach-hello" }, (answer) => {
+            if (chrome.runtime.lastError) return;
+            setRecording(answer?.recording);
+          });
+        } catch {}
+      })();
+  - path: /opt/agnes-computer/vault-extension/store.js
+    permissions: '0644'
+    content: |
+      const MAX_ITEMS = 100;
+      const MAX_VALUE = 16384;
+
+      function snapshot() {
+        const items = {};
+        try {
+          for (let index = 0; index < localStorage.length && Object.keys(items).length < MAX_ITEMS; index += 1) {
+            const key = localStorage.key(index);
+            const value = localStorage.getItem(key);
+            if (key && value !== null && value.length <= MAX_VALUE) items[key] = value;
+          }
+        } catch {}
+        return items;
+      }
+
+      function apply(items) {
+        try {
+          for (const [key, value] of Object.entries(items || {})) {
+            if (typeof value === "string" && localStorage.getItem(key) === null) localStorage.setItem(key, value);
+          }
+        } catch {}
+      }
+
+      chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+        if (sender.id !== chrome.runtime.id) return false;
+        if (message?.type === "agnes-store-dump") sendResponse({ origin: location.origin, local: snapshot() });
+        return false;
+      });
+
+      (async () => {
+        try {
+          const answer = await chrome.runtime.sendMessage({ type: "agnes-store-local", origin: location.origin });
+          apply(answer?.items);
+        } catch {}
+      })();
+
+      function remember() {
+        try {
+          chrome.runtime.sendMessage({ type: "agnes-store-snapshot", origin: location.origin, local: snapshot() });
+        } catch {}
+      }
+
+      window.addEventListener("load", () => setTimeout(remember, 2000));
+      window.addEventListener("pagehide", remember);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") remember();
+      });
+runcmd:
+  - [bash, /opt/agnes-computer/provision.sh]

@@ -141,6 +141,88 @@ background retry deliberately does not overwrite it. The original stopped
 bulk-import procedure remains available, but must not be used to import into a
 running native instance because it installs files immediately.
 
+## Batch background migration from a local Kai sandbox gateway
+
+Where Kai sandboxes run as local Docker containers under apps-runner's Kai
+sandbox gateway, `scripts/ops/native_runtime/kai_background_migration.py`
+drives the background import above for a whole instance. It changes nothing
+about the importer's checks; each conversation still goes through
+`prepare_chat_runtime.py --background`. It does not stop the instance, back up
+databases or change the host's upgrade mode: backups and pausing releases stay
+with the deployment's own procedure.
+
+Like the per-conversation background import, it needs Postgres app-state (a
+Compose container or an external managed database; the tool reads it only
+through the application) and `chat.provider` already switched to `docker`.
+In addition it applies only when the following hold; otherwise import
+conversation by conversation as above:
+
+- the Kai engine's database is a local Postgres container whose `chat` table
+  maps `sandbox_id` to the engine chat;
+- Kai sandboxes are local Docker containers created by apps-runner's Kai
+  sandbox gateway (labelled `agnes.kai-sandbox`), and that gateway is the
+  only one on the Docker daemon; the tool refuses sandboxes of several
+  gateways. Sandboxes hosted by a remote provider cannot be exported this
+  way.
+
+Every command takes `--root`, an absolute directory on the shared data volume
+at the same path on the host and in the container. `export` creates it owned
+by root and readable by the application's group; it refuses an existing
+directory owned by anyone else. The archives, `sources.json` and the empty
+archive stay root-owned and read-only for the application; the captured
+sandbox state in `raw` is readable by root only. Only `state/`, which holds
+the plan and `results.jsonl`, is writable by the application user.
+
+After the provider switch, once the Kai gateway has stopped every
+Kai sandbox:
+
+1. On the host, as root, with the script copied out of the application image:
+   `export --root <dir> --app-container <api or gateway container>
+   --kai-db-container <Kai Postgres container>`. It refuses unless every Kai
+   sandbox (warm spares excluded) is Exited and maps to a Kai engine chat in
+   the Kai database. It archives the sandbox of every conversation in the
+   background inventory, skips (and lists) one whose conversation is no longer
+   pending, such as one already continued on native chat, and archives
+   `/home/kai/workspace` of each (a missing or non-directory root is blocked), and
+   writes `sources.json` with a new capture ID. A sandbox it cannot copy is
+   recorded as blocked and is never imported empty. Two conversations that
+   share one Kai engine chat are refused. A rerun sets the previous
+   `sources.json` aside; a plan from an earlier capture is refused.
+2. In the application container: `plan --root <dir> --days <N>` lists every
+   pending conversation with a message in the last N days whose sandbox was
+   neither archived nor blocked in the capture, with per-conversation evidence (no sandbox in the capture, number of user
+   entries in its host workspace). A conversation with host user files needs a
+   real archive of that directory (`workspace_export.py`, then a single
+   background import); rerun `plan` afterwards.
+3. `approve --root <dir> --accepted-by <operator> --reference <decision>`
+   accepts the empty workspaces. It refuses a plan with unverified
+   conversations or host user files, rechecks every listed host workspace, and
+   records the capture and a digest of the entries; a plan edited afterwards
+   is refused. The digest detects edits; it does not authenticate the operator.
+4. `migrate --root <dir> --days <N> [--sample] [--workers 1-8]` imports newest
+   first: a conversation with an archive from it, an accepted one with an empty
+   workspace after rechecking its host directory just before its own import,
+   and nothing else. The importer checks, just before it imports, that the
+   conversation is still in the Kai engine period that was captured or
+   accepted. Nothing changes that period for a conversation awaiting import
+   while this procedure runs: Kai no longer serves it and native chat refuses
+   it. If the result log cannot be written, queued imports are cancelled and
+   the conversations without a record are listed. An interruption (Ctrl-C;
+   run `docker exec` with `-it` so it reaches the tool) cancels queued
+   imports, lets the running ones finish, records them and stops; rerun to
+   continue. One run at a time holds the result log. Imports have no deadline
+   and run in their own process session, so only Ctrl-C drains them: after
+   killing the tool any other way, wait for or stop the remaining
+   `prepare_chat_runtime.py` processes in the container and reconcile the
+   background inventory with `state/results.jsonl` before rerunning. Each
+   result, including the acceptance, is appended to `state/results.jsonl`.
+   `--sample` imports one of each kind. A rerun skips prepared conversations.
+5. On the host, as root, `check --root <dir>` before and after each `migrate`
+   refuses if any Kai sandbox changed since the capture.
+
+Completion is the background inventory listing no unprepared conversation in
+scope, not the summary line.
+
 ## Data contract and recovery
 
 Imports reject traversal paths, duplicate entries, user symlinks/hardlinks,

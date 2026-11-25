@@ -20,11 +20,13 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "22ca983c9a1b3e1ddf633aea851454cc07d685ea76f285f4a9142a9e030b1f82",
+        "1cb1ac1133ad0ec46d9b7b181174a2eb9b6913e16a205fe8d7b59b7464a6149b",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
-        "(requests to the page's own host only) and renders the rows inside itself: text set with textContent, "
+        "(requests to the page's own host only), or, with a data attribute instead, the static dataset of that name "
+        "through Agnes.dataset (embedded in the page, no request), and renders the rows inside itself: text set with "
+        "textContent, "
         "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
         "is set), a select's option labels, or a Chart.js canvas. It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "

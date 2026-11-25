@@ -13,8 +13,8 @@ from src.repositories import session_taxonomy_repo
 TaxonomyLevel = Literal["topic", "category", "theme"]
 
 
-def window_since(days: int) -> datetime:
-    start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+def window_since(days: int, now: datetime | None = None) -> datetime:
+    start_of_today = (now or datetime.now(UTC)).replace(hour=0, minute=0, second=0, microsecond=0)
     return start_of_today - timedelta(days=days - 1)
 
 

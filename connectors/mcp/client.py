@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -43,6 +44,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
 from connectors.mcp.bounded_session import BoundedClientSession
+from connectors.mcp.run_sessions import RunSessions
 
 if TYPE_CHECKING:
     from src.wallet.access_network import PinnedConnection
@@ -112,6 +114,96 @@ class ToolCallResult:
     block_types: tuple[str, ...] = ()
     error_text: Optional[str] = None
     error_document: Optional[str] = None
+    response_bytes: Optional[int] = None
+    too_large: bool = False
+    images: tuple["RawImage", ...] = ()
+    image_omissions: tuple["ImageOmission", ...] = ()
+
+
+IMAGE_MAX_ENCODED_BYTES = 10_000_000
+IMAGE_MAX_COUNT = 20
+IMAGE_MAX_TOTAL_ENCODED_BYTES = 40_000_000
+
+
+@dataclass(frozen=True)
+class RawImage:
+    mime_type: str
+    data: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ImageOmission:
+    reason: str
+    encoded_bytes: int
+
+
+def _collect_images(content_blocks: List[Any]) -> tuple[tuple[RawImage, ...], tuple[ImageOmission, ...], int]:
+    kept: List[RawImage] = []
+    omitted: List[ImageOmission] = []
+    received = 0
+    kept_bytes = 0
+    for block in content_blocks:
+        if getattr(block, "type", None) != "image":
+            continue
+        data = getattr(block, "data", None)
+        mime_type = getattr(block, "mime_type", None) or getattr(block, "mimeType", None)
+        if not isinstance(data, str) or not isinstance(mime_type, str):
+            omitted.append(ImageOmission("bad_base64", 0))
+            continue
+        encoded = len(data)
+        received += encoded
+        if encoded > IMAGE_MAX_ENCODED_BYTES:
+            omitted.append(ImageOmission("too_large", encoded))
+        elif len(kept) >= IMAGE_MAX_COUNT:
+            omitted.append(ImageOmission("too_many", encoded))
+        elif kept_bytes + encoded > IMAGE_MAX_TOTAL_ENCODED_BYTES:
+            omitted.append(ImageOmission("call_total_exceeded", encoded))
+        else:
+            kept.append(RawImage(mime_type, data))
+            kept_bytes += encoded
+    return tuple(kept), tuple(omitted), received
+
+
+def _lower_bound_over(value: Any, limit: int) -> Optional[int]:
+    total = 0
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (str, bytes, bytearray)):
+            total += len(item)
+        elif isinstance(item, dict):
+            total += len(item)
+            if total <= limit:
+                for key, child in item.items():
+                    stack.append(key)
+                    stack.append(child)
+        elif isinstance(item, (list, tuple)):
+            total += len(item)
+            if total <= limit:
+                stack.extend(item)
+        else:
+            total += 1
+        if total > limit:
+            return total
+    return None
+
+
+def response_size(text: str, structured: Optional[Any], limit: Optional[int] = None) -> int:
+    if limit is not None and len(text) > limit:
+        return len(text)
+    size = len(text.encode("utf-8"))
+    if structured is not None and limit is not None:
+        over = _lower_bound_over(structured, limit)
+        if over is not None:
+            return max(size, over)
+    if structured is not None:
+        total = 0
+        for chunk in json.JSONEncoder(default=str).iterencode(structured):
+            total += len(chunk.encode("utf-8"))
+            if limit is not None and total > limit:
+                break
+        size = max(size, total)
+    return size
 
 
 def _parse_json(text: str) -> Optional[Any]:
@@ -126,6 +218,7 @@ def _to_call_result(
     *,
     structured: Optional[Any] = None,
     is_error: bool = False,
+    max_text_bytes: Optional[int] = None,
 ) -> ToolCallResult:
     """Reduce an MCP tool result to text + parsed JSON (best-effort).
 
@@ -151,6 +244,19 @@ def _to_call_result(
         if t is not None:
             text_parts.append(t)
     text = "\n".join(text_parts)
+    images, image_omissions, image_bytes = _collect_images(content_blocks)
+
+    size = response_size(text, structured, max_text_bytes) + image_bytes if max_text_bytes is not None else None
+    if size is not None and max_text_bytes is not None and size > max_text_bytes:
+        return ToolCallResult(
+            text="",
+            data=None,
+            is_error=is_error,
+            structured_present=structured is not None,
+            block_types=tuple(block_types),
+            response_bytes=size,
+            too_large=True,
+        )
 
     data: Optional[Any] = None
     if structured is not None:
@@ -168,6 +274,9 @@ def _to_call_result(
         is_error=is_error,
         structured_present=structured is not None,
         block_types=tuple(block_types),
+        response_bytes=size,
+        images=images,
+        image_omissions=image_omissions,
     )
 
 
@@ -928,6 +1037,19 @@ _MIN_SCRUBBED_LENGTH = 4
 TOOL_ERROR_TEXT_LIMIT = 300
 
 
+def _normalize_result(result: Any, secrets: List[str], max_text_bytes: Optional[int]) -> "ToolCallResult":
+    outcome = _to_call_result(
+        result.content,
+        structured=result.structured_content,
+        is_error=bool(result.is_error),
+        max_text_bytes=max_text_bytes,
+    )
+    if outcome.is_error and not outcome.too_large:
+        outcome.error_text = _scrubbed_error_text(outcome.text, secrets)
+        outcome.error_document = _scrubbed_error_document(outcome, secrets)
+    return outcome
+
+
 def _scrubbed_error_text(text: str, secrets: List[str]) -> str:
     from src.redaction import scrub
 
@@ -1045,6 +1167,43 @@ def _source_fingerprint(source: Dict[str, Any], pinned: Optional[PinnedConnectio
     return fingerprint(source)
 
 
+def _reuse_slot(
+    source: Dict[str, Any], url: str, caller_user_id: Optional[str], caller_agent_id: Optional[str]
+) -> Tuple[Any, ...]:
+    from src.mcp_source_health import fingerprint
+
+    return (source.get("id"), fingerprint(source), url, caller_user_id, caller_agent_id)
+
+
+def _credential_generation(headers: Dict[str, str]) -> str:
+    material = json.dumps(sorted(headers.items()), separators=(",", ":"))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+@asynccontextmanager
+async def _open_remote(transport: str, url: str, headers: Dict[str, str], probe: Any) -> AsyncIterator[ClientSession]:
+    probe.phase = "connect"
+    if transport == "http":
+        async with (
+            httpx2.AsyncClient(
+                headers=headers or None,
+                timeout=_STREAMABLE_HTTP_TIMEOUT,
+                event_hooks={"response": [probe.on_response]},
+            ) as http_client,
+            streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
+            BoundedClientSession(read, write) as session,
+        ):
+            probe.phase = "handshake"
+            await session.initialize()
+            yield session
+        return
+    async with sse_client(url, headers=headers or None) as (read, write):
+        async with BoundedClientSession(read, write) as session:
+            probe.phase = "handshake"
+            await session.initialize()
+            yield session
+
+
 @asynccontextmanager
 async def _open_session(
     source: Dict[str, Any],
@@ -1055,6 +1214,7 @@ async def _open_session(
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     probe: Optional[_Probe] = None,
     reader_credential_only: bool = False,
+    sessions: Optional[RunSessions] = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
@@ -1165,26 +1325,17 @@ async def _open_session(
             raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)
 
-        probe.phase = "connect"
-        if transport == "http":
-            async with (
-                httpx2.AsyncClient(
-                    headers=headers or None,
-                    timeout=_STREAMABLE_HTTP_TIMEOUT,
-                    event_hooks={"response": [probe.on_response]},
-                ) as http_client,
-                streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
-                BoundedClientSession(read, write) as session,
-            ):
-                probe.phase = "handshake"
-                await session.initialize()
-                yield session
-        else:  # sse
-            async with sse_client(url, headers=headers or None) as (read, write):
-                async with BoundedClientSession(read, write) as session:
-                    probe.phase = "handshake"
-                    await session.initialize()
-                    yield session
+        if sessions is not None:
+            async with sessions.checkout(
+                _reuse_slot(source, url, caller_user_id, caller_agent_id),
+                _credential_generation(headers),
+                lambda relay: _open_remote(transport, url, headers, relay),
+                probe,
+            ) as reused:
+                yield reused
+            return
+        async with _open_remote(transport, url, headers, probe) as session:
+            yield session
         return
 
     raise NotImplementedError(f"transport {transport!r} not supported (expected stdio | http | sse)")
@@ -1267,6 +1418,8 @@ async def call_tool_async(
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     before_call: Optional[Callable[[], Awaitable[None]]] = None,
     reader_credential_only: bool = False,
+    max_text_bytes: Optional[int] = None,
+    sessions: Optional[RunSessions] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -1288,6 +1441,7 @@ async def call_tool_async(
             inner=inner,
             probe=probe,
             reader_credential_only=reader_credential_only,
+            sessions=sessions if pinned is None else None,
         ) as session:
             _capture_instructions(source, session, pinned)
             if before_call is not None:
@@ -1307,14 +1461,10 @@ async def call_tool_async(
                     raise
                 raise _pinned_rpc_failure(exc.code, exc.message) from None
             probe.phase = "response"
-            outcome = _to_call_result(
-                result.content,
-                structured=result.structured_content,
-                is_error=bool(result.is_error),
-            )
-            if outcome.is_error:
-                outcome.error_text = _scrubbed_error_text(outcome.text, probe.secrets)
-                outcome.error_document = _scrubbed_error_document(outcome, probe.secrets)
+            if max_text_bytes is None:
+                outcome = _normalize_result(result, probe.secrets, None)
+            else:
+                outcome = await asyncio.to_thread(_normalize_result, result, list(probe.secrets), max_text_bytes)
     except BaseException as exc:
         leaf = _single_leaf(exc)
         if isinstance(leaf, _CallerAbort):

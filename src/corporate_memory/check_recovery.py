@@ -11,13 +11,15 @@ from src.corporate_memory.scope import MemoryReader
 logger = logging.getLogger(__name__)
 
 SWITCH = "memory_check_recovery"
+MEASURED_ESTIMATE_SWITCH = "memory_check_measured_estimate"
 MAX_BUDGET_DAYS = 7
 NEEDS_BUDGET = "budget_too_small"
 NEEDS_CHECKS = "checks_never_ran"
 NEEDS_REVISION = "revise_statement"
 NEEDS_RECHECK = "recheck_failed"
 NEEDS_TRIES = "checks_out_of_tries"
-NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK, NEEDS_TRIES)
+NEEDS_GROUP = "group_unavailable"
+NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK, NEEDS_TRIES, NEEDS_GROUP)
 NO_CHECKS_REASON = "no_checks"
 _TOLERANCE = 1e-9
 FAILING_CHECK_KEY = "failing_check"
@@ -57,13 +59,34 @@ def plan_budget_requeue(
     return BudgetPlan(requeue=tuple(candidates[:room]), give_up=give_up, out_of_tries=out_of_tries)
 
 
+def measured_estimate_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(MEASURED_ESTIMATE_SWITCH))
+
+
+def measured_evaluation_cost(now: datetime) -> float | None:
+    from src.corporate_memory.check_budget import ESTIMATE_WINDOW
+    from src.corporate_memory.checks import BUDGET_REASON
+    from src.repositories import memory_checks_repo
+
+    mean = memory_checks_repo().proposal_evaluation_mean_cost(
+        since=now - ESTIMATE_WINDOW, exclude_reason=BUDGET_REASON, reader=MemoryReader.organisation()
+    )
+    return mean if mean is not None and mean > 0 else None
+
+
 def evaluation_estimate(config: Mapping, now: datetime) -> float:
     from src.corporate_memory.check_budget import budget_usd, typical_attempt_cost
     from src.corporate_memory.check_drafting import MAX_CHECKS_PER_PROPOSAL
     from src.corporate_memory.check_runner import MAX_REGRESSION_CHECKS
 
-    attempts = (MAX_CHECKS_PER_PROPOSAL + MAX_REGRESSION_CHECKS) * int(config.get("check_runs_per_arm") or 1) * _ARMS
-    estimate = attempts * typical_attempt_cost(now)
+    estimate = measured_evaluation_cost(now) if measured_estimate_on() else None
+    if estimate is None:
+        attempts = (
+            (MAX_CHECKS_PER_PROPOSAL + MAX_REGRESSION_CHECKS) * int(config.get("check_runs_per_arm") or 1) * _ARMS
+        )
+        estimate = attempts * typical_attempt_cost(now)
     budget = budget_usd(config)
     return min(estimate, budget) if budget > 0 else estimate
 
@@ -78,7 +101,7 @@ def same_as_item(action: str | None, target_id: str | None, statement: str | Non
     return item is not None and normalise_statement(item.get("statement") or "") == normalise_statement(statement)
 
 
-def _flag(proposal_id: str, reason: str) -> bool:
+def flag_for_person(proposal_id: str, reason: str) -> bool:
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
 
@@ -99,9 +122,9 @@ def _requeue_budget_waiting(remaining: float, each: float, stats: dict) -> float
         waiting_reason=BUDGET_REASON, reader=MemoryReader.organisation(), target_kinds=kinds
     )
     plan = plan_budget_requeue(rows, remaining=remaining, each=each, max_counted=MAX_EVALUATIONS_WAITING_ON_BUDGET)
-    stats["budget_gave_up"] = sum(1 for proposal_id in plan.give_up if _flag(proposal_id, NEEDS_BUDGET)) + sum(
-        1 for proposal_id in plan.out_of_tries if _flag(proposal_id, NEEDS_TRIES)
-    )
+    stats["budget_gave_up"] = sum(
+        1 for proposal_id in plan.give_up if flag_for_person(proposal_id, NEEDS_BUDGET)
+    ) + sum(1 for proposal_id in plan.out_of_tries if flag_for_person(proposal_id, NEEDS_TRIES))
     requeued = [
         proposal_id
         for proposal_id in plan.requeue
@@ -144,9 +167,9 @@ def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, e
         payload = row.get("payload") or {}
         if same_as_item(row.get("action"), row.get("target_id"), payload.get("statement")):
             reason = NEEDS_RECHECK if row.get("created_by") == RECHECK_ACTOR else NEEDS_REVISION
-            stats["unchecked_flagged"] += _flag(row["id"], reason)
+            stats["unchecked_flagged"] += flag_for_person(row["id"], reason)
         elif payload.get(CHECKS_REQUEUED_KEY):
-            stats["unchecked_flagged"] += _flag(row["id"], NEEDS_CHECKS)
+            stats["unchecked_flagged"] += flag_for_person(row["id"], NEEDS_CHECKS)
         elif remaining + _TOLERANCE >= each > 0 and _requeue_unchecked(proposals, row["id"], now, kinds):
             stats["unchecked_requeued"] += 1
             remaining -= each

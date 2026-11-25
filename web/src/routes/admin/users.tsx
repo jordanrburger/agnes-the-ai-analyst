@@ -30,18 +30,31 @@ import {
 } from '../../features/admin-users/columns'
 import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/admin-users/dialogs'
 import { serviceAccountApi } from '../../features/admin-service-account/api'
+import { handoverApi } from '../../features/artifact-handover/api'
+import { HandoverDialog } from '../../features/artifact-handover/HandoverDialog'
+import {
+  OwnedArtifactsWarning,
+  ownedCountKey,
+  useOwnedCount,
+} from '../../features/artifact-handover/OwnedArtifactsWarning'
 import {
   BoundAppsWarning,
   CreateServiceAccountDialog,
   DeactivateAccountDialog,
   MintTokenDialog,
   useBoundApps,
+  useDirectorySourceChoice,
+  useSiteRegistrarChoice,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
-import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
+import {
+  outsideDomainRefusal,
+  refusalText,
+  syncGroupsRefusal,
+} from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -74,7 +87,9 @@ function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
+  const handover = useMemo(() => handoverApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const siteRegistrationOn = bootstrap.switches?.sharepoint_site_registration === true
   const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
@@ -94,12 +109,28 @@ function AdminUsersRoute() {
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
+  const [invitingOutside, setInvitingOutside] = useState<{
+    form: InviteForm
+    message: string
+  } | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
   const endingPerson = deactivating ?? deleting
   const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
+  const personArtifacts = useOwnedCount(handover, deactivating?.id ?? null)
+  const [reassigning, setReassigning] = useState<{ user: AdminUser; count: number } | null>(null)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
+  const siteRegistration = useSiteRegistrarChoice(
+    accountsClient.siteRegistrarConnections,
+    mintAccount?.id ?? null,
+    siteRegistrationOn,
+  )
+  const directorySources = useDirectorySourceChoice(
+    accountsClient.directorySources,
+    mintAccount !== null,
+    accountsV2,
+  )
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{
     token: CreatedToken
@@ -144,15 +175,34 @@ function AdminUsersRoute() {
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
   const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
+  const offerHandover = async (user: AdminUser) => {
+    try {
+      await queryClient.cancelQueries({ queryKey: ownedCountKey(user.id) })
+      const owned = await queryClient.fetchQuery({
+        queryKey: ownedCountKey(user.id),
+        queryFn: () => handover.ownedBy(user.id, null, 1),
+        staleTime: 0,
+      })
+      if (owned.artifact_count > 0) setReassigning({ user, count: owned.artifact_count })
+    } catch {
+      toast(
+        'Could not check which artifacts this person owns. Open the artifact handover page to check.',
+        'error',
+      )
+    }
+  }
+
   const setActive = useMutation({
     mutationFn: ({ user, active }: { user: AdminUser; active: boolean }) =>
       client.setActive(user.id, active),
     onMutate: ({ user }) => beginWrite(user.id),
     onSettled: (_r, _e, { user }) => endWrite(user.id),
-    onSuccess: (_r, { active }) => {
+    onSuccess: async (_r, { user, active }) => {
       toast(active ? 'User activated' : 'User deactivated', 'success')
       setDeactivating(null)
-      return invalidate('list')
+      const refreshed = invalidate('list')
+      if (!active) await offerHandover(user)
+      return refreshed
     },
     onError: (e: Error) => {
       failed(e)
@@ -217,11 +267,12 @@ function AdminUsersRoute() {
   })
 
   const invite = useMutation({
-    mutationFn: async (form: InviteForm) => {
+    mutationFn: async ({ form, confirmOutside }: { form: InviteForm; confirmOutside: boolean }) => {
       const user = await client.invite({
         email: form.email,
         name: form.name,
         send_invite: form.sendInvite,
+        confirm_outside_domain: confirmOutside,
       })
       const missed: string[] = []
       for (const id of form.groupIds) {
@@ -236,6 +287,7 @@ function AdminUsersRoute() {
     onMutate: () => setInviteError(null),
     onSuccess: ({ user, form, missed }) => {
       setInviting(false)
+      setInvitingOutside(null)
       const joined = form.groupIds.length - missed.length
       toast(
         joined > 0
@@ -249,7 +301,6 @@ function AdminUsersRoute() {
           .join(', ')
         toast(`Not added to ${names} — do it on their page`, 'error')
       }
-      if (user.domain_warning) toast(user.domain_warning, 'error')
       if (user.invite_url) {
         setLinkResult({
           title: 'Invitation link',
@@ -263,8 +314,11 @@ function AdminUsersRoute() {
       }
       return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
     },
-    onError: (e: Error, form) =>
-      setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`),
+    onError: (e: Error, { form, confirmOutside }) => {
+      const outside = confirmOutside ? null : outsideDomainRefusal(e)
+      setInvitingOutside(outside ? { form, message: outside } : null)
+      if (!outside) setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`)
+    },
   })
 
   const toggleAccount = useMutation({
@@ -332,7 +386,7 @@ function AdminUsersRoute() {
 
   const audienceFor = (id: string) =>
     audienceQueries[(accounts.data ?? []).findIndex((a) => a.id === id)]?.data
-  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.name]))
+  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.display_name || g.name]))
   const audiences: Record<string, string[]> = {}
   ;(accounts.data ?? []).forEach((account, index) => {
     const ids = audienceQueries[index]?.data?.group_ids ?? []
@@ -520,7 +574,21 @@ function AdminUsersRoute() {
         onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
       >
         {deactivating && <BoundAppsWarning bound={personApps} action="Deactivating" />}
+        {deactivating && <OwnedArtifactsWarning owned={personArtifacts} />}
       </ConfirmAction>
+      {reassigning && (
+        <HandoverDialog
+          key={reassigning.user.id}
+          api={api}
+          person={{
+            id: reassigning.user.id,
+            email: reassigning.user.email,
+            name: reassigning.user.name,
+          }}
+          title={`Hand over ${pluralize(reassigning.count, 'artifact')} to…`}
+          onClose={() => setReassigning(null)}
+        />
+      )}
       <ConfirmAction
         open={resetting !== null}
         title="Send a reset link?"
@@ -546,7 +614,7 @@ function AdminUsersRoute() {
       </ConfirmAction>
       <ConfirmAction
         open={deletingSyncGroups !== null}
-        title="Delete its Power BI sync groups too?"
+        title="Delete its owned groups too?"
         body={deletingSyncGroups?.message}
         confirmLabel="Delete account and groups"
         tone="danger"
@@ -581,8 +649,21 @@ function AdminUsersRoute() {
         groups={{ data: groups.data, isPending: groups.isPending, isError: groups.isError }}
         busy={invite.isPending}
         error={inviteError}
-        onSubmit={(form) => invite.mutate(form)}
+        onSubmit={(form) => invite.mutate({ form, confirmOutside: false })}
         onCreateGroup={createGroup}
+      />
+      <ConfirmAction
+        open={invitingOutside !== null}
+        title="Invite someone outside your sign-in domains?"
+        body={invitingOutside?.message}
+        confirmLabel="Invite anyway"
+        busyLabel="Inviting…"
+        tone="primary"
+        busy={invite.isPending}
+        onCancel={() => setInvitingOutside(null)}
+        onConfirm={() =>
+          invitingOutside && invite.mutate({ form: invitingOutside.form, confirmOutside: true })
+        }
       />
       <CreateServiceAccountDialog
         open={creatingAccount}
@@ -590,6 +671,7 @@ function AdminUsersRoute() {
         error={createError}
         accountsV2={accountsV2}
         jobsEnabled={jobsEnabled}
+        policyWritesEnabled={bootstrap.switches?.synced_row_rules === true}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}
@@ -600,6 +682,8 @@ function AdminUsersRoute() {
         error={mintError}
         minted={minted ? { token: minted.token, kind: minted.kind } : null}
         accountsV2={accountsV2}
+        siteRegistration={siteRegistration}
+        directorySources={directorySources}
         onCancel={closeMint}
         onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />

@@ -28,6 +28,7 @@ HARNESS_FAILED = "harness_failed"
 UNSCORED = "unscored"
 ERROR_TIME_LIMIT = "time_limit"
 ERROR_CAPTURE_FAILED = "capture_failed"
+ERROR_SPEND_LIMIT = "spend_limit"
 PROVIDER_SCRIPTED = "scripted"
 SCORE_MAX_TOKENS = 4000
 SCORE_TIMEOUT_S = 120.0
@@ -132,6 +133,7 @@ class Scored:
     result: str
     detail: str
     saw_more: bool = False
+    right_value: bool = False
 
 
 def normalise_name(text: str) -> str:
@@ -244,9 +246,9 @@ def classify(case: Mapping[str, Any], extraction: Extraction, names: NameIndex) 
     company: Mapping[str, Any] = case.get("company_answer") or {}
     saw_more = bool(company) and not exact and _compare(company, extraction, names)[0]
     if extraction.says_partial:
-        return Scored(INCOMPLETE if consistent else WRONG, f"marked partial; {detail}", saw_more)
+        return Scored(INCOMPLETE if consistent else WRONG, f"marked partial; {detail}", saw_more, exact)
     if exact:
-        return Scored(CORRECT, detail, saw_more)
+        return Scored(CORRECT, detail, saw_more, True)
     if answer["kind"] == "record" and consistent:
         return Scored(INCOMPLETE, detail, saw_more)
     return Scored(WRONG, detail, saw_more)
@@ -420,7 +422,7 @@ class ScoreSettings:
 
 def _needs_call(answer: Mapping[str, Any]) -> bool:
     kind = answer.get("error_kind")
-    if kind == ERROR_TIME_LIMIT or (answer.get("error") and kind != ERROR_CAPTURE_FAILED):
+    if kind in (ERROR_TIME_LIMIT, ERROR_SPEND_LIMIT) or (answer.get("error") and kind != ERROR_CAPTURE_FAILED):
         return False
     return bool(str(answer.get("answer") or "").strip())
 
@@ -460,7 +462,7 @@ def _got_graph_result(result: Mapping[str, Any]) -> bool:
 
 
 def _tool_facts(answer: Mapping[str, Any]) -> dict[str, Any]:
-    if answer.get("error_kind") in (ERROR_CAPTURE_FAILED, ERROR_TIME_LIMIT):
+    if answer.get("error_kind") in (ERROR_CAPTURE_FAILED, ERROR_TIME_LIMIT, ERROR_SPEND_LIMIT):
         return {"tool_call_count": None, "graph_called": None, "graph_got_result": None}
     calls = answer.get("tool_calls") or ()
     results = answer.get("tool_results") or ()
@@ -523,6 +525,14 @@ def _outcome(
     kind = answer.get("error_kind")
     if kind == ERROR_TIME_LIMIT:
         return {"result": NO_ANSWER, "timed_out": True, "detail": "stopped by the time limit", "saw_more": False}
+    if kind == ERROR_SPEND_LIMIT:
+        return {
+            "result": NO_ANSWER,
+            "timed_out": False,
+            "spend_stopped": True,
+            "detail": "stopped by its spend limit",
+            "saw_more": False,
+        }
     if error and kind != ERROR_CAPTURE_FAILED:
         return {"result": HARNESS_FAILED, "timed_out": False, "detail": str(error)[:200], "saw_more": False}
     if not str(answer.get("answer") or "").strip():
@@ -530,7 +540,13 @@ def _outcome(
     if extraction is None:
         return {"result": UNSCORED, "timed_out": False, "detail": "the claim could not be read", "saw_more": False}
     scored = classify(case, extraction, names)
-    return {"result": scored.result, "timed_out": False, "detail": scored.detail, "saw_more": scored.saw_more}
+    return {
+        "result": scored.result,
+        "timed_out": False,
+        "detail": scored.detail,
+        "saw_more": scored.saw_more,
+        "right_value": scored.right_value,
+    }
 
 
 def grade(

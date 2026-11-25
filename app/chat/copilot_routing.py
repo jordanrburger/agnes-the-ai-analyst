@@ -65,16 +65,17 @@ class RoutingClaims:
         self.claims = list(claims)
 
     def release(self) -> None:
-        failure = None
+        interrupted = None
         for claim in reversed(self.claims):
             try:
                 claim.release()
-            except BaseException as exc:
+            except Exception:
                 logger.warning("Copilot routing claim release failed", exc_info=True)
-                failure = failure or exc
+            except BaseException as exc:
+                interrupted = interrupted or exc
         self.claims.clear()
-        if failure is not None:
-            raise failure
+        if interrupted is not None:
+            raise interrupted
 
 
 class RoutedRequestBody(httpx.AsyncByteStream):
@@ -243,6 +244,24 @@ def current_ready(session: Any, owner: dict | None = None) -> bool:
     return isinstance(params, dict) and ready_matches(session, owner, params)
 
 
+def routed_readiness_required(session: Any, agent: dict | None, config: Any = None) -> bool:
+    from app.chat import copilot_background_runs
+
+    if session is None:
+        return False
+    if (
+        getattr(session.surface, "value", session.surface) == "api"
+        and copilot_background_runs.worker_binding(session.id) is not None
+    ):
+        return True
+    if agent and agent.get("model"):
+        return False
+    try:
+        return current_routing_policy(config) is not None
+    except (TypeError, ValueError):
+        return False
+
+
 def prepare_attempt(
     row: dict,
     raw_body: bytes,
@@ -268,8 +287,6 @@ def prepare_attempt(
     background = None
     policy = current_routing_policy() if not fast else None
     protocol = FAST_CONVERSATION_PROTOCOL_VERSION if fast else COPILOT_ROUTING_PROTOCOL_VERSION
-    if not fast and (policy is None or (agent and agent.get("model"))):
-        raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     if row.get("scope") != (FAST_CONVERSATION_SCOPE if fast else "main") or not use_pg() or not durable_turns.enabled():
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
     if fast and (tier or reason):
@@ -283,6 +300,8 @@ def prepare_attempt(
         and getattr(session.surface, "value", session.surface) == "api"
     ):
         background = copilot_background_runs.worker_binding(session_id)
+    if not fast and background is None and (policy is None or (agent and agent.get("model"))):
+        raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     if background is not None and (tier or reason):
         raise HTTPException(status_code=400, detail={"code": "background_fixed_policy"})
     if (
@@ -313,18 +332,22 @@ def prepare_attempt(
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
     assert owner is not None
     mark("routing_ready")
+    idle_timeout_ms = int(2 * BODY_DISPATCH_SECONDS * 1000)
     root_claim = None
     try:
         if fast and copilot_background_runs.enabled():
-            root_claim = copilot_background_runs.hold_parent_root(session_id)
+            root_claim = copilot_background_runs.hold_parent_root(session_id, idle_timeout_ms)
         elif background is not None:
-            root_claim = copilot_background_runs.hold_worker_root(background)
+            root_claim = copilot_background_runs.hold_worker_root(background, idle_timeout_ms)
     except BackgroundRunRefused as exc:
         raise background_refusal(session_id, exc) from exc
     mark("root_claim_complete")
     try:
         claim = chat_session_repo().hold_runner_owner(
-            session_id, owner_gateway=owner["owner_gateway"], owner_generation=owner["generation"]
+            session_id,
+            owner_gateway=owner["owner_gateway"],
+            owner_generation=owner["generation"],
+            idle_timeout_ms=idle_timeout_ms,
         )
     except BaseException:
         if root_claim is not None:
@@ -336,8 +359,7 @@ def prepare_attempt(
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_owner_changed"})
     runner_claim = claim
     mark("runner_claim_complete")
-    if root_claim is not None:
-        claim = RoutingClaims(root_claim, claim)
+    claim = RoutingClaims(*(held for held in (root_claim, runner_claim) if held is not None))
     try:
         guarded_owner = chat_turns_repo().get_owner(session_id)
         if guarded_owner is None or (guarded_owner["owner_gateway"], guarded_owner["generation"]) != (
@@ -383,6 +405,7 @@ def prepare_attempt(
                 agent["id"],
                 owner["owner_gateway"],
                 expected_generation=expected.authority.get("job_generation") if expected else None,
+                idle_timeout_ms=idle_timeout_ms,
             )
             if job_claim is None:
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
@@ -407,7 +430,7 @@ def prepare_attempt(
         if locked_session is None or locked_session.agent_id != current.agent_id:
             raise HTTPException(status_code=403, detail={"code": "copilot_routing_agent_changed"})
         if background is not None:
-            selected = copilot_background_runs.WORKER_POLICY
+            selected = copilot_background_runs.worker_model_policy(background["limits"])
         elif fast:
             selected = FAST_CONVERSATION_MODEL_POLICY
         else:

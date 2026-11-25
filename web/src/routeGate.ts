@@ -1,4 +1,5 @@
 import type { ApiClient } from './api/client'
+import { dropGateAnswer, readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -6,13 +7,14 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { NOT_FOUND } from './features/error-page/notFound'
 import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
 
 export type Gate =
   | { state: 'open' }
   | { state: 'off'; off: FeatureOffInfo }
-  | { state: 'not_found' }
+  | { state: 'not_found'; error?: PageError }
   | { state: 'forbidden'; error?: PageError }
   | { state: 'leave'; href: string }
 
@@ -23,10 +25,11 @@ type Params = Record<string, string>
 type Answer = Promise<{ response: Response; data?: unknown }>
 
 interface EntityCheck {
-  get: (api: ApiClient, p: Params, search: URLSearchParams) => Answer
+  get: (api: ApiClient, p: Params, search: URLSearchParams, viewer?: boolean) => Answer
   exists?: (data: unknown, p: Params) => boolean
   allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
+  notFound?: (p: Params) => PageError
   searchKeys?: string[]
 }
 
@@ -63,8 +66,11 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/admin/data-packages/{pkg_id}', path({ pkg_id: p.package_id ?? '' })),
   },
   artifact: {
-    get: (api, p) =>
-      api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
+    get: (api, p, _search, viewer = false) => readArtifactForGate(api, p.artifact_id ?? '', viewer),
+    notFound: (p) => ({
+      ...NOT_FOUND,
+      reason: { kind: 'artifact_unavailable', share: p.artifact_id ?? '' },
+    }),
   },
   artifact_ask: {
     get: (api, p, search) =>
@@ -75,6 +81,15 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
         },
       }),
     searchKeys: ['v'],
+  },
+  directory_person: {
+    get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
+  },
+  people_group: {
+    get: (api, p) =>
+      api.GET('/api/directory/groups/{group_id}', {
+        params: { path: { group_id: p.id ?? '' }, query: { limit: 1 } },
+      }),
   },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
@@ -271,6 +286,14 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/workflow-approvals/{approval_id}', path({ approval_id: p.approval_id ?? '' })),
     forbiddenIsNotFound: true,
   },
+  workflow_consent_request: {
+    get: (api, p) =>
+      api.GET(
+        '/api/workflows/{artifact_id}/consent-request',
+        path({ artifact_id: p.artifact_id ?? '' }),
+      ),
+    forbiddenIsNotFound: true,
+  },
   workflow_run: {
     get: (api, p) => api.GET('/api/workflow-runs/{run_id}', path({ run_id: p.run_id ?? '' })),
     forbiddenIsNotFound: true,
@@ -308,6 +331,14 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET(
         '/api/artifacts/working-copies/{working_copy_id}',
         path({ working_copy_id: p.working_copy_id ?? '' }),
+      ),
+    forbiddenIsNotFound: true,
+  },
+  artifact_access_request: {
+    get: (api, p) =>
+      api.GET(
+        '/api/artifacts/access-requests/{request_id}',
+        path({ request_id: p.request_id ?? '' }),
       ),
     forbiddenIsNotFound: true,
   },
@@ -411,9 +442,17 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
   return OPEN
 }
 
-export function gateForStatus(status: number, check: EntityCheck, href: string): Gate {
+export function gateForStatus(
+  status: number,
+  check: EntityCheck,
+  href: string,
+  params: Params = {},
+): Gate {
   if (status === 401) return { state: 'leave', href }
-  if (status === 404) return { state: 'not_found' }
+  if (status === 404)
+    return check.notFound
+      ? { state: 'not_found', error: check.notFound(params) }
+      : { state: 'not_found' }
   if (status === 403)
     return check.forbiddenIsNotFound ? { state: 'not_found' } : { state: 'forbidden' }
   return OPEN
@@ -424,18 +463,20 @@ export async function entityGate(
   entry: RouteEntry,
   pathname: string,
   search: URLSearchParams,
+  viewer = false,
 ): Promise<Gate> {
   const check = entry.entity ? ENTITY_CHECKS[entry.entity] : undefined
   const params = check ? templateParams(entry.path, pathname) : null
   if (!check || !params) return OPEN
   try {
-    const { response, data } = await check.get(api, params, search)
+    const { response, data } = await check.get(api, params, search, viewer)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
     if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
       response.status,
       check,
       loginHref(pathname, search.size ? `?${search}` : ''),
+      params,
     )
   } catch {
     return OPEN
@@ -483,6 +524,7 @@ export async function clientGate(
 ): Promise<Gate> {
   const serverRedirected = memory.firstLoad
   memory.firstLoad = false
+  dropGateAnswer(api)
   const entry = routeEntryFor(bootstrap, pathname)
   if (!entry?.spa) return OPEN
   const search = new URLSearchParams(searchStr)
@@ -493,7 +535,13 @@ export async function clientGate(
   if (feature.state !== 'open') return feature
   const key = gateKey(entry, pathname, search)
   if (memory.key === key) return memory.gate
-  const checked = await entityGate(api, entry, pathname, search)
+  const checked = await entityGate(
+    api,
+    entry,
+    pathname,
+    search,
+    entry.path === '/artifacts/{artifact_id}' && bootstrap.switches?.artifact_viewer === true,
+  )
   const gate =
     checked.state === 'forbidden' ? await explainRefusal(api, pathname, searchStr) : checked
   memory.key = key

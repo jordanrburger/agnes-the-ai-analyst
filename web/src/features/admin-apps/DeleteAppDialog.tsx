@@ -19,13 +19,13 @@ export function DeleteAppDialog({
   return (
     <ConfirmAction
       open
-      title={`Delete ${app.name}?`}
+      title={app.trashed_at ? `Delete ${app.name} permanently?` : `Delete ${app.name}?`}
       body={
         app.kind === 'linked'
           ? `${app.name} (${app.slug}) runs elsewhere, so only its registry entry and its collaborators are deleted. The groups that can open it are kept and get it back only if an MCP server lists it again as ${app.slug}; an app linked again by hand starts shared with nobody. This cannot be undone.`
           : `${app.name} (${app.slug}) owned by ${app.owner_email} is stopped, its service token revoked, and its drafts, files, secrets, sharing, registry entry and the code and git history Agnes hosts for it deleted. This cannot be undone.`
       }
-      confirmLabel="Delete app"
+      confirmLabel={app.trashed_at ? 'Delete permanently' : 'Delete app'}
       busyLabel="Deleting…"
       busy={busy}
       onCancel={onClose}

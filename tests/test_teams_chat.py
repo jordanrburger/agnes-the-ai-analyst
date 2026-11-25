@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -30,7 +31,17 @@ def _activity(text: str = "hello", activity_id: str = "act-1") -> events.TeamsAc
 
 @pytest.fixture
 def outbox(monkeypatch):
-    box = SimpleNamespace(sent=[], to=[], typing=[], cards=[], accept_cards=None, posted=[], updated=[], deleted=[])
+    box = SimpleNamespace(
+        sent=[],
+        to=[],
+        typing=[],
+        typing_seen=asyncio.Event(),
+        cards=[],
+        accept_cards=None,
+        posted=[],
+        updated=[],
+        deleted=[],
+    )
 
     async def send_text(service_url, conversation_id, text):
         box.sent.append(text)
@@ -39,6 +50,7 @@ def outbox(monkeypatch):
 
     async def send_typing(service_url, conversation_id):
         box.typing.append(conversation_id)
+        box.typing_seen.set()
         return True
 
     async def send_activity(service_url, conversation_id, activity):
@@ -103,7 +115,7 @@ def _card_body(activity):
     return activity["attachments"][0]["content"]["body"]
 
 
-def test_answer_card_has_a_table_a_chart_image_and_prompts_within_the_size_limit():
+def test_answer_card_has_a_table_a_native_chart_and_prompts_within_the_size_limit():
     from app.chat.reply_cards import build_reply_card
     from services.teams_bot import cards
 
@@ -119,8 +131,12 @@ def test_answer_card_has_a_table_a_chart_image_and_prompts_within_the_size_limit
     assert [c.get("horizontalCellContentAlignment") for c in table["columns"]] == [None, "Right", "Right"]
     assert table["rows"][1]["cells"][2]["items"][0]["color"] == "Good"
     assert any("10 more rows" in item.get("text", "") for item in body)
-    image = next(item for item in body if item["type"] == "Image")
-    assert image["url"].startswith("data:image/png;base64,") and len(image["url"]) <= cards.CHART_IMAGE_MAX_BYTES
+    chart = next(item for item in body if item["type"] == "Chart.VerticalBar")
+    assert chart["title"] == "Revenue by region" and chart["color"] == cards.CHART_COLORS[0]
+    assert chart["data"][0] == {"x": "Region 0", "y": 1000.0} and len(chart["data"]) == 12
+    code = chart["fallback"]["items"][-1]
+    assert "Region 11" in code["codeSnippet"] and code["fallback"]["fontType"] == "Monospace"
+    assert images == {}
     actions = activities[-1]["attachments"][0]["content"]["actions"]
     assert actions[0]["data"]["msteams"] == {
         "type": "messageBack",
@@ -137,18 +153,36 @@ def test_answer_card_has_a_table_a_chart_image_and_prompts_within_the_size_limit
         assert total <= cards.ACTIVITY_MAX_BYTES and text <= cards.ACTIVITY_MAX_UTF16_BYTES
 
 
-def test_a_chart_image_too_large_for_the_card_becomes_a_text_chart():
-    from app.chat.reply_cards import build_reply_card
+def test_native_charts_by_kind_and_their_fallbacks():
+    from dataclasses import replace
+
+    from app.chat.reply_cards import Chart, ReplyCard, Series, build_reply_card
     from services.teams_bot import cards
 
-    card = build_reply_card(_rich_answer(rows=2))
-    chart_index = next(i for i, e in enumerate(card.elements) if type(e).__name__ == "Chart")
-    huge = "data:image/png;base64," + "A" * cards.ACTIVITY_MAX_BYTES
-    messages = cards.card_messages(card, summary="Revenue", images={chart_index: huge})
-    body = [item for m in messages for item in _card_body(m.activity)]
-    assert not any(item["type"] == "Image" for item in body)
-    code = next(item for item in body if item["type"] == "CodeBlock")
-    assert "Region 11" in code["codeSnippet"] and code["fallback"]["fontType"] == "Monospace"
+    nan_card = build_reply_card(_rich_answer(rows=2).replace('"v": 1000}', '"v": "NaN"}'))
+    nan_body = [item for m in cards.card_messages(nan_card, summary="Revenue") for item in _card_body(m.activity)]
+    assert next(item for item in nan_body if item["type"] == "Chart.VerticalBar")["data"][0]["y"] == 0.0
+
+    two = Chart(
+        title="Revenue",
+        kind="line",
+        categories=("Jan", "Feb", "Mar"),
+        series=(Series("2025", (1.0, 2.0, 3.0)), Series("2026", (4.0, 5.0, 6.0))),
+        subtitle="k EUR",
+    )
+    line = cards._chart_items(two, None)
+    assert line[0]["type"] == "Chart.Line" and line[1]["text"] == "k EUR"
+    assert [s["color"] for s in line[0]["data"]] == list(cards.CHART_COLORS[:2])
+    assert line[0]["data"][1]["values"][2] == {"x": "Mar", "y": 6.0}
+    assert cards._chart_items(replace(two, kind="bar"), None)[0]["type"] == "Chart.VerticalBar.Grouped"
+    pie = cards._chart_items(replace(two, kind="pie", series=(Series("v", (3.0, 0.0, 1.0)),)), None)[0]
+    assert pie["type"] == "Chart.Pie" and [p["legend"] for p in pie["data"]] == ["Jan", "Mar"]
+    area = ReplyCard(elements=(replace(two, kind="area"),))
+    images = cards.chart_images(area)
+    assert images[0].startswith("data:image/png;base64,") and len(images[0]) <= cards.CHART_IMAGE_MAX_BYTES
+    assert _card_body(cards.card_messages(area, summary="Area", images=images)[0].activity)[0]["type"] == "Image"
+    huge = {0: "data:image/png;base64," + "A" * cards.ACTIVITY_MAX_BYTES}
+    assert _card_body(cards.card_messages(area, summary="Area", images=huge)[0].activity)[-1]["type"] == "CodeBlock"
 
 
 def test_sink_sends_rich_answers_as_cards_and_plain_answers_as_text(outbox):
@@ -175,6 +209,50 @@ def test_sink_sends_rich_answers_as_cards_and_plain_answers_as_text(outbox):
     asyncio.run(run(f"{paragraphs}\n\n{_rich_answer(rows=2)}"))
     text = "\n".join(outbox.sent)
     assert "Paragraph 0 " not in text and "Paragraph 39 " in text and "Region 1" in text
+
+
+KPI_ANSWER = (
+    "Current MRR is **about $996.4K** for November 2026.\n\n"
+    "- Sum of gross MRR per month. [source: mrr_aggregated]\n"
+    "- Rows dated up to today. [source: unknown_ref]\n\n"
+    "```sources\ntable: mrr_aggregated\nheadline: Current MRR is about $996.4K for November 2026.\n"
+    "kpi: MRR | about $996.4K | ↓ $0.8K vs October 2026\nperiod: November 2026\ncompare: October 2026\n"
+    "filter: rows dated up to today | origin: judgment\n```"
+)
+KPI_SOURCES = {
+    "claims": [{"kind": "table", "ref": "mrr_aggregated", "verified": True}],
+    "card": {
+        "label": "MRR",
+        "value": "about $996.4K",
+        "change": "↓ $0.8K vs October 2026",
+        "period": "November 2026",
+        "compare": "October 2026",
+        "filters": [{"text": "rows dated up to today", "origin": "judgment"}],
+        "headline": "Current MRR is about $996.4K for November 2026.",
+        "data_as_of": "2026-11-13T06:02:11+00:00",
+    },
+}
+
+
+def test_sink_shows_the_answer_card_number_with_its_period_and_basis(outbox):
+    async def run(sources):
+        bridge = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1", web_base="https://agnes.test", brand="Agnes"
+        )
+        await bridge.send_json({"type": "assistant_message", "content": KPI_ANSWER, "sources": sources})
+        await bridge.close()
+
+    asyncio.run(run(KPI_SOURCES))
+    card = str(_card_body(outbox.cards[0]))
+    reading_order = ["Current MRR is", "↓ $0.8K vs October 2026", "Sum of gross MRR", "Based on:", "Agnes chose:"]
+    positions = [card.find(part) for part in reading_order]
+    assert -1 not in positions and positions == sorted(positions)
+    assert "https://agnes.test/catalog/t/mrr_aggregated" in card
+    assert "source:" not in card and "unknown_ref" not in card
+
+    del outbox.cards[:], outbox.sent[:]
+    asyncio.run(run({"claims": []}))
+    assert outbox.cards == [] and "[source: mrr_aggregated]" in outbox.sent[0]
 
 
 def test_sink_keeps_backticks_inside_code_intact(outbox):
@@ -253,6 +331,9 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "turn_id": "t2", "auto_respawn": True})
         await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
         await bridge.send_json({"type": "cancelled"})
+        await bridge.send_json(
+            {"type": "assistant_message", "content": "half an answer", "interrupted_reason": "stopped_by_user"}
+        )
         await bridge.close()
 
     asyncio.run(run())
@@ -358,6 +439,7 @@ class FakeManager:
         self.cancelled: list[str] = []
         self.cancel_outcome = "delivered"
         self.send_error: Exception | None = None
+        self.attach_error: Exception | None = None
         self.outbox = None
         self.typing_before_create: list[int] = []
         self.detached: list[object] = []
@@ -368,6 +450,8 @@ class FakeManager:
     async def create_session(self, *, user_email, surface, **kw):
         self.created.append((user_email, surface))
         if self.outbox is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.outbox.typing_seen.wait(), timeout=5)
             self.typing_before_create.append(len(self.outbox.typing))
         return ChatSession(
             id="sess-1" if surface == Surface.TEAMS_DM else f"sess-{len(self.created)}",
@@ -384,6 +468,8 @@ class FakeManager:
 
     async def attach(self, chat_id, sink):
         self.attached.append((chat_id, sink))
+        if self.attach_error is not None:
+            raise self.attach_error
         live = SimpleNamespace(chat_id=chat_id, sinks=[])
         self.live_sessions.append(live)
         await asyncio.sleep(0)
@@ -490,6 +576,12 @@ def test_linked_message_refusals_and_new_command(outbox, linked):
     assert outbox.sent[-1] == events.SENDER_LIMIT_MESSAGES["message_empty"]
     asyncio.run(_dispatch(_activity(), _app(None)))
     assert outbox.sent[-1] == events.chat_unavailable_message()
+    from app.chat.manager import SessionPluginsChanged
+
+    stale = FakeManager()
+    stale.attach_error = SessionPluginsChanged("sess-1")
+    asyncio.run(_dispatch(_activity("hi", "stale-1"), _app(stale)))
+    assert outbox.sent[-1] == str(stale.attach_error) and stale.sent == []
 
     archived: list[str] = []
     repo = SimpleNamespace(

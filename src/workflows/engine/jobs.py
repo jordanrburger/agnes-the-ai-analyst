@@ -1,26 +1,24 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-import sqlalchemy as sa
-
-from src.repositories.workflow_engine_pg import OPEN_RUN_STATES, OpenRunExists
+from src.job_priority import DEFAULT
+from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import watcher
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.errors import ActivationInactive, WorkflowPaused
 from src.workflows.fence import Fence, LeaseLost
+from src.workflows.schedule import After, Cron, Interval
+from src.workflows.schedule import parse as parse_schedule
 
 logger = logging.getLogger(__name__)
 
 WORKFLOW_RUN_KIND = "workflow-run"
 WORKFLOW_SWEEP_KIND = "workflow-sweep"
 RUN_JOB_MAX_ATTEMPTS = 25
-_INTERVAL = re.compile(r"^every (\d+)([mh])$")
-_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 CRON_LOOKBACK_DAYS = 400
 NEXT_SLOT_SCAN_DAYS = 4 * 366 + 1
 
@@ -29,12 +27,13 @@ def job_key(root_run_id: str) -> str:
     return f"{WORKFLOW_RUN_KIND}:{root_run_id}"
 
 
-def kick_run(root_run_id: str) -> None:
+def kick_run(root_run_id: str, *, priority: int = DEFAULT) -> None:
     from src.repositories import jobs_repo, workflow_engine_repo
 
     job = jobs_repo().enqueue(
         WORKFLOW_RUN_KIND,
         {"root_run_id": root_run_id},
+        priority=priority,
         max_attempts=RUN_JOB_MAX_ATTEMPTS,
         idempotency_key=job_key(root_run_id),
     )
@@ -57,23 +56,30 @@ def run_workflow_job(payload: dict[str, Any], claim: Any) -> dict[str, Any] | An
     return Deferred(run_after=result.wake or datetime.now(UTC) + timedelta(seconds=60))
 
 
-def latest_slot(schedule: str, activated_at: datetime, now: datetime) -> datetime | None:
-    text = schedule.strip()
-    interval = _INTERVAL.match(text)
-    if interval is not None:
+def _cron_fields(schedule: Cron) -> list[set[int]] | None:
+    from src.scheduler import _parse_cron_fields
+
+    return _parse_cron_fields(schedule.expression)
+
+
+def latest_slot(schedule: str, anchor: datetime, now: datetime) -> datetime | None:
+    parsed = parse_schedule(schedule)
+    if isinstance(parsed, After):
+        due = anchor + timedelta(minutes=parsed.minutes)
+        return due if now >= due else None
+    if isinstance(parsed, Interval):
         try:
-            period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
-            if now < activated_at + period:
+            period = timedelta(minutes=parsed.minutes)
+            if now < anchor + period:
                 return None
-            return activated_at + period * int((now - activated_at) // period)
+            return anchor + period * int((now - anchor) // period)
         except OverflowError:
             return None
-    cron = _CRON.match(text)
-    if cron is None:
+    if not isinstance(parsed, Cron):
         return None
-    from src.scheduler import _cron_date_matches, _parse_cron_fields
+    from src.scheduler import _cron_date_matches
 
-    fields = _parse_cron_fields(cron.group(1))
+    fields = _cron_fields(parsed)
     if fields is None:
         return None
     for offset in range(CRON_LOOKBACK_DAYS):
@@ -88,30 +94,30 @@ def latest_slot(schedule: str, activated_at: datetime, now: datetime) -> datetim
         reached = [moment for moment in reached if moment <= now]
         if reached:
             slot = max(reached)
-            return slot if slot > activated_at else None
+            return slot if slot > anchor else None
     return None
 
 
-def next_slot(schedule: str, activated_at: datetime, now: datetime) -> datetime | None:
-    text = schedule.strip()
-    interval = _INTERVAL.match(text)
-    if interval is not None:
+def next_slot(schedule: str, anchor: datetime, now: datetime) -> datetime | None:
+    parsed = parse_schedule(schedule)
+    if isinstance(parsed, After):
+        return anchor + timedelta(minutes=parsed.minutes)
+    if isinstance(parsed, Interval):
         try:
-            period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
-            if now < activated_at + period:
-                return activated_at + period
-            return activated_at + period * (int((now - activated_at) // period) + 1)
+            period = timedelta(minutes=parsed.minutes)
+            if now < anchor + period:
+                return anchor + period
+            return anchor + period * (int((now - anchor) // period) + 1)
         except OverflowError:
             return None
-    cron = _CRON.match(text)
-    if cron is None:
+    if not isinstance(parsed, Cron):
         return None
-    from src.scheduler import _cron_date_matches, _parse_cron_fields
+    from src.scheduler import _cron_date_matches
 
-    fields = _parse_cron_fields(cron.group(1))
+    fields = _cron_fields(parsed)
     if fields is None:
         return None
-    floor = max(now, activated_at)
+    floor = max(now, anchor)
     for offset in range(NEXT_SLOT_SCAN_DAYS):
         day = now.date() + timedelta(days=offset)
         if not _cron_date_matches(day, fields):
@@ -127,15 +133,29 @@ def next_slot(schedule: str, activated_at: datetime, now: datetime) -> datetime 
     return None
 
 
+def schedule_anchor(schedule: str, activated_at: datetime, last_finish: datetime | None) -> datetime:
+    if isinstance(parse_schedule(schedule), After) and last_finish is not None:
+        return max(activated_at, last_finish)
+    return activated_at
+
+
 def start_due_schedules(now: datetime) -> int:
     from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.repositories.workflow_runs_pg import last_live_finish_in
+
+    from src.workflows import exposure
 
     engine = workflow_engine_repo()
     runs = workflow_runs_repo()
     started = 0
+    instance_owner = None if exposure.instance_ops_on() else exposure.instance_owner_id()
     for candidate in engine.schedule_candidates():
+        if instance_owner is not None and candidate["owner_user_id"] == instance_owner:
+            continue
+        schedule = candidate["schedule"]
         try:
-            slot = latest_slot(candidate["schedule"], candidate["activated_at"], now)
+            anchor = schedule_anchor(schedule, candidate["activated_at"], candidate.get("last_finished_at"))
+            slot = latest_slot(schedule, anchor, now)
         except Exception:
             logger.warning(
                 "workflow sweep: the schedule of activation %s could not be evaluated",
@@ -147,15 +167,14 @@ def start_due_schedules(now: datetime) -> int:
             continue
         cap = Decimal(candidate["budget_usd"]) if candidate.get("budget_usd") else None
 
-        def no_open_run(conn: Any, activation: dict[str, Any], activation_id: str = candidate["activation_id"]) -> None:
-            if conn.execute(
-                sa.text(
-                    "SELECT 1 FROM workflow_runs WHERE activation_id = :a AND trigger_kind = 'schedule' "
-                    "AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[])) LIMIT 1"
-                ),
-                {"a": activation_id, "states": list(OPEN_RUN_STATES)},
-            ).first():
-                raise OpenRunExists("the previous scheduled run is still open")
+        def slot_still_due(conn: Any, activation: dict[str, Any], expected: datetime = slot) -> None:
+            if not isinstance(parse_schedule(activation["schedule"] or ""), After):
+                return
+            fresh = schedule_anchor(
+                activation["schedule"], activation["activated_at"], last_live_finish_in(conn, activation["artifact_id"])
+            )
+            if latest_slot(activation["schedule"], fresh, now) != expected:
+                raise OpenRunExists("a run finished since the delay was computed")
 
         try:
             run, created = runs.create_root_run(
@@ -164,7 +183,7 @@ def start_due_schedules(now: datetime) -> int:
                 trigger_kind="schedule",
                 trigger_key=slot.astimezone(UTC).isoformat(),
                 budget_cap_usd=cap,
-                guard=no_open_run,
+                guard=slot_still_due,
             )
         except (WorkflowPaused, ActivationInactive, OpenRunExists):
             continue

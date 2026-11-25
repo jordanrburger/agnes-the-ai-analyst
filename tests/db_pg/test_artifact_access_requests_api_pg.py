@@ -405,3 +405,53 @@ def test_mine_exposes_reader_url_only_for_has_access(env):
     owner = env["c"].get(mine_url, headers=env["owner"]).json()
     assert owner["state"] == "has_access" and owner["reader_url"]
     assert "Secret Plan" not in str(owner) and "analyst" not in str(owner).lower().replace("reader_url", "")
+
+
+@pytest.mark.pg_only
+def test_quick_share_reads_request_and_approves_with_a_role(env, notified):
+    c = env["c"]
+    rid = _ask(env).json()["id"]
+    url = f"/api/artifacts/access-requests/{rid}"
+    as_commenter = {"decision": "approve", "level": "commenter"}
+    assert c.get(url, headers=env["owner"]).status_code == 404
+    refused = c.post(f"{url}/decision", json=as_commenter, headers=env["owner"])
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "level_not_available"
+    saved = c.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"artifact_quick_share": True}}},
+        headers=env["admin"],
+    )
+    assert saved.status_code == 200, saved.text
+    assert c.get(url, headers=env["req"]["req2"]).status_code == 404
+    shown = c.get(url, headers=env["owner"])
+    assert shown.status_code == 200 and shown.headers["cache-control"] == "no-store"
+    body = shown.json()
+    assert body["status"] == "pending" and body["artifact_title"] == "Secret Plan"
+    assert body["requester"]["email"] == "req1@test.com" and body["message"] == "please"
+    bad = c.post(f"{url}/decision", json={"decision": "approve", "level": "owner"}, headers=env["owner"])
+    assert bad.status_code == 422 and bad.json()["detail"]["error"] == "invalid_level"
+    approved = c.post(f"{url}/decision", json=as_commenter, headers=env["owner"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["granted_level"] == "contribute"
+    after = c.get(url, headers=env["owner"]).json()
+    assert after["status"] == "approved" and after["granted_level"] == "contribute"
+    grants = c.get(f"/api/sharing/artifact/{env['pid']}", headers=env["owner"]).json()
+    assert {(u["email"], u["level"]) for u in grants["users"]} == {("req1@test.com", "contribute")}
+
+
+@pytest.mark.pg_only
+def test_quick_share_owner_email_links_each_role_and_decline(env, monkeypatch):
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("src.artifacts.access_requests.quick_share_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.artifacts.share_notify.send_user_email", lambda user, subject, text, body: sent.append((text, body))
+    )
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_chat", lambda *a, **k: None)
+    rid = _ask(env, message="<b>hi</b>").json()["id"]
+    from src.artifacts import access_request_notify
+
+    access_request_notify._notify_owner(rid)
+    [(text, body)] = sent
+    for query in ("role=reader", "role=commenter", "role=editor", "decision=decline"):
+        assert f"/artifacts/access-requests/{rid}?{query}" in body and f"?{query}" in text
+    assert "<b>hi</b>" not in body and "&lt;b&gt;hi&lt;/b&gt;" in body

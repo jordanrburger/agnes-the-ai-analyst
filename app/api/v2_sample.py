@@ -23,12 +23,12 @@ from src.access_policy import (
     assert_unique_output_columns,
     policied_from_sql,
     policied_relation,
+    policy_mapping_statuses,
     row_scope_payload,
 )
 from src.access_policy_time import has_future_bound
-from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.db import _open_duckdb
+from src.db import _open_duckdb, get_analytics_db_readonly
 from src.query_error_hints import without_catalog_suggestion
 from src.rbac import can_access_table
 from src.repositories import (
@@ -658,12 +658,6 @@ def build_sample(
             # alone, a recorded failure never surfaced for a slugified row.
             raise TableNotSyncedError(table_id, _not_synced_detail(table_id, registry_name=row.get("name")))
 
-        # Table access policies (§5): this connection is a throwaway
-        # :memory: DB with nothing but the parquet attached — no analytics
-        # catalog, so the policy body's own `FROM <name>` has nothing to
-        # bind against unless we wrap it. Resolve first; the inert (not
-        # policied) branch below stays byte-identical to the pre-existing
-        # code.
         try:
             relation = policied_relation(table_id, user)
         except PolicyIdentityUnresolvable as identity_exc:
@@ -680,7 +674,15 @@ def build_sample(
 
         if has_access_policy or relation.policied:
             cache_key = _policied_sample_key(table_id, n, relation)
-            cacheable = not (relation.policied and has_future_bound(relation.relation_sql))
+            cacheable = not (
+                relation.policied
+                and (
+                    has_future_bound(relation.relation_sql)
+                    or policy_mapping_statuses(
+                        relation.relation_sql, table_id=relation.table_id, table_name=relation.name
+                    )
+                )
+            )
             cached = _sample_cache.get(cache_key) if cacheable else None
             if cached is not None:
                 return cached
@@ -691,16 +693,9 @@ def build_sample(
         if relation.policied:
             row_scope = row_scope_payload([relation.table_id])
 
-        c = _open_duckdb(":memory:")
+        c = get_analytics_db_readonly() if relation.policied else _open_duckdb(":memory:")
         try:
             if relation.policied:
-                # `agnes_hmac` (the `pseudonymize_keyed` mask) is registered
-                # by Agnes on the connection a policy body runs on. This
-                # throwaway :memory: DB is one of them -- it is NOT
-                # `get_analytics_db_readonly()`, whose registration covers
-                # /api/query -- so without this the mask would 500 here (fail
-                # closed, but broken) on a table it serves correctly elsewhere.
-                register_policy_udfs(c)
                 # The parquet path is server-resolved, never user input, so
                 # it is safe to splice as an escaped literal — it must NOT
                 # be a `?` placeholder: the policy binds named `$user_*`

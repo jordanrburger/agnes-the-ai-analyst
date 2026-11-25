@@ -21,8 +21,6 @@ from uuid import uuid4
 
 import duckdb
 
-from src.powerbi_sync.names import refuse_reserved
-
 logger = logging.getLogger(__name__)
 
 
@@ -88,7 +86,6 @@ class UserGroupsRepository:
         created_by: Optional[str] = None,
         is_system: bool = False,
     ) -> Dict[str, Any]:
-        refuse_reserved(name, created_by)
         group_id = uuid4().hex
         self.conn.execute(
             "INSERT INTO user_groups (id, name, description, is_system, created_at, created_by) "
@@ -108,14 +105,14 @@ class UserGroupsRepository:
     ) -> str | None:
         from src.repositories import RequiresPostgresBackend
 
-        raise RequiresPostgresBackend("maintainer_ops")
+        raise RequiresPostgresBackend("create_if_absent")
 
     def ensure(
         self,
         name: str,
         description: Optional[str] = None,
         created_by: str = "system:google-sync",
-    ) -> Dict[str, Any]:
+    ) -> Optional[Dict[str, Any]]:
         """Idempotent get-or-create for claim-driven groups.
 
         Existing row is returned unchanged (preserves `is_system` and
@@ -124,7 +121,6 @@ class UserGroupsRepository:
         writer that historically owned this path; the Keboola login sync
         passes its own label so the audit trail names the real creator.
         """
-        refuse_reserved(name, created_by)
         existing = self.get_by_name(name)
         if existing:
             return existing
@@ -172,8 +168,6 @@ class UserGroupsRepository:
         # marketplace filter and must not move. Description edits are
         # cosmetic and allowed (admins curate them in /admin/access).
         existing = self.get(group_id)
-        if name is not None and (existing is None or name != existing["name"]):
-            refuse_reserved(name, None)
         if existing and existing.get("is_system") and name is not None and name != existing["name"]:
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be renamed")
 

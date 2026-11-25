@@ -46,3 +46,9 @@ def test_link_parts_from_run_metadata_are_escaped():
     assert fix["href"] == "/chat?session=s%2F1%26x%3D2"
     agent = fix_for({"status": "failed", "error_code": "run_budget_exhausted", "agent_id": "a b"})
     assert agent["href"].startswith("/agents?open=a%20b&section=")
+
+
+def test_a_turn_stopped_at_the_tool_budget_opens_its_conversation():
+    fix = fix_for({"status": "failed", "error_code": "tool_budget_stalled", "agent_id": "a1", "session_id": "s1"})
+    assert fix["kind"] == "conversation"
+    assert fix["href"] == "/chat?session=s1"

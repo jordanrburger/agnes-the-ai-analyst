@@ -74,6 +74,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+PRUNE_STATEMENT_TIMEOUT_MS = 60_000
+
 
 def insert_job_row(
     conn: sa.engine.Connection,
@@ -145,6 +147,11 @@ def notify_job_waiters(engine: Engine) -> None:
 
 def decode_job_row(d: Dict[str, Any]) -> Dict[str, Any]:
     return JobsPgRepository._decode(d)
+
+
+def _job_result(payload: Any) -> Optional[Dict[str, Any]]:
+    result = payload.get("result") if isinstance(payload, dict) else None
+    return result if isinstance(result, dict) else None
 
 
 class JobsPgRepository:
@@ -300,6 +307,19 @@ class JobsPgRepository:
                 # *), so `deduped` correctly stays False; if it misses again,
                 # the loop re-enters and either sets deduped=True via the
                 # SELECT above or raises past max_fallback_retries.
+            if deduped and row["status"] == "queued" and row["priority"] < priority:
+                row = (
+                    conn.execute(
+                        sa.text(
+                            "UPDATE jobs SET priority = :priority "
+                            "WHERE id = :id AND status = 'queued' AND priority < :priority RETURNING *"
+                        ),
+                        {"priority": priority, "id": row["id"]},
+                    )
+                    .mappings()
+                    .first()
+                    or row
+                )
         assert row is not None  # inserted (first try or a retry), or the conflicting row was found
         result = self._decode(dict(row))
         result["deduped"] = deduped
@@ -419,6 +439,32 @@ class JobsPgRepository:
         for kind, status, n in rows:
             if kind in out and status in out[kind]:
                 out[kind][status] = int(n)
+        return out
+
+    def latest_finished_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, Optional[Dict[str, Any]]]]:
+        out: Dict[str, Dict[str, Optional[Dict[str, Any]]]] = {kind: {"last": None, "failed": None} for kind in kinds}
+        if not kinds:
+            return out
+        stmt = sa.text(
+            "SELECT id, kind, status, error, started_at, finished_at, payload_json, last_rank, status_rank FROM ("
+            "SELECT id, kind, status, error, started_at, finished_at, payload_json, "
+            "ROW_NUMBER() OVER (PARTITION BY kind ORDER BY finished_at DESC) AS last_rank, "
+            "ROW_NUMBER() OVER (PARTITION BY kind, status ORDER BY finished_at DESC) AS status_rank "
+            "FROM jobs WHERE kind IN :kinds AND status IN ('done', 'failed') AND finished_at IS NOT NULL"
+            ") ranked WHERE last_rank = 1 OR (status = 'failed' AND status_rank = 1)"
+        ).bindparams(sa.bindparam("kinds", expanding=True))
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"kinds": list(kinds)}).mappings().all()
+        for row in rows:
+            entry = {k: row[k] for k in ("id", "status", "error", "started_at", "finished_at")}
+            entry["result"] = _job_result(self._decode({"payload_json": row["payload_json"]})["payload_json"])
+            slot = out.get(row["kind"])
+            if slot is None:
+                continue
+            if row["last_rank"] == 1:
+                slot["last"] = entry
+            if row["status"] == "failed" and row["status_rank"] == 1:
+                slot["failed"] = entry
         return out
 
     def claim_next(
@@ -686,6 +732,21 @@ class JobsPgRepository:
                 },
             ).first()
         return mutated is not None
+
+    def prune_finished(self, *, before: datetime, limit: int, keep_kinds: Sequence[str]) -> int:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {PRUNE_STATEMENT_TIMEOUT_MS}"))
+            return conn.execute(
+                sa.text(
+                    """DELETE FROM jobs WHERE id IN (
+                           SELECT id FROM jobs
+                           WHERE status IN ('done', 'failed') AND finished_at < :before
+                             AND kind <> ALL(:keep_kinds)
+                           LIMIT :limit
+                       )"""
+                ),
+                {"before": before, "limit": limit, "keep_kinds": list(keep_kinds)},
+            ).rowcount
 
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'``.

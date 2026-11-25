@@ -188,6 +188,35 @@ def test_share_defaults_to_reader_and_counts_people(readable):
     assert _facts(p)["People"] == "a@x.com, b@x.com, c@x.com"
 
 
+def test_share_end_only_names_the_end_and_keeps_the_role(readable):
+    p = _preview(
+        "artifact_share",
+        {"artifact_id": ARTIFACT["id"], "users": ["a@x.com"], "ends_at": "2026-12-31T00:00:00+01:00"},
+    )
+    assert _sentence(p) == "set when access to Q3 board deck ends for a@x.com."
+    assert _facts(p)["Access ends"] == "2026-12-31T00:00:00+01:00"
+    assert "Role" not in _facts(p)
+    cleared = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "everyone", "ends_at": "none"})
+    assert _facts(cleared)["Access ends"] == "No end date"
+    assert cleared["warnings"] == ["Everyone signed in keeps access with no end date."]
+
+
+def test_share_end_only_says_people_without_access_get_reader(readable):
+    p = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "users": ["new@example.com"], "ends_at": "none"})
+    assert "People or groups named who cannot open it yet get Reader access." in p["notes"]
+    everyone = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "everyone", "ends_at": "none"})
+    assert "People or groups named who cannot open it yet get Reader access." not in everyone["notes"]
+
+
+def test_settings_name_the_everyone_and_public_link_ends(readable):
+    p = _preview(
+        "artifact_settings",
+        {"artifact_id": ARTIFACT["id"], "everyone_ends_at": "2026-12-31T00:00:00+01:00", "public_link_ends_at": "none"},
+    )
+    assert _facts(p)["Access for Everyone ends"] == "2026-12-31T00:00:00+01:00"
+    assert _facts(p)["Public link works until"] == "No end date"
+
+
 def test_share_names_the_group_from_the_share_dialogs_list(readable, monkeypatch):
     from app.services.library_sharing import ShareTarget
 
@@ -546,11 +575,15 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         ("artifact_webhook_remove", "webhook_id"),
         ("artifact_webhook_test", "webhook_id"),
         ("artifact_watch_remove", "watch_id"),
+        ("artifact_watch_update", "watch_id"),
         ("artifact_decision_update", "decision_id"),
         ("artifact_decision_delete", "decision_id"),
         ("artifact_comment_delete", "thread_id"),
         ("artifact_comment_status", "thread_id"),
         ("artifact_access_request_decide", "request_id"),
+        ("artifact_transfer_accept", "transfer_id"),
+        ("artifact_transfer_decline", "transfer_id"),
+        ("artifact_transfer_cancel", "transfer_id"),
         ("artifact_link_add", "target"),
         ("artifact_link_remove", "target"),
         ("workflow_update", "definition"),

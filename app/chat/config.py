@@ -161,22 +161,6 @@ class ChatConfig:
     # explicitly, so existing configs need no changes.
     idle_grace_seconds: int = 60
     paused_ttl_seconds: int = 7 * 24 * 3600
-    # When true, the caller's RBAC-filtered marketplace skills are delivered
-    # into the agent's project scope, so a stack skill is actually invokable
-    # (`/<skill-name>`) in chat. One mechanism — the server materializes the
-    # skill directories; two placements, since the providers differ in what
-    # Agnes owns (`app.chat.skills_catalog.marketplace_delivery` is the gate):
-    #   - docker: written into the per-user chat workspace the sandbox
-    #     bind-mounts (`app/chat/workdir.py`).
-    #   - kai-agent: overlaid into the workspace tarball the engine
-    #     materializes into its own project scope (`app/api/kai.py`).
-    # ON by default since 0.87.1: with it off the composer's slash menu
-    # advertised marketplace skills the agent had never been given, so
-    # `/<skill>` came back "Unknown command" (#1552). Turning it off (the
-    # `chat_bootstrap_marketplace` switch) makes the menu stop offering
-    # marketplace skills rather than lie about them. Independent of the
-    # always-on plugin.json sanitization in the marketplace packager.
-    bootstrap_marketplace: bool = True
     # How the chat broker authenticates to Anthropic. ``api_key`` (default) uses
     # the static ``ANTHROPIC_API_KEY``. ``workload_identity`` mints a short-lived
     # token from the workload's own OIDC identity via Anthropic Workload Identity
@@ -200,6 +184,8 @@ class ChatConfig:
     # a sandbox can never point spend at another project/region.
     vertex_project_id: str = ""
     vertex_region: str = ""
+    follows_main: bool = False
+    main_kind: str = ""
     # Agent-as-API broker policy (Task 8, agent-profiles V1a): models a
     # brokered chat-completion request may use besides the calling agent's
     # own pinned model — e.g. a cheap utility model every agent is allowed
@@ -541,23 +527,6 @@ def _resolve_chat_enabled(raw: dict) -> bool:
     return coerce_flag_value(raw.get("enabled"), default=False)
 
 
-def _resolve_chat_bootstrap_marketplace(raw: dict) -> bool:
-    """``chat.bootstrap_marketplace`` resolution:
-    ``AGNES_CHAT_BOOTSTRAP_MARKETPLACE`` env > the ``bootstrap_marketplace``
-    key in the parsed ``chat:`` block > ``True``.
-
-    Same precedence convention as :func:`_resolve_chat_enabled` — and the same
-    reason for the env layer: infrastructure pins the flag durably (a fresh
-    data disk boots with no ``instance.yaml``), and ``/admin/server-config``
-    must report the value the running system actually honours rather than the
-    YAML's.
-    """
-    env = os.environ.get("AGNES_CHAT_BOOTSTRAP_MARKETPLACE")
-    if env is not None:
-        return coerce_flag_value(env, default=True)
-    return coerce_flag_value(raw.get("bootstrap_marketplace"), default=True)
-
-
 def _resolve_chat_provider(raw: dict) -> str:
     """``chat.provider`` resolution: ``AGNES_CHAT_PROVIDER`` env > the
     ``provider`` key in the parsed ``chat:`` block > ``"kai-agent"``.
@@ -596,11 +565,26 @@ def _resolve_kai_agent_url(raw: dict) -> str:
     return _raw_str(raw, "kai_agent_url", "http://kai-agent:3000")
 
 
-def _raw_llm_vertex(raw: dict) -> dict:
-    """The ``chat.llm.vertex`` mapping, or {} for anything malformed/absent."""
-    llm = raw.get("llm")
-    vertex = llm.get("vertex") if isinstance(llm, dict) else None
-    return vertex if isinstance(vertex, dict) else {}
+def _main_ai_section(data: dict) -> dict:
+    from app.instance_config import _deep_merge, load_instance_config
+
+    try:
+        merged = load_instance_config().get("ai")
+    except Exception:
+        logger.warning("could not read the ai section that chat.llm.provider: main follows", exc_info=True)
+        merged = None
+    base = merged if isinstance(merged, dict) else {}
+    own = data.get("ai")
+    return _deep_merge(base, own) if isinstance(own, dict) else base
+
+
+def _llm_route(data: dict, raw: dict):
+    from app.chat.llm_main import PROVIDER, chat_llm_route
+
+    value = raw.get("llm")
+    llm: dict = value if isinstance(value, dict) else {}
+    following = _raw_str(llm, "provider", "anthropic").lower() == PROVIDER
+    return chat_llm_route(llm, _main_ai_section(data) if following else {})
 
 
 def load_chat_config(instance_yaml: Path) -> ChatConfig:
@@ -613,12 +597,10 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
             provider=_resolve_chat_provider({}),
             kai_agent_url=_resolve_kai_agent_url({}),
             approvals_enabled=_resolve_chat_approvals({}),
-            # Same reason as ``provider``: an infra-pinned flag must survive a
-            # machine that has not written its ``instance.yaml`` overlay yet.
-            bootstrap_marketplace=_resolve_chat_bootstrap_marketplace({}),
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
     raw = data.get("chat", {}) or {}
+    route = _llm_route(data, raw)
     detach_linger_seconds = _raw_int(raw, "detach_linger_seconds", 60)
     max_session_tokens = _raw_int(raw, "max_session_tokens", 2_000_000)
     if 0 < max_session_tokens <= LOW_SESSION_TOKEN_BUDGET:
@@ -674,11 +656,12 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         # — see ChatConfig.idle_grace_seconds's docstring.
         idle_grace_seconds=_raw_int(raw, "idle_grace_seconds", detach_linger_seconds),
         paused_ttl_seconds=_raw_int(raw, "paused_ttl_seconds", 7 * 24 * 3600),
-        bootstrap_marketplace=_resolve_chat_bootstrap_marketplace(raw),
         llm_auth=_raw_str(raw.get("llm") or {}, "auth", "api_key").lower(),
-        llm_provider=_raw_str(raw.get("llm") or {}, "provider", "anthropic").lower(),
-        vertex_project_id=_raw_str(_raw_llm_vertex(raw), "project_id", ""),
-        vertex_region=_raw_str(_raw_llm_vertex(raw), "region", "").lower(),
+        llm_provider=route.provider,
+        vertex_project_id=route.vertex_project_id,
+        vertex_region=route.vertex_region,
+        follows_main=route.follows_main,
+        main_kind=route.main_kind,
         agent_api_utility_models=list(raw.get("agent_api_utility_models") or []),
         agent_api_budget_cache_ttl_s=_raw_int(raw, "agent_api_budget_cache_ttl_s", 60),
         agent_api_artifact_max_bytes=_raw_int(raw, "agent_api_artifact_max_bytes", 25 * 1024 * 1024),

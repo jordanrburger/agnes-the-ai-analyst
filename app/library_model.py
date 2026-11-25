@@ -829,6 +829,7 @@ class LibraryQuery:
     #: rather than a user-facing vocabulary.
     only_key: str | None = None
     with_graph_detail: bool = False
+    with_definitions: bool = True
 
 
 #: The Library cursor's parts: the query fingerprint, then the position —
@@ -1428,6 +1429,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.resource_types import ResourceType
     from app.services.artefact_access import (
         VISIBILITY_LABELS,
+        ArtefactAccessContext,
         build_artefact_access_context,
         collection_visibility,
     )
@@ -1455,17 +1457,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     uid = auth.account_id
 
     def _sweep_needed(*section_keys: str) -> bool:
-        """Whether a section's enumeration is worth running for THIS call.
-
-        Always true for a listing: `counts` is computed over the whole
-        authorized Library (see the `counts` comment at the end of this
-        function), so a listing narrowed with `section=` still has to sweep
-        everything. A SINGLE-ROW lookup (`LibraryQuery.only_key`, set only by
-        `app.api.library._resolve_row`) reads neither the counts nor the other
-        sections, so sweeping them is pure cost — and, now that the store
-        sweep pages to exhaustion, cost that grows with the instance (Devin
-        Review on #2529, round 13).
-        """
+        if query.sections and not set(section_keys).intersection(query.sections):
+            return False
         return not query.only_key or query.section in section_keys
 
     # `auth.user` is passed straight through to every RBAC/visibility helper
@@ -1512,7 +1505,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # read-only CLI listing and an API poll (Task 2) must not have a side
     # effect merely for being called. See `library_page`'s own comment.
 
-    access_ctx = build_artefact_access_context(uid)
+    access_ctx = build_artefact_access_context(uid) if _sweep_needed("files") else ArtefactAccessContext(uid)
     granted_to_me = access_ctx.granted_to_me
     shared_ids = access_ctx.shared_ids
     owner_name = access_ctx.owner_name
@@ -1533,7 +1526,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # makes, so `file_visibility` below is one set-membership test.
     file_shared_groups: dict = {}
     try:
-        for g in resource_grants_repo().list_all(resource_type=cft):
+        for g in resource_grants_repo().list_all(resource_type=cft) if _sweep_needed("files") else ():
             key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
             file_shared_groups.setdefault(g["resource_id"], set()).add(key)
     except Exception as e:
@@ -1550,7 +1543,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # Artifacts already in the caller's Stack — drives the "Add to stack" vs
     # quiet "In stack" badge on artifact rows.
     try:
-        in_stack_ids = set(user_stack_subscriptions_repo().list_for_user(uid, ct))
+        in_stack_ids = set(user_stack_subscriptions_repo().list_for_user(uid, ct)) if _sweep_needed("files") else set()
     except Exception as e:
         logger.warning("/library: could not resolve stack membership: %s", e)
         in_stack_ids = set()
@@ -1569,11 +1562,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # for every row, and a fresh count query per row is only worth paying
     # when the surface is actually on (spec §13.2 "Library" — "N files ·
     # M facts").
-    facts_repo_ = _facts_repo_if_available()
+    facts_repo_ = _facts_repo_if_available() if _sweep_needed("files") and query.with_graph_detail else None
     _all_cols: list = []
     try:
-        fc_repo = file_corpora_repo()
-        cf_repo = corpus_files_repo()
+        fc_repo = file_corpora_repo() if _sweep_needed("files") else None
+        cf_repo = corpus_files_repo() if _sweep_needed("files") else None
         # Every collection up to `_LIBRARY_COLLECTIONS_FETCH_CAP`, in ONE
         # flat query — round 4 of the 2026-09-03 incident removed the
         # render cap that used to apply here (see that constant's
@@ -1581,7 +1574,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # actually renders; nothing here narrows the fetch by visibility,
         # so there is nothing left that could turn the caller's OWN visible
         # count into a truncated, misleading one.
-        _all_cols = fc_repo.list(limit=LIBRARY_COLLECTIONS_FETCH_CAP)
+        _all_cols = fc_repo.list(limit=LIBRARY_COLLECTIONS_FETCH_CAP) if fc_repo is not None else []
     except Exception as e:
         _lost("files and collections", e)
     # One batch call for every card, not one call per card: each singular
@@ -1592,8 +1585,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     _node_counts: dict = {}
     from src.sharepoint_access.scope import read_scope_for_request
 
-    _facts_scope = read_scope_for_request(auth.user)
-    if facts_repo_ is not None and query.with_graph_detail:
+    _facts_scope = read_scope_for_request(auth.user) if _sweep_needed("files") else None
+    if facts_repo_ is not None and _facts_scope is not None and query.with_graph_detail:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
         # count, never a silent 0 from a set the card-visibility filter below
@@ -1638,7 +1631,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
     from src.collection_sources import collection_sources
 
-    _col_sources = collection_sources(_facts_scope)
+    _col_sources = collection_sources(_facts_scope) if _sweep_needed("files") else {}
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
@@ -1651,7 +1644,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # for exactly those (already small) values, which of THIS page's rows
     # carry one — a row only needs to declare membership in a value the menu
     # can actually offer, so this is naturally as bounded as the menu is.
-    _entity_facets = _entity_facet_spec()
+    _entity_facets = _entity_facet_spec() if _sweep_needed("files") and query.with_graph_detail else []
     _entity_values: dict = {}
     _entity_top: dict = {}
     if facts_repo_ is not None and _entity_facets and query.with_graph_detail:
@@ -1674,6 +1667,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             logger.warning("/library: entity facets failed: %s", e)
     try:
         for col in _all_cols:
+            assert _facts_scope is not None
             if not _facts_scope.can_read_corpus(col["id"]):
                 continue
             owned = col.get("created_by") == uid
@@ -1889,14 +1883,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # your Stack, and "Add to stack" / "Remove from stack" on these rows write
     # POST / DELETE /api/store/entities/{id}/install.
     try:
-        _granted_entity_ids = _granted_store_entity_ids(auth)
+        _granted_entity_ids = _granted_store_entity_ids(auth) if _sweep_needed("skill", "plugin") else frozenset()
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
 
     installed_store: dict = {}
     try:
-        for inst in user_store_installs_repo().list_for_user(uid, sorted(_granted_entity_ids)):
+        for inst in (
+            user_store_installs_repo().list_for_user(uid, sorted(_granted_entity_ids))
+            if _sweep_needed("skill", "plugin")
+            else ()
+        ):
             installed_store[inst["id"]] = inst
     except Exception as e:
         _lost("skills and plugins", e)
@@ -1938,6 +1936,17 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:
             _lost(_ETYPE_LABELS.get(_etype, _etype + "s"), e)
             continue
+        if not _sweep_needed("files"):
+            try:
+                owner_ids = sorted({str(s["owner_user_id"]) for s in _entities if s.get("owner_user_id")})
+                owner_name.update(
+                    {
+                        owner_id: row.get("name") or row.get("email") or "Someone"
+                        for owner_id, row in users_repo().get_info_by_ids(owner_ids).items()
+                    }
+                )
+            except Exception as exc:
+                logger.warning("/library: could not resolve store owners: %s", exc)
         for s in _entities:
             status = s.get("visibility_status") or "pending"
             if status == "archived":
@@ -2288,7 +2297,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # so map id -> slug: a Library row is ONE package / ONE memory domain and
     # must open that item, not the generic listing page.
     try:
-        pkg_slugs = {r["id"]: r.get("slug") for r in data_packages_repo().list(limit=100000)}
+        pkg_slugs = (
+            {r["id"]: r.get("slug") for r in data_packages_repo().list(limit=100000)}
+            if _sweep_needed("data_package")
+            else {}
+        )
     except Exception:
         pkg_slugs = {}
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -2296,7 +2309,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     index_package_tables = not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES)
     pkg_table_terms: dict[str, str] = {}
     try:
-        dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
+        dom_slugs = (
+            {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
+            if _sweep_needed("memory_domain")
+            else {}
+        )
     except Exception:
         dom_slugs = {}
     dom_counts: dict[str, int] | None
@@ -2304,7 +2321,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         from app.api.stack_views import domain_item_audience
         from src.corporate_memory.domain_items import counts_by_domain
 
-        dom_counts = counts_by_domain(domain_item_audience(auth.user, conn))
+        dom_counts = counts_by_domain(domain_item_audience(auth.user, conn)) if _sweep_needed("memory_domain") else None
     except Exception as e:
         logger.warning("/library: could not count memory-domain items: %s", e)
         dom_counts = None
@@ -2318,13 +2335,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the destination they are drawn on instead.
     from app.instance_config import get_knowledge_enabled, get_named_browse_destinations_enabled
 
-    _memory_source = (
-        "memory" if get_named_browse_destinations_enabled() or get_knowledge_enabled() else "library"
-    )
+    _memory_source = "memory" if get_named_browse_destinations_enabled() or get_knowledge_enabled() else "library"
     for rt, type_key, type_label, glyph in (
         (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
     ):
+        if not _sweep_needed(type_key):
+            continue
         try:
             entries = list(resolver.browse(uid, rt))
             if type_key == "data_package" and index_package_tables:
@@ -2385,7 +2402,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # projection; the shared helper is what keeps the Simulate preview of this
     # band reading the same rows as the band).
     try:
-        for g in granted_recipes(uid):
+        for g in granted_recipes(uid) if _sweep_needed("recipe") else ():
             _add_shared_row(
                 item_id=g.id,
                 title=g.name,
@@ -2563,7 +2580,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
         try:
             _da_cfg = get_data_apps_config()
-            _da_users = users_repo()
             # Grant-scoped (OWNERSHIP ∪ explicit grant), deliberately NOT the
             # API's ``_can_view`` (and not ``can_access`` either — both
             # short-circuit on Admin): this page's contract (docstring above)
@@ -2604,14 +2620,17 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             from app.api.data_apps import _collaborating_app_ids
 
             _da_collaborating = _collaborating_app_ids({"id": uid})
-            for da in data_apps_repo().list(include_drafts=False, limit=100000):
+            _da_rows = [
+                da
+                for da in data_apps_repo().list(include_drafts=False, limit=100000)
+                if da.get("state") != "linked_hidden"
+                and (da["owner_user_id"] == uid or da["slug"] in _app_grants or da["id"] in _da_collaborating)
+            ]
+            _da_owners = users_repo().get_info_by_ids(sorted({da["owner_user_id"] for da in _da_rows}))
+            for da in _da_rows:
                 _da_mine = da["owner_user_id"] == uid
-                if da.get("state") == "linked_hidden" or not (
-                    _da_mine or da["slug"] in _app_grants or da["id"] in _da_collaborating
-                ):
-                    continue
                 _da = _da_serialize(da, _da_cfg)
-                _da_owner = _da_users.get_by_id(da["owner_user_id"]) or {}
+                _da_owner = _da_owners.get(da["owner_user_id"]) or {}
                 _da_meta = " · ".join(
                     b for b in (_da.get("state") or "", "linked" if _da.get("kind") == "linked" else "") if b
                 )
@@ -2786,9 +2805,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         try:
             from src.rbac import get_accessible_tables
 
-            _accessible = get_accessible_tables(auth.user)
+            _accessible = get_accessible_tables(auth.user) if query.with_definitions else []
             _allowed = None if _accessible is None else set(_accessible)
-            _visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]
+            _visible_metrics = (
+                [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]
+                if query.with_definitions
+                else []
+            )
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not count visible metrics: %s", e)
         # Through the shared helper, not a second inline
@@ -2799,7 +2822,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # vocabulary exists and links out; the terms themselves are read and
         # searched on the page that owns them.
         try:
-            _glossary_count = _glossary_terms_count()
+            _glossary_count = _glossary_terms_count() if query.with_definitions else 0
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not count glossary terms: %s", e)
 
@@ -2841,7 +2864,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # docstring is explicit that a page paying for `_can_read_model`
         # twice is the #1707 bug.
         try:
-            _model_rows = readable_semantic_model_rows(auth.user, conn, surface="/library")
+            _model_rows = (
+                readable_semantic_model_rows(auth.user, conn, surface="/library") if query.with_definitions else []
+            )
             _has_readable_model = has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
             _model_count = len({str(r.get("slug") or "") for r in _model_rows})
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
@@ -2850,7 +2875,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         try:
             from app.instance_config import get_metric_governance_enabled
 
-            if get_metric_governance_enabled():
+            if query.with_definitions and get_metric_governance_enabled():
                 from app.api.certified_queries import _Reach
                 from src.repositories import certified_queries_repo
 

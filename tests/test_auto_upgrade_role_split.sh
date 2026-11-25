@@ -63,7 +63,7 @@ runtime_python=$(command -v python3)
 
 group_names=(basic gc-defer host-artifacts provider native handoff)
 declare -A section_group=(
-    [A]=basic [B]=basic [C]=basic [D]=basic [E]=basic [F]=basic [G]=basic
+    [A]=basic [B]=basic [C]=basic [C2]=basic [D]=basic [E]=basic [F]=basic [G]=basic
     [H]=gc-defer [M]=gc-defer [N]=gc-defer [O]=gc-defer [P]=gc-defer [Q]=gc-defer
     [I]=host-artifacts [J]=host-artifacts [K]=host-artifacts [L]=host-artifacts
     [R]=host-artifacts [S]=host-artifacts [T]=host-artifacts [U]=host-artifacts
@@ -161,6 +161,7 @@ if [ "${1:-}" = "compose" ]; then
             fi
             [ "${FAKE_HAS_MIGRATE:-0}" = "1" ] && printf 'migrate\npostgres\n'
             [ "${FAKE_HAS_APPS:-0}" = "1" ] && printf 'apps-runner\n'
+            [ "${FAKE_HAS_CADDY:-0}" = "1" ] && printf 'caddy\n'
             exit 0
             ;;
         run)
@@ -189,8 +190,8 @@ if [ "${1:-}" = "compose" ]; then
             count=$((count + 1))
             echo "$count" > "$counter_file"
 
-            fail_count_var="FAKE_READYZ_FAIL_COUNT_$svc"
-            always_fail_var="FAKE_READYZ_ALWAYS_FAIL_$svc"
+            fail_count_var="FAKE_READYZ_FAIL_COUNT_${svc//[^A-Za-z0-9_]/_}"
+            always_fail_var="FAKE_READYZ_ALWAYS_FAIL_${svc//[^A-Za-z0-9_]/_}"
             fail_count=${!fail_count_var:-0}
             always_fail=${!always_fail_var:-0}
 
@@ -204,7 +205,9 @@ if [ "${1:-}" = "compose" ]; then
             exit 0
             ;;
         up)
-            exit "${FAKE_COMPOSE_UP_RC:-0}"
+            up_svc="${!#}"
+            up_rc_var="FAKE_COMPOSE_UP_RC_${up_svc//[^A-Za-z0-9_]/_}"
+            exit "${!up_rc_var:-${FAKE_COMPOSE_UP_RC:-0}}"
             ;;
         *)
             exit 0
@@ -530,8 +533,10 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     READYZ_STATE_DIR="$readyz_state_dir" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2' \
+    FAKE_HAS_CADDY=1 \
+    FAKE_READYZ_FAIL_COUNT_api1=1 \
     FAKE_READYZ_FAIL_COUNT_api2=2 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=10 \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
@@ -547,11 +552,28 @@ l_api2_up=$(line_num "docker compose up -d --no-deps api2")
 [ -n "$l_api1_up" ] || fail "B: api1 recreate line missing"
 [ -n "$l_api2_up" ] || fail "B: api2 recreate line missing"
 [ "$l_wg" -lt "$l_api1_up" ] || fail "B: worker+gateway must recreate BEFORE api1"
-[ "$l_api1_up" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
+l_api1_ready=$(grep -n -F -- "docker compose exec -T api1 curl" "$transcript" | tail -1 | cut -d: -f1)
+l_api1_first_poll=$(line_num "docker compose exec -T api1 curl")
+l_api2_first_poll=$(line_num "docker compose exec -T api2 curl")
+[ "$l_api1_up" -lt "$l_api1_first_poll" ] || fail "B: api1's readiness must be polled after its own recreate"
+[ "$l_api2_up" -lt "$l_api2_first_poll" ] || fail "B: api2's readiness must be polled after its own recreate"
+[ "$(grep -cF "docker compose exec -T api1 curl" "$transcript")" -ge 2 ] || fail "B: api1 should have been polled until ready (503, 200)"
+[ "$l_api1_ready" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
 api2_exec_calls=$(grep -cF "docker compose exec -T api2 curl" "$transcript" || true)
 [ "$api2_exec_calls" -ge 3 ] || fail "B: api2 should have been polled at least 3x (503, 503, 200) — saw $api2_exec_calls"
+l_converge=$(grep -n -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+l_api2_ready=$(grep -n -F -- "docker compose exec -T api2 curl" "$transcript" | tail -1 | cut -d: -f1)
+[ -n "$l_converge" ] || fail "B: the remaining services must be converged with a plain 'docker compose up -d' after the api replicas"
+[ "$l_api2_ready" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica reported ready"
+l_caddy=$(grep -n -x -- "docker compose up -d --no-deps caddy" "$transcript" | head -1 | cut -d: -f1)
+l_caddy_mtier=$(grep -n -x -- "docker compose up -d --no-deps caddy-mtier" "$transcript" | head -1 | cut -d: -f1)
+l_first_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | head -1 | cut -d: -f1)
+[ -n "$l_caddy" ] && [ -n "$l_caddy_mtier" ] || fail "B: every active proxy must be converged on its own after the replicas, so a changed upstream list does not keep it down for the whole converge"
+[ "$l_api2_ready" -lt "$l_caddy" ] && [ "$l_api2_ready" -lt "$l_caddy_mtier" ] && [ "$l_caddy" -lt "$l_first_converge" ] && [ "$l_caddy_mtier" -lt "$l_first_converge" ] || fail "B: the proxies' own converge must run after the last replica is ready and before the first full converge"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    && fail "B: a completed rollout must clear the unfinished-rollout marker"
 echo "OK: B — role-split rolling recreate: worker/gateway then api1/api2 sequentially, waits then proceeds"
 rm -rf "$tmp"
 fi
@@ -568,7 +590,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
     FAKE_READYZ_ALWAYS_FAIL_api2=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
@@ -587,6 +609,55 @@ grep -qF "https://example.invalid/webhook" "$transcript" \
 grep -q "ABORTED role-split rolling recreate" "$transcript" \
     || fail "C: the abort must be logged"
 echo "OK: C — persistent readyz failure aborts the rollout, alerts, and leaves remaining replicas untouched"
+rm -rf "$tmp"
+fi
+
+if scenario_selected C2; then
+run_scenario C2
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
+    FAKE_COMPOSE_UP_RC_api2=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
+    AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
+    WEBHOOK_URL="https://example.invalid/webhook" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" && fail "C2: script must exit non-zero when an api replica recreate fails"
+grep -qF "docker compose exec -T api2 curl" "$transcript" \
+    && fail "C2: api2's old container must not be polled after its recreate failed"
+grep -qF "docker compose up -d --no-deps api3" "$transcript" \
+    && fail "C2: api3 must never be recreated once api2's recreate failed"
+grep -q -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" \
+    && fail "C2: the converging up -d must not run after an aborted rollout"
+grep -qx "docker compose up -d --no-deps api2" "$transcript" \
+    || fail "C2: the api2 recreate must have been attempted"
+grep -q "docker compose up -d --no-deps api2 exited non-zero" "$transcript" \
+    || fail "C2: the abort must name the replica whose recreate failed"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    || fail "C2: an aborted rollout must leave the unfinished-rollout marker for the next tick"
+grep -q "curl-called" "$curl_called_file" \
+    || fail "C2: a failed replica recreate must fire the webhook alert"
+: > "$transcript"
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
+    AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || fail "C2: the retry tick must finish the rollout"
+l_api3_ready=$(grep -n -F -- "docker compose exec -T api3 curl" "$transcript" | tail -1 | cut -d: -f1)
+l_retry_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+[ -n "$l_api3_ready" ] || fail "C2: the next tick must resume the unfinished rollout even with no image or config drift left"
+[ -n "$l_retry_converge" ] && [ "$l_api3_ready" -lt "$l_retry_converge" ] \
+    || fail "C2: the resumed rollout must converge the remaining services after api3 is ready"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    && fail "C2: the resumed rollout must clear the marker once it completes"
+echo "OK: C2 — a failed replica recreate aborts before readiness polling and convergence, and the next tick resumes it"
 rm -rf "$tmp"
 fi
 
@@ -694,7 +765,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2' \
     FAKE_COMPOSE_UP_RC=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
@@ -1162,7 +1233,7 @@ fi
 run_caddy_scenario() {
     local name=$1
     run_scenario "$name"
-    printf '# caddyfile current\n' > "$tmp/opt/agnes/Caddyfile"
+    printf '{\n}\n# caddyfile current\n' > "$tmp/opt/agnes/Caddyfile"
     printf '%s' "$2" > "$tmp/caddy-seen"
     rc=0
     TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
@@ -1190,7 +1261,7 @@ rm -rf "$tmp"
 fi
 
 if scenario_selected S; then
-run_caddy_scenario S $'# caddyfile current\n'
+run_caddy_scenario S $'{\n}\n# caddyfile current\n'
 grep -qF -- "--force-recreate caddy" "$transcript" \
     && fail "S: a caddy already serving the host Caddyfile must be left alone"
 echo "OK: S — a caddy serving the host Caddyfile is left alone"

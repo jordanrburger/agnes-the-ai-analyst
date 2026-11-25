@@ -688,6 +688,7 @@ class CompletionSummary:
     stream_complete: bool | None = None
     response_bytes: int | None = None
     stream_error_type: str | None = None
+    stream_error_message: str | None = None
     response_provenance: dict[str, Any] | None = None
 
 
@@ -725,6 +726,7 @@ def describe_completion(
             if "text/event-stream" in (content_type or "").lower():
                 out.stream_complete = bool(summary.get("stop_reason"))
                 out.stream_error_type = summary.get("error_type")
+                out.stream_error_message = summary.get("error_message")
             if summary.get("blocks") is not None:
                 out.completion_json = json.dumps(
                     [{"role": "assistant", "parts": _parts_from_content(summary["blocks"])}], ensure_ascii=False
@@ -906,12 +908,23 @@ def _text_of(value: Any) -> str:
     return "" if value is None else str(value)
 
 
-def _parts_from_content(content: Any) -> list[dict[str, Any]]:
+def _private_tool_ids(blocks: Any) -> set[str]:
+    from src.artifacts.recent_opens import is_private_history_tool
+
+    found: set[str] = set()
+    for block in blocks if isinstance(blocks, list) else []:
+        if isinstance(block, dict) and block.get("type") == "tool_use" and is_private_history_tool(block.get("name")):
+            found.add(str(block.get("id")))
+    return found
+
+
+def _parts_from_content(content: Any, private_ids: set[str] | None = None) -> list[dict[str, Any]]:
     """Anthropic content (a string or a list of typed blocks) → GenAI parts.
     Binary blocks (image/document) keep only their type; a part never
     carries bytes."""
     if isinstance(content, str):
         return [{"type": "text", "content": content}]
+    private = set(private_ids or ()) | _private_tool_ids(content)
     parts: list[dict[str, Any]] = []
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
@@ -920,23 +933,19 @@ def _parts_from_content(content: Any) -> list[dict[str, Any]]:
         if kind == "text":
             parts.append({"type": "text", "content": str(block.get("text", ""))})
         elif kind == "tool_use":
-            parts.append(
-                {
-                    "type": "tool_call",
-                    "id": block.get("id"),
-                    "name": block.get("name"),
-                    "arguments": block.get("input"),
-                }
-            )
+            call = {"type": "tool_call", "id": block.get("id"), "name": block.get("name")}
+            if str(block.get("id")) not in private:
+                call["arguments"] = block.get("input")
+            parts.append(call)
         elif kind == "tool_result":
-            parts.append(
-                {
-                    "type": "tool_call_response",
-                    "id": block.get("tool_use_id"),
-                    "is_error": bool(block.get("is_error", False)),
-                    "result": _text_of(block.get("content")),
-                }
-            )
+            response = {
+                "type": "tool_call_response",
+                "id": block.get("tool_use_id"),
+                "is_error": bool(block.get("is_error", False)),
+            }
+            if str(block.get("tool_use_id")) not in private:
+                response["result"] = _text_of(block.get("content"))
+            parts.append(response)
         elif kind == "thinking":
             parts.append({"type": "reasoning", "content": str(block.get("thinking", ""))})
         else:
@@ -956,11 +965,14 @@ def input_messages_from_request(raw: bytes) -> list[dict[str, Any]]:
     system = body.get("system")
     if system:
         messages.append({"role": "system", "parts": _parts_from_content(system)})
-    for message in body.get("messages") or []:
-        if isinstance(message, dict):
-            messages.append(
-                {"role": str(message.get("role", "")), "parts": _parts_from_content(message.get("content"))}
-            )
+    history = [m for m in body.get("messages") or [] if isinstance(m, dict)]
+    private: set[str] = set()
+    for message in history:
+        private |= _private_tool_ids(message.get("content"))
+    for message in history:
+        messages.append(
+            {"role": str(message.get("role", "")), "parts": _parts_from_content(message.get("content"), private)}
+        )
     return messages
 
 
@@ -1096,6 +1108,26 @@ def sse_error_type(body: bytes) -> str | None:
     return _summarize_sse(body).get("error_type")
 
 
+def sse_error_message(body: bytes) -> str | None:
+    return _summarize_sse(body).get("error_message")
+
+
+STREAM_ERROR_MESSAGE_MAX_CHARS = 300
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def bounded_error_message(message: object) -> str | None:
+    if not isinstance(message, str):
+        return None
+    cleaned = _CONTROL_CHARS.sub(" ", message).strip()
+    return cleaned[:STREAM_ERROR_MESSAGE_MAX_CHARS] or None
+
+
+def _bounded_stream_error_message(data: dict[str, Any]) -> str | None:
+    error = data.get("error")
+    return bounded_error_message(error.get("message") if isinstance(error, dict) else None)
+
+
 def _summarize_sse(body: bytes, *, capture_response_metadata: bool = False) -> dict[str, Any]:
     parse_valid = True
     try:
@@ -1109,6 +1141,7 @@ def _summarize_sse(body: bytes, *, capture_response_metadata: bool = False) -> d
     partial_json: dict[int, list[str]] = {}
     event_type: str | None = None
     error_type: str | None = None
+    error_message: str | None = None
     message_id: Any = None
     message_starts = 0
     message_stops = 0
@@ -1242,6 +1275,7 @@ def _summarize_sse(body: bytes, *, capture_response_metadata: bool = False) -> d
                 parse_valid = parse_valid and message_starts == message_stops == 1 and stopped_blocks == set(blocks)
             elif kind == "error":
                 error_type = _bounded_stream_error_type(data)
+                error_message = _bounded_stream_error_message(data)
             elif capture_response_metadata and kind != "ping":
                 parse_valid = False
         except (ValueError, TypeError, AttributeError):
@@ -1263,6 +1297,7 @@ def _summarize_sse(body: bytes, *, capture_response_metadata: bool = False) -> d
         "stop_reason": stop_reason,
         "blocks": [blocks[i] for i in sorted(blocks)],
         "error_type": error_type,
+        "error_message": error_message,
     }
     if capture_response_metadata:
         summary["response_provenance"] = _response_provenance(
@@ -1510,6 +1545,7 @@ __all__ = [
     "set_usage_attributes",
     "shutdown_otel",
     "span_ids",
+    "sse_error_message",
     "sse_error_type",
     "start_completion_span",
     "start_generation_span",

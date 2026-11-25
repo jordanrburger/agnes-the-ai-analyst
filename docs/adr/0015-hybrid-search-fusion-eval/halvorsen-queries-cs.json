@@ -1,0 +1,767 @@
+[
+ {
+  "doc": "legal-0413",
+  "kind": "keyword",
+  "q": "Juniper P010 Szymała Berthold Köberl"
+ },
+ {
+  "doc": "legal-0413",
+  "kind": "paraphrase",
+  "q": "Kolik zbylých peněz z iniciativy automatizace smluv se vrací do rezervního fondu?"
+ },
+ {
+  "doc": "sales-0233",
+  "kind": "identifier",
+  "q": "A&N-77-B"
+ },
+ {
+  "doc": "sales-0233",
+  "kind": "keyword",
+  "q": "Angerer Nöbauer Roth Riegler Titanium"
+ },
+ {
+  "doc": "sales-0233",
+  "kind": "paraphrase",
+  "q": "Jaký alternativní kov byl navržen k odstranění zpoždění v dodavatelském řetězci automatizačních komponent pro zákazníka?"
+ },
+ {
+  "doc": "intranet-0038",
+  "kind": "keyword",
+  "q": "Novotná Svoboda Urbanová Coates DMG"
+ },
+ {
+  "doc": "intranet-0038",
+  "kind": "paraphrase",
+  "q": "Jaká je celková peněžní hodnota nové rámcové smlouvy pro zdravotnický sektor, která začíná na jaře 2025?"
+ },
+ {
+  "doc": "intranet-0022",
+  "kind": "identifier",
+  "q": "Wiki-H"
+ },
+ {
+  "doc": "intranet-0022",
+  "kind": "keyword",
+  "q": "Wiki-H Buchberger Marsden Varga EBITDA"
+ },
+ {
+  "doc": "intranet-0022",
+  "kind": "paraphrase",
+  "q": "Kdy se očekává zahájení výroby v novém obráběcím závodě na Moravě?"
+ },
+ {
+  "doc": "marketing-0323",
+  "kind": "identifier",
+  "q": "CBW-992"
+ },
+ {
+  "doc": "marketing-0323",
+  "kind": "keyword",
+  "q": "CBW-992 Chlebda Rok Zemanová coolant"
+ },
+ {
+  "doc": "marketing-0323",
+  "kind": "paraphrase",
+  "q": "O kolik procent snížilo zlepšení recyklace kapalin nebezpečný odtok během projektu vysoce přesných ventilů?"
+ },
+ {
+  "doc": "legal-0532",
+  "kind": "identifier",
+  "q": "Havlíček a.s. (C045)"
+ },
+ {
+  "doc": "legal-0532",
+  "kind": "keyword",
+  "q": "Havlíček C045 ESPI Eurofer Prokopczuk"
+ },
+ {
+  "doc": "legal-0532",
+  "kind": "paraphrase",
+  "q": "Proč společnost poskytla u zakázky na vozidlové komponenty šedesátidenní lhůtu k úhradě faktur místo obvyklých třiceti dnů?"
+ },
+ {
+  "doc": "sales-0298",
+  "kind": "identifier",
+  "q": "Opportunity C041"
+ },
+ {
+  "doc": "sales-0298",
+  "kind": "keyword",
+  "q": "Pokorná Kučera Bodner Marešová PrecisionTech"
+ },
+ {
+  "doc": "sales-0298",
+  "kind": "paraphrase",
+  "q": "Jak obchodní tým překonal nižší ceny konkurenta PrecisionTech a získal smlouvu na dodávky pro automobilový průmysl?"
+ },
+ {
+  "doc": "sales-0269",
+  "kind": "keyword",
+  "q": "Gajownik SP-2854 Melcer Teufl AlSi1MgMn"
+ },
+ {
+  "doc": "sales-0269",
+  "kind": "paraphrase",
+  "q": "Kolik minut trvá obrobení jednoho kusu hliníkové hnací hřídele v moravském závodě?"
+ },
+ {
+  "doc": "hr-0134",
+  "kind": "keyword",
+  "q": "Parker Holubová Piersa Beneš payroll"
+ },
+ {
+  "doc": "hr-0134",
+  "kind": "paraphrase",
+  "q": "Kolik zaměstnanců v českých, rakouských a polských společnostech bude řídit nový koordinátor odměňování?"
+ },
+ {
+  "doc": "operations-0468",
+  "kind": "identifier",
+  "q": "P-N 883-X"
+ },
+ {
+  "doc": "operations-0468",
+  "kind": "keyword",
+  "q": "CNC-304 4492-B Taranek Wenger Schüller"
+ },
+ {
+  "doc": "operations-0468",
+  "kind": "paraphrase",
+  "q": "Proč byla výrobní dávka pro Moss Inc během směny na třetí lince zadržena v karanténě?"
+ },
+ {
+  "doc": "marketing-0414",
+  "kind": "identifier",
+  "q": "P011"
+ },
+ {
+  "doc": "marketing-0414",
+  "kind": "keyword",
+  "q": "Kestrel Schneeberger Poláková 118,450 retrofit"
+ },
+ {
+  "doc": "marketing-0414",
+  "kind": "paraphrase",
+  "q": "Kolik zbylých peněz z modernizace napájení českého závodu se vrátí do hlavního propagačního rozpočtu?"
+ },
+ {
+  "doc": "marketing-0324",
+  "kind": "identifier",
+  "q": "V-77-CNC"
+ },
+ {
+  "doc": "marketing-0324",
+  "kind": "keyword",
+  "q": "Vávra V-77-CNC Ostrava Chlebda Zemanová"
+ },
+ {
+  "doc": "marketing-0324",
+  "kind": "paraphrase",
+  "q": "Jaký elektrický příkon na jeden kus byl potřeba při výrobě komponent na automatizované montážní lince?"
+ },
+ {
+  "doc": "engineering-0405",
+  "kind": "identifier",
+  "q": "P003"
+ },
+ {
+  "doc": "engineering-0405",
+  "kind": "keyword",
+  "q": "Cobalt P003 Mach Hughes 132,450"
+ },
+ {
+  "doc": "engineering-0405",
+  "kind": "paraphrase",
+  "q": "Jaké celkové snížení nákladů přineslo optimalizované obrábění pro řadu zdravotnických výrobků?"
+ },
+ {
+  "doc": "engineering-0387",
+  "kind": "identifier",
+  "q": "ECN-3102"
+ },
+ {
+  "doc": "engineering-0387",
+  "kind": "keyword",
+  "q": "ECN-3102 RB-8558 Mohr Beránek deburring"
+ },
+ {
+  "doc": "engineering-0387",
+  "kind": "paraphrase",
+  "q": "Jak byl odstraněn ruční krok ohlazování hran při výrobě kloubů robotického ramene?"
+ },
+ {
+  "doc": "legal-0531",
+  "kind": "keyword",
+  "q": "Hewitt C051 Marshall agricultural steel"
+ },
+ {
+  "doc": "legal-0531",
+  "kind": "paraphrase",
+  "q": "Který vedoucí pracovník udělil šedesátidenní platební podmínky pro zakázku na zemědělské komponenty?"
+ },
+ {
+  "doc": "engineering-0435",
+  "kind": "keyword",
+  "q": "Zenith P024 Hofstätter titanium paused"
+ },
+ {
+  "doc": "engineering-0435",
+  "kind": "paraphrase",
+  "q": "Kam byli členové týmu dočasně přeřazeni, když byl projekt zdravotnického prototypu pozastaven?"
+ },
+ {
+  "doc": "sales-0236",
+  "kind": "keyword",
+  "q": "King-Cole Bárta Teufl brass fittings"
+ },
+ {
+  "doc": "sales-0236",
+  "kind": "paraphrase",
+  "q": "Co způsobilo krátké zpoždění pozdně zimní dodávky skříní pro motorová vozidla?"
+ },
+ {
+  "doc": "hr-0158",
+  "kind": "keyword",
+  "q": "Legal Counsel Ashley Jones Brno Czechia"
+ },
+ {
+  "doc": "hr-0158",
+  "kind": "paraphrase",
+  "q": "Kolik let relevantní praxe v podniku se požaduje na volné místo právníka na Moravě?"
+ },
+ {
+  "doc": "sales-0248",
+  "kind": "identifier",
+  "q": "C049"
+ },
+ {
+  "doc": "sales-0248",
+  "kind": "keyword",
+  "q": "Kloiber C049 Kolářová Zeilinger robotic"
+ },
+ {
+  "doc": "sales-0248",
+  "kind": "paraphrase",
+  "q": "Jaké dodatečné příjmy se očekávají ze zajištění výroby sestav skříní převodovek pro kolaborativní robotiku?"
+ },
+ {
+  "doc": "sales-0280",
+  "kind": "keyword",
+  "q": "Young Group Kleina Schrammel Thompson Ostrava"
+ },
+ {
+  "doc": "sales-0280",
+  "kind": "paraphrase",
+  "q": "Co způsobilo, že míra dodržení termínů zásilek nedosáhla čtvrtletního cíle u britského automatizačního partnera?"
+ },
+ {
+  "doc": "marketing-0403",
+  "kind": "identifier",
+  "q": "P002"
+ },
+ {
+  "doc": "marketing-0403",
+  "kind": "keyword",
+  "q": "Basalt Krakow retrofit Chlebda Köberl"
+ },
+ {
+  "doc": "marketing-0403",
+  "kind": "paraphrase",
+  "q": "Kam bude přesunuto nevyčerpaných 15 tisíc eur z modernizace energetiky polského závodu?"
+ },
+ {
+  "doc": "intranet-0067",
+  "kind": "identifier",
+  "q": "Technology Park North"
+ },
+ {
+  "doc": "intranet-0067",
+  "kind": "keyword",
+  "q": "Vienna hub opening Kubíček Stevenson"
+ },
+ {
+  "doc": "intranet-0067",
+  "kind": "paraphrase",
+  "q": "Kolik vyšších technických specialistů se přesouvá z českého ústředí na nové rakouské pracoviště?"
+ },
+ {
+  "doc": "hr-0151",
+  "kind": "identifier",
+  "q": "ISO/IEC 17025"
+ },
+ {
+  "doc": "hr-0151",
+  "kind": "keyword",
+  "q": "Test Engineer Brno recruitment Pavlíková"
+ },
+ {
+  "doc": "hr-0151",
+  "kind": "paraphrase",
+  "q": "Jaké vedoucí pozici podléhá nově přijatý kontrolor zajištění kvality na Moravě?"
+ },
+ {
+  "doc": "engineering-0392",
+  "kind": "identifier",
+  "q": "ECN-3107"
+ },
+ {
+  "doc": "engineering-0392",
+  "kind": "keyword",
+  "q": "bearing sleeve groove ECN Wons"
+ },
+ {
+  "doc": "engineering-0392",
+  "kind": "paraphrase",
+  "q": "O kolik se prodlouží životnost ložiskové jednotky zvětšením hloubky vnitřního olejového kanálu?"
+ },
+ {
+  "doc": "finance-0080",
+  "kind": "keyword",
+  "q": "September close revenue Stępka Neubauer"
+ },
+ {
+  "doc": "finance-0080",
+  "kind": "paraphrase",
+  "q": "Jaké provozní faktory způsobily stlačení ziskové marže při účetní uzávěrce na začátku podzimu?"
+ },
+ {
+  "doc": "legal-0530",
+  "kind": "keyword",
+  "q": "Pauer Reiner supply agreement Morgan"
+ },
+ {
+  "doc": "legal-0530",
+  "kind": "paraphrase",
+  "q": "Jaká výpovědní lhůta byla dohodnuta, pokud klient rozhodne ukončit smlouvu o nákupu zdravotnických komponent bez udání důvodu?"
+ },
+ {
+  "doc": "operations-0457",
+  "kind": "identifier",
+  "q": "SOP-OPS-CNC-004"
+ },
+ {
+  "doc": "operations-0457",
+  "kind": "keyword",
+  "q": "SOP CNC maintenance Kadlec Ostrava"
+ },
+ {
+  "doc": "operations-0457",
+  "kind": "paraphrase",
+  "q": "Na koho se obrátit, pokud se při denních kontrolách strojů opakovaně zjistí nedostatečná hladina chladicí kapaliny?"
+ },
+ {
+  "doc": "intranet-0034",
+  "kind": "keyword",
+  "q": "Newsletter November Shepherd contract Stevenson"
+ },
+ {
+  "doc": "intranet-0034",
+  "kind": "paraphrase",
+  "q": "Jaká byla celková finanční hodnota severoamerické zakázky na zdravotnické vybavení oznámené na konci podzimu 2024?"
+ },
+ {
+  "doc": "finance-0107",
+  "kind": "identifier",
+  "q": "HP-C-992"
+ },
+ {
+  "doc": "finance-0107",
+  "kind": "keyword",
+  "q": "Board finance Q4 EBITDA Plebanek"
+ },
+ {
+  "doc": "finance-0107",
+  "kind": "paraphrase",
+  "q": "O kolik se v posledním čtvrtletí roku 2024 snížil celkový čistý dluh společnosti?"
+ },
+ {
+  "doc": "marketing-0318",
+  "kind": "identifier",
+  "q": "GP-900"
+ },
+ {
+  "doc": "marketing-0318",
+  "kind": "keyword",
+  "q": "Gajownik actuator sustainability Hejduk Kašpar"
+ },
+ {
+  "doc": "marketing-0318",
+  "kind": "paraphrase",
+  "q": "O kolik procent se snížila spotřeba řezné kapaliny díky uzavřenému okruhu při přestavbě výroby aktuátorů?"
+ },
+ {
+  "doc": "hr-0183",
+  "kind": "keyword",
+  "q": "learning budget Vasyl Beneš Kraków"
+ },
+ {
+  "doc": "hr-0183",
+  "kind": "paraphrase",
+  "q": "Kolik dní před vzdělávacím kurzem musí zaměstnanci podat žádost o financování přes administrativní portál?"
+ },
+ {
+  "doc": "sales-0256",
+  "kind": "identifier",
+  "q": "HP-WH-2026-0084"
+ },
+ {
+  "doc": "sales-0256",
+  "kind": "keyword",
+  "q": "Wade-Hill SP-2077 Elżbieta Stawczyk Krochmal"
+ },
+ {
+  "doc": "sales-0256",
+  "kind": "paraphrase",
+  "q": "Jaká je jednotková cena při objednávce 1001 až 2500 kusů hřídele servomotoru?"
+ },
+ {
+  "doc": "finance-0083",
+  "kind": "identifier",
+  "q": "Month-End Close Memo 2024-12"
+ },
+ {
+  "doc": "finance-0083",
+  "kind": "keyword",
+  "q": "December 2024 Judita Švecová Marsden Lelonek"
+ },
+ {
+  "doc": "finance-0083",
+  "kind": "paraphrase",
+  "q": "O kolik snížily kurzové výkyvy české koruny měsíční hospodářský výsledek na konci roku 2024?"
+ },
+ {
+  "doc": "finance-0102",
+  "kind": "identifier",
+  "q": "Month-End Close Memo 2026-07"
+ },
+ {
+  "doc": "finance-0102",
+  "kind": "keyword",
+  "q": "July 2026 Bednář Hewitt Thurner"
+ },
+ {
+  "doc": "finance-0102",
+  "kind": "paraphrase",
+  "q": "Jaký provozní faktor stlačil hrubé marže v polovině roku 2026 navzdory vyšším než očekávaným tržbám?"
+ },
+ {
+  "doc": "sales-0229",
+  "kind": "keyword",
+  "q": "Pachuta-Sus Leoniak Krawczyk Masny"
+ },
+ {
+  "doc": "sales-0229",
+  "kind": "paraphrase",
+  "q": "Jaké chybné nastavení zařízení bylo určeno jako příčina zamítnutí kvality ze strany klienta na konci července 2026?"
+ },
+ {
+  "doc": "engineering-0432",
+  "kind": "keyword",
+  "q": "Willow Kerschbaumer Beranová EUR 394,500"
+ },
+ {
+  "doc": "engineering-0432",
+  "kind": "paraphrase",
+  "q": "Jaké byly konečné celkové náklady projektu sjednocení nástrojů při jeho uzavření?"
+ },
+ {
+  "doc": "sales-0197",
+  "kind": "identifier",
+  "q": "batch #99210"
+ },
+ {
+  "doc": "sales-0197",
+  "kind": "keyword",
+  "q": "Young Group Thompson HP-7740 Drej"
+ },
+ {
+  "doc": "sales-0197",
+  "kind": "paraphrase",
+  "q": "Do kterého data musí pokračovat plné kontroly kvality odesílaných skříní senzorů po nedávných vadách zaoblení hran?"
+ },
+ {
+  "doc": "sales-0252",
+  "kind": "keyword",
+  "q": "Fundacja Pitala Dybka Brenda Stone"
+ },
+ {
+  "doc": "sales-0252",
+  "kind": "paraphrase",
+  "q": "Jak dlouho trvá obrábění jednotlivého ložiskového pouzdra varianty B?"
+ },
+ {
+  "doc": "intranet-0007",
+  "kind": "identifier",
+  "q": "Effective Date: 2025-08-20"
+ },
+ {
+  "doc": "intranet-0007",
+  "kind": "keyword",
+  "q": "Health Safety Kate Stevenson cleanroom"
+ },
+ {
+  "doc": "intranet-0007",
+  "kind": "paraphrase",
+  "q": "Jak často musí obsluha strojů v dílně absolvovat školení bezpečnosti?"
+ },
+ {
+  "doc": "hr-0162",
+  "kind": "keyword",
+  "q": "IT Support Specialist Olgierd Piersa"
+ },
+ {
+  "doc": "hr-0162",
+  "kind": "paraphrase",
+  "q": "Kolik let zkušeností s technickou podporou uživatelů se požaduje na volné místo správce počítačů v Brně?"
+ },
+ {
+  "doc": "sales-0194",
+  "kind": "identifier",
+  "q": "HC-992-M"
+ },
+ {
+  "doc": "sales-0194",
+  "kind": "keyword",
+  "q": "Coates King Cooper deburring titanium HC-992-M"
+ },
+ {
+  "doc": "sales-0194",
+  "kind": "paraphrase",
+  "q": "Co způsobilo vysokou zmetkovitost při finální montáži dílů zdravotnických prostředků dodávaných společnosti Coates?"
+ },
+ {
+  "doc": "legal-0536",
+  "kind": "keyword",
+  "q": "Burešová Navrátilová C058 LME penalty Leoniak"
+ },
+ {
+  "doc": "legal-0536",
+  "kind": "paraphrase",
+  "q": "Jaký systém smluvních pokut za pozdní dodání byl dohodnut u české smlouvy na automobilové komponenty?"
+ },
+ {
+  "doc": "legal-0545",
+  "kind": "keyword",
+  "q": "Tomasz Klucznik supplier code conduct SCoC"
+ },
+ {
+  "doc": "legal-0545",
+  "kind": "paraphrase",
+  "q": "Jaká provozní sankce bude uplatněna na dodavatele, kteří do ledna 2025 neprovedou etickou politiku?"
+ },
+ {
+  "doc": "intranet-0066",
+  "kind": "identifier",
+  "q": "Opernring 1, 1010 Wien"
+ },
+ {
+  "doc": "intranet-0066",
+  "kind": "keyword",
+  "q": "Vienna technical sales hub Opernring Stecher"
+ },
+ {
+  "doc": "intranet-0066",
+  "kind": "paraphrase",
+  "q": "Kolik členů týmu bude zpočátku pracovat z nové rakouské kanceláře po jejím otevření?"
+ },
+ {
+  "doc": "intranet-0006",
+  "kind": "identifier",
+  "q": "HPC-POL-2026-004"
+ },
+ {
+  "doc": "intranet-0006",
+  "kind": "keyword",
+  "q": "HPC-POL-2026-004 whistleblowing policy reporting misconduct"
+ },
+ {
+  "doc": "intranet-0006",
+  "kind": "paraphrase",
+  "q": "Jak rychle musí oddělení compliance potvrdit podání zaměstnance o možném porušení pravidel?"
+ },
+ {
+  "doc": "engineering-0445",
+  "kind": "keyword",
+  "q": "Pioneer P016 Charlotte Gill metrology Alpha"
+ },
+ {
+  "doc": "engineering-0445",
+  "kind": "paraphrase",
+  "q": "Jaké zpoždění se očekává u dodávky vysoce přesných aktuátorů potřebných pro prototyp nového systému kvality?"
+ },
+ {
+  "doc": "finance-0105",
+  "kind": "keyword",
+  "q": "Board finance pack Q2 2024 EBITDA Davies"
+ },
+ {
+  "doc": "finance-0105",
+  "kind": "paraphrase",
+  "q": "Který zůstatek platby zákazníka se posuzuje v souvislosti s cílem 56 dnů pro pohledávky?"
+ },
+ {
+  "doc": "operations-0454",
+  "kind": "keyword",
+  "q": "SOP-OPS-042 non-conforming material Barbara Ward"
+ },
+ {
+  "doc": "operations-0454",
+  "kind": "paraphrase",
+  "q": "Kolik let se musí v podnikovém systému uchovávat záznamy o vyřazených součástech?"
+ },
+ {
+  "doc": "operations-0485",
+  "kind": "identifier",
+  "q": "IR-512"
+ },
+ {
+  "doc": "operations-0485",
+  "kind": "keyword",
+  "q": "IR-512 coolant leak Brandon Allen Kadlec"
+ },
+ {
+  "doc": "operations-0485",
+  "kind": "paraphrase",
+  "q": "Jaké selhání součásti způsobilo únik kapaliny u výrobní linky čtyři v srpnu 2025?"
+ },
+ {
+  "doc": "hr-0138",
+  "kind": "keyword",
+  "q": "Sales Engineer job description Thurner Postl"
+ },
+ {
+  "doc": "hr-0138",
+  "kind": "paraphrase",
+  "q": "Jaké procento cestování a jazykové znalosti se vyžadují pro novou technicko-obchodní pozici?"
+ },
+ {
+  "doc": "intranet-0056",
+  "kind": "keyword",
+  "q": "September 2026 Williams Hewitt Nowak Varga"
+ },
+ {
+  "doc": "intranet-0056",
+  "kind": "paraphrase",
+  "q": "Jaká byla celková peněžní hodnota dodavatelské zakázky získané se společností Williams Group na kryty pohonných mechanismů?"
+ },
+ {
+  "doc": "finance-0103",
+  "kind": "keyword",
+  "q": "August 2026 Marková Pauer Reiner Bednář"
+ },
+ {
+  "doc": "finance-0103",
+  "kind": "paraphrase",
+  "q": "Proč byly provozní náklady hlavního závodu v Brně v srpnu 2026 nižší, než se předpokládalo?"
+ },
+ {
+  "doc": "operations-0471",
+  "kind": "identifier",
+  "q": "HP-9921"
+ },
+ {
+  "doc": "operations-0471",
+  "kind": "keyword",
+  "q": "Line 6 M-404 Poláková B-2"
+ },
+ {
+  "doc": "operations-0471",
+  "kind": "paraphrase",
+  "q": "Jaká povrchová vada vedla kontrolu kvality k pozastavení dodávky pro Polakovou 9. listopadu 2025?"
+ },
+ {
+  "doc": "marketing-0312",
+  "kind": "identifier",
+  "q": "Campaign Brief 10"
+ },
+ {
+  "doc": "marketing-0312",
+  "kind": "keyword",
+  "q": "Project Titan Precision-X Michał Klęczar Schneeberger"
+ },
+ {
+  "doc": "marketing-0312",
+  "kind": "paraphrase",
+  "q": "Kdo je pověřen moderováním online živého vysílání k představení nové řady senzorů?"
+ },
+ {
+  "doc": "intranet-0045",
+  "kind": "keyword",
+  "q": "October 2025 Novotná Böhm barbecue PPE"
+ },
+ {
+  "doc": "intranet-0045",
+  "kind": "paraphrase",
+  "q": "Který klient si na podzim 2025 vybral společnost Halvorsen k výrobě kolíků s vysokou přesností pro diagnostické zdravotnické přístroje?"
+ },
+ {
+  "doc": "legal-0535",
+  "kind": "keyword",
+  "q": "King-Cole Clemens Schütz Teufl 700,000"
+ },
+ {
+  "doc": "legal-0535",
+  "kind": "paraphrase",
+  "q": "Jaká sazba penále za pozdní dodání byla dohodnuta u objednávek plněných z ostravského závodu pro King-Cole?"
+ },
+ {
+  "doc": "sales-0200",
+  "kind": "identifier",
+  "q": "HP-771-B"
+ },
+ {
+  "doc": "sales-0200",
+  "kind": "keyword",
+  "q": "Urbanová Dorota Drej 7075-T6 HP-771-B"
+ },
+ {
+  "doc": "sales-0200",
+  "kind": "paraphrase",
+  "q": "Jaká přesná mezní odchylka rozměru je povolena u prototypových převodových hřídelů vyrobených pro Urbanovou?"
+ },
+ {
+  "doc": "finance-0121",
+  "kind": "identifier",
+  "q": "FY23-01"
+ },
+ {
+  "doc": "finance-0121",
+  "kind": "keyword",
+  "q": "FY2023 audit Havel Partner Marcin Foit"
+ },
+ {
+  "doc": "finance-0121",
+  "kind": "paraphrase",
+  "q": "Jaká softwarová zranitelnost podle zprávy z auditu 2023 způsobila možné dvojí platby dodavatelům?"
+ },
+ {
+  "doc": "sales-0232",
+  "kind": "identifier",
+  "q": "Part P-550"
+ },
+ {
+  "doc": "sales-0232",
+  "kind": "keyword",
+  "q": "Angerer Nöbauer Roth P-550 A-2026-X"
+ },
+ {
+  "doc": "sales-0232",
+  "kind": "paraphrase",
+  "q": "Jaký podíl výroby komponenty P-550 byl přesunut do Ostravy kvůli řešení nedostatku v Linci?"
+ },
+ {
+  "doc": "sales-0286",
+  "kind": "identifier",
+  "q": "TI-G5-MED"
+ },
+ {
+  "doc": "sales-0286",
+  "kind": "keyword",
+  "q": "Coates King Cooper Mary Baker PVA-08"
+ },
+ {
+  "doc": "sales-0286",
+  "kind": "paraphrase",
+  "q": "Které výrobní pracoviště mělo neplánované výpadky, které zpozdily dodání jednotek PVA-08?"
+ }
+]

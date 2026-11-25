@@ -231,3 +231,38 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
     )
     assert refused.status_code == 409
     assert not grants_access(OTHER_TEAM, users_repo().get_by_id("grantee1"))
+
+
+def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_agent_run_can(world):
+    from src.repositories import agents_repo
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    world.flags["agent_surface_parity"] = True
+    made = world.client.post(
+        "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
+    )
+    terminal = _auth(made.json()["token"])
+    target = f"/api/v1/chat-connections/{SIGNED_IN}/agent"
+    agent = {"agent": world.agent_id}
+
+    listed = world.client.get("/api/v1/chat-connections", headers=terminal, params=agent)
+    assert listed.status_code == 200, listed.text
+    assert {c["source_id"]: c["attached"] for c in listed.json()["connections"]}[SIGNED_IN] is False
+    connector = _auth(mint_mcp_oauth_token("owner1", "owner@test.com"))
+    assert world.client.put(target, headers=connector, params=agent).status_code == 403
+    assert world.client.put(target, headers=_agent_credential(_live_turn(world)), params=agent).status_code == 403
+    assert world.client.put(target, headers=terminal, params=agent).status_code == 200
+    assert SIGNED_IN in {row["item_id"] for row in agents_repo().get_scope(world.agent_id)}
+    assert world.client.delete(target, headers=terminal, params=agent).status_code == 204
+
+
+def test_without_the_parity_switch_a_terminal_cannot_attach_by_agent(world):
+    made = world.client.post(
+        "/auth/tokens", headers=_auth(world.owner), json={"name": "cli", "expires_in_days": 5, "surface": "stack"}
+    )
+    put = world.client.put(
+        f"/api/v1/chat-connections/{SIGNED_IN}/agent",
+        headers=_auth(made.json()["token"]),
+        params={"agent": world.agent_id},
+    )
+    assert put.status_code == 403

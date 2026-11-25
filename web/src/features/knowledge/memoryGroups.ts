@@ -23,6 +23,7 @@ export const OUT_OF_DATE = 'Out of date'
 export const CHECKED = 'Checked'
 export const VERIFIED = 'Verified'
 export const APPLIED_WITHOUT_CHECKS = 'Applied without checks'
+export const COULD_NOT_CHECK = "Couldn't check"
 export const WAITING_ON_YOU = 'Waiting on you'
 
 const STATE_HINTS: Record<string, string> = {
@@ -80,7 +81,9 @@ function rowMark(
   const mark = memoryMark(item, words)
   if (mark?.label === CONFLICT) return mark
   if (item.needs_action) return { tone: 'needs-you', label: WAITING_ON_YOU }
-  return mark ?? { tone: 'draft', label: words.checks ? APPLIED_WITHOUT_CHECKS : NOT_CHECKED }
+  if (mark) return mark
+  if (words.checks && item.check_blocked) return { tone: 'draft', label: COULD_NOT_CHECK }
+  return { tone: 'draft', label: words.checks ? APPLIED_WITHOUT_CHECKS : NOT_CHECKED }
 }
 
 export function fromMemoryItem(
@@ -168,6 +171,7 @@ const MARKS = [
   VERIFIED,
   NOT_CHECKED,
   APPLIED_WITHOUT_CHECKS,
+  COULD_NOT_CHECK,
   'Retired',
   'Dismissed',
 ]

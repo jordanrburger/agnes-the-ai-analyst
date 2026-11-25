@@ -150,10 +150,11 @@ def test_unknown_turn_is_404_and_writes_nothing(client, pg_faked):
     assert pg_faked.events == []
 
 
-def test_stranger_gets_404_never_403(client, pg_faked, monkeypatch):
-    chat_id = _create_session(client)
-    monkeypatch.setattr("app.api.chat._is_owner_or_live_participant", lambda repo, s, user: False)
-    assert _accept(client, chat_id).status_code == 404
+def test_stranger_gets_404_never_403(client, pg_faked):
+    from app.chat.types import Surface
+
+    theirs = client.app.state.chat_repo.create_session(user_email="stranger@example.com", surface=Surface.WEB)
+    assert _accept(client, theirs.id).status_code == 404
 
 
 def test_text_length_is_capped(client, pg_faked):

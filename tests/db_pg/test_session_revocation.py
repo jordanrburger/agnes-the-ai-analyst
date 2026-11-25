@@ -8,8 +8,7 @@ A3 ratchet) is the fix — a per-user timestamp floor compared against the
 token's ``iat``, bumped by ``users_repo().revoke_sessions(...)`` (what
 ``POST /auth/logout`` calls).
 
-Runs on both backends via ``state_backend`` (mirrors
-``test_parity_co_session_resolution.py``) so the DUCKDB SIDE OF THE
+Runs on both backends via ``state_backend`` so the DUCKDB SIDE OF THE
 ASYMMETRY IS A CHECKED FACT, not an assumption: DuckDB has no such column
 (frozen post-A3 schema) and ``revoke_sessions()`` is a documented no-op
 there, so a revoked user's OLD token keeps resolving on that backend — the
@@ -271,3 +270,52 @@ def test_reset_confirm_revokes_prior_sessions(_env):
         assert old_reused.status_code == 401, old_reused.text
     else:
         assert old_reused.status_code == 200, "DuckDB has no revocation column — must stay a no-op"
+
+
+def test_session_floor_ends_mcp_connector_access_and_refresh(_env):
+    import asyncio
+    import time
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from app.auth.jwt import create_access_token
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from app.auth.pat_resolver import resolve_token_to_user
+    from src.repositories import oauth_clients_repo, users_repo
+
+    users_repo().create(id="u1", email="u1@example.com", name="U")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("app.auth.jwt.datetime", _clock_shifted(-10))
+        access = create_access_token(
+            "u1", "u1@example.com", expires_delta=timedelta(hours=8), typ="session", extra_claims={"scope": "mcp-oauth"}
+        )
+    now = int(time.time())
+    oauth_clients_repo().save_token_pair(
+        client_id="connector",
+        subject="u1",
+        scopes=["read"],
+        resource=None,
+        access_token=access,
+        access_expires_at=now + 3600,
+        refresh_token="refresh-1",
+        refresh_expires_at=now + 86400,
+    )
+    provider = AgnesMCPOAuthProvider()
+    client = SimpleNamespace(client_id="connector", scope="read")
+
+    assert asyncio.run(provider.load_access_token(access)) is not None
+    assert asyncio.run(provider.load_refresh_token(client, "refresh-1")) is not None
+
+    _revoke_sessions_ago("u1", -5)
+
+    rest_user, rest_reason = resolve_token_to_user(None, access)
+    mcp_access = asyncio.run(provider.load_access_token(access))
+    mcp_refresh = asyncio.run(provider.load_refresh_token(client, "refresh-1"))
+    if _env == "pg":
+        assert rest_reason == "session_revoked" and rest_user is None
+        assert mcp_access is None
+        assert mcp_refresh is None
+    else:
+        assert rest_reason is None and rest_user is not None
+        assert mcp_access is not None
+        assert mcp_refresh is not None

@@ -76,7 +76,8 @@ and answer from the page rather than from memory:
 1. `documentation_search` with the user's words (or `agnes docs list <words>`
    here in chat) — it returns ranked pages with a slug and a URL.
 2. `documentation_get` with the slug (or `agnes docs show <slug> --raw`) —
-   the page as Markdown.
+   the page as Markdown. A long page comes in parts: while `next_offset` is
+   not null, call again with `offset=next_offset`.
 3. Answer from it, in your own words, and link the page's URL so they can
    read the rest.
 
@@ -96,7 +97,7 @@ glossary instead.
 | "How do I create an agent?" | `/agents` |
 | "Where do I get an API token?" | `/settings/api` |
 | "Is there documentation / a user guide?" | `/documentation` — Help menu → *Documentation*; search it with `documentation_search` and answer from the page |
-| "How do I connect Claude Code / an MCP client?" | `/home` — the **Set up your tools** section: its `#cli` tab for the CLI + login token, its `#connect` tab for an editor; `/mcp-connect` for a token-only editor setup |
+| "How do I connect Claude Code / an MCP client?" | `/connect` when the `connect_page` switch is on — pick Claude, Claude Code, Other tools or Terminal (CLI + login token); while it is off, `/home` — the **Set up your tools** section: its `#cli` tab for the CLI + login token, its `#connect` tab for an editor. `/mcp-connect` for a token-only editor setup |
 | "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *Add* menu is for building/uploading your own) |
 | "How do I change my password?" | user menu → *Settings* → *Profile* → *Change password* (`/auth/password/change`; only for password accounts, not SSO) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |

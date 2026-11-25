@@ -430,6 +430,10 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/auth/email_templates\.py:\d+:.*bgcolor="\{background\}"',
+        "email avatar circle: a hex colour from the template's own palette in an HTML bgcolor attribute, not a SQL identifier",
+    ),
+    (
         r'app/chat/channel_turns\.py:\d+:.*\[(Collaborative Session|Team channel) "\{channel_name\}"\]',
         "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
     ),
@@ -446,11 +450,15 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "embed player Permissions-Policy: registry player origins quoted in an HTTP header allowlist, not a SQL identifier",
     ),
     (
+        r'src/artifacts/builder\.py:\d+:EMBED_SUFFIX = "\{embed\}"$',
+        "Markdown embed marker: the literal {embed} suffix an author writes after a link, not a SQL identifier",
+    ),
+    (
         r'app/artifacts/asset_delivery\.py:\d+:.*return f\'"\{sha256\}"\'',
         "asset ETag: a quoted hex digest in an HTTP header value, not a SQL identifier",
     ),
     (
-        r'app/artifacts/asset_delivery\.py:\d+:.*attachment; filename=',
+        r"app/artifacts/asset_delivery\.py:\d+:.*attachment; filename=",
         "asset Content-Disposition header: a quoted file name, not a SQL identifier",
     ),
     (
@@ -475,7 +483,7 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     ),
     (
         r'cli/lib/windows_install\.py:\d+:.*\$env:\{name\} = "\{_powershell_profile_path',
-        "Windows install hint: a PowerShell $env:NAME = \"<path>\" assignment printed for the user to paste, not a SQL identifier",
+        'Windows install hint: a PowerShell $env:NAME = "<path>" assignment printed for the user to paste, not a SQL identifier',
     ),
     (
         r'"\{html\.escape\([^)]*quote=True\)\}"',
@@ -588,6 +596,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r'^scripts/c4\.py:\d+:.*"\{relationship\.label\}" \(first at ',
         "C4 model tool: a relationship label quoted in its duplicate-relationship lint message, not a SQL identifier",
+    ),
+    (
+        r'^cli/lib/telemetry_token\.py:\d+:.*f\'if /i "%\{SWITCH_VARIABLE\}%"=="\{value\}" goto ',
+        "telemetry header helper: a Windows batch comparison of an environment variable, not a SQL identifier",
     ),
 ]
 

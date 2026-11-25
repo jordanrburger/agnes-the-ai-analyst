@@ -247,6 +247,7 @@ def test_final_answer_metadata_distinguishes_user_stop_from_interruption_and_lat
         live.handle.emit({"type": "done"})
         assert await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
         if reason is None:
+            assert await _wait_until(lambda: "t1" not in live.turns_undone)
             assert await mgr.cancel(session.id, expected_turn_id="t1") == "turn_changed"
         turn = dict(fake.turn(session.id, "t1"))
         recorded = live.last_turn_outcome
@@ -275,6 +276,49 @@ def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_p
 
     turn = asyncio.run(run())
     assert (turn["outcome"], turn["evidence"]) == ("failed", "unverified")
+
+
+def test_a_prepared_row_taken_by_another_gateway_is_fenced_before_destructive_recovery(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        for task in [*live.tasks, live.inbound_task]:
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
+        mgr._live.pop(session.id)
+        destroyed = []
+
+        async def stale_while_taken_over(row):
+            fake.owners[row.id]["lease_live"] = False
+            server["id"] = "gw-b"
+            assert fake.acquire_owner(row.id, "gw-b", 60) is not None
+            server["id"] = "gw-a"
+            return True
+
+        async def destroy(row):
+            destroyed.append(row.id)
+            return False
+
+        mgr._retained_marketplace_snapshot_stale = stale_while_taken_over
+        mgr._destroy_old_sandbox = destroy
+        spawned_before = len(provider.spawned)
+        row = mgr._repo.get_session(session.id)
+        with pytest.raises(ChatOwnedElsewhere):
+            await mgr._resume_from_row(row)
+        after = mgr._repo.get_session(session.id)
+        result = (
+            destroyed,
+            len(provider.spawned) - spawned_before,
+            after.sandbox_id == row.sandbox_id,
+        )
+        await _stop(mgr, provider)
+        return result
+
+    assert asyncio.run(run()) == ([], 0, True)
 
 
 def test_a_server_that_lost_its_claim_cannot_dispatch(tmp_path, durable, server):

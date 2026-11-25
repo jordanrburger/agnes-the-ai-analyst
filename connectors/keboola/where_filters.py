@@ -11,6 +11,7 @@ items in one entry's `values` list are IN'd (operator='eq') or
 NOT-IN'd (operator='ne'). There is no OR support and no nested boolean
 logic — match the API's vocabulary.
 """
+
 from __future__ import annotations
 
 import json
@@ -19,17 +20,19 @@ from typing import Any, Dict, List
 
 
 SUPPORTED_OPERATORS = frozenset({"eq", "ne", "gt", "ge", "lt", "le"})
-SUPPORTED_PLACEHOLDERS = frozenset({
-    "{{today}}",
-    "{{last_week}}",
-    "{{last_month}}",
-    "{{last_2_months}}",
-    "{{last_3_months}}",
-    "{{last_6_months}}",
-    "{{last_year}}",
-    "{{last_2_years}}",
-    "{{start_of_3_months_ago}}",
-})
+SUPPORTED_PLACEHOLDERS = frozenset(
+    {
+        "{{today}}",
+        "{{last_week}}",
+        "{{last_month}}",
+        "{{last_2_months}}",
+        "{{last_3_months}}",
+        "{{last_6_months}}",
+        "{{last_year}}",
+        "{{last_2_years}}",
+        "{{start_of_3_months_ago}}",
+    }
+)
 
 
 class InvalidFilterError(ValueError):
@@ -50,10 +53,7 @@ def resolve_placeholders(
     sends a literal string to the Storage API, which compares it
     verbatim and returns 0 rows).
     """
-    return [
-        {**f, "values": [_resolve_one(v, now) for v in f.get("values", [])]}
-        for f in filters
-    ]
+    return [{**f, "values": [_resolve_one(v, now) for v in f.get("values", [])]} for f in filters]
 
 
 def _resolve_one(value: Any, now: datetime) -> Any:
@@ -148,7 +148,7 @@ def parse_filters(raw: Any) -> List[Dict[str, Any]]:
             raise InvalidFilterError(f"Filter[{i}].column must be a non-empty string")
 
         operator = entry.get("operator", "eq")
-        if operator not in SUPPORTED_OPERATORS:
+        if not isinstance(operator, str) or operator not in SUPPORTED_OPERATORS:
             raise InvalidFilterError(
                 f"Filter[{i}].operator must be one of {sorted(SUPPORTED_OPERATORS)}, got {operator!r}"
             )

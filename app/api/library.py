@@ -15,16 +15,18 @@ by existing, because nothing here reads `page` at all.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from src.request_memo import request_memo_scope
 from app.auth.read_scope import get_read_scope
 from app.auth_context import AuthContext, build_auth_context
 from app.cursor import check_limit, raise_invalid_cursor
@@ -672,10 +674,13 @@ def _build_library_page(
         destination = DESTINATIONS[named]
     else:
         destination = LIBRARY_NARROW if get_named_browse_destinations_enabled() else None
+    started = time.perf_counter()
     page = load_library_page(user, request, conn, destination)
+    model_done = time.perf_counter()
     model = page.model
     agent_profiles_on = get_agent_profiles_enabled()
     used_by = agents_using(str(user.get("id") or ""), enabled=agent_profiles_on)
+    usage_done = time.perf_counter()
     dropped_tabs: list[tuple[str, int]] = []
     sections = [
         {
@@ -693,14 +698,16 @@ def _build_library_page(
         if not (knowledge and named is None and sec["key"] == "memory_domain")
     ]
     if knowledge and named is None:
-        dropped_tabs = [(sec["tab"], sec["count"]) for sec in model["library_sections"] if sec["key"] == "memory_domain"]
+        dropped_tabs = [
+            (sec["tab"], sec["count"]) for sec in model["library_sections"] if sec["key"] == "memory_domain"
+        ]
     tab_counts = {t["key"]: t["count"] for t in model["library_tabs"]}
     counts = dict(model["counts"])
     for tab, count in dropped_tabs:
         tab_counts[tab] = max(0, tab_counts.get(tab, 0) - count)
         if tab in counts:
             counts[tab] = max(0, counts[tab] - count)
-    return {
+    body = {
         "tabs": [{"key": t["key"], "label": t["label"], "count": tab_counts[t["key"]]} for t in model["library_tabs"]],
         "counts": {**counts, "in_stack": page.in_stack_count},
         "sections": sections,
@@ -727,11 +734,24 @@ def _build_library_page(
         "is_admin": page.auth.is_admin,
         "user_id": str(user.get("id") or ""),
     }
+    if page.auth.is_admin:
+        finished = time.perf_counter()
+        request.state.library_server_timing = ", ".join(
+            f"{name};dur={duration * 1000:.1f}"
+            for name, duration in (
+                ("model", model_done - started),
+                ("agent_usage", usage_done - model_done),
+                ("serialize", finished - usage_done),
+                ("handler_total", finished - started),
+            )
+        )
+    return body
 
 
-@router.get("/page", response_model=LibraryPageResponse)
+@router.get("/page", response_model=LibraryPageResponse, dependencies=[Depends(request_memo_scope)])
 async def get_library_page(
     request: Request,
+    response: Response,
     destination: LibraryDestinationKey | None = Query(None),
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -741,7 +761,10 @@ async def get_library_page(
     only: a personal access token is refused (403). `destination` narrows it
     to a named browse destination (`/data-packages`, `/memory`) and adds that
     page's heading, empty state and add label."""
-    return await run_in_threadpool(_build_library_page, user, request, conn, destination)
+    body = await run_in_threadpool(_build_library_page, user, request, conn, destination)
+    if timing := getattr(request.state, "library_server_timing", None):
+        response.headers["Server-Timing"] = timing
+    return body
 
 
 @router.get("/folders/{collection_id}/files", response_model=LibraryFolderFilesResponse)
@@ -921,8 +944,8 @@ def _dispatch_membership(
     new one, and it is cheap next to the mutation itself.
 
     Defense in depth for the one case `_access_block` cannot rule out by
-    construction: a caller whose principal is not a plain dict (a co-session
-    `SessionPrincipal`, or any future `PRINCIPAL_TYPES` member) reaches here
+    construction: a caller whose principal is not a plain dict (an agent
+    principal, or any other `PRINCIPAL_TYPES` member) reaches here
     despite that gate. Every downstream service function below takes a
     plain `user: dict` and unconditionally subscripts it (`user["id"]`) —
     calling one with a frozen dataclass raises a raw `TypeError`, which

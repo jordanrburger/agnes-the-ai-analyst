@@ -94,3 +94,28 @@ export const NotAvailable: Story = {
     unavailable: 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.',
   },
 }
+
+export const WithActions: Story = {
+  args: {
+    title: 'Main provider',
+    about: 'Anthropic. Used by Agnes’s own AI calls.',
+    status: { tone: 'off', text: 'Key saved, not tested' },
+    defaultOpen: true,
+    facts: [{ label: 'Models', value: 'claude-sonnet-5-5' }],
+    keyField: {
+      label: 'AI key',
+      stored: true,
+      onSave: fn(async () => 'Saved.'),
+    },
+    actions: (
+      <Button type="button" variant="secondary" size="small">
+        Edit provider
+      </Button>
+    ),
+    footer: (
+      <Button type="button" variant="danger" size="small">
+        Remove provider…
+      </Button>
+    ),
+  },
+}

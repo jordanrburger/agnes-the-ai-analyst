@@ -16,6 +16,7 @@ REASONS = (
     "decided",
     "stale",
     "audience_not_checkable",
+    "audience_group_unavailable",
     "domains_deleted",
     "no_domain",
     "directive_flagged",

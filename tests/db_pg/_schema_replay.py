@@ -146,14 +146,33 @@ def _public_extensions(url: str) -> list[str]:
         engine.dispose()
 
 
+def _extra_schemas(url: str) -> list[str]:
+    engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+    try:
+        with engine.connect() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT nspname FROM pg_namespace "
+                        "WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('public', 'information_schema') ORDER BY 1"
+                    )
+                )
+            ]
+    finally:
+        engine.dispose()
+
+
 def _take_dump(url: str) -> str:
-    """``public`` as replayable SQL: the extensions it holds first, psql meta-commands and ``CREATE SCHEMA public`` dropped."""
-    out = run_pg_dump(url, "--no-owner", "--no-privileges", "-n", "public", "--inserts")
+    extras = _extra_schemas(url)
+    schema_args = [arg for name in ("public", *extras) for arg in ("-n", name)]
+    out = run_pg_dump(url, "--no-owner", "--no-privileges", *schema_args, "--inserts")
     extensions = [
         f"CREATE EXTENSION IF NOT EXISTS {quote_ident(name)} WITH SCHEMA public;" for name in _public_extensions(url)
     ]
+    drops = [f"DROP SCHEMA IF EXISTS {quote_ident(name)} CASCADE;" for name in extras]
     return "\n".join(
-        [*extensions]
+        [*drops, *extensions]
         + [line for line in out.splitlines() if not line.startswith("\\") and line.strip() != "CREATE SCHEMA public;"]
     )
 

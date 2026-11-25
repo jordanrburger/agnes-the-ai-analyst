@@ -17,6 +17,8 @@ from typing import Callable, Optional
 
 from app.coordination.base import CoordinationBackend
 
+_SWEEP_STEP = 8
+
 
 class MemoryCoordinationBackend(CoordinationBackend):
     """See :class:`app.coordination.base.CoordinationBackend` for the contract."""
@@ -41,16 +43,34 @@ class MemoryCoordinationBackend(CoordinationBackend):
         # of any caller-supplied "seq" field inside the entry itself).
         self._stream_ids: dict[str, int] = {}
         self._stream_expiry: dict[str, float] = {}
+        self._sweep_queue: deque[str] = deque()
 
     @staticmethod
     def _now() -> float:
         return time.monotonic()
 
+    def _sweep_locked(self, now: float) -> None:
+        refilled = False
+        for _ in range(_SWEEP_STEP):
+            if not self._sweep_queue:
+                if refilled:
+                    return
+                self._sweep_queue = deque(self._kv)
+                refilled = True
+                if not self._sweep_queue:
+                    return
+            key = self._sweep_queue.popleft()
+            entry = self._kv.get(key)
+            if entry is not None and entry[1] <= now:
+                del self._kv[key]
+
     # -- KV -------------------------------------------------------------------
 
     def kv_set(self, key: str, value: str, *, ttl_s: int) -> None:
         with self._lock:
-            self._kv[key] = (value, self._now() + ttl_s)
+            now = self._now()
+            self._sweep_locked(now)
+            self._kv[key] = (value, now + ttl_s)
 
     def kv_get(self, key: str) -> Optional[str]:
         with self._lock:
@@ -62,6 +82,21 @@ class MemoryCoordinationBackend(CoordinationBackend):
                 del self._kv[key]
                 return None
             return value
+
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        with self._lock:
+            now = self._now()
+            values: list[Optional[str]] = []
+            for key in keys:
+                entry = self._kv.get(key)
+                if entry is None:
+                    values.append(None)
+                elif entry[1] <= now:
+                    del self._kv[key]
+                    values.append(None)
+                else:
+                    values.append(entry[0])
+            return values
 
     def kv_delete(self, key: str) -> Optional[str]:
         with self._lock:
@@ -78,6 +113,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
     def incr(self, key: str, *, amount: int = 1, ttl_s: int) -> int:
         with self._lock:
             now = self._now()
+            self._sweep_locked(now)
             entry = self._kv.get(key)
             if entry is not None and entry[1] <= now:
                 entry = None  # expired window — treat as absent
@@ -118,6 +154,19 @@ class MemoryCoordinationBackend(CoordinationBackend):
             new_value = int(value) + amount
             self._kv[key] = (str(new_value), expiry)
             return new_value
+
+    def bucket_take(self, key: str, *, capacity: int, refill_s: float, ttl_s: int) -> float:
+        with self._lock:
+            now = self._now()
+            self._sweep_locked(now)
+            entry = self._kv.get(key)
+            due = float(entry[0]) if entry is not None and entry[1] > now else now
+            due = max(due, now)
+            wait = due - now - (capacity - 1) * refill_s
+            if wait > 0:
+                return wait
+            self._kv[key] = (repr(due + refill_s), now + ttl_s)
+            return 0.0
 
     # -- Leases -------------------------------------------------------------------
 

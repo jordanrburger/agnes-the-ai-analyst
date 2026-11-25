@@ -17,11 +17,14 @@ from app.chat.reply_cards import (
     Element,
     Fields,
     Heading,
+    Metric,
+    Note,
     ReplyCard,
     Table,
     Text,
     build_reply_card,
     visible_reply,
+    with_answer_card,
 )
 from app.chat.reply_text import chart_text, table_text
 from services.teams_bot import cards, sender
@@ -36,6 +39,7 @@ _ERROR_DETAIL_LIMIT = 300
 _CHANNEL_THREAD_MARKER = ";messageid="
 _PERSONAL_PREFIX = "a:"
 _AGENT_TEXT_LIMIT = 400
+_COMMAND_CUT_NOTE = "Only the beginning of this command is shown here."
 _FACTS_MAX = 8
 FILE_RECEIPT_TTL_SECONDS = 30 * 86400
 _MARKDOWN_SPECIALS = re.compile(r"([\\`*_\[\]<>#|~])")
@@ -130,6 +134,12 @@ def render_elements(elements: tuple[Element, ...]) -> str:
             parts.append(_code_block(element.text, element.language))
         elif isinstance(element, Divider):
             parts.append("---")
+        elif isinstance(element, Metric):
+            caption = " · ".join(p for p in (element.label, element.period) if p)
+            change = f" ({' · '.join(element.changes)})" if element.changes else ""
+            parts.append(f"**{caption}: {element.value}**{change}")
+        elif isinstance(element, Note):
+            parts.append(element.text)
     return "\n\n".join(part for part in parts if part.strip())
 
 
@@ -422,11 +432,16 @@ class TeamsSinkBridge:
         if kind == "assistant_message":
             self._notified_turn_id = None
             await self.stop_typing()
+            if data.get("interrupted_reason") == "stopped_by_user":
+                self._turn_text, self._answer_start = "", 0
+                return
             raw = str(data.get("content") or "")
             if self._answer_start:
                 raw = after_narration(raw, self._turn_text[: self._answer_start])
             self._turn_text, self._answer_start = "", 0
-            card = build_reply_card(raw)
+            card = with_answer_card(
+                build_reply_card(raw), data.get("sources"), chooser=self._brand, web_base=self._web_base
+            )
             if cards.wants_card(card) and await self._send_cards(card, raw):
                 return
             text = render_elements(card.elements)
@@ -438,7 +453,7 @@ class TeamsSinkBridge:
         elif kind == "cancelled":
             self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
             await self.stop_typing()
-            await self._say("(stopped)")
+            await self._say(self._with_turn_link("(stopped)"))
         elif kind == "approval_request":
             await self._on_approval_request(data)
         elif kind == "question_request":
@@ -508,6 +523,8 @@ class TeamsSinkBridge:
             lines = ["**This command needs your approval.**"]
             if command:
                 lines.append(_plain(command))
+                if data.get("command_cut") or len(command) > _AGENT_TEXT_LIMIT:
+                    lines.append(_COMMAND_CUT_NOTE)
         if reason:
             lines.append(_plain(reason))
         self._announced[str(data.get("request_id", ""))] = outcomes

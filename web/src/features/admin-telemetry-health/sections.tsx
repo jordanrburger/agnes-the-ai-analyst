@@ -16,6 +16,10 @@ import {
   type TimeRangeOption,
 } from '../../patterns'
 import type { StatusTone } from '../../patterns/statusWords'
+import { Button } from '@keboola/design'
+import { useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { AssignIdentityDialog, SUGGESTION_REASON } from './AssignIdentity'
 import {
   HEALTH_WINDOWS,
   type HealthPoint,
@@ -62,6 +66,7 @@ function label(point: HealthPoint, window: HealthWindow, now: Date): string {
 }
 
 export interface HealthContext {
+  api: ApiClient
   window: HealthWindow
   onWindowChange: (window: HealthWindow) => void
 }
@@ -290,6 +295,31 @@ const PERSON_COLUMNS: Column<RequiredPerson>[] = [
 const IDENTITY_COLUMNS: Column<UnassignedIdentity>[] = [
   { id: 'kind', header: 'Kind', cell: (row) => row.kind },
   { id: 'value', header: 'Identity', cell: (row) => row.value },
+  {
+    id: 'hint',
+    header: 'Identity hint',
+    cell: (row) =>
+      [
+        row.hint_user_email && `user.email ${row.hint_user_email}`,
+        row.hint_agnes_user && `agnes.user ${row.hint_agnes_user}`,
+      ]
+        .filter(Boolean)
+        .join(', ') || '—',
+  },
+  {
+    id: 'suggested',
+    header: 'Suggested account',
+    cell: (row) =>
+      row.suggestion ? (
+        <TitleCell
+          href={userHref(row.suggestion.user_id)}
+          title={row.suggestion.name || row.suggestion.email}
+          description={SUGGESTION_REASON[row.suggestion.reason].short}
+        />
+      ) : (
+        '—'
+      ),
+  },
   { id: 'sessions', header: 'Sessions in the period', cell: (row) => formatNumber(row.sessions) },
   { id: 'seen', header: 'Last seen', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
@@ -357,8 +387,8 @@ function RequiredBlock({ report }: { report: TelemetryHealth }) {
       )}
       {required.configured && required.people === 0 && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          {required.groups.map((group) => group.name).join(', ')} has no members, so “who has not
-          sent yet” has no answer. Add people to the group, or name another one in{' '}
+          {required.groups.map((group) => group.label ?? group.name).join(', ')} has no members, so
+          “who has not sent yet” has no answer. Add people to the group, or name another one in{' '}
           <code>{required.setting}</code>.
         </p>
       )}
@@ -376,8 +406,21 @@ function RequiredBlock({ report }: { report: TelemetryHealth }) {
   )
 }
 
-function WithoutAccountBlock({ report }: { report: TelemetryHealth }) {
+function identityColumns(identities: UnassignedIdentity[]): Column<UnassignedIdentity>[] {
+  const hinted = identities.some((row) => row.hint_user_email || row.hint_agnes_user)
+  const suggested = identities.some((row) => row.suggestion)
+  return IDENTITY_COLUMNS.filter(
+    (column) => (column.id !== 'hint' || hinted) && (column.id !== 'suggested' || suggested),
+  )
+}
+
+function WithoutAccountBlock({ report, api }: { report: TelemetryHealth; api: ApiClient }) {
   const nobody = report.coverage.sessions_without_account
+  const [assigning, setAssigning] = useState<UnassignedIdentity | null>(null)
+  const blocked =
+    nobody.assign === 'needs_transcript_access'
+      ? 'Assigning an identity needs transcript access'
+      : undefined
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <KpiTiles
@@ -403,13 +446,33 @@ function WithoutAccountBlock({ report }: { report: TelemetryHealth }) {
       />
       {nobody.identities.length > 0 && (
         <IndexBody<UnassignedIdentity>
-          columns={IDENTITY_COLUMNS}
+          columns={identityColumns(nobody.identities)}
           rows={nobody.identities}
           rowKey={(row) => row.id}
           state="ready"
           tableClassName="ds-table"
           messages={{ loading: 'Loading…', empty: 'No identity without an account.' }}
+          {...(nobody.assign && {
+            rowActions: {
+              label: (row) => `Actions for ${row.value}`,
+              quick: (row) => (
+                <Button
+                  variant="secondary"
+                  size="small"
+                  aria-label={`Assign ${row.value}`}
+                  disabled={blocked !== undefined}
+                  disabledReason={blocked}
+                  onClick={() => setAssigning(row)}
+                >
+                  Assign
+                </Button>
+              ),
+            },
+          })}
         />
+      )}
+      {assigning && (
+        <AssignIdentityDialog api={api} identity={assigning} onClose={() => setAssigning(null)} />
       )}
     </div>
   )
@@ -450,8 +513,21 @@ function RejectedBlock({ report }: { report: TelemetryHealth }) {
   )
 }
 
+function withoutAccountFooter(
+  assign: TelemetryHealth['coverage']['sessions_without_account']['assign'],
+) {
+  if (assign === 'needs_transcript_access') return undefined
+  return (
+    <>
+      {assign ? 'Also: ' : 'Assign an identity to a person with '}
+      <code>agnes admin telemetry identities --unassigned</code> and{' '}
+      <code>agnes admin telemetry assign</code>.
+    </>
+  )
+}
+
 export function healthSections(report: TelemetryHealth, context: HealthContext): DetailSection[] {
-  const { window, onWindowChange } = context
+  const { api, window, onWindowChange } = context
   return [
     {
       id: 'verdict',
@@ -513,14 +589,8 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
       frame: false,
       title: 'Sessions without an account',
       meta: 'Data that arrived but counts toward nobody',
-      body: <WithoutAccountBlock report={report} />,
-      footer: (
-        <>
-          Assign an identity to a person with{' '}
-          <code>agnes admin telemetry identities --unassigned</code> and{' '}
-          <code>agnes admin telemetry assign</code>.
-        </>
-      ),
+      body: <WithoutAccountBlock report={report} api={api} />,
+      footer: withoutAccountFooter(report.coverage.sessions_without_account.assign),
     },
     {
       id: 'rejected-tokens',

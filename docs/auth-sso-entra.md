@@ -91,7 +91,7 @@ Consent:       grant admin consent once for the organization (Enterprise
 ## Configure, prove, enable
 
 1. **Save the config** (disabled): tenant ID, client ID, provider name
-   (the name only — the login page renders it as *Sign in with {name}*),
+   (the name only — the login page renders it as *Continue with {name}*),
    allowed email domains.
    ```bash
    agnes admin sso set --tenant-id <guid> --client-id <guid> \

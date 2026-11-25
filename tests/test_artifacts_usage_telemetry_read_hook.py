@@ -28,7 +28,9 @@ def _ctx(actor):
         artifact_id="p1",
         artifact={"id": "p1", "readership_enabled": False, "data_mode": "none"},
         actor=actor,
+        user=None,
         read_only=False,
+        guest=None,
     )
 
 

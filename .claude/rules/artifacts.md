@@ -44,9 +44,18 @@ data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*
    content, reaches no other row, reads no cookie and does not touch
    `origin_allowed`. The token holds no reader identity: a signed-in reader's
    name lives on the server-side visit row, and a named report is re-checked
-   against that row and never inserts. Keep the reader host out of `CORS_ORIGINS` and
+   against that row and never inserts. Live cursors (switch
+   `artifact_live_cursors`) add two writes on a purpose-only presence token bound
+   to one reader and one room: the reader's ephemeral cursor (memory only,
+   dropped unless the reader chose to be shown) and setting that reader's choice
+   to `hidden`. The token never makes a reader visible (`403 consent_required`)
+   and reaches no other person or room; only the trusted page
+   `/p/{share}/presence/choice`, under the reader-host session and CSRF token,
+   or the artifact viewer's `PUT /api/me/artifact-live-cursors`, under the
+   person's own main-origin browser session and CSRF check, does. Keep the reader host out of `CORS_ORIGINS` and
    `AGNES_CSRF_ORIGIN_ENFORCE` on, since either reopens the main origin. Check:
    `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`,
-   `tests/test_artifacts_engagement.py`.
+   `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`,
+   `tests/db_pg/test_artifact_viewer_state_pg.py`.
 
 Full detail: `docs/artifacts.md` → *Invariants* and *Security model*.

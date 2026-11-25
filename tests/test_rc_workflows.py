@@ -469,6 +469,7 @@ def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, i
         shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed", "test_c": "failed"}
     )
     _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "passed", "test_b": "failed", "test_c": "passed"})
+    (shard / "baseline" / "api" / "outcome.json").write_text('{"pytest_exit": "1", "scan": "clean"}')
     listed = _run_step(job, "failed", tmp_path, instance)
     nodes = (tmp_path / "failed-nodes.txt").read_text().split()
     assert nodes == [f"tests/remote/test_x.py::{name}" for name in first_pass]
@@ -478,6 +479,18 @@ def test_reruns_skip_the_nodes_whose_outcome_is_already_settled(tmp_path, job, i
     assert (tmp_path / "pytest-args.txt").read_text().split()[: len(second_pass)] == [
         f"tests/remote/test_x.py::{name}" for name in second_pass
     ]
+
+
+@pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])
+@pytest.mark.parametrize("outcome", [None, '{"pytest_exit": "", "scan": "clean"}'])
+def test_an_unfinished_baseline_shard_settles_nothing_and_every_candidate_failure_reruns(tmp_path, job, outcome):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    shard = tmp_path / "shard-results" / "s3"
+    _rerun_junit(shard / "candidate" / "api" / "junit.xml", {"test_a": "failed", "test_b": "failed"})
+    _rerun_junit(shard / "baseline" / "api" / "junit.xml", {"test_a": "failed"})
+    if outcome is not None:
+        (shard / "baseline" / "api" / "outcome.json").write_text(outcome)
+    assert "count=2" in _run_step(job, "failed", tmp_path, "baseline")
 
 
 @pytest.mark.parametrize("job", ["rerun", "rerun-exclusive"])

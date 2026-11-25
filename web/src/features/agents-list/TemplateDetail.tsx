@@ -1,3 +1,4 @@
+import { RecordTitle } from '../../patterns/RecordTitle'
 import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
@@ -253,7 +254,7 @@ export function TemplateDetail({
           <header className="agents-template__head">
             <AgentAvatar seed={t.id} size={44} flat look={t.avatar} />
             <div className="agents-template__title">
-              <h2>{t.name}</h2>
+              <RecordTitle className="agents-template__name">{t.name}</RecordTitle>
               {byline ? <p>{byline}</p> : null}
             </div>
             <div className="agents-template__actions">

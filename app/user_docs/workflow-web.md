@@ -3,7 +3,7 @@ title: Web pages for workflow agents
 summary: Let a workflow read public web pages from domains you name and hand them to an agent, and see how reads are limited and disclosed.
 section: Building with Agnes
 order: 42
-requires: workflow_web_reads
+requires: agent_workflows
 ---
 
 An agent step in a [workflow](/documentation/workflows) cannot browse. When it needs a public web page, a step before

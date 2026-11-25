@@ -59,3 +59,9 @@ class AgentSettingsChangeOut(BaseModel):
     undoable: bool = True
     reason: str | None = None
     revealed: list[RevealedItem] = []
+
+
+class AgentSettingsChangeListOut(BaseModel):
+    data: list[AgentSettingsChangeOut]
+    has_more: bool
+    next_cursor: str | None = None

@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from 'react'
 import { IconButton } from './IconButton'
+import { useListTitleTag } from './PaneHost'
 import './ListPaneHeader.css'
 import { Segmented } from './Segmented'
 
@@ -202,6 +203,7 @@ export function ListPaneHeader({
   search,
   phone = false,
 }: ListPaneHeaderProps) {
+  const Title = useListTitleTag()
   const [expanded, setExpanded] = useState(false)
   const toggle = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -216,7 +218,7 @@ export function ListPaneHeader({
     <TooltipProvider>
       <div className="list-pane-header" data-phone={phone || undefined} ref={root}>
         <div className="list-pane-header__bar" data-list-header data-phone={phone || undefined}>
-          <h1 className="list-pane-header__title">{title}</h1>
+          <Title className="list-pane-header__title">{title}</Title>
           {menu}
           {actions || collapsible ? (
             <div className="list-pane-header__actions" data-header-actions ref={toggle}>

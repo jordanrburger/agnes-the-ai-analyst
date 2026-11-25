@@ -11,6 +11,15 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+BUDGET_RETRY_QUESTION = (
+    "The background task ran out of its spending limit for one run, so it did not finish. "
+    "Do you want me to run it again here, in this conversation, as a normal run instead of in the background?"
+)
+BUDGET_EXHAUSTED_NOTE = (
+    "The background task ran out of its spending limit for one run, so it did not finish. "
+    "The run budget for this conversation is used up, so raise it in the agent's settings before trying again."
+)
+
 
 class BackgroundRunRefused(RuntimeError):
     def __init__(self, code: str) -> None:
@@ -195,7 +204,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
     row = (
         conn.execute(
             sa.text(
-                "SELECT s.*, a.owner_user_id, a.model AS pinned_model, a.deleted_at, u.id AS actor_id, "
+                "SELECT s.*, a.owner_user_id, a.deleted_at, u.id AS actor_id, "
                 "u.active AS actor_active FROM chat_sessions s JOIN agents a ON a.id=s.agent_id "
                 "JOIN users u ON lower(u.email)=lower(s.user_email) WHERE s.id=:parent"
             ),
@@ -210,7 +219,6 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
         (
             row["surface"] != "web",
             row["archived"],
-            row["is_co_session"],
             row["agent_thread"] not in (None, "main", "topic"),
             row["thread_closed_at"] is not None,
             row["profile"] is not None,
@@ -224,7 +232,6 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
             row["actor_id"] != authority["actor_user_id"],
             not row["actor_active"],
             row["deleted_at"] is not None,
-            bool(row["pinned_model"]),
         )
     ):
         raise BackgroundRunRefused("background_parent_inactive")
@@ -257,7 +264,7 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
                 owner["quiesce_generation"] is not None,
                 row["sandbox_id"] != authority["sandbox_id"],
                 row["runner_pid"] != authority["runner_pid"],
-                row["relay_protocol_version"] != 4,
+                row["relay_protocol_version"] not in (2, 3, 4),
                 turn["generation"] != authority["owner_generation"],
                 turn["sandbox_id"] != authority["sandbox_id"],
                 turn["exec_state"] not in ("reserved", "delivered"),
@@ -390,13 +397,13 @@ class CopilotBackgroundRunsPgRepository:
             },
         )
 
-    def hold_root(self, binding: dict[str, Any]) -> BackgroundRootClaim:
+    def hold_root(self, binding: dict[str, Any], idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
         conn = self._engine.connect()
         tx = conn.begin()
         try:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
             row = _binding_on(conn, binding["job_id"])
             if row is None or row["run_id"] != binding["run_id"]:
                 raise BackgroundRunRefused("background_binding_changed")
@@ -419,13 +426,13 @@ class CopilotBackgroundRunsPgRepository:
             conn.close()
             raise
 
-    def hold_parent_root(self, session_id: str) -> BackgroundRootClaim:
+    def hold_parent_root(self, session_id: str, idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
         conn = self._engine.connect()
         tx = conn.begin()
         try:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
             lock_root_on(conn, session_id)
             return BackgroundRootClaim(conn, tx, {"parent_session_id": session_id})
         except BaseException:
@@ -475,18 +482,19 @@ class CopilotBackgroundRunsPgRepository:
                 or child["message_count"] != 0
                 or child["user_email"].lower() != parent["user_email"].lower()
                 or child["archived"]
-                or child["is_co_session"]
                 or child["profile"] is not None
                 or child["delegated_from"] is not None
             ):
                 raise BackgroundRunRefused("background_child_invalid")
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,memory_off=:memory WHERE id=:s"
+                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,"
+                    "knowledge_repository_touched_at=:repository,memory_off=:memory WHERE id=:s"
                 ),
                 {
                     "p": binding["parent_session_id"],
                     "private": parent["private_since"],
+                    "repository": parent["knowledge_repository_touched_at"],
                     "memory": parent["memory_off"],
                     "s": session_id,
                 },
@@ -743,13 +751,13 @@ class CopilotBackgroundRunsPgRepository:
                     sa.text(
                         "SELECT b.run_id FROM copilot_background_runs b "
                         "JOIN users actor ON actor.id=b.actor_user_id AND actor.active=TRUE "
-                        "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=actor.id AND a.deleted_at IS NULL AND COALESCE(a.model,'')='' "
+                        "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=actor.id AND a.deleted_at IS NULL "
                         "JOIN agent_runs r ON r.id=b.run_id AND r.job_id=b.job_id AND r.agent_id=a.id AND r.owner_user_id=actor.id "
                         "AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL "
                         "JOIN chat_sessions cs ON cs.id=b.parent_session_id AND cs.agent_id=a.id AND lower(cs.user_email)=lower(actor.email) "
                         "JOIN chat_turns t ON t.chat_id=cs.id AND t.turn_id=b.parent_turn_id "
                         "WHERE b.run_id=ANY(:runs) AND b.parent_executor_kind='native' "
-                        "AND cs.surface='web' AND cs.archived IS NOT TRUE AND cs.is_co_session IS NOT TRUE "
+                        "AND cs.surface='web' AND cs.archived IS NOT TRUE "
                         "AND (cs.agent_thread IS NULL OR cs.agent_thread IN ('main','topic')) AND cs.thread_closed_at IS NULL "
                         "AND cs.profile IS NULL AND cs.profile_context IS NULL AND cs.channel_thread_id IS NULL "
                         "AND cs.delegated_from IS NULL AND (cs.delegation_depth IS NULL OR cs.delegation_depth=0) "
@@ -794,7 +802,7 @@ class CopilotBackgroundRunsPgRepository:
                 raise BackgroundRunRefused("background_binding_changed")
             _parent_on(conn, current, admission=False)
 
-    def append_bound_result(self, job_id: str) -> dict[str, Any] | None:
+    def append_bound_result(self, job_id: str, retry_here: bool = True) -> dict[str, Any] | None:
         from src.repositories import agent_conversation_repo
         from src.repositories.chat_messages_pg import insert_message_on
 
@@ -806,7 +814,7 @@ class CopilotBackgroundRunsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT j.status,j.payload_json,j.error,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
+                        "SELECT j.status,j.payload_json,j.error,r.status AS run_status,r.error_code FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
                     ),
                     {"j": job_id, "r": binding["run_id"]},
                 )
@@ -823,6 +831,8 @@ class CopilotBackgroundRunsPgRepository:
                 if isinstance(answer, str) and answer.strip()
                 else "The background task was stopped."
                 if row["run_status"] == "cancelled"
+                else (BUDGET_RETRY_QUESTION if retry_here else BUDGET_EXHAUSTED_NOTE)
+                if row["error_code"] == "run_budget_exhausted"
                 else "The background task ended without a verified result. Open the run details for its status."
             )
             content = content[:60000] + _denied_step_note(outcome)

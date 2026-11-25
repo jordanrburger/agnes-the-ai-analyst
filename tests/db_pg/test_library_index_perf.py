@@ -210,7 +210,7 @@ def test_library_index_query_count_is_bounded_not_linear_in_file_count(tmp_path,
         f"expected zero, a folder's files are read only by GET /api/library/folders/{{id}}/files: "
         f"{per_collection_file_fetches[:3]}"
     )
-    batched_count_queries = [s for s in statements if "GROUP BY corpus_id" in s]
+    batched_count_queries = [s for s in statements if "GROUP BY corpus_id" in s and "COUNT(*) AS n" in s]
     assert len(batched_count_queries) == 1, (
         f"expected exactly one batched corpus_files count query, found {len(batched_count_queries)}"
     )
@@ -541,6 +541,27 @@ def _seed_facet_graph(pg_engine) -> None:
                 "FROM node_aliases a JOIN claims c ON c.fact_id = a.fact_id"
             )
         )
+        ontology = {
+            "version": "0.1.0",
+            "semantic_model": [
+                {
+                    "name": "facets",
+                    "datasets": [
+                        {"name": name, "source": f"ontology_node_type:{name}", "fields": []} for name in FACET_TYPES
+                    ],
+                }
+            ],
+        }
+        conn.execute(
+            sa.text(
+                "INSERT INTO semantic_models (id, slug, name, document, document_json, spec_version, content_hash) "
+                "VALUES ('sm_facets', 'facets', 'facets', '', CAST(:doc AS JSONB), '1', 'h')"
+            ),
+            {"doc": json.dumps(ontology)},
+        )
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    clear_identity_cache()
 
 
 def _facet_option_counts(rows: list[dict]) -> dict:
@@ -738,3 +759,65 @@ def test_library_facets_typeahead_is_bounded_and_rbac_scoped(tmp_path, monkeypat
     analyst_values = resp_analyst.json()["values"]
     assert analyst_values
     assert all(int(v["label"].rsplit("-", 1)[1]) % N_FACET_COLLECTIONS < N_ANALYST_COLLECTIONS for v in analyst_values)
+
+
+def test_named_marketplace_skips_unrelated_library_reads(tmp_path, monkeypatch, pg_engine):
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+    from src.repositories import store_entities_repo
+
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "true")
+    collection = client.post(
+        "/api/collections",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"name": "Unrelated collection"},
+    )
+    assert collection.status_code == 201, collection.text
+    entities = store_entities_repo()
+    for entity_id, visibility in (("public-skill", "approved"), ("private-skill", "pending")):
+        entities.create(
+            id=entity_id,
+            owner_user_id="admin1",
+            owner_username="admin",
+            type="skill",
+            name=entity_id,
+            description="Performance regression fixture",
+            category=None,
+            version="v1",
+            visibility_status=visibility,
+        )
+    headers = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower())
+
+    engine = get_engine()
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        response = client.get(LIBRARY_PAGE_API, params={"destination": "marketplace"}, headers=headers)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    rows = _page_rows(response)
+    assert {row["id"] for row in rows} == {"public-skill"}
+    assert body["counts"]["capabilities"] == len(rows)
+    assert body["definitions"] is None
+    assert body["load_errors"] == []
+    assert any("from store_entities" in statement for statement in statements)
+    assert not [
+        statement
+        for statement in statements
+        if any(
+            f"from {table}" in statement
+            for table in ("file_corpora", "corpus_files", "memory_domains", "data_packages", "metric_definitions")
+        )
+    ]
+    global_response = client.get("/api/library", headers=headers)
+    assert global_response.status_code == 200, global_response.text
+    global_rows = [
+        row for tab in global_response.json()["tabs"] for section in tab["sections"] for row in section["rows"]
+    ]
+    assert {row["id"] for row in global_rows if row["kind"] == "skill"} == {"public-skill"}

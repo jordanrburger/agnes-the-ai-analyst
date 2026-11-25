@@ -23,6 +23,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatSession, Surface, validate_chat_session_id
+from src.repositories.ticket_pg import _insert_ticket, _revoke_session_tickets
 
 
 class RunnerOwnerClaim:
@@ -49,6 +50,27 @@ class RunnerOwnerClaim:
         if found and retirement:
             self._retiring_ref = (session_id, expected)
         return found
+
+    def issue_tickets(
+        self, session_id: str, expected: tuple[str, int, int], scopes: dict[str, str], *, replace: bool
+    ) -> dict[str, str] | None:
+        if not self.lock_ref(session_id, expected):
+            return None
+        owner = self._conn.execute(
+            sa.text(
+                "SELECT 1 FROM chat_owner WHERE chat_id = :id AND owner_gateway = :owner "
+                "AND generation = :generation AND lease_expires_at > clock_timestamp() "
+                "AND quiesce_generation IS NULL"
+            ),
+            {"id": session_id, "owner": self._owner_gateway, "generation": self._owner_generation},
+        ).first()
+        if owner is None:
+            return None
+        if replace:
+            _revoke_session_tickets(self._conn, session_id)
+        tickets = {key: _insert_ticket(self._conn, session_id, scope) for key, scope in scopes.items()}
+        self._transaction.commit()
+        return tickets
 
     def commit_retirement_intent(self) -> bool:
         if self._retiring_ref is None:
@@ -155,7 +177,6 @@ def _row_to_session(row) -> ChatSession:
         last_message_at=row["last_message_at"],
         message_count=int(row["message_count"]) if row["message_count"] is not None else 0,
         archived=bool(row["archived"]),
-        is_co_session=bool(row["is_co_session"]),
         ephemeral=bool(row["ephemeral"]),
         sandbox_id=row["sandbox_id"],
         runner_pid=int(row["runner_pid"]) if row["runner_pid"] is not None else None,
@@ -179,6 +200,7 @@ def _row_to_session(row) -> ChatSession:
         origin=row.get("origin"),
         private_since=row.get("private_since"),
         knowledge_repository_touched_at=row.get("knowledge_repository_touched_at"),
+        model=row.get("model"),
         delegated_from=row.get("delegated_from"),
         agent_thread=row.get("agent_thread"),
         thread_agent_post_seq=int(row.get("thread_agent_post_seq") or 0),
@@ -225,6 +247,12 @@ def _binding_or_none(raw: Any) -> dict | None:
 #: real timestamp" stand-in for a NULL, tz-aware because these columns are
 #: ``timestamptz``.
 _NULL_TS_SENTINEL = datetime(1, 1, 1, tzinfo=timezone.utc)  # noqa: UP017 — module-wide style
+
+
+_AGENT_USED_SQL = (
+    "SELECT 1 FROM chat_sessions s WHERE s.agent_id = :agent_id AND (s.channel_thread_id IS NOT NULL "
+    "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user')) LIMIT 1"
+)
 
 
 class ChatSessionPgRepository:
@@ -379,16 +407,21 @@ class ChatSessionPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
-    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT id, agent_id, is_co_session FROM chat_sessions WHERE user_email = :user_email "
+                    "SELECT id, agent_id FROM chat_sessions WHERE user_email = :user_email "
                     "AND (last_message_at >= :since OR started_at >= :since)"
                 ),
                 {"user_email": user_email, "since": since},
             ).all()
-        return [(r[0], r[1], bool(r[2])) for r in rows]
+        return [(r[0], r[1]) for r in rows]
+
+    def agent_was_used(self, agent_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(_AGENT_USED_SQL), {"agent_id": agent_id}).first()
+        return row is not None
 
     def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
         with self._engine.connect() as conn:
@@ -490,6 +523,30 @@ class ChatSessionPgRepository:
                 .first()
             )
         return _row_to_session(row) if row else None
+
+    def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
+        params = {"user_email": user_email, "profile": profile, "subject": profile_subject_id}
+        live = (
+            "SELECT * FROM chat_sessions WHERE user_email = :user_email AND profile = :profile "
+            "AND profile_subject_id = :subject AND archived = FALSE"
+        )
+        newest = " ORDER BY started_at DESC, id DESC LIMIT 1"
+        with self._engine.connect() as conn:
+            current = conn.execute(sa.text(live + newest), params).mappings().first()
+            if current is None:
+                return []
+            earlier = (
+                conn.execute(
+                    sa.text(
+                        live + " AND (started_at, id) < (:started_at, :id) "
+                        "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id)" + newest
+                    ),
+                    {**params, "started_at": current["started_at"], "id": current["id"]},
+                )
+                .mappings()
+                .first()
+            )
+        return [_row_to_session(row) for row in (current, earlier) if row is not None]
 
     def release_profile_subject(self, profile_subject_id: str) -> int:
         """Let go of the sessions that were building ``profile_subject_id``.
@@ -632,9 +689,7 @@ class ChatSessionPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND (s.user_email = :email"
-                    " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
-                    " AND p.user_email = :email AND p.left_at IS NULL))"
+                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"
                 ),
                 {"ids": list(session_ids), "email": user_email},
             ).all()
@@ -656,9 +711,8 @@ class ChatSessionPgRepository:
         """Permanently delete ONE session; returns whether a row existed.
 
         Mirrors ``ChatRepository.hard_delete_session``. Postgres has
-        ``ON DELETE CASCADE`` on both child tables (``chat_messages`` in
-        migration 0015, ``chat_session_participants`` in 0017), so the deletes
-        the DuckDB sibling has to spell out happen here for free — the
+        ``ON DELETE CASCADE`` on ``chat_messages`` (migration 0015), so the
+        deletes the DuckDB sibling has to spell out happen here for free — the
         observable contract is identical.
 
         The two tables migration 0117 added carry no such cascade and are
@@ -737,16 +791,13 @@ class ChatSessionPgRepository:
     @staticmethod
     def _private_eligibility(t: str, *, parent_clause: bool = True, refused: bool = False) -> str:
         clause = (
-            f"{t}.is_co_session IS NOT TRUE "
-            f"AND {t}.surface <> 'slack_thread' "
+            f"{t}.surface <> 'slack_thread' "
             f"AND ({t}.origin = ANY(:allowed) "
             f"OR ({t}.origin IS NULL AND {t}.surface = ANY(:legacy_surfaces)) "
             f"OR ({t}.origin = :legacy_slack AND {t}.surface = 'slack_dm')) "
             "AND :uid = COALESCE("
             f"(SELECT u.id FROM users u WHERE u.email = {t}.user_email ORDER BY u.id LIMIT 1), "
             f"(SELECT u.id FROM users u WHERE lower(u.email) = lower({t}.user_email) ORDER BY u.id LIMIT 1)) "
-            f"AND NOT EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = {t}.id "
-            "AND p.left_at IS NULL AND p.user_id IS DISTINCT FROM :uid) "
             f"AND ({t}.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = {t}.agent_id "
             "AND a.owner_user_id = :uid))"
         )
@@ -909,22 +960,18 @@ class ChatSessionPgRepository:
             ).first()
         return row is not None
 
-    def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
-        with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions SET origin = CASE WHEN origin = ANY(:keep) THEN origin ELSE :origin END "
-                    "WHERE id = :id AND private_since IS NULL RETURNING id"
-                ),
-                {"id": chat_id, "origin": origin, "keep": list(keep)},
-            ).first()
-        return row is not None
-
     def set_title(self, chat_id: str, title: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE chat_sessions SET title = :title WHERE id = :id"),
                 {"title": title, "id": chat_id},
+            )
+
+    def set_model(self, chat_id: str, model: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET model = :model WHERE id = :id"),
+                {"model": model, "id": chat_id},
             )
 
     def set_title_if_unset(self, chat_id: str, title: str) -> bool:
@@ -1125,13 +1172,14 @@ class ChatSessionPgRepository:
         lock_ref: tuple[str, int, int] | None = None,
         retirement: bool = False,
         require_expired: bool = False,
+        idle_timeout_ms: int = 60000,
     ) -> RunnerOwnerClaim | None:
         conn = self._engine.connect()
         try:
             transaction = conn.begin()
             conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout = {int(idle_timeout_ms)}"))
             if (retirement and (lock_ref is None or lock_ref[2] not in (0, 4, 5))) or (
                 require_expired and not retirement
             ):

@@ -1,38 +1,45 @@
+import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
+import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
 import type { TagCount } from './TagsField'
 
-export const PAGE = 'Page'
+export const PAGE = 'Artifact'
+export const SPACE = 'Space'
 export const APP = 'App'
-export const KINDS = [PAGE, APP] as const
+export const KINDS = [PAGE, SPACE, APP] as const
+export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
-export const HOSTED = 'Hosted'
-export const LINKED = 'Linked'
+export { HOSTED, LINKED }
 export const HOSTING = [HOSTED, LINKED] as const
+export const APP_TYPES = [SERVICE_APP, NOT_SERVICE_APP] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
-  [PAGE]: 'Page: something to read, comment on and present.',
+  [PAGE]: 'Artifact: something to read, comment on and present.',
+  [SPACE]: 'Space: a set of artifacts with a path through them.',
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
 } as const
 
-const APP_PREFIX = 'app:'
+export const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
 
-export function kindOf(row: ArtifactRowData): typeof PAGE | typeof APP {
-  return row.app ? APP : PAGE
+export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeof APP {
+  return row.app ? APP : row.is_space ? SPACE : PAGE
 }
 
 export function appDetailsHref(app: DataAppRow): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
 }
 
-type AppLike = Pick<DataAppRow, 'kind' | 'state'>
+type AppLike = Pick<DataAppRow, 'kind' | 'state'> & { trashed_at?: string | null }
 
-export function canOpenApp(app: Pick<DataAppRow, 'reachable' | 'url'>): boolean {
-  return app.reachable === true && Boolean(app.url)
+export function canOpenApp(
+  app: Pick<DataAppRow, 'reachable' | 'url'> & { trashed_at?: string | null },
+): boolean {
+  return app.reachable === true && Boolean(app.url) && !app.trashed_at
 }
 
 export function isUnpublished(app: AppLike): boolean {
@@ -59,6 +66,7 @@ export function visibleAsAdmin(
 }
 
 export function appStatus(app: AppLike): { label: string; tone: StatusTone } | null {
+  if (app.trashed_at) return { label: 'In trash', tone: 'stopped' }
   if (app.kind === 'linked') return null
   if (app.state === 'error' || app.state === 'failed') return { label: 'Failed', tone: 'failed' }
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
@@ -70,20 +78,18 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
   return {
     id: `${APP_PREFIX}${app.slug}`,
     title: app.name || plainDescription(app.effective_description) || app.slug,
+    content_kind: 'document',
     url: canOpenApp(app) ? app.url : null,
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,
     owner_name: app.owner_name ?? null,
-    head_summary: isUnpublished(app)
-      ? NOT_PUBLISHED
-      : app.name
-        ? plainDescription(app.effective_description) || null
-        : null,
+    head_summary: app.name ? plainDescription(app.effective_description) || null : null,
     created_at: app.created_at,
     updated_at: app.last_deploy_at ?? app.updated_at,
     opens_total: app.opens_total ?? null,
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
+    ...(app.trashed_at ? { status: 'trashed' as const } : {}),
     access_label: app.visibility ? ACCESS[app.visibility] : null,
     my_tags: app.my_labels ?? null,
     capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
@@ -103,16 +109,15 @@ export function appMatches(app: DataAppRow, q: string | undefined): boolean {
   const haystack = [app.name, app.slug, app.effective_description, app.owner_email]
     .map((part) => part ?? '')
     .join(' ')
-    .toLowerCase()
-  return q
-    .toLowerCase()
+  const folded = foldText(haystack)
+  return foldText(q)
     .split(/\s+/)
     .filter(Boolean)
-    .every((term) => haystack.includes(term))
+    .every((term) => folded.includes(term))
 }
 
 function titleHasEvery(row: ArtifactRowData, terms: readonly string[]): boolean {
-  const title = (row.title ?? '').toLowerCase()
+  const title = foldText(row.title ?? '')
   return terms.every((term) => title.includes(term))
 }
 
@@ -125,7 +130,9 @@ export function mergeRows(
   if (apps.length === 0) return [...pages]
   if (sort === 'relevance') {
     const all = [...pages, ...apps]
-    const terms = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const terms = foldText(q ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
     if (terms.length === 0) return all
     return [
       ...all.filter((row) => titleHasEvery(row, terms)),

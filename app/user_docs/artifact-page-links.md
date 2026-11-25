@@ -17,6 +17,16 @@ After an upgrade the answer can say it is not complete yet while {{ brand }} ind
 revisions. A page with more links than the instance tracks is marked as cut, and running the
 command again does not change that.
 
+## The map of pages
+
+When an artifact has pages, its Pages list in the reader opens with a map of them. The home page
+is the starting point, and an arrow runs from each page to every page it links to. Select a page
+on the map to open it. A page that no chain of links from the home page reaches is marked "Not
+linked from the home page", so readers can still find it and authors can see where a link is
+missing. The map follows the same rules as backlinks: trashed and unpublished pages are left out,
+and while older revisions are still being indexed no page is marked. An artifact with more than
+150 pages shows the list alone, and the list under the map works as before.
+
 ## Writing a link to another page
 
 A link to another page of the same artifact names the page, not its reader link, so it keeps

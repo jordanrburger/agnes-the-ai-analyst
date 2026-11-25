@@ -54,6 +54,8 @@ export interface ConnectionCardProps {
   keyFields?: ConnectionKey[]
   test?: ConnectionTest
   note?: ReactNode
+  actions?: ReactNode
+  footer?: ReactNode
   unavailable?: string
   defaultOpen?: boolean
 }
@@ -142,6 +144,8 @@ export function ConnectionCard({
   keyFields,
   test,
   note,
+  actions,
+  footer,
   unavailable,
   defaultOpen,
 }: ConnectionCardProps) {
@@ -228,6 +232,9 @@ export function ConnectionCard({
   }
   const removing = asking === null ? undefined : keys[asking]
 
+  const needsSetup = keys.length > 0 || !!fields?.length
+  const hasBody = needsSetup || !!test || !!facts?.length || !!note || !!footer
+
   const shown: { tone: ConnectionTone; text: string } = tested
     ? { tone: tested.ok ? 'ok' : 'bad', text: tested.ok ? 'Working' : 'Test failed' }
     : status
@@ -262,33 +269,39 @@ export function ConnectionCard({
             statusNote && <span className="settings__hint">{statusNote}</span>
           )}
         </div>
-        <Button
-          variant="secondary"
-          size="small"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => {
-            touched.current = true
-            if (open) {
-              setValues({})
-              setTestAfterSave(false)
-            }
-            setOpen((o) => !o)
-          }}
-        >
-          {open
-            ? 'Hide'
-            : shown.tone === 'warn' || shown.tone === 'bad'
-              ? 'Fix'
-              : shown.tone === 'ok' ||
-                  keys.some((k) => k.stored) ||
-                  (fields ?? []).some((f) => f.value.trim())
-                ? 'Manage'
-                : 'Set up'}
-        </Button>
+        <div className="connection__actions">
+          {actions}
+          {hasBody && (
+            <Button
+              variant="secondary"
+              size="small"
+              aria-expanded={open}
+              aria-controls={bodyId}
+              onClick={() => {
+                touched.current = true
+                if (open) {
+                  setValues({})
+                  setTestAfterSave(false)
+                }
+                setOpen((o) => !o)
+              }}
+            >
+              {open
+                ? 'Hide'
+                : shown.tone === 'warn' || shown.tone === 'bad'
+                  ? 'Fix'
+                  : shown.tone === 'ok' ||
+                      keys.some((k) => k.stored) ||
+                      (fields ?? []).some((f) => f.value.trim()) ||
+                      (!needsSetup && (!!actions || !!footer))
+                    ? 'Manage'
+                    : 'Set up'}
+            </Button>
+          )}
+        </div>
       </div>
       <p className="connection__about">{about}</p>
-      <div className="connection__body" id={bodyId} hidden={!open}>
+      <div className="connection__body" id={bodyId} hidden={!open || !hasBody}>
         {note && <div className="connection__note">{note}</div>}
         {facts && facts.length > 0 && (
           <dl className="connection__facts">
@@ -410,6 +423,7 @@ export function ConnectionCard({
             </span>
           </div>
         )}
+        {footer && <div className="connection__actions">{footer}</div>}
       </div>
       {keys.some((k) => k.onRemove) && (
         <ConfirmAction
