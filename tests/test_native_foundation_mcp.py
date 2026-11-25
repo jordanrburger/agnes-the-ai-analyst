@@ -681,3 +681,185 @@ def test_kai_and_native_tokens_for_one_session_never_share_a_cache_entry(seeded_
     assert verify_token(kai)["scope"] == "mcp-oauth"
     assert verify_token(native)["admin_gate_closed"] is True
     assert kai_mod._mint_mcp_access_token(session_id, native_sandbox=True) != kai
+
+
+@pytest.fixture
+def chat_admin_reads_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "chat_admin_reads" else real(name))
+
+
+def _chat_bearer(email: str, agent_id: str | None = None) -> dict:
+    from app.api import sandbox_foundation as foundation
+
+    token = foundation._mint_mcp_access_token(_native_session(email, agent_id=agent_id), native_sandbox=True)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_switch_off_an_admin_chat_says_the_person_is_admin_and_the_chat_acts_without_admin_rights(seeded_app):
+    client = seeded_app["client"]
+    auth = _chat_bearer("admin@test.com")
+    me = client.get("/api/me", headers=auth).json()
+    assert (me["is_admin"], me["person_is_admin"]) == (False, True)
+    refused = client.get("/api/admin/server-config", headers=auth)
+    assert refused.status_code == 403
+    assert refused.json()["detail"].startswith("Admin access required.")
+    assert "acts without your admin rights" in refused.json()["detail"]
+
+    analyst = client.get("/api/me", headers=_chat_bearer("analyst@test.com")).json()
+    assert (analyst["is_admin"], analyst["person_is_admin"]) == (False, False)
+
+
+def test_switch_off_a_feature_refusal_in_an_admin_chat_names_the_chat_not_the_account(seeded_app):
+    from app.api.data_apps import _AUTHORING_RESOURCE_ID
+    from app.auth.access import access_denied_detail
+    from app.auth.admin_gate import close_for_request, reset_for_request
+    from app.resource_types import ResourceType
+    from src.repositories import users_repo
+
+    def detail_for(email: str) -> str:
+        token = close_for_request(users_repo().get_by_email(email)["id"])
+        try:
+            return access_denied_detail(ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID)
+        finally:
+            reset_for_request(token)
+
+    assert "acts without your admin rights" in detail_for("admin@test.com")
+    assert "not enabled for your account" in detail_for("analyst@test.com")
+    assert "not enabled for your account" in access_denied_detail(
+        ResourceType.DATA_APP_AUTHORING, _AUTHORING_RESOURCE_ID
+    )
+
+
+def test_switch_on_an_admins_own_web_chat_reads_with_admin_rights_and_still_writes_without(
+    seeded_app, chat_admin_reads_on
+):
+    client = seeded_app["client"]
+    auth = _chat_bearer("admin@test.com")
+    me = client.get("/api/me", headers=auth).json()
+    assert (me["is_admin"], me["person_is_admin"]) == (True, True)
+    assert client.get("/api/me/effective-access", headers=auth).json()["is_admin"] is True
+    assert client.get("/api/admin/server-config", headers=auth).status_code == 200
+    write = client.post("/api/admin/server-config", headers=auth, json={})
+    assert write.status_code == 403
+    assert "acts without your admin rights" in write.json()["detail"]
+
+
+def test_switch_on_the_sandbox_cli_and_the_tools_agree(seeded_app, chat_admin_reads_on):
+    session_id = _native_session("admin@test.com")
+    replayed = seeded_app["client"].post(
+        "/api/broker/agnes-api", headers=_ticket(session_id, "main"), json={"method": "GET", "path": "/api/me"}
+    )
+    assert replayed.status_code == 200
+    assert replayed.json()["is_admin"] is True
+
+
+def test_switch_on_a_non_admin_chat_is_unchanged(seeded_app, chat_admin_reads_on):
+    client = seeded_app["client"]
+    auth = _chat_bearer("analyst@test.com")
+    me = client.get("/api/me", headers=auth).json()
+    assert (me["is_admin"], me["person_is_admin"]) == (False, False)
+    assert client.get("/api/admin/server-config", headers=auth).status_code == 403
+
+
+def test_switch_on_an_admins_scoped_agent_session_stays_restricted(seeded_app, chat_admin_reads_on):
+    from src.repositories import users_repo
+
+    admin_id = users_repo().get_by_email("admin@test.com")["id"]
+    agent_id = _make_agent(admin_id, tables_mode="selected")
+    auth = _chat_bearer("admin@test.com", agent_id=agent_id)
+    assert seeded_app["client"].get("/api/me", headers=auth).json()["is_admin"] is False
+    assert seeded_app["client"].get("/api/admin/server-config", headers=auth).status_code == 403
+
+
+def _fake_session(**overrides):
+    from types import SimpleNamespace
+
+    fields = dict(
+        user_email="admin@test.com",
+        surface=Surface.WEB,
+        is_co_session=False,
+        channel_thread_id=None,
+        delegated_from=None,
+        delegation_depth=0,
+        profile=None,
+        agent_id=None,
+    )
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+@pytest.mark.parametrize(
+    "overrides,expected",
+    [
+        ({}, True),
+        ({"is_co_session": True}, False),
+        ({"channel_thread_id": "thread-1"}, False),
+        ({"delegated_from": "parent-1"}, False),
+        ({"delegation_depth": 1}, False),
+        ({"surface": Surface.SLACK_DM}, False),
+        ({"surface": Surface.API}, False),
+        ({"user_email": "analyst@test.com"}, False),
+    ],
+)
+def test_only_the_persons_own_single_person_web_chat_is_in_scope(seeded_app, monkeypatch, overrides, expected):
+    import src.repositories as repositories
+    from app.auth.admin_gate import is_own_web_chat
+    from src.repositories import users_repo
+
+    session = _fake_session(**overrides)
+    monkeypatch.setattr(
+        repositories, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: session)})()
+    )
+    admin_id = users_repo().get_by_email("admin@test.com")["id"]
+    assert is_own_web_chat("s1", admin_id) is expected
+
+
+def test_the_opening_needs_a_read_a_chat_identity_token_and_the_switch(monkeypatch):
+    import app.auth.admin_gate as admin_gate
+    from app import switches
+
+    monkeypatch.setattr(admin_gate, "is_own_web_chat", lambda _s, _u: True)
+    chat = {"admin_gate_closed": True, "scope": "chat", "typ": "session", "chat_session_id": "s1", "sub": "admin1"}
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "chat_admin_reads" else real(name))
+    assert admin_gate.chat_admin_reads_open(chat, "GET") is True
+    assert admin_gate.chat_admin_reads_open(chat, "HEAD") is True
+    for method in ("POST", "PUT", "PATCH", "DELETE", ""):
+        assert admin_gate.chat_admin_reads_open(chat, method) is False
+    assert admin_gate.chat_admin_reads_open({**chat, "scope": "mcp-oauth"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({**chat, "typ": "agent_session"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({**chat, "typ": "co_session"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({k: v for k, v in chat.items() if k != "chat_session_id"}, "GET") is False
+    assert admin_gate.chat_admin_reads_open({**chat, "admin_gate_closed": False}, "GET") is False
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_admin_reads" else real(name))
+    assert admin_gate.chat_admin_reads_open(chat, "GET") is False
+
+
+def test_switch_on_an_admins_own_chat_lists_and_runs_admin_read_tools_but_no_admin_write_tool(
+    live_foundation_stack, chat_admin_reads_on
+):
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, TOOL_DOCS
+
+    with live_foundation_stack["client"] as client:
+        headers = _ticket(_native_session("admin@test.com"), "foundation_mcp")
+        tools = _rpc_result(_rpc(client, headers, "tools/list"))["result"]["tools"]
+        listed_admin = {t["name"] for t in tools} & set(ADMIN_TOOL_NAMES)
+        read_only = {t["name"] for t in tools if (t.get("annotations") or {}).get("readOnlyHint") is True}
+        assert "admin_config_surface" in listed_admin
+        assert listed_admin <= read_only
+        called = _rpc_result(
+            _rpc(client, headers, "tools/call", {"name": "admin_config_surface", "arguments": {}}, rpc_id=2),
+        )
+        assert called["result"].get("isError") is not True
+        write = sorted((set(ADMIN_TOOL_NAMES) & set(TOOL_DOCS)) - read_only - {t["name"] for t in tools})[0]
+        docs = {
+            name: _rpc_result(
+                _rpc(client, headers, "tools/call", {"name": "tool_docs", "arguments": {"tool_name": name}}, rpc_id=3)
+            )["result"].get("isError")
+            is True
+            for name in ("admin_config_surface", write)
+        }
+        assert docs == {"admin_config_surface": False, write: True}

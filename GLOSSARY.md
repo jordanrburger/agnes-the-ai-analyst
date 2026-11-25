@@ -2088,6 +2088,14 @@ _Avoid_: YOLO mode, trust this chat, auto-approve setting
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
+**Chat Admin Rights**:
+The admin rights a chat acts with, which can be fewer than its person's: an admin's chat acts without them unless the instance lets it use them. A chat without them says the person is an admin and the chat is not acting as one, never that the person is not an admin.
+_Avoid_: admin chat, chat role, chat is admin
+
+**Admin Reads in Chat**:
+Letting a person's own web chat read with their admin rights, through its tools and its command line alike, while it still changes nothing as an admin. It covers only a conversation the person has themselves in the web app, never a shared, delegated, agent or channel conversation. An instance turns it on; it is off by default.
+_Avoid_: admin chat mode, chat god mode, read-only admin chat
+
 **Foreground Executor**:
 The execution environment handling the interactive part of a Private Conversation while separately admitted Background Runs can continue. Its readiness and verified shutdown are tracked independently of those runs.
 _Avoid_: fast agent, light agent, Chat Sandbox (which also provides shell and file work)

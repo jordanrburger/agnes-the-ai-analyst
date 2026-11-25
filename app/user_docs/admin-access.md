@@ -521,7 +521,20 @@ is a JSON list:
 Run these from your own terminal. Your chat agent works without admin
 rights: it can read admin lists such as `agnes admin group list` or
 `agnes admin grant list`, but it cannot make admin changes, and it sees data
-only through the grants of your other groups.
+only through the grants of your other groups. It still knows you are an
+admin: `whoami` in a chat reports `person_is_admin`, and a refusal tells you
+the chat acted without your admin rights rather than that you are not an
+admin.
+
+Where your administrator has turned on admin reads in chat, your own web
+chat reads with your admin rights: its tools and the `agnes` command in the
+chat read admin lists and settings the way your own `agnes` login does, and
+`whoami` reports the chat as admin. Changes that need admin rights, such as
+creating a data app when only your admin role allows Build apps, are still
+yours to make in the web app or from your own terminal.
+Conversations you share with other people, agent conversations other than
+your own unrestricted agent, and Slack or Teams conversations keep working
+without admin rights.
 
 ## Best practices
 

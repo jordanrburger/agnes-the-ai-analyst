@@ -1739,6 +1739,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_admin_reads",
+        purpose="rollout",
+        issue=7803,
+        introduced="2026-11-19",
+        config_keys=("features", "chat_admin_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin reads in an admin's own web chat: a GET or HEAD request the chat makes with its own "
+            "credential (the agnes CLI in the sandbox and the agent-foundation tools alike) runs with the "
+            "admin rights of the one person behind the conversation, as their own agnes login would, so "
+            "whoami and server_info report the chat as admin and the admin read tools are listed. Changes "
+            "that need admin rights are still refused from a chat, because the approval card is not "
+            "enforced on the server. Co-sessions, channel threads, agent conversations other than the "
+            "person's own unrestricted agent, delegated and workflow conversations, and Slack or Teams "
+            "conversations keep acting without admin rights. Needs chat_broker_admin_reads on. Off: as "
+            "before, the chat reads and writes without admin rights except the read-only admin routes "
+            "chat_broker_admin_reads replays. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis",
         purpose="config",
         config_keys=("session_analysis", "enabled"),

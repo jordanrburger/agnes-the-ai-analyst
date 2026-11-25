@@ -4529,6 +4529,16 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
+    "features.chat_admin_reads": {
+        "label": "Admin reads in an admin's own chat",
+        "area": "chat",
+        "group": "Chat approvals",
+        "tier": "advanced",
+        "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
+        "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
+        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
+        "control": "toggle",
+    },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
