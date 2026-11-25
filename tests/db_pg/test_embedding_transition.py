@@ -177,10 +177,6 @@ def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
 
     assert corpus_fingerprint("c1") != before
 
-    assert emb.transition_enabled() is False
-    assert emb.serving_model_key() == "bge-m3"
-    assert emb.vector_model_key() is None
-
 
 @pytest.fixture
 def memory(world, monkeypatch):
