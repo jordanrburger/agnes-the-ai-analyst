@@ -15694,7 +15694,7 @@ async def get_server_config(
         # flag registered in app.instance_config.FEATURE_FLAGS, its effective
         # value, and where it resolved from. Toggling still happens through
         # the per-section editors above (or an env var); this is display-only.
-        "feature_flags": _feature_flags_inventory(),
+        "feature_flags": await run_in_threadpool(_feature_flags_inventory),
     }
 
 

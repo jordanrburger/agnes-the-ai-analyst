@@ -124,8 +124,14 @@ def _bash_targets(command: str) -> dict[str, list[str]]:
     if hook is None:
         return {UNPARSED_HOST: [UNPARSED_HOST]}
     try:
-        data_urls = collections.Counter(hook._catalogued_urls(command))
+        catalogued = collections.Counter(hook._catalogued_urls(command))
         targets: dict[str, list[str]] = {}
+
+        def add(url: str) -> None:
+            host = _host_of(url.split("://", 1)[1].split("/", 1)[0])
+            targets.setdefault(host, []).append(url)
+
+        data_urls = collections.Counter(catalogued)
         for seg in hook._split_segments(command):
             raw = list(hook._tokens(seg))
             for tok in raw:
@@ -134,12 +140,16 @@ def _bash_targets(command: str) -> dict[str, list[str]]:
                     data_urls[value] -= 1
                     continue
                 for match in re.finditer(r"https?://[^\s'\"]+", tok):
-                    url = match.group(0)
-                    host = _host_of(url.split("://", 1)[1].split("/", 1)[0])
-                    targets.setdefault(host, []).append(url)
+                    add(match.group(0))
             toks = hook._strip_agnes_profile(hook._unwrap(list(raw)))
             for host in hook._bare_hosts(toks):
                 targets.setdefault(host.lower(), []).append(host.lower())
+        data_urls = collections.Counter(catalogued)
+        for match in re.finditer(r"https?://[^\s'\"`;&|()<>]+", command):
+            if data_urls[match.group(0)] > 0:
+                data_urls[match.group(0)] -= 1
+                continue
+            add(match.group(0))
     except Exception:
         return {UNPARSED_HOST: [UNPARSED_HOST]}
     own = _own_host()
