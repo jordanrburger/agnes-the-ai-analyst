@@ -951,6 +951,10 @@ _Avoid_: Data app table, app database, form table
 A read-only, named question an App declares in its deployed `agnes-config/views.json`, with optional typed parameters, a row limit and either one SELECT statement or a table. An agent reads an App through its Views and sees only what the App would show whoever the agent acts as, narrowed by the agent's own scope. Not a database view, and not the App's own page.
 _Avoid_: Query (alone), report, endpoint, saved query
 
+**UI target** (of an App):
+A named step on screen an App declares under `ui` in its deployed `agnes-config/views.json`: go to a page, open a record, fill a field or press a button, with typed parameters. An agent asks for one by name, never by selector, and it runs in the person's open view of the App only; a destructive one waits for the person's Allow. Not a View or an action, which run on the server.
+_Avoid_: Selector, DOM command, UI action, screen script
+
 **Agent access** (of an App):
 The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
 _Avoid_: Agent permission, agent sharing, API access
@@ -1755,6 +1759,10 @@ _Avoid_: Group ID (the internal id is a different value), group slug, group hand
 **Directory Name**:
 The name a group carries in the directory a Group Source mirrors it from. Agnes shows a mirrored Group by it, with the Group Source's prefix left off as for Google groups, and picks it from lists by it, while everything that refers to the Group keeps its Group Key.
 _Avoid_: Display name, label, group description
+
+**Admin elevation**:
+An admin's override of ordinary sharing and grants being in effect. A browser session has it unless the admin paused it. A CLI sign-in does not have it, but an admin can add a short-lived credential that has it, after which the CLI goes back to the sign-in. A chat or agent sandbox and a Claude connector never have it.
+_Avoid_: Sudo, god mode, full-surface token (the token kind, not the state)
 
 **Admin Group**:
 The one directory group per Group Source, chosen by its own ID (for Google Workspace, its group email) and never by its display name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.

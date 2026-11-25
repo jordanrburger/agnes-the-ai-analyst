@@ -2416,6 +2416,7 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+    from cli.elevation import MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
     from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
@@ -2450,6 +2451,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
+    rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
     for key, (_default, ceiling) in MCP_IMAGE_SETTINGS.items():
         rules[("mcp", key)] = (int, 1, ceiling)
@@ -5862,6 +5864,8 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "llm", "gateway", "provider"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
+    ("auth", "cli_elevation"): "live",
+    ("auth", "cli_elevation_max_minutes"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -10563,6 +10567,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
             ),
         },
+        "gap_merge_complete_linkage": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
+                "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on."
+            ),
+        },
         "question_offers": {
             "kind": "bool",
             "default": False,
@@ -13995,6 +14007,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "auth": {
+        "cli_elevation": {
+            "kind": "select",
+            "options": ["browser", "self", "off"],
+            "default": "browser",
+            "hint": (
+                "Who confirms when an admin asks for full admin access from the CLI (`agnes auth elevate`). "
+                "browser (default): the admin approves it on a page in a signed-in browser session. self: the "
+                "CLI sign-in alone is enough, which also allows the 90-day `agnes init --as-admin` token. off: "
+                "refused. Read on every call."
+            ),
+        },
+        "cli_elevation_max_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": "Longest elevation, in minutes (5-1440), the server grants. Default 1440. Read on every call.",
+        },
         "max_rescope_ancestors": {
             "kind": "int",
             "default": 8,

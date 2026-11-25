@@ -298,7 +298,53 @@ def test_a_sweep_that_hits_its_limit_with_progress_chains(state_backend, seeded_
     chained = []
     monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
     run_index_job({})
-    assert chained == [{"continuation": True}]
+    assert chained == [{"continuation": True, "rest_seconds": 0.0}]
+
+
+def test_a_sweep_on_the_built_in_model_rests_before_the_next_run_and_a_remote_model_does_not(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories import jobs_repo
+
+    builtin = EmbeddingsConfig(url="", model="m", dimensions=4, timeout_ms=300, batch=8)
+    remote = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    assert links._sweep_rest(builtin, 10.0) > 0
+    assert links._sweep_rest(remote, 10.0) == 0.0
+    assert links._sweep_rest(None, 10.0) == 0.0
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Doc", "body")
+    monkeypatch.setattr(links, "semantic_indexing", lambda: builtin)
+    monkeypatch.setattr(links, "_sweep_sections", lambda svc, config: (2, 0))
+    monkeypatch.setattr(links, "_sweep_rest", lambda config, busy: 600.0 if config is builtin else 0.0)
+
+    def pending() -> list[dict]:
+        return jobs_repo().list_by_idempotency_prefix(links.SWEEP_CONTINUATION_KEY + "_", statuses=["queued"])
+
+    jobs_repo().enqueue(
+        "artifacts-index",
+        {"links_backfill": True},
+        run_after=datetime.now(UTC) + timedelta(hours=1),
+        idempotency_key="artifacts-index:unrelated-retry",
+    )
+    before = len(pending())
+    assert run_index_job({})["continued"] is True
+    queued = pending()
+    assert len(queued) == before + 1
+    waits = [
+        j["run_after"]
+        for j in queued
+        if j.get("run_after") and j["run_after"] > datetime.now(UTC) + timedelta(seconds=300)
+    ]
+    assert len(waits) == 1
+
+    assert run_index_job({})["status"] == "resting"
+    assert len(pending()) == len(queued)
 
 
 def test_html_only_and_markdown_only_links_both_become_references(state_backend, seeded_app_both):

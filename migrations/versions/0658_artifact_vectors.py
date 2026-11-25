@@ -1,7 +1,7 @@
 """artifact_search_sections keyed by model fingerprint
 
-Revision ID: 0657_artifact_vectors
-Revises: 0656_fast_path_decisions
+Revision ID: 0658_artifact_vectors
+Revises: 0657_claims_file_corpus_index
 Create Date: 2026-11-25
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0657_artifact_vectors"
-down_revision = "0656_fast_path_decisions"
+revision: str = "0658_artifact_vectors"
+down_revision = "0657_claims_file_corpus_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

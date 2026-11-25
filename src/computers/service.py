@@ -124,6 +124,19 @@ def _image(client: ComputersRunnerClient | None, kind: str) -> str:
         return wanted
     with _runner_errors():
         published = [str(alias) for alias in client.probe().get("images") or []]
+    return _published_image(published, wanted, kind)
+
+
+def image_published(probe: dict) -> bool:
+    s = settings()
+    if s.image_pinned:
+        return True
+    kind = s.kind if s.kind in ("vm", "container") else ("vm" if probe.get("kvm") else "container")
+    published = [str(alias) for alias in probe.get("images") or []]
+    return _published_image(published, _flavour(s.image, kind), kind) in published
+
+
+def _published_image(published: list[str], wanted: str, kind: str) -> str:
     if wanted in published:
         return wanted
     release = _release(APP_VERSION)

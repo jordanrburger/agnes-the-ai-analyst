@@ -821,7 +821,9 @@ def _agent_holds_mcp_credential(agent_id: str, source_id: Optional[str]) -> bool
     )
 
 
-def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
+def sign_in_plan(
+    source: Dict[str, Any], authority: CallerAuthority, *, allow_agent_credential: bool = True
+) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
     if authority.action_mode:
@@ -833,7 +835,7 @@ def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Op
     mode = authority.sign_in_mode(source.get("id"))
     if mode == OWNER:
         return authority.user_id, False
-    if not lends_owner_login(source, authority.agent_id):
+    if not lends_owner_login(source, authority.agent_id if allow_agent_credential else None):
         return authority.driver_user_id, False
     if mode == OWNER_ONLY:
         return None, False
@@ -877,6 +879,11 @@ def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> No
     check_mutating(tool, is_admin=False, group_ids=list(tool_grant_group_ids(str(authority.driver_user_id))))
 
 
+class SlackPostPersonalSignInRequired(GrantDenied):
+    def __init__(self) -> None:
+        super().__init__("Sending a Slack message requires a Slack connection that signs in with your own account.")
+
+
 class SignInUnavailable(GrantDenied):
     def __init__(self, source_label: str):
         super().__init__(
@@ -898,15 +905,21 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
 
 
 def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+    from app.chat.slack_post_approval import has_personal_post_credential, is_slack_post
     from src.agent_credentials import AgentCredentialUnavailable
 
+    slack_post = is_slack_post(source, tool)
+    if slack_post and not has_personal_post_credential(source):
+        raise SlackPostPersonalSignInRequired()
     if authority.action_mode:
         return enforce_action_sign_in(tool, source, authority)
     label = source.get("name") or source["id"]
     try:
-        user_id, _ = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority, allow_agent_credential=not slack_post)
     except AgentCredentialUnavailable as exc:
         raise SignInUnavailable(label) from exc
+    if slack_post and (not user_id or user_id != authority.rate_limit_user_id):
+        raise SlackPostPersonalSignInRequired()
     if not user_id:
         raise OwnerLoginNotLent(source_label=label, source_id=source["id"])
     enforce_driver_grant(tool, authority)
@@ -1149,6 +1162,7 @@ def passthrough_forward_verdict(
     authority: CallerAuthority,
     agent_id: Optional[str],
 ) -> Optional[Refusal]:
+    from app.chat.slack_post_approval import is_slack_post
     from connectors.mcp.client import PerUserCredentialUnavailable
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -1165,6 +1179,8 @@ def passthrough_forward_verdict(
             forward_user_id = enforce_personal_sign_in(tool, source, authority)
     except OwnerLoginNotLent as exc:
         return Refusal("owner_only", exc)
+    except SlackPostPersonalSignInRequired as exc:
+        return Refusal("personal_sign_in_required", exc)
     except SignInUnavailable as exc:
         return Refusal("sign_in_unavailable", exc)
     except MutatingNotAllowed as exc:
@@ -1172,7 +1188,7 @@ def passthrough_forward_verdict(
     except GrantDenied as exc:
         return Refusal("no_grant_for_you", exc)
     try:
-        enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
+        enforce_per_user_credential(source, forward_user_id, agent_id=None if is_slack_post(source, tool) else agent_id)
     except PerUserCredentialMissing as exc:
         person = authority.driver_user_id if authority.driven_by_non_owner else None
         if person and forward_user_id != person:
@@ -1350,13 +1366,35 @@ def connection_error_text(
     return text
 
 
+def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
+    from app.services.slack_mcp import is_slack_source
+
+    if not is_slack_source(source):
+        return None
+    codes = set(re.findall(r"[a-z][a-z_]+", error))
+    if "missing_scope" in codes:
+        return (
+            "The Slack connection lacks permission for this action. Ask your administrator to check its Slack scopes."
+        )
+    if codes & {"channel_not_found", "not_in_channel", "no_permission", "team_access_not_granted"}:
+        return "Slack could not open that conversation. Check the link and your access in Slack."
+    if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
+        if uses_personal_login(source):
+            return f"Slack rejected your sign-in. Reconnect Slack at /connections/{source['id']}."
+        return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
+    return None
+
+
 def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
     if diag is None:
         diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
-    return connection_error_text(source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin)
+    remedy = _slack_connection_remedy(source, diag.message or "")
+    return remedy or connection_error_text(
+        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin
+    )
 
 
 def tool_error_text(
@@ -1367,6 +1405,9 @@ def tool_error_text(
 
     label = source_label(source)
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
+    remedy = _slack_connection_remedy(source, detail)
+    if remedy:
+        return remedy
     if not is_admin:
         detail = _hide_source_address(detail, source, label)
     return f"Tool {_quoted(tool_name)} on MCP source {_quoted(label)} returned an error: {detail}"

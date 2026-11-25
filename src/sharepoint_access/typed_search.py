@@ -23,6 +23,7 @@ _JOINS = """LEFT JOIN counts cnt ON cnt.subject_id = v.subject_id
 class SearchPlan:
     narrowing: str
     page: str
+    exact_indexes: tuple[int, ...] = ()
 
 
 def candidate_ids(index: int, matches: str) -> str:
@@ -44,11 +45,13 @@ def plan(
     exact: list[str] = []
     flags: list[str] = []
     narrowing: list[str] = []
+    exact_indexes: list[int] = []
     for index, (key, value) in enumerate(filters.items()):
         params[f"fkey{index}"] = str(key)
         conditions = typed_filters.from_search_value(value) if typed_on else None
         if conditions is None:
             params[f"fval{index}"] = json.dumps(value)
+            exact_indexes.append(index)
             match = f"ap.key = :fkey{index} AND ap.n_distinct = 1 AND ap.single_value = CAST(:fval{index} AS JSONB)"
             exact.append(f"EXISTS (SELECT 1 FROM attr_proj ap WHERE ap.subject_id = v.subject_id AND {match})")
             flags.append(f"v.subject_id IN (SELECT ap.subject_id FROM attr_proj ap WHERE {match})")
@@ -83,6 +86,7 @@ def plan(
                 {_ORDER}
                 LIMIT :limit_plus_one
             )""",
+            tuple(exact_indexes),
         )
     attrs = ",\n".join(attr_projection.attr_ctes(with_status=with_status, with_claim_id=True))
     return SearchPlan(
@@ -105,4 +109,5 @@ def plan(
                 FROM paged v
                 {_JOINS}
             )""",
+        tuple(exact_indexes),
     )

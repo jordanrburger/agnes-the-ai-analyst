@@ -276,13 +276,13 @@ def _saved_credential_email_for(server_url: str) -> str | None:
     perfectly valid override and fall through to a browser login that has no
     business happening in that context.
     """
-    from cli.config import _read_token_file, _same_server, _token_server
+    from cli.config import _read_token_file, _same_server, _token_server, saved_tokens
 
     token = get_token()
     if not token:
         return None
     saved = _read_token_file()
-    if saved is None or saved.get("access_token") != token:
+    if saved is None or token not in saved_tokens(saved):
         # get_token() answered from AGNES_TOKEN (or an override), not the
         # file — the operator supplied it for this explicit server_url.
         return "you"
@@ -298,10 +298,10 @@ class CredentialRejected(Exception):
 
 
 def _discard_rejected_token() -> bool:
-    from cli.config import _config_dir, _read_token_file
+    from cli.config import _config_dir, _read_token_file, saved_tokens
 
     saved = _read_token_file()
-    if saved is None or saved.get("access_token") != get_token():
+    if saved is None or get_token() not in saved_tokens(saved):
         return False
     path = _config_dir() / "token.json"
     path.unlink(missing_ok=True)

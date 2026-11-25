@@ -292,6 +292,7 @@ apiMcp -> apiPolicies "Substitutes the table's access policy in the per-table SE
 apiMcp -> apiProductEvents "Records product events" "in-process"
 
 apiMcpSources -> apiMcpConnector "Introspects and calls upstream tools" "in-process"
+apiMcpSources -> coordination "Consumes a one-time Slack posting permit for the approved chat call" "in-process or Redis"
 apiMcpSources -> apiMcp "Registers passthrough tools" "in-process"
 apiMcpSources -> apiConfig "Per-user source secrets and OAuth tokens" "in-process"
 apiMcpSources -> appState "mcp_sources, tool_registry, tool grants and source status" "SQL"
