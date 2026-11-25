@@ -114,7 +114,7 @@ These are decided here, and every task follows them. Items 1–9 carry over from
 7. **The card cannot compose `QuickApprovalFrame` or `ApprovalDecisionView`** (spec §5.7). `QuickApprovalFrame` always arms keyboard quick-approve through `useQuickCardFocus`, and `ApprovalDecisionView` is typed to `ApprovalCard`. Build the card from `ChatCardEyebrow`, AIKit `ToolCallApproval`, `FactList`, `DetailsToggle` and `CodeBlock`; the non-quick branch of `ApprovalDecisionView` is the model.
 8. **Execution runs in FastAPI `BackgroundTasks`**, not in a self-tracked task (spec §5.7 step 1). A bare asyncio task dies with `TestClient`'s per-request portal, and the shared test client refuses a lifespan. The 5-minute reaper covers a crash.
 9. **Migration base, sweep and helpers.**
-   - This branch's `migrations/HEAD` is `0586_session_analysis_snapshots`, while `origin/main` is at `0593`. The new revision is `0657_chat_admin_changes`, renumbered with `--base origin/zs/teag-2262-admin-rights-in-chat`; the default `origin/main` would re-parent onto revisions the branch does not have.
+   - The revision was written as `0587_chat_admin_changes` on `0586_session_analysis_snapshots` and renumbered with `scripts/dev/renumber_migration.py` each time the branch took `main`; it is now `0657_chat_admin_changes` on `0656_fast_path_decisions`, with repairs for the earlier ids in `migrations/renumbered/`.
    - The expiry, reap and purge sweep piggybacks on the hourly `jobs-prune` (`app/worker/kinds_jobs_prune.py`).
    - No public key-based masker exists (`src/secret_masking.py::_is_credential_name` is private), so add `mask_credential_fields`.
 10. **The protected configuration is keys, not sections** (spec §5.2, fixed core 4).
@@ -496,7 +496,7 @@ def test_the_value_cap_fails_closed(outside, monkeypatch):
 eval "$T tests/db_pg/test_chat_admin_changes_pg.py"
 ```
 
-- [ ] **Step 3: Implement the models and the repositories, then write the revision last.** Use `revision = "0657_chat_admin_changes"` and `down_revision = "0586_session_analysis_snapshots"`, then run:
+- [ ] **Step 3: Implement the models and the repositories, then write the revision last.** Use `revision = "0657_chat_admin_changes"` and `down_revision = "0656_fast_path_decisions"` (the head of `main` when the branch last took it), then run:
 
 ```bash
 $PY scripts/dev/renumber_migration.py --base origin/zs/teag-2262-admin-rights-in-chat

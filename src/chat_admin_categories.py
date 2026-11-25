@@ -10,8 +10,8 @@ def _jobs_body_category(body: Any) -> str:
     kind = body.get("kind") if isinstance(body, dict) else None
     if not isinstance(kind, str):
         return "deletes_and_purges"
-    if kind in SUPER_ADMIN_JOB_KINDS:
-        return "fixed:break_glass"
+    if kind in FIXED_JOB_KINDS:
+        return f"fixed:{FIXED_JOB_KINDS[kind]}"
     return JOB_KIND_CATEGORIES.get(kind, "deletes_and_purges")
 
 
@@ -494,6 +494,7 @@ _OTHER_ADMIN = frozenset(
         "artifact-watch-relay",
         "artifact-webhook-deliver",
         "artifacts-usage-telemetry-flush",
+        "brain-fast-path",
         "capability-evidence",
         "certified-query-recertified",
         "data-app-alert-deliver",
@@ -530,7 +531,7 @@ _AUDIT = frozenset({"ops-export"})
 
 _ACCOUNTS = frozenset({"directory-sweep"})
 
-SUPER_ADMIN_JOB_KINDS = frozenset({"session-sensitivity-rate"})
+FIXED_JOB_KINDS: dict[str, str] = {"session-sensitivity-rate": "break_glass", "brain-fast-path": "internal_job"}
 
 _ROUTINE = frozenset(
     {
@@ -552,7 +553,6 @@ _ROUTINE = frozenset(
         "artifacts-refresh",
         "artifacts-summarize",
         "artifacts-usage-daily",
-        "brain-fast-path",
         "certified-queries-check",
         "chat-upload-pdf-convert",
         "client-session-projection",
