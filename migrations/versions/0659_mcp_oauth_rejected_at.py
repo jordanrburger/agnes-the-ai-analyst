@@ -1,7 +1,7 @@
 """mcp_oauth_rejected_at
 
-Revision ID: 0658_mcp_oauth_rejected_at
-Revises: 0657_claims_file_corpus_index
+Revision ID: 0659_mcp_oauth_rejected_at
+Revises: 0658_user_agent_listings
 Create Date: 2026-11-25
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0658_mcp_oauth_rejected_at"
-down_revision: str | Sequence[str] | None = "0657_claims_file_corpus_index"
+revision: str = "0659_mcp_oauth_rejected_at"
+down_revision: str | Sequence[str] | None = "0658_user_agent_listings"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
