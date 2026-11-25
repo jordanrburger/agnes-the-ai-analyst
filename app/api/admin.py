@@ -15687,6 +15687,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "claude_enterprise_analytics"): (
+        "it is ignored; Claude Enterprise usage sync is always available and needs no switch. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "cant_answer_reports"): (
         "it is ignored; Can't-Answer Reports are always on where app-state is Postgres. "
         "Send null to remove a leftover value."
