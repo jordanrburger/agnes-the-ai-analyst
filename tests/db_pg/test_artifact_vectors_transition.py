@@ -93,3 +93,29 @@ def test_a_write_without_a_kept_fingerprint_replaces_every_row_as_before(state_b
 
     assert _write(repo, made, small)
     assert _rows(pg_engine, made) == [small]
+
+
+def test_the_index_job_builds_the_target_rows_beside_the_serving_ones_and_drops_the_old_ones_after_the_flip(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts.links import run_index_job
+
+    serving = {"key": "bge-small"}
+    monkeypatch.setattr(emb, "transition_enabled", lambda: True)
+    monkeypatch.setattr(emb, "serving_model_key", lambda: serving["key"])
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    monkeypatch.setattr("src.artifacts.links.embeddings_config", lambda: builtin_config_for(serving["key"]))
+    monkeypatch.setattr(
+        "src.artifacts.links.embed", lambda config, texts, **kw: [[0.1] * config.dimensions for _ in texts]
+    )
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"markdown": "# Doc\n\nbody", "title": "Doc"}, headers=me).json()["id"]
+    small, large = _fingerprints()
+
+    run_index_job({})
+    assert _rows(pg_engine, made) == sorted([small, large])
+
+    serving["key"] = "bge-m3"
+    run_index_job({})
+    assert _rows(pg_engine, made) == [large]

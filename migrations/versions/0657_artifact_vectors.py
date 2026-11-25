@@ -1,7 +1,7 @@
 """artifact_search_sections keyed by model fingerprint
 
 Revision ID: 0657_artifact_vectors
-Revises: 0655_knowledge_vectors
+Revises: 0656_fast_path_decisions
 Create Date: 2026-11-25
 """
 
@@ -27,7 +27,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(
         f"DELETE FROM {_TABLE} a USING {_TABLE} b WHERE a.artifact_id = b.artifact_id AND a.page_id = b.page_id "
-        "AND a.ordinal = b.ordinal AND a.generation < b.generation"
+        "AND a.ordinal = b.ordinal AND (a.generation, a.model_fingerprint) < (b.generation, b.model_fingerprint)"
     )
     op.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {_TABLE}_pkey")
     op.execute(f"ALTER TABLE {_TABLE} ADD PRIMARY KEY (artifact_id, page_id, ordinal)")
