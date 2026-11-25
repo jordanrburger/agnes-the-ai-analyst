@@ -139,7 +139,7 @@ function formatIdleTimeout(seconds: number): string {
   return pluralize(minutes, 'minute')
 }
 
-const ADMIN_ONLY = 'only an admin can set it'
+const ADMIN_ONLY = 'Only an admin can set it'
 
 function idleTimeoutOptions(ownerMaxSeconds: number | null, current: number): SelectOption[] {
   return [

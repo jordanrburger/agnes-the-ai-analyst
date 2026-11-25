@@ -1,5 +1,6 @@
 import { ApiError, rawDetail } from './errors'
 import { formatBytes as bytesText } from '../patterns/numberFormat'
+import { pluralize } from '../patterns/pluralize'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -50,6 +51,14 @@ export function audienceExceededMessage({ message, hint }: Info): string {
       ? hint.trim()
       : "Remove the affected recipients or ask an admin to widen the service account's audience."
   return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
+}
+
+function idleLimit(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds < 60) return null
+  const hours = seconds / 3600
+  return Number.isInteger(hours)
+    ? pluralize(hours, 'hour')
+    : pluralize(Math.floor(seconds / 60), 'minute')
 }
 
 const MESSAGES: Record<string, Message> = {
@@ -173,9 +182,9 @@ const MESSAGES: Record<string, Message> = {
     'Only an admin can change the size of an app. Ask an admin to do it.',
   idle_timeout_range: 'Choose an idle time between 1 minute and 48 hours.',
   idle_timeout_above_limit: (info) => {
-    const minutes = Math.floor(Number(info.max_idle_timeout_s) / 60)
-    return minutes > 0
-      ? `Choose an idle time of ${minutes} minutes or less, or ask an admin to set a longer one.`
+    const limit = idleLimit(Number(info.max_idle_timeout_s))
+    return limit
+      ? `Choose an idle time of ${limit} or less, or ask an admin to set a longer one.`
       : 'That idle time is longer than owners can set. Ask an admin to set it.'
   },
   admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
