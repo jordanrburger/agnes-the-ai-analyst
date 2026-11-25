@@ -68,6 +68,7 @@ import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
+import { prefetchMainHistory } from '../../features/chat/historyCache'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
@@ -420,6 +421,18 @@ function AgentsRoute() {
     api,
     simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
   )
+  const prefetchSession =
+    search.open &&
+    !search.session &&
+    !search.ask &&
+    !search.schedule &&
+    !search.drawer &&
+    search.view !== 'templates'
+      ? mainSessions.get(search.open)
+      : undefined
+  useEffect(() => {
+    if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
+  }, [prefetchSession, queryClient, api])
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
