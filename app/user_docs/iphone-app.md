@@ -373,7 +373,7 @@ artifacts in it. On mobile data or in Low Data Mode the app asks first, and agai
 Saved artifacts of a Space are ordinary saved copies: removing the list keeps them unless you choose to remove them too; that takes only
 the ones this Space saved, never one you saved yourself or one another saved Space has too. A title you cannot open is kept in the list as a title only.
 Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
-Spaces are never saved by themselves. Unlocked rows of a Space have the same swipe and menu as the list of artifacts.
+A Space is never saved with its artifacts by itself; a written page you read in it is kept like any Page you read. **Remove its saved artifacts** in the menu of a Space with a written home removes what that Space saved. Unlocked rows of a Space have the same swipe and menu as the list of artifacts.
 
 Artifacts protected with a password, artifacts with live data and sheets cannot be saved. Saving also needs a passcode on the phone
 and 500 MB of free space. An artifact with a page over 16 MB, or with something in it

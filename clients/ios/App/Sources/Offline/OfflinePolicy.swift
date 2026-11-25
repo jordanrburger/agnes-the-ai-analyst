@@ -25,6 +25,7 @@ enum OfflineRefusal: String, Codable, Error, Equatable, Sendable {
   case offline
   case busy
   case denied
+  case metered
 }
 
 enum OfflineFailure: Error, Equatable {

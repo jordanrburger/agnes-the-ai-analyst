@@ -175,20 +175,28 @@ final class OfflineMeter: @unchecked Sendable {
 final class OfflineBudget: OfflineFetching {
   private let fetcher: any OfflineFetching
   private let expensive: Bool
+  private let constrained: Bool
+  private let reports: Bool
   private let meter: OfflineMeter
 
-  init(_ fetcher: any OfflineFetching, limit: Int, expensive: Bool) {
+  init(_ fetcher: any OfflineFetching, limit: Int, expensive: Bool, constrained: Bool = false, reports: Bool = false) {
     self.fetcher = fetcher
     self.expensive = expensive
+    self.constrained = constrained
+    self.reports = reports
     meter = OfflineMeter(limit)
   }
 
   func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
     guard meter.remaining > 0 else { throw OfflineRefusal.tooLarge }
-    return try await fetcher.fetch(
-      OfflineRequest(
-        url: request.url, limit: request.limit, types: request.types, allowsExpensive: expensive,
-        allowsConstrained: false, meter: meter))
+    do {
+      return try await fetcher.fetch(
+        OfflineRequest(
+          url: request.url, limit: request.limit, types: request.types, allowsExpensive: expensive,
+          allowsConstrained: constrained, meter: meter))
+    } catch let error as URLError where reports && error.networkUnavailableReason != nil {
+      throw OfflineRefusal.metered
+    }
   }
 
   func finish() { fetcher.finish() }

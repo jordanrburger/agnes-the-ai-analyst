@@ -122,7 +122,11 @@ final class FakeFetcher: OfflineFetching, @unchecked Sendable {
   private var failures: [String: Error] = [:]
   private var storedRequests: [URL] = []
 
+  private var storedAllowances: [Bool] = []
+
   var requests: [URL] { lock.withLock { storedRequests } }
+
+  var allowsMetered: [Bool] { lock.withLock { storedAllowances } }
 
   func answer(_ path: String, _ data: Data, type: String, status: Int = 200, policy: String = "sandbox allow-scripts") {
     lock.withLock { answers[path] = OfflineResponse(status: status, type: type, policy: policy, data: data) }
@@ -133,6 +137,7 @@ final class FakeFetcher: OfflineFetching, @unchecked Sendable {
   func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
     try lock.withLock {
       storedRequests.append(request.url)
+      storedAllowances.append(request.allowsExpensive || request.allowsConstrained)
       if let failure = failures[request.url.path] { throw failure }
       guard let answer = answers[request.url.path] else {
         return OfflineResponse(status: 404, type: "application/json", policy: "", data: Data())

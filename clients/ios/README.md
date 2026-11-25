@@ -756,7 +756,7 @@ in its own world of the locked-down reader; only offsets enter it. A draft writt
 replaces the list. An ordinary save that finds such a Space stops before any Page and starts `saveSpace`, which asks on metered data. `OfflineLibrary.saveSpace` saves it, then its unlocked members one after another through the ordinary manual save
 (`nested`, so a member that opens on its list is refused as *space*). Its progress (`OfflineSpaceSave`) is in memory per account, so it ends with sign-out, the
 switch or a relaunch; a member with a readable manual copy counts as saved, which is how the rest continues.
-A member saved by a run carries `savedBySpace`; saving it separately clears the marker, and removing a list with its members takes only those whose other Spaces are no longer saved. A locked row is stored as its title.
+A member saved by a run carries `savedBySpace`; saving it separately clears the marker, and removing a list or its members takes that Space out of the markers and removes only members no other Space is in; a missing home or list copy ends no ownership. A run's requests refuse metered paths until the person agreed (`OfflineBudget`), and a member is bounded by what is left of 500 MB. A locked row is stored as its title.
 A refusal of one member is kept with its reason; one that would repeat for every member stops the run.
 `OfflineFallback.index` shows the stored list. Whether a written home became a list is noticed at the next capture only.
 

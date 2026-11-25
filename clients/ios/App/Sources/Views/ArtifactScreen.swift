@@ -172,7 +172,7 @@ struct ArtifactScreen: View {
       if let savedContent { await readSavedComments(savedContent) }
     }
     .onChange(of: savedContent == nil) { _, closed in
-      guard closed, let comments, comments.isSaved || opening.phase == .closed || isLocked else { return }
+      guard closed, let comments, comments.isSaved || offline.index != nil || opening.phase == .closed || isLocked else { return }
       closeComments()
       self.comments = nil
     }
@@ -375,6 +375,12 @@ struct ArtifactScreen: View {
           OfflineControl(artifactID: route.id, origin: offlineOrigin, historical: showsHistory)
           if isSpace, app.offline.offered(offlineOrigin) == true {
             Button(OfflineText.saveMembers) { app.offline.saveSpace(route.id, origin: offlineOrigin) }
+          }
+          let members = app.offline.savedMembers(route.id, origin: offlineOrigin).count
+          if isSpace, members > 0 {
+            Button(OfflineText.removeMembers(members), role: .destructive) {
+              app.offline.removeMembers(route.id, origin: offlineOrigin)
+            }
           }
         }
       }
@@ -793,7 +799,7 @@ struct ArtifactScreen: View {
             pageID = selected
           })
       ) {
-        if savedContent?.manifest.document(pageID: nil) != nil || savedContent == nil {
+        if savedContent?.manifest.shows(pageID: nil) ?? true {
           Text(PhoneText.homePage).tag(String?.none)
         }
         ForEach(shownPages) { page in
@@ -907,8 +913,11 @@ struct ArtifactScreen: View {
   }
 
   private func spaceHome() async -> String? {
-    if homeIsIndex { return "index" }
-    return (try? await api.spaceHomeMode(id: route.id)) ?? nil
+    do {
+      return try await api.spaceHomeMode(id: route.id)
+    } catch {
+      return homeIsIndex ? "index" : nil
+    }
   }
 
   private func pagesOrEmpty() async -> [ArtifactPageInfo] {

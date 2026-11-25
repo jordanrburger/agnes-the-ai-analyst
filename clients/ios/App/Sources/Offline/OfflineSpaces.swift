@@ -73,10 +73,10 @@ struct OfflineSpaceSave: Equatable, Sendable {
     return refused + index.locked.map { ($0, .denied) }
   }
 
-  func question(sizes: [Int], metered: Bool) -> OfflineSpaceQuestion? {
+  func question(sizes: [Int], list: Int, metered: Bool) -> OfflineSpaceQuestion? {
     if metered, !acceptsMetered { return .metered }
-    let bytes = sizes.reduce(0, +)
-    let expected = sizes.count >= Self.estimateAfter ? bytes / sizes.count * total : bytes
+    let bytes = list + sizes.reduce(0, +)
+    let expected = sizes.count >= Self.estimateAfter ? list + sizes.reduce(0, +) / sizes.count * total : bytes
     return max(bytes, expected) > Self.budget && !acceptsSize ? .size(max(bytes, expected)) : nil
   }
 
@@ -104,6 +104,10 @@ extension OfflineManifest {
   }
 
   func shows(pageID: String?) -> Bool { document(pageID: pageID) != nil || (pageID == nil && index != nil) }
+
+  func opensList(_ ref: String?, version: Int?) -> Bool {
+    index != nil && version == nil && (ref == nil || ref == Self.home || ref == homeID)
+  }
 
   func refusal(_ facts: OfflineFacts, now: Date) -> OfflineRefusal? {
     let refusal = facts.refusal(now: now)

@@ -132,8 +132,12 @@ final class OfflineLibrary {
     var read: OfflineRead?
     var opened: Date?
     var nested = false
-    var ofSpace = false
+    var runID: String?
     var spaceID: String?
+    var limit: Int?
+    var acceptsMetered = false
+
+    var ofSpace: Bool { runID != nil }
 
     var isAutomatic: Bool { kind == .automatic }
   }
@@ -186,6 +190,7 @@ final class OfflineLibrary {
   @ObservationIgnored private var notices: [any NSObjectProtocol] = []
   @ObservationIgnored private let sleep: @Sendable (TimeInterval) async -> Void
   @ObservationIgnored private let total: Int
+  @ObservationIgnored private let spaceBudget: Int
   @ObservationIgnored private let lowPower: () -> Bool
   @ObservationIgnored var onLoaded: (Account) -> Void = { _ in }
   @ObservationIgnored var onUnauthorized: (Account) -> Void = { _ in }
@@ -195,11 +200,12 @@ final class OfflineLibrary {
     store: OfflineStore = OfflineStore(), device: OfflineDevice = .system,
     backend: ((AgnesAPI) -> any OfflineBackend)? = nil, fetcher: (() -> any OfflineFetching)? = nil,
     replay: OfflineReplay? = nil, lowPower: (() -> Bool)? = nil, total: Int = OfflineLimits.total,
-    limits: OfflineShelfLimits = OfflineShelfLimits(), defaults: UserDefaults = .standard,
+    spaceBudget: Int = OfflineSpaceSave.budget, limits: OfflineShelfLimits = OfflineShelfLimits(), defaults: UserDefaults = .standard,
     sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
   ) {
     self.sleep = sleep
     self.total = total
+    self.spaceBudget = spaceBudget
     self.limits = limits
     self.defaults = defaults
     self.lowPower = lowPower ?? { ProcessInfo.processInfo.isLowPowerModeEnabled }
@@ -646,8 +652,7 @@ final class OfflineLibrary {
     case .share(let share): manifest = shelf.manifests.values.first { $0.facts.shareID == share }
     case .words: manifest = nil
     }
-    if let manifest, manifest.index != nil, link.version == nil,
-      [nil, OfflineManifest.home, manifest.homeID].contains(link.pageID),
+    if let manifest, manifest.opensList(link.pageID, version: link.version),
       copy(manifest.artifactID, origin: origin)?.access == .open
     {
       return ArtifactRoute(
@@ -689,42 +694,57 @@ final class OfflineLibrary {
   }
 
   func removeSpace(_ spaceID: String, origin: String, members: Bool) {
-    stopSpace(spaceID, origin: origin)
-    let saved = members ? savedMembers(spaceID, origin: origin) : []
-    shelves[origin]?.spaces[spaceID] = nil
+    if members { removeMembers(spaceID, origin: origin) }
     remove(spaceID, origin: origin)
+  }
+
+  func removeMembers(_ spaceID: String, origin: String) {
+    stopSpace(spaceID, origin: origin)
+    let saved = savedMembers(spaceID, origin: origin)
     for id in saved { remove(id, origin: origin) }
+    disown(spaceID, origin: origin)
   }
 
   func savedMembers(_ spaceID: String, origin: String) -> [String] {
-    (shelves[origin]?.manifests.values.map { $0 } ?? []).filter { manifest in
-      guard manifest.kind == .manual, let spaces = manifest.savedBySpace, spaces.contains(spaceID) else { return false }
-      return spaces.allSatisfy { $0 == spaceID || shelves[origin]?.manifests[$0] == nil }
-    }
-    .map(\.artifactID)
+    (shelves[origin]?.manifests.values.map { $0 } ?? [])
+      .filter { $0.kind == .manual && $0.savedBySpace == [spaceID] }
+      .map(\.artifactID)
   }
 
-  private func setSpaces(_ artifactID: String, adding spaceID: String, shelf: Shelf) async -> Bool {
+  private func disown(_ spaceID: String, origin: String) {
+    guard let shelf = shelves[origin] else { return }
+    shelves[origin]?.spaces[spaceID] = nil
+    for manifest in shelf.manifests.values where manifest.savedBySpace?.contains(spaceID) == true {
+      changeOwners(manifest.artifactID, shelf: shelf) { $0.subtracting([spaceID]) }
+    }
+  }
+
+  @discardableResult
+  private func changeOwners(
+    _ artifactID: String, shelf: Shelf, _ change: @escaping (Set<String>) -> Set<String>
+  ) -> Task<Bool, Never> {
     let key = "\(shelf.opening)/\(artifactID)"
     let previous = ownershipTails[key]
     let task = Task { [weak self] in
       _ = await previous?.value
-      return await self?.addOwner(artifactID, spaceID, shelf: shelf) ?? false
+      return await self?.writeOwners(artifactID, shelf: shelf, change) ?? false
     }
     ownershipTails[key] = task
-    let written = await task.value
-    if ownershipTails[key] == task { ownershipTails[key] = nil }
-    return written
+    return task
   }
 
-  private func addOwner(_ artifactID: String, _ spaceID: String, shelf: Shelf) async -> Bool {
+  private func writeOwners(
+    _ artifactID: String, shelf: Shelf, _ change: (Set<String>) -> Set<String>
+  ) async -> Bool {
     let origin = shelf.account.origin
     for _ in 0..<Self.ownershipTries {
       guard current(shelf), var manifest = shelves[origin]?.manifests[artifactID], manifest.kind == .manual else {
         return false
       }
-      guard let spaces = manifest.savedBySpace, !spaces.contains(spaceID) else { return true }
-      manifest.savedBySpace = spaces.union([spaceID])
+      guard let spaces = manifest.savedBySpace else { return true }
+      let next = change(spaces)
+      guard next != spaces else { return true }
+      manifest.savedBySpace = next.isEmpty ? nil : next
       shelf.scope.advancePolicy(artifactID)
       let policy = shelf.scope.policy(artifactID)
       let outcome = await write(manifest, shelf: shelf, policy: policy)
@@ -738,6 +758,10 @@ final class OfflineLibrary {
       await sleep(Self.ownershipPause)
     }
     return false
+  }
+
+  func waitForOwners() async {
+    for task in ownershipTails.values { _ = await task.value }
   }
 
   func saveSpace(_ spaceID: String, origin: String, accepting question: OfflineSpaceQuestion? = nil) {
@@ -782,6 +806,14 @@ final class OfflineLibrary {
       guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
       await heard(terms.offered ? true : nil, ask)
       guard terms.offered else { return .stopped(.notOffered) }
+      guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
+      if let refusal = terms.facts.refusal(now: device.now()), refusal != .noVersion {
+        handle(.refused(refusal), artifactID: spaceID, shelf: shelf)
+        return .stopped(refusal)
+      }
+      if let saved = shelves[origin]?.manifests[spaceID], !saved.facts.sameSharing(as: terms.facts) {
+        await suspend(spaceID, origin: origin)
+      }
       let found = try await Task.detached { try await backend.offlineSpace(id: spaceID) }.value
       guard let found else { return .stopped(.unknownServer) }
       space = found
@@ -796,18 +828,19 @@ final class OfflineLibrary {
     let items = space.index.members.filter { $0.id != spaceID }
     shelves[origin]?.spaces[spaceID]?.index = space.index.without(spaceID)
     if space.homeIsIndex, !holdsList(spaceID, space.index, origin: origin) {
-      if let question = shelves[origin]?.spaces[spaceID]?.question(sizes: [], metered: isMetered) {
+      if let question = shelves[origin]?.spaces[spaceID]?.question(sizes: [], list: 0, metered: isMetered) {
         return .asking(question)
       }
       shelves[origin]?.spaces[spaceID]?.savesList = true
-      let refusal = await saveNow(spaceID, shelf: shelf)
+      let refusal = await saveNow(spaceID, run: spaceID, shelf: shelf)
       guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
       shelves[origin]?.spaces[spaceID]?.savesList = false
+      if refusal == .metered { return .asking(.metered) }
       if let refusal { return .stopped(refusal) }
     }
     guard !space.homeIsIndex || shelves[origin]?.manifests[spaceID]?.kind == .manual else { return .stopped(nil) }
     for item in items where isKept(item.id, origin: origin) {
-      let owned = await setSpaces(item.id, adding: spaceID, shelf: shelf)
+      let owned = await changeOwners(item.id, shelf: shelf) { $0.union([spaceID]) }.value
       guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
       if owned { setMember(.saved, item.id, spaceID, origin) }
     }
@@ -816,16 +849,23 @@ final class OfflineLibrary {
       let sizes = items.compactMap { member in
         save.states[member.id] == .saved ? shelves[origin]?.manifests[member.id]?.size : nil
       }
-      if let question = save.question(sizes: sizes, metered: isMetered) { return .asking(question) }
+      let list = space.homeIsIndex ? shelves[origin]?.manifests[spaceID]?.size ?? 0 : 0
+      if let question = save.question(sizes: sizes, list: list, metered: isMetered) { return .asking(question) }
+      let left = save.acceptsSize ? total : min(total, max(0, spaceBudget - list - sizes.reduce(0, +)))
       setMember(.saving, item.id, spaceID, origin)
-      let refusal = await saveNow(item.id, shelf: shelf, nested: true, spaceID: spaceID)
+      let refusal = await saveNow(item.id, run: spaceID, shelf: shelf, nested: true, limit: left)
       guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
+      if refusal == .metered || (refusal == .tooLarge && left < total) {
+        setMember(.waiting, item.id, spaceID, origin)
+        shelves[origin]?.activity[item.id] = nil
+        return .asking(refusal == .metered ? .metered : .size(spaceBudget))
+      }
       if let refusal {
         setMember(.refused(refusal), item.id, spaceID, origin)
         if OfflineSpaceSave.ends(refusal) { return .stopped(refusal) }
       } else {
         var owned = isKept(item.id, origin: origin)
-        if owned { owned = await setSpaces(item.id, adding: spaceID, shelf: shelf) }
+        if owned { owned = await changeOwners(item.id, shelf: shelf) { $0.union([spaceID]) }.value }
         guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
         setMember(owned ? .saved : .waiting, item.id, spaceID, origin)
       }
@@ -847,11 +887,17 @@ final class OfflineLibrary {
     shelves[origin]?.spaces[spaceID]?.states[id] = state
   }
 
-  private func saveNow(_ artifactID: String, shelf: Shelf, nested: Bool = false, spaceID: String? = nil) async -> OfflineRefusal? {
+  private func saveNow(
+    _ artifactID: String, run spaceID: String, shelf: Shelf, nested: Bool = false, limit: Int? = nil
+  ) async -> OfflineRefusal? {
     let origin = shelf.account.origin
     guard current(shelf), shelves[origin]?.offered == true else { return .turnedOff }
     if shelves[origin]?.activity[artifactID] != .saving { shelves[origin]?.activity[artifactID] = nil }
-    save(artifactID, origin: origin, nested: nested, ofSpace: true, spaceID: spaceID)
+    let job = Job(
+      artifactID: artifactID, kind: .manual, asked: true, nested: nested, runID: spaceID,
+      spaceID: nested ? spaceID : nil, limit: limit,
+      acceptsMetered: shelves[origin]?.spaces[spaceID]?.acceptsMetered == true)
+    save(job, origin: origin)
     await captures[origin]?[artifactID]?.task.value
     guard current(shelf), case .refused(let refusal) = shelves[origin]?.activity[artifactID] else { return nil }
     return refusal
@@ -861,14 +907,17 @@ final class OfflineLibrary {
     while let task = spaceRuns.values.flatMap(\.values).first { await task.value }
   }
 
-  func save(
-    _ artifactID: String, origin: String, asking: Bool = false, nested: Bool = false, ofSpace: Bool = false, spaceID: String? = nil
-  ) {
+  func save(_ artifactID: String, origin: String, asking: Bool = false) {
+    save(Job(artifactID: artifactID, kind: .manual, asked: true), origin: origin, asking: asking)
+  }
+
+  private func save(_ job: Job, origin: String, asking: Bool = false) {
+    let artifactID = job.artifactID
     guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true || (asking && shelf.offered == nil),
       shelf.activity[artifactID] != .saving
     else { return }
     let paused = cancelAutomatic { _, _ in true }
-    startCapture(Job(artifactID: artifactID, kind: .manual, asked: true, nested: nested, ofSpace: ofSpace, spaceID: spaceID), shelf: shelf)
+    startCapture(job, shelf: shelf)
     for (other, job) in paused {
       if other == origin, job.artifactID == artifactID {
         if let wanted = waiting(job) { wait(wanted, origin: origin) }
@@ -891,6 +940,7 @@ final class OfflineLibrary {
     shelf.scope.advancePolicy(artifactID)
     shelf.scope.remove(artifactID: artifactID)
     shelves[origin]?.activity[artifactID] = nil
+    disown(artifactID, origin: origin)
     drop(artifactID, origin: origin)
   }
 
@@ -966,12 +1016,22 @@ final class OfflineLibrary {
       }
       return
     }
+    guard !job.ofSpace || job.acceptsMetered || !isMetered else {
+      finished(job, id: id, origin: origin)
+      shelves[origin]?.activity[artifactID] = .refused(.metered)
+      return
+    }
     let ask = latest.ask
     let metered = job.isAutomatic && network.expensive
     captures[origin]?[artifactID]?.metered = metered
-    let total = metered ? min(total, OfflineLimits.metered) : total
+    let total = min(job.limit ?? total, metered ? OfflineLimits.metered : total)
     let fetcher: any OfflineFetching =
-      job.isAutomatic ? OfflineBudget(fetcher(), limit: total, expensive: metered) : fetcher()
+      job.isAutomatic
+      ? OfflineBudget(fetcher(), limit: total, expensive: metered)
+      : job.ofSpace
+        ? OfflineBudget(
+          fetcher(), limit: total, expensive: job.acceptsMetered, constrained: job.acceptsMetered, reports: true)
+        : fetcher()
     defer { fetcher.finish() }
     let clock = OfflineServerClock()
     let promotes = !job.isAutomatic && base?.kind == .automatic && base?.suspended == false

@@ -11,6 +11,7 @@ final class OfflineSpaceTests: XCTestCase {
   private var backend = FakeOfflineBackend()
   private var fetcher = FakeFetcher()
   private var stores: [OfflineStore] = []
+  private var spaceBudget = OfflineSpaceSave.budget
 
   override func setUp() async throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-\(UUID().uuidString)")
@@ -47,7 +48,7 @@ final class OfflineSpaceTests: XCTestCase {
     let fetcher = fetcher
     return OfflineLibrary(
       store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { true }, freeBytes: { 1 << 40 }),
-      backend: { _ in backend }, fetcher: { fetcher }, replay: { _ in .complete }, lowPower: { false })
+      backend: { _ in backend }, fetcher: { fetcher }, replay: { _ in .complete }, lowPower: { false }, spaceBudget: spaceBudget)
   }
 
   private func begun() async -> OfflineLibrary {
@@ -267,6 +268,7 @@ final class OfflineSpaceTests: XCTestCase {
     let relaunched = await begun()
     XCTAssertEqual(relaunched.savedMembers("sp", origin: origin), ["a3"])
     relaunched.removeSpace("sp", origin: origin, members: true)
+    await relaunched.waitForOwners()
     XCTAssertEqual(kept(relaunched), ["sp2", "a1", "a2", "a4"])
     XCTAssertEqual(Set(relaunched.savedMembers("sp2", origin: origin)), ["a2", "a4"])
     relaunched.save("a4", origin: origin)
@@ -342,6 +344,127 @@ final class OfflineSpaceTests: XCTestCase {
     XCTAssertEqual(kept(relaunched), [])
   }
 
+  func testASpaceWithAWrittenHomeKeepsItsMembersUntilThePersonRemovesThem() async throws {
+    backend.setSpace("forecast", space(["a1", "a4"], isIndex: false))
+    let library = await begun()
+    await saveSpace(library)
+    library.saveSpace("forecast", origin: origin)
+    await settle(library)
+    XCTAssertFalse(kept(library).contains("forecast"))
+    let relaunched = await begun()
+    relaunched.removeSpace("sp", origin: origin, members: true)
+    await relaunched.waitForOwners()
+    XCTAssertEqual(kept(relaunched), ["a1", "a4"])
+    let again = await begun()
+    XCTAssertEqual(Set(again.savedMembers("forecast", origin: origin)), ["a1", "a4"])
+    again.removeMembers("forecast", origin: origin)
+    XCTAssertEqual(kept(again), [])
+  }
+
+  func testRemovingOnlyTheListEndsItsOwnershipAndKeepsTheArtifacts() async throws {
+    let library = await begun()
+    await saveSpace(library)
+    library.removeSpace("sp", origin: origin, members: false)
+    await library.waitForOwners()
+    let relaunched = await begun()
+    XCTAssertEqual(kept(relaunched), ["a1", "a2", "a3"])
+    XCTAssertEqual(relaunched.savedMembers("sp", origin: origin), [])
+    XCTAssertNil(relaunched.copy("a1", origin: origin)?.manifest.savedBySpace)
+  }
+
+  func testAPageOfASavedListLeadsBackToTheList() async throws {
+    backend.setPages([("pg_1", 1)])
+    fetcher.answer("/p/share1/pages/pg_1/v/1/embed", Data("<p>page</p>".utf8), type: "text/html")
+    let library = await begun()
+    await saveSpace(library)
+    let manifest = try XCTUnwrap(library.copy("sp", origin: origin)?.manifest)
+    for home in [nil, "home", "ap_home"] as [String?] {
+      XCTAssertEqual(
+        OfflineLink.of(.showPage(home, fragment: nil, version: nil), manifest: manifest),
+        .page(nil, fragment: nil, version: nil))
+      XCTAssertEqual(OfflineLink.of(.showPage(home, fragment: nil, version: 3), manifest: manifest), .notSaved)
+    }
+    let fallback = OfflineFallback(sleep: { _ in })
+    let attempt = await fallback.begin(
+      library, artifactID: "sp", origin: origin, pageID: nil, pinned: nil, patient: true)
+    XCTAssertTrue(fallback.failed(attempt, APIError.transport("gone")))
+    XCTAssertNotNil(fallback.index)
+    XCTAssertTrue(fallback.showPage("pg_1"))
+    XCTAssertEqual(fallback.content?.document.pageID, "pg_1")
+    XCTAssertNil(fallback.index)
+    XCTAssertTrue(fallback.showPage(nil))
+    XCTAssertNil(fallback.content)
+    XCTAssertNil(fallback.reader)
+    XCTAssertEqual(fallback.index?.members.count, 3)
+    fallback.close()
+  }
+
+  func testTheMemberThatWouldPassTheBudgetIsStoppedBeforeItsCommitAndAsked() async throws {
+    let page = Data("<p>home</p>".utf8)
+    spaceBudget = page.count * 2 + 1
+    backend.setSpace("sp", space(["a1", "a2"]))
+    let library = await begun()
+    await saveSpace(library)
+    XCTAssertEqual(state(library)?.phase, .finished)
+    backend.setSpace("sp", space(["a1", "a2", "a3"]))
+    spaceBudget = page.count * 3 - 1
+    let next = await begun()
+    await saveSpace(next)
+    XCTAssertEqual(state(next)?.phase, .asking(.size(spaceBudget)))
+    XCTAssertEqual(kept(next), ["sp", "a1", "a2"])
+    XCTAssertEqual(state(next)?.states["a3"], .waiting)
+    XCTAssertNil(next.activity("a3", origin: origin))
+    next.saveSpace("sp", origin: origin, accepting: .size(spaceBudget))
+    await settle(next)
+    XCTAssertEqual(state(next)?.phase, .finished)
+    XCTAssertEqual(kept(next), ["sp", "a1", "a2", "a3"])
+  }
+
+  func testAMemberNeverUsesMeteredDataWithoutConsentAlsoWhenTheNetworkSwitchesMeanwhile() async throws {
+    let library = await begun()
+    await saveSpace(library)
+    XCTAssertFalse(fetcher.allowsMetered.isEmpty)
+    XCTAssertFalse(fetcher.allowsMetered.contains(true))
+    library.removeSpace("sp", origin: origin, members: true)
+    fetcher.fail(
+      "/p/share1/v/3/embed",
+      URLError(.notConnectedToInternet, userInfo: [NSURLErrorNetworkUnavailableReasonKey: 1]))
+    await saveSpace(library)
+    XCTAssertEqual(state(library)?.phase, .asking(.metered))
+    XCTAssertEqual(kept(library), ["sp"])
+    fetcher.fail("/p/share1/v/3/embed", nil)
+    let gate = Pass()
+    defer { gate.open() }
+    let reads = backend.reads
+    backend.onRead { count in if count == reads + 1 { await gate.wait() } }
+    library.save("a9", origin: origin)
+    try await until { gate.arrived }
+    library.saveSpace("sp", origin: origin)
+    try await until { self.state(library)?.states["a1"] == .saving }
+    let requests = fetcher.requests.count
+    library.apply(OfflineNetwork(expensive: true))
+    gate.open()
+    await settle(library)
+    XCTAssertEqual(state(library)?.phase, .asking(.metered))
+    XCTAssertEqual(fetcher.requests.count, requests + 1)
+    XCTAssertEqual(kept(library), ["sp", "a9"])
+  }
+
+  func testAPasswordMetWhileSavingAgainRemovesTheListAtOnceAndKeepsTheMembers() async throws {
+    let library = await begun()
+    await saveSpace(library)
+    for (key, value) in [("password_active", JSONValue.bool(true)), ("status", .string("trashed"))] {
+      backend.set(key, value)
+      await saveSpace(library)
+      XCTAssertNil(library.index("sp", origin: origin))
+      XCTAssertEqual(kept(library), ["a1", "a2", "a3"])
+      backend.set("password_active", .bool(false))
+      backend.set("status", .string("final"))
+      await saveSpace(library)
+      XCTAssertNotNil(library.index("sp", origin: origin))
+    }
+  }
+
   func testAMeteredNetworkAsksFirstAndTheSizeQuestionComesBeforeTheNextMember() async throws {
     let library = await begun()
     library.apply(OfflineNetwork(expensive: true))
@@ -351,12 +474,13 @@ final class OfflineSpaceTests: XCTestCase {
     library.saveSpace("sp", origin: origin, accepting: .metered)
     await settle(library)
     XCTAssertEqual(state(library)?.phase, .finished)
+    XCTAssertTrue(fetcher.allowsMetered.allSatisfy { $0 })
     var save = OfflineSpaceSave(index: space(Array(repeating: "x", count: 100)).index)
-    XCTAssertNil(save.question(sizes: [1 << 20, 1 << 20], metered: false))
-    XCTAssertEqual(save.question(sizes: [6 << 20, 6 << 20, 6 << 20], metered: false), .size(600 << 20))
-    XCTAssertEqual(save.question(sizes: [501 << 20], metered: false), .size(501 << 20))
+    XCTAssertNil(save.question(sizes: [1 << 20, 1 << 20], list: 0, metered: false))
+    XCTAssertEqual(save.question(sizes: [6 << 20, 6 << 20, 6 << 20], list: 0, metered: false), .size(600 << 20))
+    XCTAssertEqual(save.question(sizes: [501 << 20], list: 0, metered: false), .size(501 << 20))
     save.acceptsSize = true
-    XCTAssertNil(save.question(sizes: [501 << 20], metered: false))
+    XCTAssertNil(save.question(sizes: [501 << 20], list: 0, metered: false))
   }
 
   func testRemovingTheListKeepsTheMembersUnlessThePersonChoosesThemToo() async throws {

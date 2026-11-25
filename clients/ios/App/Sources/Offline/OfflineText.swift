@@ -110,12 +110,16 @@ enum OfflineText {
   static let spaceStarting = "Saving the Space…"
 
   static func spaceSize(_ bytes: Int) -> String {
-    "The artifacts of this Space need about \(size(bytes)) on this phone. Continue?"
+    "The artifacts of this Space need \(size(bytes)) or more on this phone. Continue?"
   }
 
   static func spaceRunning(_ saved: Int, of total: Int) -> String { "Saving \(saved) of \(total)" }
 
   static func spaceSaved(_ saved: Int, of total: Int) -> String { "\(saved) of \(total) saved on this phone" }
+
+  static func removeMembers(_ count: Int) -> String {
+    count == 1 ? "Remove its saved artifact" : "Remove its \(count) saved artifacts"
+  }
 
   static func removeListAndMembers(_ count: Int) -> String {
     count == 1 ? "Remove the list and its saved artifact" : "Remove the list and its \(count) saved artifacts"
@@ -232,6 +236,7 @@ enum OfflineText {
     case .protection: cannotShow
     case .offline: "The server could not be reached. Try again when you have a connection."
     case .busy: "The server is busy. Try again in a moment."
+    case .metered: spaceMetered
     case .denied: "You cannot open this artifact any more, so it was not saved."
     }
   }
