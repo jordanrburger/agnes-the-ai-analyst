@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from app.chat.answer_views import view_markdown, views_to_markdown
+from app.chat.answer_views import has_view, view_markdown, views_to_markdown
 from app.chat.reply_cards import Chart, Fields, Heading, Table, build_reply_card
 
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
@@ -60,6 +60,9 @@ def test_a_view_becomes_native_card_elements_for_slack_and_teams():
     chart = next(e for e in card.elements if isinstance(e, Chart))
     assert {s.name for s in chart.series} == {"CZ", "DE"}
     assert "agnes-view" not in repr(card.elements)
+    assert has_view(f"Lead.\n\n{_fence(KPI)}")
+    assert not has_view("Mentions agnes-view in prose only.")
+    assert not has_view('Lead.\n\n```agnes-view\n{"blocks": "not a list"\n```')
 
 
 def test_controls_and_actions_have_no_text_form():

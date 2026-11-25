@@ -240,7 +240,8 @@ export const AssistantMessage = ({
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
   const apps = next && !live ? dataAppsOf(message.parts) : []
-  const card = hasView(messageText(message.parts)) ? null : cardOf(message)
+  const card = cardOf(message)
+  const viewed = card !== null && hasView(messageText(message.parts))
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
     : -1
@@ -398,6 +399,7 @@ export const AssistantMessage = ({
             claims={claims}
             citations={citations}
             anchor={message.id}
+            tile={!viewed}
           />
         </ViewHostProvider>
       )

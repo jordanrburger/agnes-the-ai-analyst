@@ -1,4 +1,4 @@
-import { VIEW_LANGUAGE } from './schema'
+import { parseView, VIEW_LANGUAGE } from './schema'
 
 const SEALED = new RegExp(`^\\s*(\`{3,}|~{3,})${VIEW_LANGUAGE}[^\\n]*\\n([\\s\\S]*?)\\n\\1\\s*$`)
 const ANY = new RegExp(
@@ -39,4 +39,4 @@ export const viewKeyOf = (source: string): string => {
 }
 
 export const hasView = (text: string): boolean =>
-  splitViews(text).some((piece) => piece.kind === 'view')
+  splitViews(text).some((piece) => piece.kind === 'view' && parseView(piece.source) !== null)

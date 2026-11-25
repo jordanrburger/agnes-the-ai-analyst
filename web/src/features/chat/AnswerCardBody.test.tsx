@@ -20,7 +20,7 @@ const card: AnswerCardData = {
 
 const claims = [{ kind: 'table' as const, ref: 'crm_opportunities', verified: true }]
 
-const renderBody = (text: string, headline: string | null, onOpen = vi.fn()) => {
+const renderBody = (text: string, headline: string | null, onOpen = vi.fn(), tile = true) => {
   render(
     <TooltipProvider>
       <AnswerCardBody
@@ -30,6 +30,7 @@ const renderBody = (text: string, headline: string | null, onOpen = vi.fn()) => 
         claims={claims}
         citations={{ onOpen }}
         anchor="m1"
+        tile={tile}
       />
     </TooltipProvider>,
   )
@@ -50,6 +51,15 @@ describe('AnswerCardBody', () => {
     const basedOn = screen.getByRole('region', { name: 'Based on' })
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
+  })
+
+  it('keeps what the answer is based on but drops the number tile when a view shows the figures', () => {
+    renderBody(ANSWER, HEADLINE, vi.fn(), false)
+
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.getByText(/Revenue was/)).toBeInTheDocument()
+    const basedOn = screen.getByRole('region', { name: 'Based on' })
+    expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
   })
 
   it('opens the claim a bullet cites and drops a citation with no claim', async () => {

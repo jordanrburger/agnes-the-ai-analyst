@@ -27,9 +27,13 @@ options, a list of steps or three or more figures means a row above applies, so
 turn that part into a view. It is fine for an answer to be one or two sentences
 plus the view.
 
-When you write a `metrics` block, leave the `headline`, `kpi`, `period` and
-`compare` lines out of the `sources` block: the view replaces the answer card.
-Keep the `table`, `metric` and `assumption` lines.
+An answer that gets a view is one the answer card rules already leave out
+(several figures, a table, a list, a breakdown, a trend), so write no
+`headline`, `kpi`, `period`, `compare` or `filter` lines with it. Keep the rest
+of the `sources` block: the `table`, `metric` and `assumption` lines. A filter
+you would have put on the card becomes an `assumption` line with its `origin`,
+so the reader still sees it under the answer. Put the period in the view's
+title or summary.
 
 One view per answer, at most. Always lead with one or two sentences that give the
 answer itself; the view holds the material, and the prose must not repeat it.

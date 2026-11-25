@@ -10,6 +10,7 @@ describe('view fences', () => {
     expect(hasView(answer)).toBe(true)
     expect(hasView('Lead.\n\n```agnes-view\n{"blocks": [')).toBe(false)
     expect(hasView('Just prose with a ```flint``` mention.')).toBe(false)
+    expect(hasView('Lead.\n\n```agnes-view\n{"blocks": "not a list"}\n```')).toBe(false)
   })
 
   it('splits text around a view', () => {

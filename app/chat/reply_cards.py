@@ -536,7 +536,12 @@ def _linked(element: Element, claims: list[Mapping[str, Any]], web_base: str) ->
 
 
 def with_answer_card(
-    card: ReplyCard, sources: Mapping[str, Any] | None, *, chooser: str = "Agnes", web_base: str = ""
+    card: ReplyCard,
+    sources: Mapping[str, Any] | None,
+    *,
+    chooser: str = "Agnes",
+    web_base: str = "",
+    with_metric: bool = True,
 ) -> ReplyCard:
     answer = sources.get("card") if isinstance(sources, Mapping) else None
     if not isinstance(answer, Mapping) or not answer.get("value") or not answer.get("label"):
@@ -556,4 +561,5 @@ def with_answer_card(
         headline, rest = split
         head = [Text(markdown=headline)]
         elements = ([Text(markdown=rest)] if rest else []) + elements[1:]
-    return replace(card, elements=(*head, metric, *elements, Note(text=based_on(answer, chooser))))
+    shown = (metric,) if with_metric else ()
+    return replace(card, elements=(*head, *shown, *elements, Note(text=based_on(answer, chooser))))

@@ -15,6 +15,7 @@ export const AnswerCardBody = ({
   claims,
   citations,
   anchor,
+  tile = true,
 }: {
   card: AnswerCardData
   text: string
@@ -22,6 +23,7 @@ export const AnswerCardBody = ({
   claims: readonly SourceClaim[]
   citations: Citations | undefined
   anchor: string
+  tile?: boolean
 }) => {
   const { markdown: linked, cited } = linkBulletSources(text, claims)
   const split = splitHeadline(linked, card.headline)
@@ -54,7 +56,7 @@ export const AnswerCardBody = ({
   return (
     <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
       {split && <AnswerMarkdown text={split.headline} streaming={false} components={components} />}
-      <AnswerCardTile card={card} />
+      {tile && <AnswerCardTile card={card} />}
       {body && <AnswerMarkdown text={body} streaming={false} rawSvg components={components} />}
       <AnswerBasedOn card={card} chooser={chooser} />
     </div>

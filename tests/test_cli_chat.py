@@ -311,7 +311,9 @@ class TestChatStop:
         assert "t9: requested" not in result.output
 
     def test_stop_says_so_when_nothing_is_running(self):
-        status = _resp(200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]})
+        status = _resp(
+            200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]}
+        )
         with (
             patch("cli.commands.chat.api_get", return_value=status),
             patch("cli.commands.chat.api_post") as mock_post,
@@ -599,6 +601,18 @@ EVENTS_TRAILER_UNTERMINATED = [
     {"type": "RUN_FINISHED"},
 ]
 
+_VIEW_BODY = '{"title": "Revenue", "blocks": [{"type": "metrics", "items": [{"label": "October", "value": "1.04M"}]}]}'
+
+EVENTS_VIEW_SPLIT = [
+    {"type": "RUN_STARTED"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": "October was strong.\n\n``"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": "`agnes-vi"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": f"ew\n{_VIEW_BODY[:40]}"},
+    {"type": "TEXT_MESSAGE_CONTENT", "delta": f"{_VIEW_BODY[40:]}\n```\n\nMore later."},
+    {"type": "TEXT_MESSAGE_END", "content": f"October was strong.\n\n```agnes-view\n{_VIEW_BODY}\n```\n\nMore later."},
+    {"type": "RUN_FINISHED"},
+]
+
 EVENTS_ORDINARY_CODE_FENCE = [
     {"type": "RUN_STARTED"},
     {"type": "TEXT_MESSAGE_CONTENT", "delta": "See:\n\n``"},
@@ -623,6 +637,15 @@ class TestNextActionsTrailer:
         assert "Revenue was 4.2M." in result.output
         assert "next_actions" not in result.output
         assert "Break it down by country" not in result.output
+
+    def test_a_streamed_view_prints_as_text_not_json(self):
+        result = self._run_once(EVENTS_VIEW_SPLIT)
+        assert result.exit_code == 0
+        assert "October was strong." in result.output
+        assert "**October:** 1.04M" in result.output
+        assert "More later." in result.output
+        assert "agnes-view" not in result.output
+        assert '"blocks"' not in result.output
 
     def test_an_unterminated_opener_is_not_a_block_and_is_shown(self):
         """Same rule as every other implementation of this fence: stripping
@@ -763,7 +786,6 @@ class TestQuestionAnswerSerialization:
         from cli.commands.chat import _question_answer_from_line
 
         assert _question_answer_from_line(self.QUESTION, line) == expected
-
 
 
 class TestLineSource:
@@ -2486,8 +2508,6 @@ class TestTranscript:
             "\n"
             "</details>\n"
         )
-
-
 
 
 # ---------------------------------------------------------------------------

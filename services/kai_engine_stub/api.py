@@ -1210,6 +1210,8 @@ SCENARIOS: dict[str, list[dict]] = {
             "- notconnected: what are my open Linear issues?\n"
             "- askuser: build me a churn report\n"
             "- viewkpi: how did revenue do this month?\n"
+            "- viewcard: the same view with an answer card\n"
+            "- cardonly: an answer card with no view\n"
             "```\n"
         ),
         {"type": "finish"},
@@ -1701,6 +1703,35 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
         ),
         *_view_fence(_VIEW_KPI),
         _text("```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n"),
+        {"type": "finish"},
+    ],
+    "viewcard": [
+        _text("October revenue was 1.42M EUR, up 9% on September. CZ still brings in almost half.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text(
+            "```sources\n"
+            "headline: October revenue was 1.42M EUR, up 9% on September.\n"
+            "kpi: Revenue | 1.42M EUR | ↑ 9% vs September\n"
+            "period: October 2026\n"
+            "compare: September 2026\n"
+            "filter: paid orders only | origin: judgment\n"
+            "table: orders\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "cardonly": [
+        _text("October revenue was 1.42M EUR, up 9% on September. CZ still brings in almost half.\n\n"),
+        _text(
+            "```sources\n"
+            "headline: October revenue was 1.42M EUR, up 9% on September.\n"
+            "kpi: Revenue | 1.42M EUR | ↑ 9% vs September\n"
+            "period: October 2026\n"
+            "compare: September 2026\n"
+            "filter: paid orders only | origin: judgment\n"
+            "table: orders\n"
+            "```"
+        ),
         {"type": "finish"},
     ],
     "viewcompare": [
