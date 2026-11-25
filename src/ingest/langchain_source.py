@@ -147,6 +147,6 @@ def _stored_ids(collection_id: str, prefix: str) -> set[str]:
 
 def _canonical(source: str) -> str:
     parts = urlsplit(source)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    if not parts.scheme or "://" not in source:
         return source
     return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path}"

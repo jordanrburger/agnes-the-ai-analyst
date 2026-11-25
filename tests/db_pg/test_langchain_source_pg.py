@@ -121,6 +121,18 @@ def test_pages_of_one_source_become_one_document_ambiguous_ids_fail_loudly_and_s
     assert document.stable_id == "docs:https://files.example.com/reports/q3.pdf"
     assert document.path == "files.example.com/reports/q3.pdf"
 
+    for raw, expected in (
+        ("s3://AKIA:topsecret@bucket/key.pdf?X-Amz-Signature=abc#frag", "docs:s3://bucket/key.pdf"),
+        ("ftp://user:pw@host:21/a/b.txt", "docs:ftp://host:21/a/b.txt"),
+        ("file:///data/a.pdf?token=zzz", "docs:file:///data/a.pdf"),
+    ):
+        (change,) = (
+            c
+            for c in LangChainSource(Loader(Page("t", {"source": raw})), CORPUS_ID, "docs").changes(None)
+            if not c.deleted
+        )
+        assert change.stable_id == expected
+
 
 def test_an_empty_listing_deletes_nothing_and_a_source_never_deletes_another_sources_documents(repos):
     sync_documents(_source(Page("kept text", {"source": "a"}), prefix="my_docs"), CORPUS_ID)
