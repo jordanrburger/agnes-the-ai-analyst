@@ -44,7 +44,7 @@ if (bootstrap.version)
     }),
   )
 const queryClient = createQueryClient()
-prepareOpenedAgent(queryClient, api, bootstrap.user.can_chat === true)
+prepareOpenedAgent(queryClient, api, bootstrap.user.can_chat === true, bootstrap.user.id)
 reloadQueriesWhenServerIsBack(queryClient)
 api.use(refreshAgentOnWrite(queryClient))
 watchIdentity(queryClient)
