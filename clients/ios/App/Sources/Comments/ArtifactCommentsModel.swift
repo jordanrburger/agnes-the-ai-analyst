@@ -27,6 +27,7 @@ final class ArtifactCommentsModel: Identifiable {
   private(set) var saved: OfflineCommentPage?
   private(set) var waiting: [WaitingComment] = []
   private(set) var denied = false
+  private(set) var discardFailed = false
   var disconnected = false
   @ObservationIgnored private let marksShownVersion: Bool
   @ObservationIgnored private let readSaved: (@MainActor () async -> OfflineCommentPage?)?
@@ -72,6 +73,11 @@ final class ArtifactCommentsModel: Identifiable {
 
   func isWaiting(anchor: PassageAnchor) -> Bool { waiting.contains { $0.anchor == anchor && isHere($0) } }
 
+  func outboxChanged() {
+    readWaiting()
+    for composer in composers.values { composer.sync() }
+  }
+
   func open(_ comment: WaitingComment) -> CommentRoute {
     let composer = composer(threadID: comment.place.threadID, anchor: comment.anchor)
     composer.restore()
@@ -80,13 +86,9 @@ final class ArtifactCommentsModel: Identifiable {
 
   func discard(_ comment: WaitingComment) {
     guard let drafts, drafts.sending(comment.key) == nil else { return }
-    if isHere(comment) {
-      let composer = composer(threadID: comment.place.threadID, anchor: comment.anchor)
-      composer.restore()
-      composer.editAgain()
-      composer.discard()
-    } else {
-      drafts.remove(comment.key)
+    discardFailed = !drafts.discard(comment.key)
+    if !discardFailed, isHere(comment) {
+      composers[ComposerKey(threadID: comment.place.threadID, anchor: comment.anchor)]?.forget()
     }
     readWaiting()
   }
@@ -115,6 +117,7 @@ final class ArtifactCommentsModel: Identifiable {
   }
 
   func moveToDocument(_ composer: CommentComposer) -> CommentMerge {
+    composer.sync()
     guard composer.mayMoveToDocument, let anchor = composer.shown.anchor else { return .busy }
     let outcome = self.composer(threadID: nil).receive(quote: anchor.exact, from: composer)
     if outcome == .merged { composer.discard() }

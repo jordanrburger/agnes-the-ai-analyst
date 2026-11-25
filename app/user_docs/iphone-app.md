@@ -354,14 +354,25 @@ saved by itself also not on mobile data and not in Low Power Mode. Comments that
 until they are refreshed. When the comments of an artifact take more than 8 MB, none are kept and the app says so.
 With a connection the panel switches to the current comments, also while a saved copy is on screen.
 
-You can write without a connection: a comment on the document or on a passage you select, or a reply. The button then
-reads **Save for later**. One comment is kept for the whole document, one for each passage and one reply for each
-comment. Nothing is posted by itself. Once there is a connection, the artifact shows how many comments are waiting;
-the panel lists them, and the artifact's row in **On this phone** shows the number. Open one and press **Post**. It is about the version you wrote it on; when you are reading another one,
-the box says so before **Post** and offers to comment on that version instead. When its
-passage is no longer in the text, you choose whether to comment on the whole document with the quote, keep it or
-discard it. To discard a waiting comment, swipe its row or hold it. A waiting comment stays when you remove the saved
-copy. It is removed when you sign out of that server, and 30 days after you last changed it.
+You can write without a connection: a comment on the document or on a passage you select, or a reply. Press **Send** and
+it says **Sends when you are online**: the app posts it by itself, oldest first, while the app is open, has a connection
+and you are signed in as the same person on the same server, also when you have since removed the saved copy. What you only typed, and what an older version of
+the app saved for later, says **Not sent** and is posted only after you press **Send** or **Post**. One comment is kept for the whole document, one for each
+passage and one reply for each comment. It is posted on the version you wrote it on. A short notice says when it was posted, and the comment shows among the others.
+
+Until then you can change or discard a waiting comment: open it, or swipe its row or hold it. A changed one waits for **Send** again
+and keeps its place in the order. While the app is posting it you cannot change or discard it. Waiting comments are listed in the
+artifact's comments, with their number in its row in **On this phone**, and all of them under **More**. A row says what happened:
+
+- **May not have been sent**: the connection was lost before the server answered. The app only looks whether it
+  arrived and never posts it a second time by itself; open it to check and to post it.
+- A reason, for example that commenting is no longer open to you, the artifact is in the trash, the version or the passage is
+  gone, or the server no longer offers saved copies: the text is kept and the app stops trying. Open it to change it and press **Post**, or copy its text under **More**. When the passage is
+  no longer in the text, you choose whether to comment on the whole document with the quote, keep it or discard it.
+- **Too many comments for now**: the app tries again later by itself.
+
+Waiting comments are removed when you post or discard them and when you sign out of that server; the question before signing out says how many.
+One you pressed **Send** on never expires; one that says **Not sent** and was never sent is removed 30 days after you last changed it.
 
 A Space that opens on its list is saved with **Save for offline** in its **More** menu, or with a swipe: the list, and every artifact in
 it that you can read and that can be saved, one after another, at most 100. The Space shows **Saving 8 of 14**; you can stop, and **Save for offline**
@@ -439,7 +450,7 @@ Choose a comment to read its replies and to reply. **Comment on the whole
 document** writes a new one; the line above the box says which artifact, Page
 and version it is about. Type `@` and the first letters of a name to mention
 someone who can read the comment; the people you mention show as labels you can
-remove. Nothing is sent until you press **Post**. Pictures in comments are not
+remove. Nothing is sent until you press **Post**, or **Send** without a connection. Pictures in comments are not
 shown in the app, and a link asks before it opens.
 
 An Editor can choose **Mark addressed** (in the current version, with an
@@ -447,7 +458,8 @@ optional note), **Dismiss** or **Reopen**; you can **Withdraw** your own open
 comment. Deleting a comment and adding pictures stay on the web.
 
 A comment you have not posted is kept on this iPhone until you post it or sign
-out of that server, or for 30 days after you last changed it. If the connection
+out of that server, or for 30 days after you last changed it; one you pressed **Send**
+on without a connection has no such limit. If the connection
 drops while a comment is being posted, the app checks whether it arrived
 instead of sending it again, and says what it found; **Try again** checks once
 more first. If you may not comment, the app shows the comments you can see

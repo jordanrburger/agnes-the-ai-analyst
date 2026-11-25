@@ -14,6 +14,9 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
   var hold: CheckedContinuation<Void, Never>?
   var holdsPosts = false
   var people: [CommentPerson] = []
+  var takesLater = true
+  var laterError: Error?
+  private(set) var asked: [String] = []
   private(set) var posted: [(target: CommentTarget, body: String, mentions: [String])] = []
   private(set) var reads = 0
   private(set) var replied: [String] = []
@@ -77,6 +80,11 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
   func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] { people }
   func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int? { 5 }
   func accountID() async throws -> String { "me" }
+  func takesLaterComments(artifactID: String) async throws -> Bool {
+    asked.append(artifactID)
+    if let laterError { throw laterError }
+    return takesLater
+  }
 }
 
 enum Make {

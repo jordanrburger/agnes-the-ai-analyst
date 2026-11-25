@@ -131,6 +131,7 @@ struct ArtifactListView: View {
       .onAppear(perform: readWaiting)
       .onChange(of: path) { _, _ in readWaiting() }
       .onChange(of: scope) { _, _ in readWaiting() }
+      .onChange(of: app.commentDrafts.turn) { _, _ in readWaiting() }
       .task(id: ReloadKey(scope: scope, query: query)) {
         guard case .list(let listed) = scope, !model.shows(scope: listed, query: query) else { return }
         if !query.isEmpty {

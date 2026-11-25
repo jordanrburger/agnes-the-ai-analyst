@@ -4178,7 +4178,10 @@ copies on a phone.
 
 A saved copy also carries the comment threads of its Pages, read with `GET /api/artifacts/{id}/comments?all_pages=true`
 under the same permissions as everywhere; a `403` or `404` removes them from the phone. A comment written without a
-connection is a draft in the app and is posted only when the person presses Post online.
+connection is kept in the app. After the person pressed Send, the app posts it by itself through the same comment
+routes and permissions once it is open, online and signed in as that person, but only while `GET /api/artifacts/{id}` answers `offline_copies: true`;
+otherwise, and after a refusal, it stays on the phone for the person to post or discard. An unknown outcome is only looked up, never posted again by itself.
+A comment without that Send is posted only by hand.
 A Space that opens on its list is saved as that list (`GET /api/artifacts/{id}/space-index`) and, as separate copies, the
 members the person may read, at most 100 and never the members of a Space inside it.
 

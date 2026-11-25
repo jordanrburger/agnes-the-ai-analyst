@@ -145,6 +145,31 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
+final class SendWitness: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  private static let unsent: Set<URLError.Code> = [
+    .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed,
+    .internationalRoamingOff,
+  ]
+  private let lock = NSLock()
+  private var created: URLSessionTask?
+
+  func neverLeft(_ error: Error) -> Bool {
+    guard let code = (error as? URLError)?.code, Self.unsent.contains(code) else { return false }
+    return lock.withLock { created?.countOfBytesSent == 0 }
+  }
+
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    lock.withLock { created = task }
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    RedirectGuard.redirected(request, from: response.url ?? task.currentRequest?.url)
+  }
+}
+
 final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
   static let shared = StayingGuard()
 
@@ -518,14 +543,15 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       ])
     }
     if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
-    _ = try await send("POST", Self.commentsPath(target.artifactID), body: .object(fields))
+    _ = try await send("POST", Self.commentsPath(target.artifactID), body: .object(fields), witness: SendWitness())
   }
 
   func postReply(artifactID: String, threadID: String, body: String, mentions: [String]) async throws {
     var fields: [String: JSONValue] = ["body": .string(body)]
     if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
     _ = try await send(
-      "POST", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))/replies", body: .object(fields))
+      "POST", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))/replies", body: .object(fields),
+      witness: SendWitness())
   }
 
   func setCommentStatus(
@@ -554,6 +580,10 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     let value = try await send("GET", "/api/me")
     guard let id = value["account_id"]?.stringValue, !id.isEmpty else { throw APIError.invalidResponse }
     return id
+  }
+
+  func takesLaterComments(artifactID: String) async throws -> Bool {
+    try await artifact(id: artifactID).offlineCopies == true
   }
 
   private static func commentsPath(_ artifactID: String) -> String {
@@ -710,7 +740,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   private func send(
-    _ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil
+    _ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil, witness: SendWitness? = nil
   ) async throws -> JSONValue {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw APIError.invalidResponse
@@ -732,8 +762,9 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await session.data(for: request, delegate: RedirectGuard.shared)
+      (data, response) = try await session.data(for: request, delegate: witness ?? RedirectGuard.shared)
     } catch {
+      if witness?.neverLeft(error) == true { throw CommentNotSent() }
       throw APIError.transport(error.localizedDescription)
     }
     guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }

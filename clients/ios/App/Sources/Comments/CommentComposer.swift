@@ -14,14 +14,17 @@ protocol CommentsBackend: Sendable {
   func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson]
   func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int?
   func accountID() async throws -> String
+  func takesLaterComments(artifactID: String) async throws -> Bool
 }
 
 enum CommentOutcome: Equatable {
   case unauthorized
   case unknown
+  case notSent
   case refused(String)
 
   static func of(_ error: Error) -> CommentOutcome {
+    if error is CommentNotSent { return .notSent }
     guard let error = error as? APIError else { return .unknown }
     switch error {
     case .unauthorized: return .unauthorized
@@ -70,6 +73,9 @@ final class CommentComposer {
   @ObservationIgnored private let ready: () -> Bool
   @ObservationIgnored private let later: () -> Bool
   private var keptForLater = false
+  private var queueing: CommentQueueing?
+  @ObservationIgnored private var seen: Int?
+  @ObservationIgnored private let now: () -> Date
   private(set) var savedCount = 0
   var passageGone = false
   @ObservationIgnored private let onPosted: () async -> Void
@@ -87,8 +93,9 @@ final class CommentComposer {
     shown: CommentTarget, threadID: String?, backend: any CommentsBackend, drafts: CommentDraftScope?,
     ready: @escaping () -> Bool, later: @escaping () -> Bool = { false }, onPosted: @escaping () async -> Void,
     onRefused: @escaping () async -> Void, onUnauthorized: @escaping () -> Void,
-    checkDelays: [Duration] = [.zero, .seconds(2), .seconds(5)]
+    checkDelays: [Duration] = [.zero, .seconds(2), .seconds(5)], now: @escaping () -> Date = Date.init
   ) {
+    self.now = now
     self.shown = shown
     self.threadID = threadID
     target = shown
@@ -100,6 +107,7 @@ final class CommentComposer {
     self.onRefused = onRefused
     self.onUnauthorized = onUnauthorized
     self.checkDelays = checkDelays
+    seen = drafts?.revision(key)
   }
 
   private var key: CommentDraftKey {
@@ -122,11 +130,59 @@ final class CommentComposer {
 
   var canSave: Bool { phase == .editing && hasText && !tooLong && !tooManyMentions && drafts?.isOpen == true }
 
-  func saveForLater() {
-    guard savesForLater, canSave else { return }
+  var isQueued: Bool { queueing?.state == .queued }
+
+  var mayHaveBeenSent: Bool { attempt != nil }
+
+  var turn: Int { drafts?.turn ?? 0 }
+
+  private var isBehind: Bool { drafts.map { $0.revision(key) != seen } ?? false }
+
+  private var isTaken: Bool { work == nil && drafts?.sending(key) != nil }
+
+  func sendLater() {
+    guard savesForLater, canSave, !isQueued else { return }
+    guard !isBehind, !isTaken else { return sync() }
     cancelSuggestions()
     message = nil
-    if persist() { savedCount += 1 }
+    let before = queueing
+    let previous = keptForLater
+    queueing =
+      attempt == nil
+      ? CommentQueueing(queuedAt: before?.queuedAt ?? now())
+      : before?.moved(to: .held)
+    guard persist() else {
+      queueing = before
+      keptForLater = previous
+      message = CommentText.notQueued
+      return
+    }
+    savedCount += 1
+    if isQueued { drafts?.queued() }
+  }
+
+  func sync() {
+    guard isBehind || isTaken, work == nil else { return }
+    saving?.cancel()
+    saving = nil
+    draftFailed = false
+    phase = .editing
+    restore()
+  }
+
+  func forget() {
+    guard work == nil else { return }
+    saving?.cancel()
+    saving = nil
+    cancelSuggestions()
+    draftFailed = false
+    phase = .editing
+    adopt(nil)
+  }
+
+  private func hold() {
+    guard let queueing, queueing.state != .held else { return }
+    self.queueing = queueing.moved(to: .held)
   }
 
   var canSend: Bool {
@@ -136,10 +192,13 @@ final class CommentComposer {
 
   func edit(_ value: String) {
     guard phase == .editing, value != text else { return }
+    guard !isBehind, !isTaken else { return sync() }
+    let wasQueued = isQueued
     text = value
     readMentions()
     message = nil
-    scheduleSave()
+    hold()
+    if wasQueued { persist() } else { scheduleSave() }
     suggest()
   }
 
@@ -151,6 +210,7 @@ final class CommentComposer {
     guard phase == .editing else { return }
     target.version = shown.version
     message = nil
+    hold()
     persist()
   }
 
@@ -158,6 +218,7 @@ final class CommentComposer {
     guard phase == .editing, saving == nil, !draftFailed, work == nil, let drafts else { return }
     guard let other = drafts.sending(key) else {
       let draft = drafts.load(key)
+      seen = drafts.revision(key)
       if draft == current { return }
       return adopt(draft)
     }
@@ -173,6 +234,9 @@ final class CommentComposer {
   private func adopt(_ draft: CommentDraft?) {
     text = draft?.text ?? ""
     keptForLater = draft?.later ?? false
+    queueing = draft?.queueing
+    seen = drafts?.revision(key)
+    message = queueing?.state == .refused ? queueing?.reason : nil
     chosen = draft?.mentions ?? []
     removed = Set(draft?.removedMentions ?? [])
     readMentions()
@@ -194,6 +258,7 @@ final class CommentComposer {
       message = CommentText.cannotPost
       return
     }
+    guard !isBehind else { return sync() }
     flush()
     cancelSuggestions()
     message = nil
@@ -208,6 +273,7 @@ final class CommentComposer {
 
   func tryAgain() {
     guard !savesForLater, case .unconfirmed = phase, let drafts, drafts.isOpen, drafts.sending(key) == nil, let attempt else { return }
+    guard !isBehind else { return sync() }
     phase = .checking
     start { await self.resume(attempt) }
   }
@@ -215,6 +281,9 @@ final class CommentComposer {
   func editAgain() {
     guard case .unconfirmed = phase else { return }
     phase = .editing
+    guard queueing != nil else { return }
+    hold()
+    persist()
   }
 
   private func submit() async {
@@ -226,6 +295,7 @@ final class CommentComposer {
       let fresh = CommentAttempt(body: body, version: target.version, mentions: people, known: known)
       let previous = attempt
       attempt = fresh
+      queueing = queueing?.moved(to: .unconfirmed)
       guard persist() else {
         reopen(keeping: previous, message: CommentText.notSavedNotPosted)
         return
@@ -233,13 +303,13 @@ final class CommentComposer {
       await post(fresh, refusedKeeps: nil)
     } catch {
       switch CommentOutcome.of(error) {
-      case .unknown:
+      case .unknown, .notSent:
         reopen(keeping: attempt, message: CommentText.unreachableNotPosted)
       case .unauthorized:
         reopen(keeping: attempt, message: nil)
         onUnauthorized()
       case .refused(let text):
-        reopen(keeping: attempt, message: text)
+        reopen(keeping: attempt, message: text, refused: true)
         await onRefused()
       }
     }
@@ -252,6 +322,7 @@ final class CommentComposer {
     case .some(false) where drafts?.isOpen == true:
       guard isSame(earlier) else { return await submit() }
       attempt = earlier
+      queueing = queueing?.moved(to: .unconfirmed)
       guard persist() else {
         reopen(keeping: earlier, message: CommentText.notSavedNotPosted)
         return
@@ -264,7 +335,7 @@ final class CommentComposer {
   }
 
   private func isSame(_ earlier: CommentAttempt) -> Bool {
-    Self.identical(body, earlier.body) && Set(mentions.map(\.id)) == Set(earlier.mentions)
+    CommentDelivery.identical(body, earlier.body) && Set(mentions.map(\.id)) == Set(earlier.mentions)
       && (threadID != nil || earlier.version == target.version)
   }
 
@@ -286,6 +357,7 @@ final class CommentComposer {
     removed.remove(person.id)
     text = MentionToken.completing(text, with: label)
     readMentions()
+    hold()
     cancelSuggestions()
     persist()
   }
@@ -294,6 +366,7 @@ final class CommentComposer {
     guard phase == .editing else { return }
     removed.insert(person.id)
     readMentions()
+    hold()
     persist()
   }
 
@@ -338,7 +411,8 @@ final class CommentComposer {
     else { return .mentionsConflict }
     cancelSuggestions()
     if !hasText, let other { target.version = other.target.version }
-    if other?.keptForLater == true { keptForLater = true }
+    if other?.keptForLater == true || other?.queueing != nil { keptForLater = true }
+    hold()
     text = merged
     chosen = joined
     removed = silent
@@ -347,7 +421,8 @@ final class CommentComposer {
   }
 
   func discard() {
-    guard phase == .editing else { return }
+    guard phase == .editing, !isTaken else { return }
+    guard !isBehind else { return sync() }
     cancelSuggestions()
     text = ""
     mentions = []
@@ -356,6 +431,7 @@ final class CommentComposer {
     message = nil
     attempt = nil
     keptForLater = false
+    queueing = nil
     persist()
   }
 
@@ -375,29 +451,27 @@ final class CommentComposer {
 
   private func post(_ attempt: CommentAttempt, refusedKeeps kept: CommentAttempt?) async {
     do {
-      if let threadID {
-        try await backend.postReply(
-          artifactID: target.artifactID, threadID: threadID, body: attempt.body, mentions: attempt.mentions)
-      } else {
-        try await backend.postComment(target, body: attempt.body, mentions: attempt.mentions)
-      }
+      try await delivery.post(attempt)
       await finish()
     } catch {
       switch CommentOutcome.of(error) {
       case .unknown:
         await check(attempt, delays: checkDelays)
+      case .notSent:
+        reopen(keeping: kept, message: CommentText.unreachableNotPosted)
       case .unauthorized:
         reopen(keeping: kept, message: nil)
         onUnauthorized()
       case .refused(let text):
-        reopen(keeping: kept, message: text)
+        reopen(keeping: kept, message: text, refused: true)
         await onRefused()
       }
     }
   }
 
-  private func reopen(keeping kept: CommentAttempt?, message: String?) {
+  private func reopen(keeping kept: CommentAttempt?, message: String?, refused: Bool = false) {
     attempt = kept
+    queueing = queueing?.moved(to: refused ? .refused : .held, reason: refused ? message : nil)
     phase = .editing
     self.message = message
     persist()
@@ -418,9 +492,7 @@ final class CommentComposer {
 
   private func find(_ attempt: CommentAttempt) async -> Bool? {
     do {
-      let author = threadID == nil ? nil : try await backend.accountID()
-      let found = try await matches(attempt.body, version: attempt.version, author: author)
-      return found.contains { !attempt.known.contains($0) }
+      return try await delivery.find(attempt)
     } catch {
       if CommentOutcome.of(error) == .unauthorized { onUnauthorized() }
       return nil
@@ -428,21 +500,10 @@ final class CommentComposer {
   }
 
   private func matches(_ body: String, version: Int, author: String?) async throws -> [String] {
-    if let threadID {
-      let thread = try await backend.comment(artifactID: target.artifactID, threadID: threadID)
-      return thread.replies
-        .filter { Self.identical($0.body, body) && (author == nil || $0.authorID == author) }
-        .map(\.id)
-    }
-    var about = target
-    about.version = version
-    let listing = try await backend.comments(artifactID: about.artifactID, pageID: about.pageID)
-    return listing.threads.filter { about.matches($0) && Self.identical($0.body, body) }.map(\.id)
+    try await delivery.matches(body, version: version, author: author)
   }
 
-  private static func identical(_ left: String, _ right: String) -> Bool {
-    left.utf8.elementsEqual(right.utf8)
-  }
+  private var delivery: CommentDelivery { CommentDelivery(backend: backend, target: target, threadID: threadID) }
 
   private func finish() async {
     cancelSuggestions()
@@ -456,6 +517,7 @@ final class CommentComposer {
     message = nil
     target.version = shown.version
     keptForLater = false
+    queueing = nil
     drafts?.remove(key)
     draftFailed = false
     phase = .editing
@@ -477,13 +539,15 @@ final class CommentComposer {
     saving?.cancel()
     saving = nil
     guard let drafts, drafts.isOpen else { return false }
-    if !hasText { keptForLater = false } else if savesForLater { keptForLater = true }
-    if text.isEmpty, attempt == nil {
-      drafts.remove(key)
-      draftFailed = false
-      return true
+    guard !isBehind, !isTaken else {
+      draftFailed = true
+      return false
     }
-    draftFailed = !drafts.save(current, for: key)
+    if !hasText { keptForLater = false } else if savesForLater { keptForLater = true }
+    if !hasText, attempt == nil { queueing = nil }
+    draftFailed =
+      text.isEmpty && attempt == nil ? !drafts.remove(key) : !drafts.save(current, for: key)
+    drafts.block(draftFailed, key)
     return !draftFailed
   }
 
@@ -495,7 +559,8 @@ final class CommentComposer {
         PassageDraft(artifactID: shown.artifactID, pageID: shown.pageID, anchor: $0)
       },
       place: CommentPlace(artifactID: shown.artifactID, pageID: shown.pageID, threadID: threadID),
-      later: keptForLater ? true : nil)
+      later: keptForLater ? true : nil, queueing: queueing,
+      title: shown.artifactTitle.isEmpty ? nil : shown.artifactTitle)
   }
 
   private func cancelSuggestions() {

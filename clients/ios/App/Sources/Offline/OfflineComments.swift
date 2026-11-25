@@ -125,4 +125,5 @@ struct OfflineCommentsBackend: CommentsBackend {
   }
   func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int? { throw closed }
   func accountID() async throws -> String { throw closed }
+  func takesLaterComments(artifactID: String) async throws -> Bool { throw closed }
 }

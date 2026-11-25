@@ -184,16 +184,23 @@ private struct CommentListView: View {
             Button {
               panel.request = .waiting(comment)
             } label: {
-              WaitingCommentRow(comment: comment, here: model.isHere(comment))
+              WaitingCommentRow(comment: comment, here: model.isHere(comment), offline: model.savesForLater)
             }
             .buttonStyle(.plain)
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) { discardButton(comment) }
-            .contextMenu { discardButton(comment) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              if comment.state != .sending { discardButton(comment) }
+            }
+            .contextMenu { if comment.state != .sending { discardButton(comment) } }
           }
         } header: {
           Text(CommentText.waitingTitle)
         } footer: {
-          Text(model.savesForLater ? CommentText.waitingOffline : CommentText.waitingHint)
+          VStack(alignment: .leading, spacing: 4) {
+            if model.discardFailed { Text(CommentText.discardFailed).foregroundStyle(Paper.dangerInk) }
+            if model.waiting.contains(where: { $0.state == .notSent }) {
+              Text(model.savesForLater ? CommentText.waitingOffline : CommentText.waitingHint)
+            }
+          }
         }
         .listRowBackground(Paper.surface)
       }
@@ -270,7 +277,7 @@ private struct CommentListView: View {
       model.readWaiting()
     }
     .confirmationDialog(
-      CommentText.discardTitle,
+      discarding?.state == .unconfirmed ? CommentText.sentDiscardTitle : CommentText.discardTitle,
       isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
       titleVisibility: .visible, presenting: discarding
     ) { comment in
@@ -302,9 +309,18 @@ private struct CommentListView: View {
   }
 }
 
-private struct WaitingCommentRow: View {
+struct WaitingCommentRow: View {
   let comment: WaitingComment
   let here: Bool
+  let offline: Bool
+
+  private var ink: Color {
+    switch comment.state {
+    case .refused: Paper.dangerInk
+    case .unconfirmed: Paper.warnInk
+    default: Paper.textSecondary
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -317,6 +333,7 @@ private struct WaitingCommentRow: View {
         comment.place.threadID == nil ? nil : CommentText.reply, here ? nil : CommentText.otherPage,
       ])
       if !kind.isEmpty { Text(kind).font(.caption).foregroundStyle(Paper.textMuted) }
+      Text(CommentText.state(comment.state, offline: offline)).font(.caption).foregroundStyle(ink)
     }
     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     .contentShape(Rectangle())
@@ -633,7 +650,7 @@ struct CommentComposerView: View {
     }
     .onChange(of: composer.savedCount) { _, _ in
       focused = false
-      announce(CommentText.savedForLater)
+      announce(composer.isQueued ? CommentText.sendsWhenOnline : CommentText.keptUnconfirmed)
     }
     .onDisappear { composer.flush() }
     .onChange(of: composer.postedCount) { _, _ in if composer.threadID != nil { announce(CommentText.posted) } }
@@ -709,8 +726,12 @@ struct CommentComposerView: View {
     if let text = phaseText {
       Text(text).font(.footnote).foregroundStyle(Paper.textSecondary)
     }
-    if composer.savesForLater, composer.savedCount > 0, composer.hasText, !composer.draftFailed {
-      Text(CommentText.savedForLater).font(.footnote).foregroundStyle(Paper.textSecondary)
+    if composer.savesForLater, composer.phase == .editing, composer.hasText, !composer.draftFailed {
+      Text(
+        composer.isQueued
+          ? CommentText.sendsWhenOnline
+          : composer.mayHaveBeenSent ? CommentText.keptUnconfirmed : CommentText.notQueuedHint
+      ).font(.footnote).foregroundStyle(Paper.textSecondary)
     }
   }
 
@@ -735,11 +756,13 @@ struct CommentComposerView: View {
           .foregroundStyle(Paper.actionInk)
       } else if composer.savesForLater {
         Spacer()
-        Button(CommentText.saveForLater) { composer.saveForLater() }
-          .buttonStyle(.borderedProminent)
-          .tint(Paper.actionFill)
-          .foregroundStyle(Paper.actionInk)
-          .disabled(!composer.canSave)
+        if !composer.isQueued {
+          Button(CommentText.send) { composer.sendLater() }
+            .buttonStyle(.borderedProminent)
+            .tint(Paper.actionFill)
+            .foregroundStyle(Paper.actionInk)
+            .disabled(!composer.canSave)
+        }
       } else {
         Button {
           composer.startMention()

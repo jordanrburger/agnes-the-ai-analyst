@@ -178,6 +178,11 @@ struct ArtifactScreen: View {
     .onChange(of: app.offline.commentsRevision) { _, _ in
       if let comments, comments.isSaved { Task { await comments.reload() } }
     }
+    .onChange(of: app.commentDrafts.turn) { _, _ in comments?.outboxChanged() }
+    .onChange(of: app.outbox.posted) { _, posted in
+      guard let comments, posted?.artifactID == route.id, posted?.origin == offlineOrigin else { return }
+      Task { await comments.reload() }
+    }
     .onChange(of: comments?.isSaved == false ? comments?.listing : nil, initial: true) { _, listing in
       guard let listing, let offlineOrigin else { return }
       let ask = app.offline.ask(offlineOrigin)

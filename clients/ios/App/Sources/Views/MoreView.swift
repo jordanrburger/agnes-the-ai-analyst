@@ -26,6 +26,7 @@ struct MoreView: View {
   let session: AuthSession
   @State private var confirmingSignOut = false
   @State private var signingOut = false
+  @State private var waiting = 0
 
   var body: some View {
     NavigationStack {
@@ -50,6 +51,16 @@ struct MoreView: View {
               OfflineSettingsView(origin: session.origin)
             } label: {
               Label(OfflineText.settings, systemImage: "arrow.down.circle").foregroundStyle(Paper.text)
+            }
+            .listRowBackground(Paper.surface)
+          }
+        }
+        if waiting > 0 {
+          Section {
+            NavigationLink {
+              WaitingCommentsView(session: session)
+            } label: {
+              Label(CommentText.waiting(waiting), systemImage: "text.bubble").foregroundStyle(Paper.text)
             }
             .listRowBackground(Paper.surface)
           }
@@ -87,10 +98,14 @@ struct MoreView: View {
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.moreTitle)
+      .onAppear(perform: readWaiting)
+      .onChange(of: app.commentDrafts.turn) { _, _ in readWaiting() }
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     }
     .tint(Paper.action)
   }
+
+  private func readWaiting() { waiting = app.commentDrafts.scope(for: session).waiting.count }
 
   private func webRow(title: String, symbol: String, path: String, primary: Bool) -> some View {
     let target = app.api?.resolve(path)
