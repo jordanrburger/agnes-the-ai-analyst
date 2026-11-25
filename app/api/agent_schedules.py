@@ -40,7 +40,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.api.agent_runtime import ScheduleRunOut
 from app.api.agent_settings_change_out import AgentSettingsChangeOut
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat import agent_jobs
@@ -873,7 +873,7 @@ def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime
 
 
 @own_router.get("", response_model=OwnScheduleListOut)
-def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def list_own_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)):
     """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, None)

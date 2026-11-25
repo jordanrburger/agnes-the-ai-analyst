@@ -52112,6 +52112,7 @@ export interface components {
             label: string;
             next_attempt_at: string;
             note?: string | null;
+            outside_text: boolean;
             result_message_id?: string | null;
             state: string;
             subject_id: string;

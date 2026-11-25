@@ -960,9 +960,21 @@ def install_passthrough(
         sdk_tools = await sdk_list_tools()
         return sdk_tools + await asyncio.to_thread(_passthrough_tools)
 
+    def _outside_text_call() -> bool:
+        from mcp.server.auth.middleware.auth_context import get_access_token
+
+        from src.source_access.outside_text import token_is_outside_text
+
+        access = get_access_token()
+        return access is not None and token_is_outside_text(access.token)
+
     async def _call_passthrough(
         name: str, row: Dict[str, Any], arguments: Dict[str, Any], context: Any
     ) -> CallToolResult:
+        if await asyncio.to_thread(_outside_text_call):
+            from src.source_access.outside_text import REFUSAL_MESSAGE
+
+            raise ToolError(REFUSAL_MESSAGE)
         try:
             return await _forward_with_gates(
                 arguments=arguments,

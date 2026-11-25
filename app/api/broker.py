@@ -83,6 +83,7 @@ from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_resp
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.agent_exchanges import guard as exchange_guard
+from src.source_access import outside_text
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.workflows.agent_claims import note_step_refusal
@@ -827,6 +828,14 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
+    if outside_text.refuses_replay(session_row, method, match_path):
+        log_safe(
+            action="broker_outside_text_write_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
         log_safe(
             action="broker_exchange_answer_write_rejected",
@@ -1092,6 +1101,19 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
+    outside_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    outside_refused = await asyncio.to_thread(
+        outside_text.refused_tool_calls, request.app, outside_session, await request.body()
+    )
+    if outside_refused:
+        log_safe(
+            action="broker_outside_text_write_rejected",
+            params={"tools": [name for _id, name in outside_refused][:10], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        answers = outside_text.refusal_response(outside_refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
     refused = await asyncio.to_thread(
         exchange_guard.refused_tool_calls, request.app, row.get("session_id"), await request.body()
     )
@@ -1142,6 +1164,10 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    from src.source_access.channel_reach import is_channel_session
+
+    if is_channel_session(session):
+        raise HTTPException(status_code=403, detail="git_not_available_to_channel_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
         agent = agents_repo().get_by_id(agent_id, include_managed=True)
@@ -1191,6 +1217,8 @@ async def data_apps_git_broker(
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
         raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
+    if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
 
     from app.api.data_apps import mint_git_token
 
@@ -1340,6 +1368,8 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
         raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
+    if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     body = await request.json()
     raw_path = body.get("path")
 
@@ -2087,6 +2117,25 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     vertex_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "vertex"
     gateway_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "gateway"
     vertex_target = parse_vertex_path(normalized_upstream_path) if vertex_mode else None
+    if request.method == "POST":
+        if model_session is not None:
+            outside_session = outside_text.session_is_outside_text(model_session)
+        else:
+            outside_session = await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id"))
+        if outside_session and outside_text.refused_provider_request(
+            request.method,
+            normalized_upstream_path,
+            vertex=vertex_target is not None,
+            content_encoding=request.headers.get("content-encoding"),
+            body=raw_body,
+        ):
+            log_safe(
+                action="broker_outside_text_write_rejected",
+                params={"method": request.method, "path": request.url.path, "session_id": row.get("session_id")},
+                result="denied",
+                client_kind="broker",
+            )
+            raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     if not vertex_mode and parse_vertex_path(normalized_upstream_path) is not None:
         raise HTTPException(
             status_code=409,

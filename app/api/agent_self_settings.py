@@ -24,7 +24,7 @@ from app.api.agent_schedules import (
     view_zone,
 )
 from app.api.agent_settings_change_out import AgentSettingsChangeOut
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_agent_profiles_enabled
 from src.audit_helpers import log_safe
 from src.repositories import agent_schedules_repo, agent_settings_versions_repo, agents_repo, chat_session_repo
@@ -452,7 +452,7 @@ def _undo_proposal(
 
 
 @router.get("", response_model=OwnSettingsOut)
-def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def get_own_settings(principal: tuple[str, str, str] = Depends(require_reporting_session)):
     """The setup of the agent the calling session belongs to, for the agent itself: instructions, tone, priorities, schedules (stored UTC cadence plus `schedule_local` in the owner's time zone), connections with the account each runs with (`mode`), the owner's standing instructions and whether a `previous_version` exists for undo. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`); `404 agent_self_setup_disabled` while the switch is off."""
     agent, owner_id = _own_agent(principal)
     return settings_view(agent, owner_id)
