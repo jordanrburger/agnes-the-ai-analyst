@@ -4,15 +4,27 @@ import UIKit
 enum ScreenRoute: Hashable, Sendable {
   case agent(AgentRoute)
   case artifact(ArtifactRoute)
+  case space(ArtifactRoute)
+  case recent
+  case spaces
 
   var agentSlug: String? {
     if case .agent(let route) = self { return route.slug }
     return nil
   }
 
-  var artifactID: String? {
-    if case .artifact(let route) = self { return route.id }
-    return nil
+  var reader: ArtifactRoute? {
+    switch self {
+    case .artifact(let route), .space(let route): route
+    case .agent, .recent, .spaces: nil
+    }
+  }
+
+  var isListOnly: Bool { self == .recent || self == .spaces }
+
+  var isList: Bool {
+    if case .space = self { return true }
+    return isListOnly
   }
 }
 
@@ -20,6 +32,25 @@ struct ColumnSplit: Equatable {
   var vertical = false
   var listLength: CGFloat
   var gap: CGFloat
+
+  func frames(in bounds: CGRect) -> (list: CGRect, gap: CGRect, detail: CGRect) {
+    let length = vertical ? bounds.height : bounds.width
+    let list = min(listLength, length)
+    let space = min(gap, length - list)
+    let rest = length - list - space
+    guard vertical else {
+      return (
+        CGRect(x: bounds.minX, y: bounds.minY, width: list, height: bounds.height),
+        CGRect(x: bounds.minX + list, y: bounds.minY, width: space, height: bounds.height),
+        CGRect(x: bounds.minX + list + space, y: bounds.minY, width: rest, height: bounds.height)
+      )
+    }
+    return (
+      CGRect(x: bounds.minX, y: bounds.minY + rest + space, width: bounds.width, height: list),
+      CGRect(x: bounds.minX, y: bounds.minY + rest, width: bounds.width, height: space),
+      CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: rest)
+    )
+  }
 
   static let maxListWidth: CGFloat = 320
 
@@ -30,13 +61,14 @@ struct ColumnSplit: Equatable {
       let start = vertical ? division.minY : division.minX
       let end = vertical ? division.maxY : division.maxX
       if start >= length * 0.25, end <= length * 0.75 {
-        return ColumnSplit(vertical: vertical, listLength: start, gap: end - start)
+        return ColumnSplit(vertical: vertical, listLength: vertical ? length - end : start, gap: end - start)
       }
     }
     return ColumnSplit(listLength: min(maxListWidth, size.width * 0.4), gap: 1)
   }
 
-  static func read(_ proxy: GeometryProxy) -> ColumnSplit {
+  static func read(_ proxy: GeometryProxy, forced: CGRect? = nil) -> ColumnSplit {
+    if let forced { return make(size: proxy.size, divisions: [forced]) }
     var divisions: [CGRect] = []
     #if compiler(>=6.4)
       if #available(iOS 27.1, *) {
@@ -45,6 +77,103 @@ struct ColumnSplit: Equatable {
     #endif
     return make(size: proxy.size, divisions: divisions)
   }
+}
+
+private struct ColumnsLayout: Layout {
+  let split: ColumnSplit
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    guard subviews.count == 3 else {
+      for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+      return
+    }
+    let frames = split.frames(in: bounds)
+    for (view, frame) in zip(subviews, [frames.list, frames.gap, frames.detail]) {
+      view.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
+    }
+  }
+}
+
+@MainActor
+final class PlaceBook {
+  private var places: [String: ListPlace] = [:]
+
+  func place(_ key: String) -> ListPlace {
+    if let place = places[key] { return place }
+    let place = ListPlace()
+    places[key] = place
+    return place
+  }
+
+  func hold() { places.values.forEach { $0.hold() } }
+}
+
+private struct PlaceBookKey: EnvironmentKey {
+  static let defaultValue: PlaceBook? = nil
+}
+
+private struct OpensBesideKey: EnvironmentKey {
+  static let defaultValue: ((ScreenRoute) -> Void)? = nil
+}
+
+private struct SpaceBesideKey: EnvironmentKey {
+  static let defaultValue: String? = nil
+}
+
+private struct ForcedDivisionKey: EnvironmentKey {
+  static let defaultValue: CGRect? = nil
+}
+
+extension EnvironmentValues {
+  var placeBook: PlaceBook? {
+    get { self[PlaceBookKey.self] }
+    set { self[PlaceBookKey.self] = newValue }
+  }
+
+  var opensBeside: ((ScreenRoute) -> Void)? {
+    get { self[OpensBesideKey.self] }
+    set { self[OpensBesideKey.self] = newValue }
+  }
+
+  var spaceBeside: String? {
+    get { self[SpaceBesideKey.self] }
+    set { self[SpaceBesideKey.self] = newValue }
+  }
+
+  var forcedDivision: CGRect? {
+    get { self[ForcedDivisionKey.self] }
+    set { self[ForcedDivisionKey.self] = newValue }
+  }
+}
+
+struct PlacedList<Content: View>: View {
+  let key: String
+  var firstRow: String?
+  @ViewBuilder let content: Content
+  @Environment(\.placeBook) private var book
+
+  var body: some View {
+    if let place = book?.place(key) {
+      ScrollViewReader { proxy in
+        content
+          .coordinateSpace(name: ListPlaceSpace.name)
+          .environment(\.listPlace, place)
+          .onAppear { place.restore(firstRow: firstRow) { proxy.scrollTo($0, anchor: .top) } }
+      }
+    } else {
+      content
+    }
+  }
+}
+
+struct ListColumn {
+  let path: Binding<[ScreenRoute]>
+  let screen: (ScreenRoute) -> AnyView
+  let placeholder: AnyView?
 }
 
 @MainActor
@@ -125,7 +254,7 @@ private struct ListPlaceRow: ViewModifier {
   }
 }
 
-private enum ListPlaceSpace {
+enum ListPlaceSpace {
   static let name = "list-place"
 }
 
@@ -149,47 +278,56 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
   let firstRow: String?
   let emptyText: String
   let emptySymbol: String
+  var browse: ListColumn?
   @ViewBuilder let sidebar: Sidebar
   @ViewBuilder let detail: (ScreenRoute) -> Detail
   @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.forcedDivision) private var forcedDivision
   @State private var split = ColumnSplit(listLength: ColumnSplit.maxListWidth, gap: 1)
-  @State private var place = ListPlace()
+  @State private var places = PlaceBook()
   @State private var column = CommentsColumn()
 
   var body: some View {
     let columns = sizeClass == .regular
-    let layout = columns && split.vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-    layout {
+    ColumnsLayout(split: split) {
       if columns {
         let edges: Edge.Set = split.vertical ? [] : .trailing
-        NavigationStack { list.ignoresSafeArea(.container, edges: edges) }
+        listColumn(edges)
           .accessibilityHidden(column.shown != nil)
           .overlay {
             if let panel = column.shown { CommentsContent(panel: panel, container: .column, edges: edges) }
           }
-          .frame(width: split.vertical ? nil : split.listLength, height: split.vertical ? split.listLength : nil)
         Paper.border
           .frame(width: split.vertical ? nil : 1, height: split.vertical ? 1 : nil)
-          .frame(width: split.vertical ? nil : split.gap, height: split.vertical ? split.gap : nil)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
           .ignoresSafeArea()
       }
       NavigationStack(path: $path) {
         Group {
           if columns {
-            DetailPlaceholder(text: emptyText, symbol: emptySymbol)
+            placeholder
           } else {
             list
           }
         }
         .navigationDestination(for: ScreenRoute.self) { route in
-          detail(route)
-            .id(route)
-            .ignoresSafeArea(.container, edges: columns && !split.vertical ? .leading : [])
-            .navigationBarBackButtonHidden(columns && path.count == 1)
+          Group {
+            if !route.isListOnly {
+              detail(route)
+            } else if columns {
+              placeholder
+            } else {
+              browse?.screen(route)
+            }
+          }
+          .id(route)
+          .ignoresSafeArea(.container, edges: columns && !split.vertical ? .leading : [])
+          .navigationBarBackButtonHidden(columns && hidesBack(route))
         }
       }
     }
     .background(Paper.canvas.ignoresSafeArea())
+    .environment(\.placeBook, places)
     .environment(\.commentsColumn, columns ? column : nil)
     .onChange(of: path, initial: true) { _, path in column.pathChanged(path) }
     .onChange(of: column.shown != nil) { _, shown in
@@ -197,19 +335,41 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
         UIApplication.shared.sendAction(#selector(UISearchTextField.endSearchEditing), to: nil, from: nil, for: nil)
       }
     }
-    .onChange(of: sizeClass) { _, _ in place.hold() }
-    .onGeometryChange(for: ColumnSplit.self, of: ColumnSplit.read) { split = $0 }
+    .onChange(of: sizeClass) { _, _ in places.hold() }
+    .onGeometryChange(for: ColumnSplit.self) { [forcedDivision] in ColumnSplit.read($0, forced: forcedDivision) } action: {
+      split = $0
+    }
+  }
+
+  private func hidesBack(_ route: ScreenRoute) -> Bool {
+    route.isListOnly || path.count - path.prefix { $0.isListOnly }.count == 1
+  }
+
+  @ViewBuilder
+  private func listColumn(_ edges: Edge.Set) -> some View {
+    if let browse {
+      NavigationStack(path: browse.path) {
+        list.ignoresSafeArea(.container, edges: edges)
+          .navigationDestination(for: ScreenRoute.self) { route in
+            browse.screen(route).id(route).ignoresSafeArea(.container, edges: edges)
+          }
+      }
+    } else {
+      NavigationStack { list.ignoresSafeArea(.container, edges: edges) }
+    }
+  }
+
+  @ViewBuilder
+  private var placeholder: some View {
+    if let custom = browse?.placeholder {
+      custom
+    } else {
+      DetailPlaceholder(text: emptyText, symbol: emptySymbol)
+    }
   }
 
   private var list: some View {
-    ScrollViewReader { proxy in
-      sidebar
-        .coordinateSpace(name: ListPlaceSpace.name)
-        .environment(\.listPlace, place)
-        .onAppear {
-          place.restore(firstRow: firstRow) { proxy.scrollTo($0, anchor: .top) }
-        }
-    }
+    PlacedList(key: "list", firstRow: firstRow) { sidebar }
   }
 }
 
@@ -219,9 +379,10 @@ struct ListDetailRow<Label: View>: View {
   let open: () -> Void
   @ViewBuilder let label: Label
   @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.opensBeside) private var opensBeside
 
   var body: some View {
-    if sizeClass == .regular {
+    if sizeClass == .regular || opensBeside != nil {
       Button(action: open) {
         label.contentShape(Rectangle())
       }
@@ -234,7 +395,7 @@ struct ListDetailRow<Label: View>: View {
   }
 }
 
-private struct DetailPlaceholder: View {
+struct DetailPlaceholder: View {
   let text: String
   let symbol: String
 

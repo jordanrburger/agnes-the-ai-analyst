@@ -73,16 +73,59 @@ final class SpaceIndexModel {
   }
 }
 
+@MainActor
+final class SpaceIndexCache {
+  private var models: [String: SpaceIndexModel] = [:]
+
+  func model(_ spaceID: String) -> SpaceIndexModel {
+    if let model = models[spaceID] { return model }
+    let model = SpaceIndexModel()
+    models[spaceID] = model
+    return model
+  }
+
+  func keep(_ spaceIDs: Set<String>) { models = models.filter { spaceIDs.contains($0.key) } }
+}
+
+private struct SpaceIndexesKey: EnvironmentKey {
+  static let defaultValue: SpaceIndexCache? = nil
+}
+
+private struct ShownArtifactsKey: EnvironmentKey {
+  static let defaultValue: Set<String> = []
+}
+
+extension EnvironmentValues {
+  var spaceIndexes: SpaceIndexCache? {
+    get { self[SpaceIndexesKey.self] }
+    set { self[SpaceIndexesKey.self] = newValue }
+  }
+
+  var shownArtifacts: Set<String> {
+    get { self[ShownArtifactsKey.self] }
+    set { self[ShownArtifactsKey.self] = newValue }
+  }
+}
+
 struct SpaceIndexScreen: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.spaceIndexes) private var indexes
+  @Environment(\.opensBeside) private var opensBeside
+  @Environment(\.shownArtifacts) private var shownArtifacts
   let spaceID: String
   let api: AgnesAPI
   var stored: OfflineSpaceIndex?
   @State private var removing: String?
-  @State private var model = SpaceIndexModel()
+  @State private var own = SpaceIndexModel()
   @State private var loader: CoverLoader?
 
+  private var model: SpaceIndexModel { indexes?.model(spaceID) ?? own }
+
   var body: some View {
+    PlacedList(key: "space:" + spaceID) { list }
+  }
+
+  private var list: some View {
     List {
       content
     }
@@ -107,7 +150,7 @@ struct SpaceIndexScreen: View {
       }
       ForEach(stored.groups) { group in
         Section {
-          ForEach(group.items) { item in row(item).listRowBackground(Paper.surface) }
+          ForEach(group.items) { item in row(item).listRowBackground(background(item)) }
         } header: {
           if let label = group.label { Text(label) }
         }
@@ -145,7 +188,7 @@ struct SpaceIndexScreen: View {
           Section {
             ForEach(group.items) { item in
               row(item)
-                .listRowBackground(Paper.surface)
+                .listRowBackground(background(item))
                 .opacity(model.refreshing ? 0.5 : 1)
                 .onAppear {
                   if item.id == model.lastItemID { Task { await loadMore() } }
@@ -160,6 +203,10 @@ struct SpaceIndexScreen: View {
         }
       }
     }
+  }
+
+  private func background(_ item: SpaceIndexItem) -> Color {
+    opensBeside != nil && shownArtifacts.contains(item.id) ? Paper.actionTint : Paper.surface
   }
 
   @ViewBuilder
@@ -189,11 +236,18 @@ struct SpaceIndexScreen: View {
       activity: origin.flatMap { app.offline.activity(item.id, origin: $0) }, stored: stored != nil
     )
     .offlineSwipe(item.id, origin: origin)
+    .keepsListPlace(item.id)
     if stored != nil, copy == nil {
       label
     } else {
       let page = stored == nil ? nil : copy?.manifest.landing
-      NavigationLink(value: ScreenRoute.artifact(ArtifactRoute(id: item.id, title: item.title, pageID: page))) { label }
+      let route = ScreenRoute.artifact(ArtifactRoute(id: item.id, title: item.title, pageID: page))
+      if let opensBeside {
+        Button { opensBeside(route) } label: { label.contentShape(Rectangle()) }
+          .accessibilityAddTraits(shownArtifacts.contains(item.id) ? .isSelected : [])
+      } else {
+        NavigationLink(value: route) { label }
+      }
     }
   }
 
@@ -219,7 +273,7 @@ struct SpaceIndexRowView: View {
       CoverTile(loader: loader, coverURL: item.coverURL, kind: .page)
       VStack(alignment: .leading, spacing: 3) {
         Text(item.title)
-          .font(.system(size: 15, weight: .semibold))
+          .font(.subheadline.weight(.semibold))
           .foregroundStyle(item.locked ? Paper.textSecondary : Paper.text)
           .lineLimit(2)
         if let summary = item.summary {
@@ -230,12 +284,12 @@ struct SpaceIndexRowView: View {
         }
         if item.locked {
           Text(canRequest ? PhoneText.spaceIndexRequestAccess : PhoneText.spaceIndexLocked)
-            .font(.system(size: 13))
+            .font(.footnote)
             .foregroundStyle(canRequest ? Paper.action : Paper.textMuted)
             .lineLimit(1)
         } else if let stamp = RelativeStamp.text(item.updatedAt) {
           Text(stamp)
-            .font(.system(size: 13))
+            .font(.footnote)
             .foregroundStyle(Paper.textMuted)
             .lineLimit(1)
         }
@@ -256,4 +310,8 @@ struct SpaceIndexRowView: View {
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
   }
+}
+
+struct SpaceBesideNote: View {
+  var body: some View { DetailPlaceholder(text: PhoneText.chooseFromSpace, symbol: "rectangle.stack") }
 }

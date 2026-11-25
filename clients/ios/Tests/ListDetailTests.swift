@@ -226,7 +226,20 @@ final class ListDetailTests: XCTestCase {
     XCTAssertEqual(
       ColumnSplit.make(
         size: CGSize(width: 669, height: 951), divisions: [CGRect(x: 0, y: 456, width: 669, height: 40)]),
-      ColumnSplit(vertical: true, listLength: 456, gap: 40))
+      ColumnSplit(vertical: true, listLength: 455, gap: 40))
+  }
+
+  func testAHorizontalHingeLeavesTheReaderAboveTheListBelowAndNothingOverIt() {
+    let hinge = CGRect(x: 0, y: 456, width: 669, height: 40)
+    let bounds = CGRect(x: 0, y: 0, width: 669, height: 951)
+    let halfOpen = ColumnSplit.make(size: bounds.size, divisions: [hinge]).frames(in: bounds)
+    XCTAssertEqual(halfOpen.gap, hinge)
+    XCTAssertEqual(halfOpen.detail, CGRect(x: 0, y: 0, width: 669, height: 456))
+    XCTAssertEqual(halfOpen.list, CGRect(x: 0, y: 496, width: 669, height: 455))
+    let open = CGRect(x: 0, y: 0, width: 951, height: 669)
+    let book = ColumnSplit.make(size: open.size, divisions: [CGRect(x: 456, y: 0, width: 40, height: 669)]).frames(in: open)
+    XCTAssertEqual(book.list.maxX, 456)
+    XCTAssertEqual(book.detail.minX, 496)
   }
 
   @MainActor

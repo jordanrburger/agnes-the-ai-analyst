@@ -32,24 +32,26 @@ final class CoverLoader {
 enum ItemKind {
   case page
   case app
+  case space
 
   var symbol: String {
     switch self {
     case .page: "doc.text"
     case .app: "square.grid.2x2"
+    case .space: "rectangle.stack"
     }
   }
 
   var soft: Color {
     switch self {
-    case .page: Paper.kindPageSoft
+    case .page, .space: Paper.kindPageSoft
     case .app: Paper.kindAppSoft
     }
   }
 
   var mark: Color {
     switch self {
-    case .page: Paper.kindPageMark
+    case .page, .space: Paper.kindPageMark
     case .app: Paper.kindAppMark
     }
   }

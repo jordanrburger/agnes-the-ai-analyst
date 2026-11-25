@@ -1,0 +1,142 @@
+import AgnesCore
+import XCTest
+
+@testable import AgnesPhone
+
+final class ArtifactHomeTests: XCTestCase {
+  private func artifact(_ id: String) -> ScreenRoute { .artifact(ArtifactRoute(id: id, title: id)) }
+  private func space(_ id: String) -> ScreenRoute { .space(ArtifactRoute(id: id, title: id)) }
+  private func json(_ text: String) -> JSONValue { try! JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+
+  private func entry(_ id: String, _ seconds: TimeInterval, changed: Bool = false) -> RecentEntry {
+    RecentEntry(id: id, title: id, openedAt: Date(timeIntervalSince1970: seconds), changed: changed)
+  }
+
+  func testFoldingNeverChangesWhatTheReaderIsUnder() {
+    var browse = BrowsePath()
+    browse.open(.spaces)
+    browse.open(space("s"))
+    browse.open(artifact("a"))
+    let path = browse.path
+    browse.fold(wide: true)
+    XCTAssertEqual(browse.path, path)
+    XCTAssertEqual(browse.list, [.spaces, space("s")])
+    XCTAssertEqual(browse.spaceBeside, "s")
+    browse.open(artifact("b"))
+    XCTAssertEqual(browse.path, [.spaces, space("s"), artifact("b")])
+    browse.fold(wide: false)
+    XCTAssertEqual(browse.path, [.spaces, space("s"), artifact("b")])
+    XCTAssertNil(browse.spaceBeside)
+    browse.setPath([.spaces, space("s")])
+    XCTAssertEqual(browse.list, [.spaces, space("s")])
+  }
+
+  func testAListLeftWhileReadingComesBackOnlyAfterTheReaderIsClosed() {
+    var browse = BrowsePath()
+    browse.fold(wide: true)
+    browse.open(artifact("a"))
+    browse.open(.recent)
+    XCTAssertEqual(browse.path, [artifact("a")])
+    browse.fold(wide: false)
+    XCTAssertEqual(browse.path, [artifact("a")])
+    browse.setPath([artifact("a"), artifact("linked")])
+    browse.setPath([artifact("a")])
+    browse.setPath([])
+    XCTAssertEqual(browse.path, [.recent])
+
+    var empty = BrowsePath()
+    empty.fold(wide: true)
+    empty.open(.spaces)
+    empty.fold(wide: false)
+    XCTAssertEqual(empty.path, [.spaces])
+
+    var back = BrowsePath()
+    back.open(space("s"))
+    back.fold(wide: true)
+    back.setList([])
+    XCTAssertEqual(back.path, [space("s")])
+    back.fold(wide: true)
+    back.fold(wide: false)
+    back.fold(wide: true)
+    XCTAssertEqual(back.list, [])
+  }
+
+  func testTheServersDateWinsATieAndALaterLocalOpeningMovesUpWithoutTheChangedMark() {
+    let merged = ContinueList.merge(
+      server: [entry("a", 1000, changed: true), entry("b", 900)],
+      local: [entry("a", 1030), entry("b", 2000), entry("c", 950), entry("gone", 5000)], closed: ["gone"])
+    XCTAssertEqual(merged.map(\.id), ["b", "a", "c"])
+    XCTAssertEqual(merged[1].openedAt, Date(timeIntervalSince1970: 1000))
+    XCTAssertTrue(merged[1].changed)
+    XCTAssertFalse(ContinueList.merge(server: [entry("a", 1, changed: true)], local: [entry("a", 500)])[0].changed)
+  }
+
+  func testSpacesAreOrderedByLastOpenedThenEdited() {
+    func row(_ id: String, _ updated: String) -> ArtifactSummary {
+      ArtifactSummary(
+        id: id, title: id, ownerName: nil, updatedAt: updated, coverURL: nil, isSpace: true, snippet: nil, section: nil)
+    }
+    let rows = [row("old", "2026-01-01T00:00:00Z"), row("new", "2026-02-01T00:00:00Z"), row("read", "2025-01-01T00:00:00Z")]
+    XCTAssertEqual(SpaceOrder.sorted(rows, opened: ["read": Date()]).map(\.id), ["read", "new", "old"])
+  }
+
+  func testFiltersTravelUnderTheServersNamesAndAlsoWithASearch() {
+    var filters = ArtifactFilters()
+    filters[.label] = FilterValue(id: "later", title: "later")
+    filters[.tag] = FilterValue(id: "finance", title: "finance")
+    filters[.data] = ArtifactFilters.data[0]
+    let query = ArtifactQuery(view: .watching, term: " plan ", sort: .relevance, filters: filters)
+    let items = Dictionary(
+      query.listItems(offset: 50, limit: 50).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+    XCTAssertEqual(
+      items,
+      [
+        "view": "all", "watching": "true", "include_trashed": "false", "q": "plan", "tag": "later",
+        "keyword": "finance", "has_live_data": "true", "sort": "relevance", "limit": "50", "offset": "50",
+      ])
+    XCTAssertTrue(ArtifactQuery().facetItems.contains(URLQueryItem(name: "is_space", value: "false")))
+  }
+
+  func testASearchHitOpensItsPageAndSharedLeavesOutWhatEveryoneSees() throws {
+    let hit = try XCTUnwrap(
+      ArtifactSummary.decode(
+        json(
+          """
+          {"id": "a", "title": "A", "status": "final", "my_tags": ["later"], "all_topics": ["Later", "x", "y"],
+           "via_group_ids": ["everyone"], "best_section": {"heading": "", "page_id": "pg", "page_title": null}}
+          """)))
+    XCTAssertEqual(hit.route.reader?.pageID, "pg")
+    XCTAssertEqual(hit.labels, ["later", "x"])
+    XCTAssertFalse(ArtifactQuery(view: .shared).keeps(hit))
+    XCTAssertTrue(ArtifactQuery(view: .all).keeps(hit))
+  }
+
+  @MainActor
+  func testSharedLoadsPagesUntilItHasRowsAndNeverStopsEarly() async {
+    let model = ArtifactListModel()
+    let backend = SharedPages()
+    await model.reload(api: backend, query: ArtifactQuery(view: .shared)) {}
+    XCTAssertEqual(model.rows.map(\.id), ["a399", "a599"])
+    XCTAssertFalse(model.hasMore)
+    let asked = await backend.offsets
+    XCTAssertEqual(asked, [0, 200, 400])
+  }
+}
+
+private actor SharedPages: ArtifactsBackend {
+  private(set) var offsets: [Int] = []
+
+  func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
+    offsets.append(offset)
+    let rows = (offset..<min(offset + limit, 600)).map { index in
+      ArtifactSummary(
+        id: "a\(index)", title: "", ownerName: nil, updatedAt: nil, coverURL: nil, isSpace: false, snippet: nil,
+        section: nil, sentToMe: index == 399 || index == 599)
+    }
+    return ArtifactListPage(rows: rows, total: 600, received: rows.count)
+  }
+
+  func artifactFacets(_ query: ArtifactQuery) async throws -> ArtifactFacets { throw APIError.invalidResponse }
+  func recentArtifacts(cursor: String?) async throws -> RecentPage { throw APIError.invalidResponse }
+  func spacesOffered() async throws -> Bool? { nil }
+}

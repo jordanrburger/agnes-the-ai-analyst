@@ -363,10 +363,7 @@ struct OfflineMark: View {
       .accessibilityLabel(label)
   }
 
-  private var symbol: String {
-    if copy.access != .open { return "lock.circle" }
-    return copy.manifest.kind == .manual ? "arrow.down.circle.fill" : "arrow.down.circle"
-  }
+  private var symbol: String { copy.access == .open ? "arrow.down.circle.fill" : "lock.circle" }
 
   private var label: String {
     copy.manifest.kind == .automatic && copy.access == .open && !copy.outdated
@@ -451,6 +448,7 @@ struct OfflineRowActions: ViewModifier {
   let artifactID: String
   let origin: String
   @Binding var removing: String?
+  var confirms = true
 
   func body(content: Content) -> some View {
     let copy = app.offline.copy(artifactID, origin: origin)
@@ -464,7 +462,7 @@ struct OfflineRowActions: ViewModifier {
       }
       .confirmationDialog(
         OfflineText.removeTitle(copy?.manifest.facts.title ?? ""),
-        isPresented: Binding(get: { removing == artifactID }, set: { if !$0, removing == artifactID { removing = nil } }),
+        isPresented: Binding(get: { confirms && removing == artifactID }, set: { if !$0, removing == artifactID { removing = nil } }),
         titleVisibility: .visible
       ) {
         Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
@@ -495,8 +493,10 @@ struct OfflineRowActions: ViewModifier {
 }
 
 extension View {
-  func offlineRowActions(_ artifactID: String, origin: String, removing: Binding<String?>) -> some View {
-    modifier(OfflineRowActions(artifactID: artifactID, origin: origin, removing: removing))
+  func offlineRowActions(
+    _ artifactID: String, origin: String, removing: Binding<String?>, confirms: Bool = true
+  ) -> some View {
+    modifier(OfflineRowActions(artifactID: artifactID, origin: origin, removing: removing, confirms: confirms))
   }
 }
 

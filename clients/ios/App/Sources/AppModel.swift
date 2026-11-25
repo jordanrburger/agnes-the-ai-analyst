@@ -86,6 +86,7 @@ final class AppModel {
 
   let push: PushRegistrar
   let commentDrafts: CommentDraftStore
+  let openings = OpenedHere()
   let outbox: CommentOutbox
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
@@ -400,6 +401,7 @@ final class AppModel {
     needsYouListShowing = false
     path = []
     drafts = DraftStore()
+    openings.clear()
     tab = .needsYou
     needsYou = NeedsYouModel()
   }

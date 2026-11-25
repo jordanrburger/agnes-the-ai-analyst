@@ -244,11 +244,26 @@ and hand-offs.
 
 ## Reading artifacts
 
-The **Artifacts** tab lists the artifacts you can open, newest first. Pick
-**All**, **Mine** or **Shared with me** above the list, and pull the list down
-to refresh it. Type in **Search artifacts** to search titles, owners and
-text; while you search, the best matches come first and each row shows the
-passage that matched, with the matched words in bold.
+The **Artifacts** tab is one page you scroll:
+
+- **Continue** has the three artifacts you opened last, on the web or on this phone. **All** lists everything in your
+  [Recently opened](/documentation/artifact-recently-opened) list by day, and says **Updated since you opened** when someone
+  changed an artifact since. On a server without that list it shows what you opened on this phone.
+- **Spaces** has up to six Spaces, the ones you opened last first, with their number of artifacts. **All** lists every
+  Space you can open and searches them by name. Hold a Space to save it for offline. The section is missing when this server has no Spaces.
+- **The list** below: tap its name to choose **All**, **Mine**, **Shared with me**, **Watching** or **On this phone**. The app remembers
+  the choice for each server. **Shared with me** has what was sent to you or to one of your groups, not what everyone can see.
+  The arrows sort it by **Last edited**, **Created** or **Title**.
+
+The funnel opens **Filters**: Space, Owner, Status, My label, Tag and Data, one value each. Nothing changes until you press
+**Show results**; **Cancel** keeps the previous filters. Each active filter shows above the list, tap it to remove it.
+
+Pull the page down to refresh it. **Search artifacts** searches titles, owners and text in the list you chose, with the same
+filters; the best matches come first (the arrows change that) and each row shows the passage that matched, with the matched words in bold. Artifacts
+on this phone whose title matches come first. A match on a Page opens that Page. When nothing is found, **Search all artifacts** looks everywhere.
+
+On a wide screen the page stays on the left and the artifact opens on the right; a Space shows its list on the left. Before you choose
+anything, the right side offers the artifact you opened last. With the iPhone Duo half open like a laptop, the artifact is above the hinge and the list below it.
 
 Choose an artifact to read it in the app. The menu with the list icon switches
 between its **Home Page** and its other Pages, and the **More** menu shares its
@@ -293,9 +308,8 @@ a mark then shows that it is saved. To remove it, swipe its row to the left and 
 chart libraries. The menu's icon is then an arrow; the menu says how large the saved copy is and offers **Remove from
 this phone**. **Save for offline** is offered for a saved artifact only when its copy is locked because the artifact or its sharing changed,
 when a newer version cannot replace it by itself now (mobile data, Low Data Mode, Low Power Mode), or when artifacts of a saved Space list are
-not saved. **On this phone** above the list shows everything you saved. When the list cannot reach the server, the app switches to **On
-this phone** by itself, with your search, and back once there is a connection; if you
-choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
+not saved. **On this phone**, in the menu of the list, shows everything you saved. Without a connection to the server the tab shows only what is on the phone: **Continue**, **Spaces** and the
+list keep what you can open, **As of** says how old the information is, and search looks only at titles on this phone. With a connection it returns to the list you chose. While you read an older version, saving is not offered: only the
 current version can be saved.
 
 The app also keeps what you opened in the last 14 days by itself, under **Recently read**, below **Saved by you**:

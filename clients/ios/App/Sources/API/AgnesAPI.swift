@@ -181,7 +181,7 @@ final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let pushCapabilities = ["structured_v1"]
@@ -286,21 +286,23 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       expiresAt: value["expires_at"]?.stringValue, tokenID: tokenID)
   }
 
-  func artifacts(scope: ListScope, query: String, offset: Int, limit: Int = 50) async throws -> ArtifactListPage {
-    var items = [
-      URLQueryItem(name: "view", value: scope.rawValue),
-      URLQueryItem(name: "include_trashed", value: "false"),
-      URLQueryItem(name: "limit", value: String(limit)),
-      URLQueryItem(name: "offset", value: String(offset)),
-    ]
-    let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-    if term.isEmpty {
-      items.append(URLQueryItem(name: "sort", value: "updated"))
-    } else {
-      items.append(URLQueryItem(name: "q", value: term))
-      items.append(URLQueryItem(name: "sort", value: "relevance"))
-    }
-    return ArtifactListPage.decode(try await send("GET", "/api/artifacts", query: items))
+  func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
+    ArtifactListPage.decode(
+      try await send("GET", "/api/artifacts", query: query.listItems(offset: offset, limit: limit)))
+  }
+
+  func artifactFacets(_ query: ArtifactQuery) async throws -> ArtifactFacets {
+    ArtifactFacets.decode(try await send("GET", "/api/artifacts/facets", query: query.facetItems))
+  }
+
+  func recentArtifacts(cursor: String?) async throws -> RecentPage {
+    var items = [URLQueryItem(name: "limit", value: String(RecentPage.limit))]
+    if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try RecentPage.decode(try await send("GET", "/api/me/recent-artifacts", query: items))
+  }
+
+  func spacesOffered() async throws -> Bool? {
+    try await send("GET", "/api/page-data/artifacts")["space_reader_enabled"]?.boolValue
   }
 
   func artifact(id: String) async throws -> ArtifactInfo {
