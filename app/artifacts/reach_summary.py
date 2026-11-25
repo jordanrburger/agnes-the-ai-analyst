@@ -175,8 +175,8 @@ def compose_reach_summary(
                         {
                             "tone": "warn",
                             "text": f"{subject} but the account may not serve them — they do not see the numbers. "
-                            "This does not affect other readers. Ask an admin to add them to a group the account "
-                            "may serve.",
+                            "This does not affect other readers. An admin can allow them the data in Share, or add them "
+                            "to a group the account may serve.",
                         }
                     )
                 else:

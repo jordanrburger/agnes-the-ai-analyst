@@ -753,8 +753,9 @@ and the inline **Sharing** section also say who will get the numbers:
   its owner changes, or it goes to the bin; undoing that does not bring it back,
   an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
-  keep the access they had and stay listed with what to do: ask an admin to add
-  them to a group the account may serve. A group or Everyone the account may
+  keep the access they had and stay listed with what to do: an admin
+  allows them the data here, where **Live data decided per person** is on, or
+  adds them to a group the account may serve. A group or Everyone the account may
   not serve is still refused, and then nothing is saved. When nothing could be
   saved, **Save** is disabled and says why. If the check fails, choose **Try
   again** or save: saving checks it too.
