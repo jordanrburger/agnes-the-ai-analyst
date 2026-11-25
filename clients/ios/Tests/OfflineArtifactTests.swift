@@ -641,10 +641,10 @@ final class OfflineArtifactTests: XCTestCase {
     }
   }
 
-  func testACopyLocksAfterSevenDaysAtItsExpiryAndWhenTheClockGoesBackAndGoesAfterThirty() async throws {
+  func testACopyLocksAfterFourteenDaysAtItsExpiryAndWhenTheClockGoesBackAndGoesAfterThirty() async throws {
     let library = await saved()
     func access() -> OfflineAccess? { library.copy("art_1", origin: origin)?.access }
-    clock.advance(6 * 24 * 3600)
+    clock.advance(13 * 24 * 3600)
     library.tick(origin)
     XCTAssertEqual(access(), .open)
     clock.advance(-2 * 3600)
@@ -658,9 +658,11 @@ final class OfflineArtifactTests: XCTestCase {
     let check = await library.verify("art_1", origin: origin)
     XCTAssertEqual(check, .current)
     XCTAssertEqual(access(), .open)
-    clock.advance(7 * 24 * 3600)
+    clock.advance(14 * 24 * 3600 - 1)
+    XCTAssertEqual(access(), .open)
+    clock.advance(1)
     XCTAssertEqual(access(), .unchecked)
-    clock.advance(24 * 24 * 3600)
+    clock.advance(17 * 24 * 3600)
     library.tick(origin)
     XCTAssertNil(access())
 
@@ -1171,7 +1173,7 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertTrue(fallback.showsSaved)
     let shown = fallback.reader
     let revision = library.revision
-    clock.advance(7 * 24 * 3600)
+    clock.advance(14 * 24 * 3600)
     library.reassess()
     XCTAssertNotEqual(library.revision, revision)
     fallback.reassess()

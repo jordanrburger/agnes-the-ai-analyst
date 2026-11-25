@@ -524,7 +524,7 @@ final class OfflineAutomaticTests: XCTestCase {
     await checkAll(library, serverTime: start)
     XCTAssertEqual(library.kept("art_1", origin: origin), .until(start.addingTimeInterval(14 * day)))
     pass(8 * day)
-    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .unchecked)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
     await checkAll(library, serverTime: nil)
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
     library.opened("art_1", origin: origin)

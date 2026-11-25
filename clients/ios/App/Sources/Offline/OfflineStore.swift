@@ -90,7 +90,7 @@ enum OfflineAccess: Equatable, Sendable {
   case suspended
   case overdue
 
-  static let lockAfter: TimeInterval = 7 * 24 * 60 * 60
+  static let lockAfter: TimeInterval = 14 * 24 * 60 * 60
   static let deleteAfter: TimeInterval = 30 * 24 * 60 * 60
   static let clockTolerance: TimeInterval = 60 * 60
 
