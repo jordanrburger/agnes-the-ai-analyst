@@ -36056,6 +36056,7 @@ export interface components {
             sent_to_me: boolean;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36254,6 +36255,7 @@ export interface components {
             sent_to_me: boolean;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36306,6 +36308,7 @@ export interface components {
             runtime_tag?: string | null;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36388,6 +36391,10 @@ export interface components {
             channel_id: string;
             created_at?: string | null;
             last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+        };
+        DataAppSleepLimits: {
+            max_idle_timeout_s: number;
+            owner_pause_allowed: boolean;
         };
         DataAppStopOut: {
             state: "created" | "stopped";
