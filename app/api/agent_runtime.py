@@ -2544,11 +2544,13 @@ async def list_owner_schedules(
     # Same posture as the page (`_connection_statuses_or_none`): a broken
     # connections read costs the warning, never the list.
     try:
-        connections: list[dict] | None = connection_statuses(user)
+        connections: list[dict] | None = await asyncio.to_thread(connection_statuses, user)
     except Exception:
         logger.exception("agent-schedules: reading per-user connections failed")
         connections = None
-    result = owner_schedules(user["id"], connections=connections, with_last_success=include_last_success)
+    result = await asyncio.to_thread(
+        owner_schedules, user["id"], connections=connections, with_last_success=include_last_success
+    )
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run
