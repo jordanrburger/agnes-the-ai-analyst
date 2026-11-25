@@ -106340,6 +106340,14 @@ export interface operations {
             };
         };
         responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFollowupAdded"];
+                };
+            };
             201: {
                 headers: {
                     [name: string]: unknown;

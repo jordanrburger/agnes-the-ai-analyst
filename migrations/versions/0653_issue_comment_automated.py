@@ -22,9 +22,6 @@ def upgrade() -> None:
     op.add_column(
         "issue_comments", sa.Column("automated", sa.Boolean(), server_default=sa.text("false"), nullable=False)
     )
-    op.execute(
-        "UPDATE issue_comments c SET automated = true FROM issue_answer_holds h WHERE h.answer_comment_id = c.id"
-    )
 
 
 def downgrade() -> None:

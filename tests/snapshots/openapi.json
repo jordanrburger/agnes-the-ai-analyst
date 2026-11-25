@@ -268300,6 +268300,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorFollowupAdded"
+                }
+              }
+            },
+            "description": "A replay of a follow-up already stored."
+          },
           "201": {
             "content": {
               "application/json": {

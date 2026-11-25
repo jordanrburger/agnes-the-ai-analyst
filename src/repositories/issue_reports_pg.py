@@ -99,6 +99,7 @@ from src.models.issue_reports import (
 )
 from src.repositories.issue_triage_pg import (
     ANSWER_HELD_SQL,
+    AUTOMATED_COMMENT_SQL,
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
     RESOLVE_DUE_SQL,
@@ -493,7 +494,7 @@ def _followup_replay(
     known = (
         conn.execute(
             sa.text(
-                "SELECT m.issue_id, m.comment_id, c.body, c.automated FROM issue_connector_messages m "
+                "SELECT m.issue_id, m.comment_id, m.direction, c.body, c.automated FROM issue_connector_messages m "
                 "LEFT JOIN issue_comments c ON c.id = m.comment_id "
                 "WHERE m.connector_id = :c AND m.external_message_id = :m"
             ),
@@ -506,6 +507,7 @@ def _followup_replay(
         return None
     if (
         known["issue_id"] == issue_id
+        and known["direction"] == "in"
         and known["comment_id"] not in (None, answer_comment_id)
         and known["automated"]
         and known["body"] == body
@@ -1577,7 +1579,10 @@ class IssueReportsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT c.* FROM issue_comments c WHERE c.issue_id = :id ORDER BY c.created_at, c.id"),
+                    sa.text(
+                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated_or_answer FROM issue_comments c "
+                        "WHERE c.issue_id = :id ORDER BY c.created_at, c.id"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -1636,7 +1641,8 @@ class IssueReportsPgRepository:
                 by_state[file["state"]].append({"id": file["id"], "filename": file["filename"]})
         return [
             {
-                **dict(r),
+                **{k: v for k, v in r.items() if k != "automated_or_answer"},
+                "automated": bool(r["automated_or_answer"]),
                 "uploads": by_comment.get(str(r["id"]), []),
                 "removed_attachments": by_state["removed"],
                 "unavailable_attachments": by_state["unavailable"],
@@ -1936,7 +1942,7 @@ class IssueReportsPgRepository:
             report = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.created_by, r.external_replies_closed, r.external_key, "
+                        "SELECT r.created_by, r.external_replies_closed, "
                         f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
                         "WHERE r.id = :id FOR UPDATE OF r"
                     ),
@@ -1973,9 +1979,7 @@ class IssueReportsPgRepository:
                 raise AnswerRefused("not_answered")
             if report["duplicate_of"] is not None:
                 raise IssueMarkedDuplicate(int(report["duplicate_of"]))
-            if not takes_replies(
-                closed=report["external_replies_closed"], external_key=report["external_key"], follow_up=True
-            ):
+            if report["external_replies_closed"]:
                 raise IssueRepliesClosed(issue_id)
             in_transaction(conn)
             comment_id = _insert_automated_comment(

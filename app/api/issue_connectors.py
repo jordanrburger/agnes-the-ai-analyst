@@ -1163,7 +1163,12 @@ class ConnectorFollowupAdded(BaseModel):
     replayed: bool = False
 
 
-@connector_router.post("/followups", status_code=201, response_model=ConnectorFollowupAdded)
+@connector_router.post(
+    "/followups",
+    status_code=201,
+    response_model=ConnectorFollowupAdded,
+    responses={200: {"model": ConnectorFollowupAdded, "description": "A replay of a follow-up already stored."}},
+)
 async def add_connector_followup(
     payload: ConnectorFollowupCreate,
     response: Response,
@@ -1220,7 +1225,8 @@ async def add_connector_followup(
     if added["replayed"]:
         response.status_code = 200
         return ConnectorFollowupAdded(**added)
-    log_safe(
+    await run_in_threadpool(
+        log_safe,
         user_id=connector["service_account_id"],
         action="issue.connector_followup_added",
         resource=issue_id,

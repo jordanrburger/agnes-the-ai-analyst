@@ -7340,8 +7340,9 @@ still answers the original.
   `solved` waits seven working days from now; nothing else changes. Answers
   `201 {comment_id, replayed: false}`; the same `message_id` and body answers
   `200` with `replayed: true`. `404 unknown_thread`, `409 not_answered`, `409
-  marked_duplicate`, `409 replies_closed`, `409 message_id_taken`, `429
-  rate_limited` (counted against `comment_cap_per_min`). Audited as
+  marked_duplicate`, `409 replies_closed` (also once the support tracker closed
+  the ticket for good), `409 message_id_taken`, `429 rate_limited` (counted
+  against `comment_cap_per_min`). Audited as
   `issue.connector_followup_added`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new

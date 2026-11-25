@@ -604,6 +604,10 @@ def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoe
     assert _answer(fake, **answer).status_code == 200
     backdate_hold(issue_id, "resolve_after")
     fake.poll()
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_comments SET automated = false WHERE issue_id = :i"), {"i": issue_id})
     notified = _notified("analyst1", "issue_support_reply", issue_id)
 
     body = {"thread_ref": thread.thread_ref, "message_id": "F1", "body": "Then reopen the chart."}
@@ -614,9 +618,10 @@ def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoe
     assert (hold["state"], repo().get(issue_id)["status"]) == ("solved", "awaiting_customer")
     assert hold["resolve_after"] - datetime.now(UTC) > timedelta(days=8)
     comments = client.get(f"/api/issues/{issue_id}", headers=auth(env["analyst_token"])).json()["comments"]
-    assert [(c["id"], c["automated"], c["author_kind"], c["author_display_name"]) for c in comments][1:] == [
-        (added["comment_id"], True, "admin", "Answer bot")
-    ]
+    assert [(c["automated"], c["author_kind"], c["author_display_name"]) for c in comments] == [
+        (True, "admin", "Answer bot")
+    ] * 2
+    assert comments[1]["id"] == added["comment_id"]
     assert fake.poll() == [] and fake.links()["data"][0]["pending_comments"] == []
     assert _notified("analyst1", "issue_support_reply", issue_id) == notified + 1
 
