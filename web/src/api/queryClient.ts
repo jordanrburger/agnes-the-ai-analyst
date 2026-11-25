@@ -1,7 +1,8 @@
-import { MutationCache, QueryClient } from '@tanstack/react-query'
+import { MutationCache, QueryClient, type Query } from '@tanstack/react-query'
 import { toast } from '../patterns/toast'
 import { humanError } from './errorMessages'
 import { ApiError, errorCode } from './errors'
+import { serverIsBack } from './reloadWhenBack'
 
 declare module '@tanstack/react-query' {
   interface Register {
@@ -37,6 +38,22 @@ export const serverUnavailable = (error: unknown): boolean =>
 
 export const retryWhileServerIsAway = (failures: number, error: unknown): boolean =>
   serverUnavailable(error) && failures < UNAVAILABLE_RETRIES
+
+const failedWhileAway = (query: Query): boolean =>
+  query.state.status === 'error' && serverUnavailable(query.state.error)
+
+export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
+  let waiting = false
+  return client.getQueryCache().subscribe((event) => {
+    if (waiting || event.type !== 'updated' || event.action.type !== 'error') return
+    if (!serverUnavailable(event.action.error)) return
+    waiting = true
+    void serverIsBack().then(() => {
+      waiting = false
+      void client.refetchQueries({ type: 'active', predicate: failedWhileAway })
+    })
+  })
+}
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({

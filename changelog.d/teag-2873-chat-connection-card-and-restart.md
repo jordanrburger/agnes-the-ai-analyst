@@ -7,10 +7,10 @@
   Access or tools are not set up and nobody could be let in. An admin who paused Admin mode gets the
   ordinary request.
 - **A restart no longer breaks the page you are on.** The "restarting" notice in a chat has no
-  Details button that showed only `server_restarting`. The Agents page, its conversation panels,
-  the connection card and every list that had not turned retries off keep retrying while the
-  proxy answers that the server is restarting instead of showing "Could not load". A page that has to reload for a new version
-  reloads only once the server answers again.
+  Details button that showed only `server_restarting`. A list or panel that could not load because
+  the proxy answered that the server is restarting loads by itself once the server answers again;
+  most, the Agents list among them, keep retrying and never show "Could not load". A page that has
+  to reload for a new version reloads only once the server answers again.
 - **The "can't help" card reads as suggestions, and shows which key picks which.** The buttons sit
   after "You could:", each carries its number, the first step is on the left, and the hint under
   the card reads "1–2 pick a suggestion, or just keep typing" instead of "first step" and "second

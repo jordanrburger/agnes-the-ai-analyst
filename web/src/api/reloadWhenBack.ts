@@ -3,7 +3,7 @@ import { sessionFetch } from './sessionExpiry'
 const LONGEST_WAIT_MS = 10_000
 const PROBE_TIMEOUT_MS = 5_000
 
-let waiting = false
+let back: Promise<void> | null = null
 
 const answers = async (): Promise<boolean> => {
   const abort = new AbortController()
@@ -19,10 +19,21 @@ const answers = async (): Promise<boolean> => {
 
 const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
-export async function reloadWhenServerIsBack(): Promise<void> {
-  if (waiting) return
-  waiting = true
-  for (let attempt = 0; !(await answers()); attempt += 1)
+async function untilItAnswers(): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
     await pause(Math.min(1_000 * 2 ** attempt, LONGEST_WAIT_MS))
+    if (await answers()) return
+  }
+}
+
+export function serverIsBack(): Promise<void> {
+  back ??= untilItAnswers().finally(() => {
+    back = null
+  })
+  return back
+}
+
+export async function reloadWhenServerIsBack(): Promise<void> {
+  await serverIsBack()
   window.location.reload()
 }

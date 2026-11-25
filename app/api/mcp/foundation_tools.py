@@ -6320,8 +6320,8 @@ def register_foundation_tools(
         link to the connection's setup); and for a service nobody registered, a note that only an admin can add
         it, with a link for an admin. Call it instead of telling the person to go to a settings page. In your
         reply, say in one short sentence what the card does, going by the `kind` it returned; for
-        `request_access` say only that the card gets them access, never who approves it or how fast, because
-        the card decides that in the person's browser. Never repeat its link.
+        `request_access` say only that the card is how they ask for access, never that access is granted, who
+        decides or how fast, because the card settles that in the person's browser. Never repeat its link.
 
         Mirrors ``GET /api/v1/chat-connections/card``.
         """

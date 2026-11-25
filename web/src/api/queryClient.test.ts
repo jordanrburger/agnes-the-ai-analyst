@@ -1,10 +1,16 @@
-import { MutationObserver } from '@tanstack/react-query'
+import { MutationObserver, QueryObserver } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from './errors'
-import { createQueryClient, retryWhileServerIsAway, serverUnavailable } from './queryClient'
+import {
+  createQueryClient,
+  reloadQueriesWhenServerIsBack,
+  retryWhileServerIsAway,
+  serverUnavailable,
+} from './queryClient'
 
 const { error, success } = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 vi.mock('../patterns/toast', () => ({ toast: { error, success } }))
+vi.mock('./reloadWhenBack', () => ({ serverIsBack: () => Promise.resolve() }))
 
 const fail = () => Promise.reject(new Error('Name already taken'))
 
@@ -68,6 +74,23 @@ describe('a server that is away', () => {
     expect(serverUnavailable(away(502, ''))).toBe(true)
     expect(serverUnavailable(new TypeError('Failed to fetch'))).toBe(true)
     expect(retryWhileServerIsAway(3, away(503, restarting))).toBe(true)
+  })
+
+  it('loads what failed during the restart again once the server answers, retries or not', async () => {
+    const client = createQueryClient()
+    const stop = reloadQueriesWhenServerIsBack(client)
+    const restarting = away(503, { error: 'server_upgrading' })
+    const queryFn = vi.fn().mockRejectedValueOnce(restarting).mockResolvedValue('files')
+    const observer = new QueryObserver(client, { queryKey: ['panel'], queryFn, retry: false })
+    await new Promise<void>((loaded) => {
+      const unsubscribe = observer.subscribe((result) => {
+        if (result.data !== 'files') return
+        unsubscribe()
+        loaded()
+      })
+    })
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    stop()
   })
 
   it('is not an error the app itself answered with', () => {
