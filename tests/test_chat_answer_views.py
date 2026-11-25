@@ -102,7 +102,9 @@ def test_terminal_text_leaves_charts_and_their_empty_tabs_out():
             {"type": "chart", "kind": "line", "x": "d", "series": ["n"], "data": [{"d": i, "n": i} for i in range(60)]}
         ]
     }
-    assert "10 more rows not shown" in view_markdown(json.dumps(many), charts=False)
+    capped = view_markdown(json.dumps(many), charts=False).splitlines()
+    assert len([line for line in capped if line.startswith("| ")]) == 52
+    assert "10" in capped[-1]
 
 
 def test_compare_checklist_and_schedule_read_as_text():
