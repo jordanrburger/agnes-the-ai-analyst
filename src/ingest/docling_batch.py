@@ -344,8 +344,8 @@ def run_batch(
             ],
         )
         if separate_results:
-            for name, item in zip(names, result.items, strict=True):
-                _publish(results, name, result.model_copy(update={"items": [item]}))
+            for name, recognized_item in zip(names, result.items, strict=True):
+                _publish(results, name, result.model_copy(update={"items": [recognized_item]}))
         else:
             _publish(results, output.name, result)
 
