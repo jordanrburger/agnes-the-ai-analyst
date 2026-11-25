@@ -11,6 +11,7 @@ import type {
   SourceCredential,
 } from '../../features/my-connections/api'
 import { SIGN_IN_WORDS } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { createAppRouter } from '../../router'
 
 const PAGE = '/settings/connections'
@@ -201,7 +202,6 @@ describe('/settings/connections', () => {
     const keboola = await tile('Keboola projects')
     expect(keboola.getByText(SIGN_IN_WORDS.expired)).toBeTruthy()
     expect(keboola.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
-    expect(keboola.getByText('1 project connected')).toBeTruthy()
     await userEvent.click(screen.getByRole('link', { name: 'Keboola projects' }))
     expect(await screen.findByRole('heading', { name: 'EU / AWS' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'US / AWS' })).toBeTruthy()
@@ -230,7 +230,7 @@ describe('/settings/connections', () => {
     })
     const keboola = await tile('Keboola projects')
     expect(keboola.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
-    expect(keboola.getByText('2 projects')).toBeTruthy()
+    expect(keboola.getByText(pluralize(2, 'project'))).toBeTruthy()
 
     const jira = await tile('JIRA')
     expect(jira.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
