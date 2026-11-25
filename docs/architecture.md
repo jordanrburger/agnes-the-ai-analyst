@@ -2206,8 +2206,10 @@ version's HTML with the Python reader in `src/artifacts/read_aloud.py`
 manifest records which (`source`: `rendered` or `static`). A closed `<details>` contributes its
 summary only, and a page with more than 20,000 blocks is cut there and marked `truncated`.
 The manifest also records `text_revision`; a manifest from an older extraction
-(`read_aloud.TEXT_REVISION`) is read again the next time its reading is asked for, and its
-audio parts are kept when the text comes out the same.
+(`read_aloud.TEXT_REVISION`) is read again the next time its reading is asked for. Until then
+the plan answers `preparing` with no parts and the audio route answers `part_not_ready` for
+its old parts. A reading the reader did not pick a voice for detects its language again and
+moves the default voice when it changed; audio parts are kept when the text comes out the same.
 
 **Retrieval.** Results are visible to the caller that asked only (same person
 and same principal), checked on every read; an artifact render also re-checks

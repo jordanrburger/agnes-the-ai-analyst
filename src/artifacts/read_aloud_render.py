@@ -182,7 +182,8 @@ def run_render_job(payload: dict) -> dict:
         return {"skipped": "read aloud is turned off"}
     if not _live(artifact_id, number):
         return {"skipped": "version is not live"}
-    chosen = read_aloud.voice(payload.get("voice"))
+    explicit = read_aloud.voice(payload.get("voice"))
+    chosen = explicit
     if chosen is None:
         pointer = read_aloud.read_default(artifact_id, number) or {}
         chosen = read_aloud.voice(pointer.get("voice"))
@@ -193,13 +194,15 @@ def run_render_job(payload: dict) -> dict:
         or "marks" not in manifest
         or not read_aloud.text_current(manifest)
     ):
-        texts, marks, language, truncated, source = _texts(artifact_id, number, chosen.language if chosen else None)
-        if chosen is None:
+        texts, marks, language, truncated, source = _texts(artifact_id, number, explicit.language if explicit else None)
+        if explicit is None and (chosen is None or chosen.language != language):
             chosen = read_aloud.default_voice(language) or read_aloud.default_voice("en")
             if chosen is None:
                 return {"skipped": "no voice"}
             read_aloud.write_default(artifact_id, number, language, chosen.id)
             manifest = read_aloud.read_manifest(artifact_id, number, chosen.id)
+        if chosen is None:
+            return {"skipped": "no voice"}
         if manifest and manifest.get("revision") == MODEL_REVISION and manifest.get("texts") == texts:
             manifest["marks"] = marks
             manifest["text_revision"] = read_aloud.TEXT_REVISION
