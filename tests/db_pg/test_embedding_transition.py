@@ -91,9 +91,50 @@ def test_the_target_vectors_take_over_in_one_step_when_none_is_missing(world):
     assert chunks.list_missing_embeddings(after_id=None, limit=10, model="bge-m3") == []
 
 
-def test_the_transition_is_off_until_every_source_can_hold_two_models(pg_engine_at_head, monkeypatch):
+def test_a_stored_vector_of_another_model_is_not_served_as_the_serving_one(world, monkeypatch):
+    _chunk(world, "ck1", SMALL)
+    chunks, state = _repos()
+    state.set("bge-m3")
+    emb.reset_serving_cache()
+
+    assert chunks.list_embeddings_for_ids(collection_scope(["c1"]), ["ck1"]) == {}
+
+
+def test_the_backfill_builds_the_target_model_beside_the_serving_one_and_flips_at_the_end(world, monkeypatch):
+    from src.ingest import embedding_backfill
+
+    _chunk(world, "ck1", SMALL)
+    _, state = _repos()
+    asked = []
+
+    def embed(texts, model_key=None):
+        asked.append(model_key)
+        return [LARGE for _ in texts]
+
+    monkeypatch.setattr(embedding_backfill, "embed_texts", embed)
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    assert emb.serving_model_key() == "bge-small"
+
+    result = embedding_backfill.backfill_missing_embeddings()
+
+    assert result["embedded"] == 1
+    assert asked == ["bge-m3"]
+    assert state.get() == "bge-m3"
+    with world.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM corpus_chunk_vectors WHERE model = 'bge-m3'")).scalar() == 1
+
+
+@pytest.mark.parametrize(
+    ("ready", "endpoint", "enabled"),
+    [(False, False, False), (True, True, False), (True, False, True), (False, True, False)],
+)
+def test_the_transition_runs_only_when_ready_and_without_an_endpoint(monkeypatch, ready, endpoint, enabled):
+    monkeypatch.setattr(emb, "TRANSITION_READY", ready)
+    monkeypatch.setattr(emb, "_endpoint_config", lambda: object() if endpoint else None)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
 
-    assert emb.transition_enabled() is False
-    assert emb.serving_model_key() == "bge-m3"
-    assert emb.vector_model_key() is None
+    assert emb.transition_enabled() is enabled
+    if not enabled:
+        assert emb.serving_model_key() == "bge-m3"
+        assert emb.vector_model_key() is None
