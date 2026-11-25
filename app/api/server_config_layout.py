@@ -6704,8 +6704,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
-        "can see it, shorten how long it is kept or clear it.",
+        "help": "Each person gets their own history of the artifacts they opened in the browser or in an iPhone "
+        "app version that counts them. Only they can see it, shorten how long it is kept or clear it.",
         "control": "toggle",
     },
     "features.artifact_offline_copies": {

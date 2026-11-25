@@ -7,7 +7,8 @@ requires: artifact_recently_opened
 ---
 
 Every artifact you open in the browser, as a reader page or on its details page
-in [Artifacts](/artifacts), goes into your own Recently opened list. Only you see
+in [Artifacts](/artifacts), goes into your own Recently opened list. So does one you
+open in an iPhone app version that counts them. Only you see
 it: the artifact's owner, its editors and the admins of this instance never do.
 Opening an artifact from the command line or through an agent does not add it.
 
@@ -22,7 +23,7 @@ your last visit. Your own edits and changes to your own artifacts do not count. 
 case and accents, across your whole history. Filters and saved views do not
 apply to this tab.
 
-From a terminal:
+From a terminal, signed in with `agnes auth login`:
 
 ```bash
 agnes artifact recent
@@ -75,6 +76,9 @@ A shorter time deletes older entries straight away, and they do not come back if
 you later choose a longer time. `--reset` follows the instance's limit again. If
 an admin lowers the instance limit below your choice, the lower limit applies
 until it is raised.
+
+Removing, clearing and the retention setting need more than the sign-in of `agnes auth login`:
+use the Recent tab, or a personal access token with the full surface.
 
 The same actions are available to assistants as the `artifact_recent`,
 `artifact_recent_remove`, `artifact_recent_clear` and `artifact_recent_settings`
