@@ -296,9 +296,11 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   func recentArtifacts(cursor: String?) async throws -> RecentPage {
-    var items = [URLQueryItem(name: "limit", value: String(RecentPage.limit))]
-    if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
-    return try RecentPage.decode(try await send("GET", "/api/me/recent-artifacts", query: items))
+    do {
+      return try RecentPage.decode(try await recentAnswer(cursor: cursor, expensive: true, constrained: true).value)
+    } catch {
+      throw RecentPage.error(error)
+    }
   }
 
   func spacesOffered() async throws -> Bool? {
@@ -410,12 +412,20 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   func offlineRecent() async throws -> OfflineRecentList {
-    let answer = try await offlineRead(
-      "/api/me/recent-artifacts", query: [URLQueryItem(name: "limit", value: String(OfflineRecentList.limit))],
-      limit: OfflineRecentList.bytes, expensive: false)
+    let answer = try await recentAnswer(cursor: nil, expensive: false, constrained: false)
     var list = try OfflineRecentList.decode(answer.value)
     list.serverTime = answer.time
     return list
+  }
+
+  private func recentAnswer(
+    cursor: String?, expensive: Bool, constrained: Bool
+  ) async throws -> (value: JSONValue, time: Date?) {
+    var query = [URLQueryItem(name: "limit", value: String(OfflineRecentList.limit))]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await offlineRead(
+      "/api/me/recent-artifacts", query: query, limit: OfflineRecentList.bytes, expensive: expensive,
+      constrained: constrained)
   }
 
   func offlinePages(id: String) async throws -> OfflinePageList {
@@ -457,13 +467,15 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   private func offlineRead(
-    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true, empty: (String, String?) -> Bool = { _, _ in false }
+    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true,
+    constrained: Bool = false, empty: (String, String?) -> Bool = { _, _ in false }
   ) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
     }
     components.percentEncodedPath = path
     components.queryItems = query
+    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw OfflineFailure.unreadable }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
@@ -473,7 +485,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     let response: URLResponse
     if let limit {
       request.allowsExpensiveNetworkAccess = expensive
-      request.allowsConstrainedNetworkAccess = false
+      request.allowsConstrainedNetworkAccess = constrained
       (data, response) = try await bounded(request, limit: limit)
     } else {
       (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)

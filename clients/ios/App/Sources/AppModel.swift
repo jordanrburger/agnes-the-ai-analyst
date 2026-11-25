@@ -484,6 +484,10 @@ final class AppModel {
     if let account = account(of: api) { expire(account) }
   }
 
+  func rejection(of api: AgnesAPI) -> @MainActor () -> Void {
+    { [weak self] in self?.expire(rejecting: api) }
+  }
+
   func commentDrafts(for api: AgnesAPI) -> CommentDraftScope? {
     account(of: api).map { commentDrafts.scope(for: $0.session) }
   }

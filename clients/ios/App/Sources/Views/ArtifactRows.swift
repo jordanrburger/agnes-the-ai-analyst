@@ -91,6 +91,7 @@ struct RecentRowView: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   let entry: RecentEntry
   let loader: CoverLoader?
+  var brief = false
   var copy: OfflineCopy?
   var activity: OfflineActivity?
   var space: OfflineSpaceSave?
@@ -104,11 +105,13 @@ struct RecentRowView: View {
         Text(entry.title)
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(Paper.text)
-          .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-        Text(entry.meta)
-          .font(.footnote)
-          .foregroundStyle(Paper.textMuted)
-          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : brief ? 1 : 2)
+        if !brief || !entry.changed || typeSize.isAccessibilitySize {
+          Text(entry.meta)
+            .font(.footnote)
+            .foregroundStyle(Paper.textMuted)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        }
         if entry.changed {
           Label(PhoneText.updatedSinceOpened, systemImage: "circle.fill")
             .labelStyle(TightLabel())
@@ -123,7 +126,7 @@ struct RecentRowView: View {
       Spacer(minLength: 0)
       if let copy, !typeSize.isAccessibilitySize { OfflineMark(copy: copy) }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, brief ? 0 : 4)
     .accessibilityElement(children: .combine)
   }
 }

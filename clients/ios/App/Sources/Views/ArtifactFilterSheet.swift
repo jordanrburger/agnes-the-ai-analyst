@@ -10,6 +10,7 @@ struct ArtifactFilterSheet: View {
   let onUnauthorized: () -> Void
   let onShow: () -> Void
   @State private var facets: ArtifactFacets?
+  @State private var counted: ArtifactQuery?
   @State private var failure: String?
   @State private var attempt = 0
 
@@ -29,8 +30,7 @@ struct ArtifactFilterSheet: View {
   }
 
   private var showTitle: String {
-    guard counts, failure == nil, let total = facets?.total else { return PhoneText.showResults }
-    return PhoneText.showCount(total)
+    ArtifactFacets.showTitle(counts ? facets : nil, of: counted, draft: draft)
   }
 
   var body: some View {
@@ -101,10 +101,12 @@ struct ArtifactFilterSheet: View {
 
   private func load() async {
     guard let backend else { return }
+    let asked = draft
     do {
-      let found = try await backend.artifactFacets(draft)
+      let found = try await backend.artifactFacets(asked)
       guard !Task.isCancelled else { return }
       facets = found
+      counted = asked
       failure = nil
     } catch APIError.unauthorized {
       onUnauthorized()

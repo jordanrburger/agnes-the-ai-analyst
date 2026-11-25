@@ -3,6 +3,7 @@ import SwiftUI
 struct SpaceTiles: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   let spaces: [ArtifactSummary]
+  let low: Bool
   let origin: String
   @Binding var removing: String?
   let shown: (String) -> Bool
@@ -14,9 +15,9 @@ struct SpaceTiles: View {
   }
 
   var body: some View {
-    LazyVGrid(columns: columns, spacing: 10) {
+    LazyVGrid(columns: columns, spacing: low ? 8 : 10) {
       ForEach(spaces) { space in
-        SpaceTile(space: space, origin: origin, removing: $removing, shown: shown(space.id)) { open(space) }
+        SpaceTile(space: space, low: low && !typeSize.isAccessibilitySize, origin: origin, removing: $removing, shown: shown(space.id)) { open(space) }
       }
     }
   }
@@ -26,6 +27,7 @@ private struct SpaceTile: View {
   @Environment(AppModel.self) private var app
   @Environment(\.dynamicTypeSize) private var typeSize
   let space: ArtifactSummary
+  let low: Bool
   let origin: String
   @Binding var removing: String?
   let shown: Bool
@@ -33,34 +35,38 @@ private struct SpaceTile: View {
 
   var body: some View {
     let copy = app.offline.copy(space.id, origin: origin)
-    let save = app.offline.spaceSave(space.id, origin: origin)
-    let activity = app.offline.activity(space.id, origin: origin)
+    let saving = app.offline.activity(space.id, origin: origin) == .saving
+      || app.offline.spaceSave(space.id, origin: origin)?.isRunning == true
     Button(action: open) {
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Image(systemName: ItemKind.space.symbol)
-            .font(.footnote)
-            .foregroundStyle(Paper.kindPageMark)
-            .accessibilityHidden(true)
-          Spacer(minLength: 0)
-          if activity == .saving || save?.isRunning == true {
-            ProgressView().controlSize(.mini).accessibilityLabel(OfflineText.saving)
-          } else if let copy {
-            OfflineMark(copy: copy)
+      Group {
+        if low {
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+              symbol
+              Text(space.title).font(.subheadline.weight(.semibold)).foregroundStyle(Paper.text).lineLimit(1)
+              Spacer(minLength: 0)
+              mark(copy, saving: saving)
+            }
+            count
+          }
+        } else {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              symbol
+              Spacer(minLength: 0)
+              mark(copy, saving: saving)
+            }
+            Text(space.title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(Paper.text)
+              .multilineTextAlignment(.leading)
+              .lineLimit(typeSize.isAccessibilitySize ? 8 : 2, reservesSpace: !typeSize.isAccessibilitySize)
+            count
           }
         }
-        Text(space.title)
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(Paper.text)
-          .multilineTextAlignment(.leading)
-          .lineLimit(typeSize.isAccessibilitySize ? 8 : 2, reservesSpace: !typeSize.isAccessibilitySize)
-        if let count = space.memberCount {
-          Text(PhoneText.artifactCount(count))
-            .font(.footnote)
-            .foregroundStyle(Paper.textMuted)
-        }
       }
-      .padding(12)
+      .padding(.horizontal, 12)
+      .padding(.vertical, low ? 9 : 12)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(shown ? Paper.actionTint : Paper.surface))
       .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -70,12 +76,35 @@ private struct SpaceTile: View {
     .accessibilityLabel(
       metaLine([
         space.title, PhoneText.space, space.memberCount.map(PhoneText.artifactCount),
-        activity == .saving || save?.isRunning == true ? OfflineText.saving : copy.map(OfflineText.state),
+        saving ? OfflineText.saving : copy.map(OfflineText.state),
       ]))
     .accessibilityAddTraits(shown ? [.isButton, .isSelected] : .isButton)
     .accessibilityAction { open() }
     .contextMenu { actions }
     .accessibilityActions { actions }
+  }
+
+  private var symbol: some View {
+    Image(systemName: ItemKind.space.symbol)
+      .font(.footnote)
+      .foregroundStyle(Paper.kindPageMark)
+      .accessibilityHidden(true)
+  }
+
+  @ViewBuilder
+  private var count: some View {
+    if let members = space.memberCount {
+      Text(PhoneText.artifactCount(members)).font(.footnote).foregroundStyle(Paper.textMuted)
+    }
+  }
+
+  @ViewBuilder
+  private func mark(_ copy: OfflineCopy?, saving: Bool) -> some View {
+    if saving {
+      ProgressView().controlSize(.mini)
+    } else if let copy {
+      OfflineMark(copy: copy)
+    }
   }
 
   private var actions: some View {
@@ -144,6 +173,13 @@ struct SpacesScreen: View {
             .listRowBackground(Color.clear)
           }
           ForEach(found) { row($0) }
+          if model.spacesFailure != nil, !offline {
+            ListNote(
+              text: model.spacesComplete ? PhoneText.refreshFailed : PhoneText.moreFailed, actionTitle: PhoneText.tryAgain
+            ) { Task { await onRefresh() } }
+          } else if model.spacesLoading, !model.spacesComplete, !offline {
+            SkeletonRow().listRowBackground(Paper.surface)
+          }
         } footer: {
           if let date = model.spacesAt, offline || model.spacesFailure != nil {
             Text(PhoneText.asOf(OfflineText.stamp(date))).foregroundStyle(Paper.textMuted)
@@ -182,7 +218,12 @@ struct RecentScreen: View {
             Text(day.title()).foregroundStyle(Paper.textMuted).textCase(nil)
           }
         }
-        if let cursor = model.recentCursor, !offline, model.recentFailure == nil {
+        if model.recentFailure != nil, !offline {
+          ListNote(text: PhoneText.refreshFailed, actionTitle: PhoneText.tryAgain) { Task { await onRefresh() } }
+        }
+        if model.recentMoreFailure != nil, !offline {
+          ListNote(text: PhoneText.moreFailed, actionTitle: PhoneText.tryAgain) { Task { await onMore() } }
+        } else if let cursor = model.recentCursor, !offline {
           SkeletonRow().listRowBackground(Paper.surface).task(id: cursor) { await onMore() }
         }
         if model.recentFailure != nil || offline, let date = model.recentAt {

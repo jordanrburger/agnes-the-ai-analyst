@@ -58,9 +58,10 @@ struct ArtifactListView: View {
     .environment(\.spaceIndexes, indexes)
     .tint(Paper.action)
     .sheet(isPresented: $filtering) {
+      let api = app.api
       ArtifactFilterSheet(
-        filters: $draft, query: shownQuery, backend: app.api, counts: effectiveView != .shared && !searching,
-        onUnauthorized: expire
+        filters: $draft, query: shownQuery, backend: api, counts: effectiveView != .shared && !searching,
+        onUnauthorized: { if let api { app.expire(rejecting: api) } }
       ) {
         filters = draft
         searchesAll = false
@@ -103,7 +104,7 @@ struct ArtifactListView: View {
     .onAppear(perform: readWaiting)
     .onChange(of: browse.hasReader) { _, reading in
       readWaiting()
-      if !reading, let api = app.api { Task { await home.loadRecent(api: api, onUnauthorized: expire) } }
+      if !reading, let api = app.api { Task { await home.loadRecent(api: api, onUnauthorized: expire(api)) } }
     }
     .onChange(of: view) { _, _ in readWaiting() }
     .onChange(of: app.commentDrafts.turn) { _, _ in readWaiting() }
@@ -111,7 +112,7 @@ struct ArtifactListView: View {
       if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchesAll = false }
     }
     .task(id: shownQuery) {
-      guard effectiveView != .phone, !model.shows(shownQuery) else { return }
+      guard !offline, effectiveView != .phone, !model.shows(shownQuery) else { return }
       if searching {
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
@@ -120,7 +121,7 @@ struct ArtifactListView: View {
     }
     .task(id: app.sceneActive) {
       guard app.sceneActive, let api = app.api, home.isStale() else { return }
-      await home.refresh(api: api, onUnauthorized: expire)
+      await home.refresh(api: api, onUnauthorized: expire(api))
     }
     .onChange(of: app.offline.network.reachable) { _, reachable in
       if reachable { Task { await refresh() } }
@@ -149,28 +150,39 @@ struct ArtifactListView: View {
     case .recent:
       RecentScreen(
         entries: recentEntries, model: home, offline: offline,
-        onMore: { if let api = app.api { await home.loadMoreRecent(api: api, onUnauthorized: expire) } },
-        onRefresh: { if let api = app.api { await home.loadRecent(api: api, onUnauthorized: expire) } },
+        onMore: { if let api = app.api { await home.loadMoreRecent(api: api, onUnauthorized: expire(api)) } },
+        onRefresh: { if let api = app.api { await home.loadRecent(api: api, onUnauthorized: expire(api)) } },
         row: { AnyView(continueRow($0, key: "recent")) })
     case .spaces:
       SpacesScreen(
         spaces: shownSpaces, name: $spaceName, model: home, offline: offline,
-        onRefresh: { if let api = app.api { await home.loadSpaces(api: api, onUnauthorized: expire) } },
+        onRefresh: { if let api = app.api { await home.loadSpaces(api: api, onUnauthorized: expire(api)) } },
         row: { AnyView(artifactRow($0)) })
     case .space(let space):
-      if let api = app.api {
-        SpaceIndexScreen(
-          spaceID: space.id, api: api,
-          stored: offline ? app.offline.copy(space.id, origin: session.origin)?.manifest.index : nil
-        )
-        .environment(\.opensBeside) { browse.open($0) }
-        .environment(\.shownArtifacts, Set(browse.path.compactMap { $0.reader?.id }))
-        .navigationTitle(space.title)
-        .navigationBarTitleDisplayMode(.inline)
-      }
+      spaceList(space)
     case .artifact, .agent:
       EmptyView()
     }
+  }
+
+  @ViewBuilder
+  private func spaceList(_ space: ArtifactRoute) -> some View {
+    let copy = offline ? app.offline.copy(space.id, origin: session.origin) : nil
+    Group {
+      if let copy, copy.access != .open {
+        ListMessage(title: nil, message: OfflineText.locked(copy.access), actionTitle: PhoneText.tryAgain) {
+          Task { await refresh() }
+        }
+        .frame(maxHeight: .infinity)
+        .background(Paper.canvas)
+      } else if let api = app.api {
+        SpaceIndexScreen(spaceID: space.id, api: api, stored: copy?.openIndex)
+      }
+    }
+    .environment(\.opensBeside) { browse.open($0) }
+    .environment(\.shownArtifacts, Set(browse.path.compactMap { $0.reader?.id }))
+    .navigationTitle(space.title)
+    .navigationBarTitleDisplayMode(.inline)
   }
 
   private var firstRow: String? {
@@ -183,7 +195,7 @@ struct ArtifactListView: View {
   private var searching: Bool { !term.isEmpty }
 
   private var offline: Bool {
-    !app.offline.copies(origin: session.origin).isEmpty && (!app.offline.network.reachable || model.unreachable)
+    ArtifactHomeModel.isOffline(app.offline.network, unreachable: model.unreachable)
   }
 
   private var listsSaved: Bool { app.offline.listsSaved(session.origin) }
@@ -243,7 +255,7 @@ struct ArtifactListView: View {
     }
   }
 
-  private func expire() { if let api = app.api { app.expire(rejecting: api) } }
+  private func expire(_ api: AgnesAPI) -> @MainActor () -> Void { app.rejection(of: api) }
 
   private func readWaiting() {
     let drafts = app.api.flatMap { app.commentDrafts(for: $0) }?.waiting ?? []
@@ -252,16 +264,16 @@ struct ArtifactListView: View {
 
   private func reloadList() async {
     guard let api = app.api, effectiveView != .phone else { return }
-    await model.reload(api: api, query: shownQuery, onUnauthorized: expire)
+    await model.reload(api: api, query: shownQuery, onUnauthorized: expire(api))
   }
 
   private func refresh() async {
     guard let api = app.api else { return }
     app.offline.clearRefusals(session.origin)
-    async let sections: Void = home.refresh(api: api, onUnauthorized: expire)
+    async let sections: Void = home.refresh(api: api, onUnauthorized: expire(api))
     if effectiveView == .phone {
       await app.offline.verifyDue()
-      if model.unreachable { await model.reload(api: api, query: ArtifactQuery(), onUnauthorized: expire) }
+      if model.unreachable { await model.reload(api: api, query: ArtifactQuery(), onUnauthorized: expire(api)) }
     } else {
       await reloadList()
     }
@@ -279,7 +291,7 @@ struct ArtifactListView: View {
         Task { await refresh() }
         return
       } catch APIError.unauthorized {
-        expire()
+        expire(api)()
         return
       } catch {
         continue
@@ -294,7 +306,9 @@ struct ArtifactListView: View {
   }
 
   private var offlineNotice: some View {
-    Text(OfflineText.offlineList)
+    Text(
+      app.offline.copies(origin: session.origin).isEmpty ? OfflineText.noConnection : OfflineText.offlineList
+    )
       .font(.footnote)
       .foregroundStyle(Paper.infoInk)
       .listRowBackground(Paper.infoBackground)
@@ -303,16 +317,30 @@ struct ArtifactListView: View {
   @ViewBuilder
   private var continueSection: some View {
     let entries = continued
+    let failed = home.recentFailure != nil && !offline
     if !entries.isEmpty {
       Section {
-        ForEach(entries) { continueRow($0, key: "continue").id("continue:" + $0.id) }
+        ForEach(entries) { continueRow($0, key: "continue", brief: sizeClass != .regular).id("continue:" + $0.id) }
+        if failed { recentNote(PhoneText.refreshFailed) }
       } header: {
         HomeHeader(title: PhoneText.continueTitle, action: PhoneText.seeAll, label: PhoneText.recentTitle) {
           browse.open(.recent)
         }
       } footer: {
-        asOf(home.recentAt, failed: home.recentFailure != nil)
+        asOf(home.recentAt, failed: failed)
       }
+    } else if failed || (home.recentLoading && home.recentAt == nil && !offline) {
+      Section {
+        if failed { recentNote(PhoneText.loadFailed) } else { SkeletonRow().listRowBackground(Paper.surface) }
+      } header: {
+        Text(PhoneText.continueTitle).font(.headline).foregroundStyle(Paper.text).textCase(nil)
+      }
+    }
+  }
+
+  private func recentNote(_ text: String) -> some View {
+    ListNote(text: text, actionTitle: PhoneText.tryAgain) {
+      if let api = app.api { Task { await home.loadRecent(api: api, onUnauthorized: expire(api)) } }
     }
   }
 
@@ -322,7 +350,8 @@ struct ArtifactListView: View {
     if !spaces.isEmpty {
       Section {
         SpaceTiles(
-          spaces: Array(spaces.prefix(SpaceOrder.tiles)), origin: session.origin, removing: $removing,
+          spaces: Array(spaces.prefix(sizeClass == .regular ? SpaceOrder.tiles : SpaceOrder.compactTiles)),
+          low: sizeClass != .regular, origin: session.origin, removing: $removing,
           shown: { browse.shows($0) }
         ) { browse.open($0.route) }
         .id("spaces")
@@ -331,8 +360,8 @@ struct ArtifactListView: View {
         .listRowInsets(EdgeInsets())
       } header: {
         HomeHeader(
-          title: PhoneText.spacesTitle, action: PhoneText.allCount(spaces.count),
-          label: "\(PhoneText.allCount(spaces.count)) \(PhoneText.spacesTitle)"
+          title: PhoneText.spacesTitle, action: allSpaces(spaces.count),
+          label: "\(allSpaces(spaces.count)) \(PhoneText.spacesTitle)"
         ) {
           browse.open(.spaces)
         }
@@ -348,12 +377,16 @@ struct ArtifactListView: View {
     } else if home.spacesAt == nil, home.spacesFailure != nil, !offline, !model.unreachable {
       Section {
         ListNote(text: PhoneText.loadFailed, actionTitle: PhoneText.tryAgain) {
-          if let api = app.api { Task { await home.loadSpaces(api: api, onUnauthorized: expire) } }
+          if let api = app.api { Task { await home.loadSpaces(api: api, onUnauthorized: expire(api)) } }
         }
       } header: {
         Text(PhoneText.spacesTitle).foregroundStyle(Paper.textMuted).textCase(nil)
       }
     }
+  }
+
+  private func allSpaces(_ count: Int) -> String {
+    home.spacesComplete && !offline ? PhoneText.allCount(count) : PhoneText.seeAll
   }
 
   @ViewBuilder
@@ -380,7 +413,11 @@ struct ArtifactListView: View {
     if offline || effectiveView == .phone {
       Section {
         if phoneCopies.isEmpty {
-          ListMessage(title: OfflineText.emptyTitle, message: OfflineText.emptyBody).listRowBackground(Color.clear)
+          ListMessage(
+            title: OfflineText.emptyTitle, message: OfflineText.emptyBody,
+            actionTitle: offline ? PhoneText.tryAgain : nil
+          ) { Task { await refresh() } }
+          .listRowBackground(Color.clear)
         }
         phoneRows(.manual)
       } header: {
@@ -404,8 +441,9 @@ struct ArtifactListView: View {
 
   @ViewBuilder
   private var searchResults: some View {
-    let local = Array(phoneCopies.prefix(offline || effectiveView == .phone ? .max : 3))
-    if offline || effectiveView == .phone {
+    let phone = offline || effectiveView == .phone
+    let local = phone ? phoneCopies : shownQuery.showsPhoneFirst ? Array(phoneCopies.prefix(3)) : []
+    if phone {
       Section {
         if local.isEmpty {
           ListMessage(title: nil, message: OfflineText.noMatches, actionTitle: emptyAction) { emptyPerformed() }
@@ -474,13 +512,13 @@ struct ArtifactListView: View {
     offline ? app.offline.copy(entry.id, origin: session.origin)?.route ?? entry.route : entry.route
   }
 
-  private func continueRow(_ entry: RecentEntry, key: String) -> some View {
+  private func continueRow(_ entry: RecentEntry, key: String, brief: Bool = false) -> some View {
     let route = route(entry)
     return ListDetailRow(route: route, selected: browse.shows(entry.id)) {
       browse.open(route)
     } label: {
       RecentRowView(
-        entry: entry, loader: loader, copy: app.offline.copy(entry.id, origin: session.origin),
+        entry: entry, loader: loader, brief: brief, copy: app.offline.copy(entry.id, origin: session.origin),
         activity: app.offline.activity(entry.id, origin: session.origin),
         space: app.offline.spaceSave(entry.id, origin: session.origin)
       )
@@ -576,7 +614,7 @@ struct ArtifactListView: View {
 
   private func loadMore() async {
     guard let api = app.api else { return }
-    await model.loadMore(api: api, onUnauthorized: expire)
+    await model.loadMore(api: api, onUnauthorized: expire(api))
   }
 }
 
@@ -586,6 +624,8 @@ private struct RecoveryKey: Equatable {
 }
 
 extension OfflineCopy {
+  var openIndex: OfflineSpaceIndex? { access == .open ? manifest.index : nil }
+
   var route: ScreenRoute {
     let route = ArtifactRoute(id: manifest.artifactID, title: manifest.facts.title, pageID: manifest.landing)
     return manifest.index != nil && route.pageID == nil ? .space(route) : .artifact(route)
@@ -596,6 +636,6 @@ extension ArtifactSummary {
   static func saved(_ copy: OfflineCopy) -> ArtifactSummary {
     ArtifactSummary(
       id: copy.manifest.artifactID, title: copy.manifest.facts.title, ownerName: nil, updatedAt: nil, coverURL: nil,
-      isSpace: true, snippet: nil, section: nil, memberCount: copy.manifest.index?.items.count)
+      isSpace: true, snippet: nil, section: nil, memberCount: copy.openIndex?.items.count)
   }
 }

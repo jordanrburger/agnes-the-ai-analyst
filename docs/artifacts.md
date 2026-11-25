@@ -4208,7 +4208,8 @@ the page loaded, and the iPhone app once per opening of an artifact in its reade
 records only for an interactive browser session or the app's sign-in (an unscoped
 `cli-login` token of a person with the stack surface). `agnes auth login` mints the same
 kind of token, so the CLI must never call it. Recording is
-best-effort: a failure is logged and the response is unchanged.
+best-effort: a failure is logged and the response is unchanged. App versions from before
+saved copies learned from this list do not call the route, so what such a phone opens is missing here until the app is updated.
 
 **Ordering and races.** One upsert per open, under a shared per-person advisory
 lock and a 2 s statement / 1 s lock timeout: a row moves only when the new open is

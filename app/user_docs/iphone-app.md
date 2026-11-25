@@ -248,8 +248,8 @@ The **Artifacts** tab is one page you scroll:
 
 - **Continue** has the three artifacts you opened last, on the web or on this phone. **All** lists everything in your
   [Recently opened](/documentation/artifact-recently-opened) list by day, and says **Updated since you opened** when someone
-  changed an artifact since. On a server without that list it shows what you opened on this phone.
-- **Spaces** has up to six Spaces, the ones you opened last first, with their number of artifacts. **All** lists every
+  changed an artifact since. On a server without that list it shows what you opened on this phone. Older versions of the app did not record what you opened.
+- **Spaces** has four Spaces (six beside an open artifact on a wide screen), the ones you opened last first, with their number of artifacts. **All** lists every
   Space you can open and searches them by name. Hold a Space to save it for offline. The section is missing when this server has no Spaces.
 - **The list** below: tap its name to choose **All**, **Mine**, **Shared with me**, **Watching** or **On this phone**. The app remembers
   the choice for each server. **Shared with me** has what was sent to you or to one of your groups, not what everyone can see.
@@ -259,7 +259,7 @@ The funnel opens **Filters**: Space, Owner, Status, My label, Tag and Data, one 
 **Show results**; **Cancel** keeps the previous filters. Each active filter shows above the list, tap it to remove it.
 
 Pull the page down to refresh it. **Search artifacts** searches titles, owners and text in the list you chose, with the same
-filters; the best matches come first (the arrows change that) and each row shows the passage that matched, with the matched words in bold. Artifacts
+filters; the best matches come first (the arrows change that) and each row shows the passage that matched, with the matched words in bold. In **All** without filters, artifacts
 on this phone whose title matches come first. A match on a Page opens that Page. When nothing is found, **Search all artifacts** looks everywhere.
 
 On a wide screen the page stays on the left and the artifact opens on the right; a Space shows its list on the left. Before you choose

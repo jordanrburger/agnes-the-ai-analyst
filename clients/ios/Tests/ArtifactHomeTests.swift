@@ -121,6 +121,173 @@ final class ArtifactHomeTests: XCTestCase {
     let asked = await backend.offsets
     XCTAssertEqual(asked, [0, 200, 400])
   }
+
+  @MainActor
+  func testAPageBeingLoadedSurvivesTheRowThatAskedForItAndKeepsTheWarnings() async {
+    let model = ArtifactListModel()
+    let backend = HeldPages()
+    let query = ArtifactQuery(term: "plan")
+    await model.reload(api: backend, query: query) {}
+    XCTAssertFalse(model.degraded)
+    let first = Task { await model.loadMore(api: backend) {} }
+    while await backend.waiting == 0 { await Task.yield() }
+    first.cancel()
+    let second = Task { await model.loadMore(api: backend) {} }
+    await Task.yield()
+    await backend.release()
+    await first.value
+    await second.value
+    XCTAssertEqual(model.rows.count, 100)
+    XCTAssertFalse(model.loadingMore)
+    XCTAssertTrue(model.degraded)
+    XCTAssertTrue(model.partial)
+    let asked = await backend.asked
+    XCTAssertEqual(asked, 2)
+  }
+
+  @MainActor
+  func testEverySpaceIsReadAndOnlyWhenTheServerSaysItHasThem() async {
+    let home = ArtifactHomeModel()
+    let backend = HomeBackend(spaces: 1001, offered: true)
+    await home.loadSpaces(api: backend) {}
+    XCTAssertEqual(home.spaces.count, 1001)
+    XCTAssertTrue(home.spacesComplete)
+
+    let silent = ArtifactHomeModel()
+    await silent.loadSpaces(api: HomeBackend(spaces: 3, offered: nil)) {}
+    XCTAssertEqual(silent.spaces, [])
+    XCTAssertNil(silent.spacesFailure)
+
+    let broken = ArtifactHomeModel()
+    await broken.loadSpaces(api: HomeBackend(spaces: 3, offered: nil, fails: true)) {}
+    XCTAssertEqual(broken.spaces, [])
+    XCTAssertNotNil(broken.spacesFailure)
+  }
+
+  @MainActor
+  func testAFailedRecentListIsNotAnEmptyOneAndALaterPageCanBeTriedAgain() async {
+    let home = ArtifactHomeModel()
+    await home.loadRecent(api: HomeBackend(recent: [.failure(.transport(""))])) {}
+    XCTAssertNotNil(home.recentFailure)
+    let off = ArtifactHomeModel()
+    await off.loadRecent(api: HomeBackend(recent: [.failure(.server(status: 404, code: nil, message: nil))])) {}
+    XCTAssertNil(off.recentFailure)
+
+    let pages = HomeBackend(recent: [
+      .success(RecentPage(entries: [entry("a", 2)], closed: [], cursor: "c")), .failure(.transport("")),
+      .success(RecentPage(entries: [entry("b", 1)], closed: [], cursor: nil)),
+    ])
+    await home.loadRecent(api: pages) {}
+    XCTAssertNil(home.recentFailure)
+    await home.loadMoreRecent(api: pages) {}
+    XCTAssertNotNil(home.recentMoreFailure)
+    XCTAssertEqual(home.recentCursor, "c")
+    await home.loadMoreRecent(api: pages) {}
+    XCTAssertNil(home.recentMoreFailure)
+    XCTAssertEqual(home.recent.map(\.id), ["a", "b"])
+  }
+
+  func testTheRecentClientOfTheSyncAnswersTheHome() {
+    XCTAssertEqual(RecentPage.error(OfflineFailure.unauthorized), .unauthorized)
+    XCTAssertEqual(RecentPage.error(OfflineFailure.denied), .server(status: 404, code: nil, message: nil))
+    XCTAssertEqual(RecentPage.error(OfflineFailure.unreadable), .server(status: 404, code: nil, message: nil))
+    XCTAssertEqual(RecentPage.error(URLError(.notConnectedToInternet)), .transport(""))
+  }
+
+  func testPhoneMatchesComeFirstOnlyWhereTheServerWouldNotNarrowThem() {
+    var filters = ArtifactFilters()
+    filters[.status] = ArtifactFilters.statuses[1]
+    XCTAssertTrue(ArtifactQuery(term: "plan").showsPhoneFirst)
+    XCTAssertFalse(ArtifactQuery(view: .mine, term: "plan").showsPhoneFirst)
+    XCTAssertFalse(ArtifactQuery(term: "plan", filters: filters).showsPhoneFirst)
+  }
+
+  @MainActor
+  func testBeingOfflineDoesNotDependOnWhatIsSaved() {
+    XCTAssertTrue(ArtifactHomeModel.isOffline(OfflineNetwork(reachable: false), unreachable: false))
+    XCTAssertTrue(ArtifactHomeModel.isOffline(OfflineNetwork(), unreachable: true))
+    XCTAssertFalse(ArtifactHomeModel.isOffline(OfflineNetwork(), unreachable: false))
+  }
+
+  func testACountIsShownOnlyForTheFiltersItWasCountedFor() {
+    let facets = ArtifactFacets.decode(json(#"{"total": 100}"#))
+    var filters = ArtifactFilters()
+    filters[.owner] = FilterValue(id: "u", title: "U")
+    let counted = ArtifactQuery()
+    XCTAssertEqual(ArtifactFacets.showTitle(facets, of: counted, draft: counted), PhoneText.showCount(100))
+    XCTAssertEqual(
+      ArtifactFacets.showTitle(facets, of: counted, draft: ArtifactQuery(filters: filters)), PhoneText.showResults)
+  }
+
+  func testALockedSpaceKeepsItsSavedListClosed() {
+    let index = OfflineSpaceIndex(title: "S", groups: [], more: false)
+    let manifest = OfflineManifest(
+      copyID: "c", kind: .manual,
+      facts: OfflineFacts(
+        artifactID: "s", title: "S", readerURL: "https://r.example.com/p/x", shareID: "x", shareGeneration: 1,
+        passwordActive: false, passwordEpoch: 0, dataMode: "none", contentKind: "document", status: "final",
+        expiresAt: nil, headVersion: nil),
+      readerOrigin: "https://r.example.com", savedAt: Date(), checkedAt: Date(), documents: [], gaps: [:], index: index)
+    XCTAssertEqual(OfflineCopy(manifest: manifest, access: .open, outdated: false, commentBytes: 0).openIndex, index)
+    for access in [OfflineAccess.unchecked, .signIn, .suspended, .clock] {
+      XCTAssertNil(OfflineCopy(manifest: manifest, access: access, outdated: false, commentBytes: 0).openIndex)
+    }
+  }
+}
+
+private actor HeldPages: ArtifactsBackend {
+  private(set) var asked = 0
+  private(set) var waiting = 0
+  private var held: CheckedContinuation<Void, Never>?
+
+  func release() { held?.resume() }
+
+  func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
+    asked += 1
+    if offset > 0 {
+      waiting += 1
+      await withCheckedContinuation { held = $0 }
+    }
+    let rows = (offset..<offset + 50).map {
+      ArtifactSummary(
+        id: "a\($0)", title: "", ownerName: nil, updatedAt: nil, coverURL: nil, isSpace: false, snippet: nil, section: nil)
+    }
+    return ArtifactListPage(rows: rows, total: 100, received: 50, degraded: offset > 0, partial: offset > 0)
+  }
+
+  func artifactFacets(_ query: ArtifactQuery) async throws -> ArtifactFacets { throw APIError.invalidResponse }
+  func recentArtifacts(cursor: String?) async throws -> RecentPage { throw APIError.invalidResponse }
+  func spacesOffered() async throws -> Bool? { nil }
+}
+
+private actor HomeBackend: ArtifactsBackend {
+  private let spaces: Int
+  private let offered: Bool?
+  private let fails: Bool
+  private var recent: [Result<RecentPage, APIError>]
+
+  init(spaces: Int = 0, offered: Bool? = nil, fails: Bool = false, recent: [Result<RecentPage, APIError>] = []) {
+    self.spaces = spaces
+    self.offered = offered
+    self.fails = fails
+    self.recent = recent
+  }
+
+  func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
+    let rows = (offset..<min(offset + limit, spaces)).map {
+      ArtifactSummary(
+        id: "s\($0)", title: "", ownerName: nil, updatedAt: nil, coverURL: nil, isSpace: true, snippet: nil, section: nil)
+    }
+    return ArtifactListPage(rows: rows, total: spaces, received: rows.count)
+  }
+
+  func artifactFacets(_ query: ArtifactQuery) async throws -> ArtifactFacets { throw APIError.invalidResponse }
+  func recentArtifacts(cursor: String?) async throws -> RecentPage { try recent.removeFirst().get() }
+
+  func spacesOffered() async throws -> Bool? {
+    if fails { throw APIError.transport("") }
+    return offered
+  }
 }
 
 private actor SharedPages: ArtifactsBackend {

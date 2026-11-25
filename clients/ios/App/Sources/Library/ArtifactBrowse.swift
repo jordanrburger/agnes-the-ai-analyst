@@ -113,6 +113,7 @@ final class ArtifactListModel {
   private(set) var partial = false
   private(set) var loadedAt: Date?
   private(set) var query = ArtifactQuery()
+  @ObservationIgnored private var paging: Task<Void, Never>?
   private var total = 0
   private var nextOffset = 0
   private var generation = 0
@@ -122,9 +123,11 @@ final class ArtifactListModel {
 
   func shows(_ query: ArtifactQuery) -> Bool { phase == .loaded && self.query == query && refreshFailure == nil }
 
-  func reload(api: any ArtifactsBackend, query: ArtifactQuery, onUnauthorized: () -> Void) async {
+  func reload(api: any ArtifactsBackend, query: ArtifactQuery, onUnauthorized: @MainActor () -> Void) async {
     generation += 1
     let current = generation
+    paging?.cancel()
+    paging = nil
     loadingMore = false
     refreshFailure = nil
     if rows.isEmpty || phase != .loaded { phase = .loading } else { refreshing = true }
@@ -148,25 +151,34 @@ final class ArtifactListModel {
     }
   }
 
-  func loadMore(api: any ArtifactsBackend, onUnauthorized: () -> Void) async {
+  func loadMore(api: any ArtifactsBackend, onUnauthorized: @escaping @MainActor () -> Void) async {
+    if let paging, loadingMore { return await paging.value }
     guard phase == .loaded, !refreshing, hasMore, !loadingMore else { return }
+    loadingMore = true
+    let task = Task { await nextPage(api: api, onUnauthorized: onUnauthorized) }
+    paging = task
+    await task.value
+  }
+
+  private func nextPage(api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void) async {
     let current = generation
     let offset = nextOffset
-    loadingMore = true
     moreFailure = nil
     defer { if current == generation { loadingMore = false } }
     do {
       let found = try await fill(api: api, query: query, from: offset)
-      guard current == generation, offset == nextOffset, !Task.isCancelled else { return }
+      guard current == generation, offset == nextOffset else { return }
       let known = Set(rows.map(\.id))
       rows += found.rows.filter { !known.contains($0.id) }
       total = found.total
       nextOffset = found.next
+      degraded = degraded || found.degraded
+      partial = partial || found.partial
     } catch APIError.unauthorized {
       guard current == generation else { return }
       onUnauthorized()
     } catch {
-      guard current == generation, !Task.isCancelled else { return }
+      guard current == generation else { return }
       moreFailure = (error as? APIError ?? .transport("")).userMessage
     }
   }
@@ -196,7 +208,7 @@ final class ArtifactListModel {
     return out
   }
 
-  private func fail(_ error: Error, query: ArtifactQuery, onUnauthorized: () -> Void) {
+  private func fail(_ error: Error, query: ArtifactQuery, onUnauthorized: @MainActor () -> Void) {
     let apiError = error as? APIError ?? .transport(error.localizedDescription)
     if apiError == .unauthorized { return onUnauthorized() }
     if case .transport = apiError { unreachable = true } else { unreachable = false }
@@ -212,7 +224,6 @@ final class ArtifactListModel {
 @MainActor
 @Observable
 final class ArtifactHomeModel {
-  static let spacePages = 5
   static let spacePageSize = 200
 
   private(set) var recent: [RecentEntry] = []
@@ -221,13 +232,18 @@ final class ArtifactHomeModel {
   private(set) var recentLoading = false
   private(set) var recentFailure: String?
   private(set) var recentCursor: String?
+  private(set) var recentMoreFailure: String?
   private(set) var recentLoadingMore = false
   private(set) var spaces: [ArtifactSummary] = []
   private(set) var spacesAt: Date?
   private(set) var spacesLoading = false
   private(set) var spacesFailure: String?
+  private(set) var spacesComplete = false
+  @ObservationIgnored private var paging: Task<Void, Never>?
   private var recentGeneration = 0
   private var spacesGeneration = 0
+
+  static func isOffline(_ network: OfflineNetwork, unreachable: Bool) -> Bool { !network.reachable || unreachable }
 
   func isStale(now: Date = Date()) -> Bool {
     [recentAt, spacesAt].contains { $0.map { now.timeIntervalSince($0) > 60 } ?? true }
@@ -242,6 +258,8 @@ final class ArtifactHomeModel {
   func loadRecent(api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void) async {
     recentGeneration += 1
     let current = recentGeneration
+    paging?.cancel()
+    paging = nil
     recentLoading = true
     recentLoadingMore = false
     defer { if current == recentGeneration { recentLoading = false } }
@@ -253,6 +271,7 @@ final class ArtifactHomeModel {
       recentCursor = page.cursor
       recentAt = Date()
       recentFailure = nil
+      recentMoreFailure = nil
     } catch APIError.unauthorized {
       guard current == recentGeneration else { return }
       onUnauthorized()
@@ -271,14 +290,24 @@ final class ArtifactHomeModel {
     }
   }
 
-  func loadMoreRecent(api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void) async {
+  func loadMoreRecent(api: any ArtifactsBackend, onUnauthorized: @escaping @MainActor () -> Void) async {
+    if let paging, recentLoadingMore { return await paging.value }
     guard let cursor = recentCursor, !recentLoading, !recentLoadingMore else { return }
-    let current = recentGeneration
     recentLoadingMore = true
+    let task = Task { await nextRecent(cursor, api: api, onUnauthorized: onUnauthorized) }
+    paging = task
+    await task.value
+  }
+
+  private func nextRecent(
+    _ cursor: String, api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void
+  ) async {
+    let current = recentGeneration
+    recentMoreFailure = nil
     defer { if current == recentGeneration { recentLoadingMore = false } }
     do {
       let page = try await api.recentArtifacts(cursor: cursor)
-      guard current == recentGeneration, !Task.isCancelled else { return }
+      guard current == recentGeneration else { return }
       let known = Set(recent.map(\.id))
       recent += page.entries.filter { !known.contains($0.id) }
       closed.formUnion(page.closed)
@@ -287,8 +316,8 @@ final class ArtifactHomeModel {
       guard current == recentGeneration else { return }
       onUnauthorized()
     } catch {
-      guard current == recentGeneration, !Task.isCancelled else { return }
-      recentFailure = (error as? APIError ?? .transport("")).userMessage
+      guard current == recentGeneration else { return }
+      recentMoreFailure = (error as? APIError ?? .transport("")).userMessage
     }
   }
 
@@ -298,21 +327,28 @@ final class ArtifactHomeModel {
     spacesLoading = true
     defer { if current == spacesGeneration { spacesLoading = false } }
     do {
-      async let answer = api.spacesOffered()
-      var found: [ArtifactSummary] = []
-      var seen: Set<String> = []
-      var offset = 0
-      for _ in 0..<Self.spacePages {
-        let page = try await api.artifacts(
-          ArtifactQuery(onlySpaces: true), offset: offset, limit: Self.spacePageSize)
-        let spaces = page.rows.filter { $0.isSpace && seen.insert($0.id).inserted }
-        found += spaces
-        offset += page.received
-        if page.received == 0 || offset >= page.total || spaces.isEmpty { break }
-      }
-      let offered = (try? await answer) ?? nil
+      let offered = try await api.spacesOffered()
       guard current == spacesGeneration, !Task.isCancelled else { return }
-      spaces = offered == false ? [] : found
+      var found: [ArtifactSummary] = []
+      if offered == true {
+        let first = spaces.isEmpty
+        var seen: Set<String> = []
+        var offset = 0
+        while true {
+          let page = try await api.artifacts(
+            ArtifactQuery(onlySpaces: true), offset: offset, limit: Self.spacePageSize)
+          guard current == spacesGeneration, !Task.isCancelled else { return }
+          found += page.rows.filter { $0.isSpace && seen.insert($0.id).inserted }
+          offset += page.received
+          if page.received == 0 || offset >= page.total { break }
+          if first {
+            spaces = found
+            spacesComplete = false
+          }
+        }
+      }
+      spaces = found
+      spacesComplete = true
       spacesAt = Date()
       spacesFailure = nil
     } catch APIError.unauthorized {

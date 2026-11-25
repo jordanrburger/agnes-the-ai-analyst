@@ -141,6 +141,7 @@ struct ArtifactQuery: Equatable, Sendable {
   }
 
   var searching: Bool { !term.isEmpty }
+  var showsPhoneFirst: Bool { searching && !narrowed }
   var narrowed: Bool { view != .all || !filters.isEmpty }
 
   func keeps(_ row: ArtifactSummary) -> Bool { view != .shared || row.sentToMe }
@@ -182,6 +183,11 @@ struct FacetChoice: Identifiable, Equatable, Sendable {
 struct ArtifactFacets: Equatable, Sendable {
   let total: Int?
   private let choices: [ArtifactFilterKind: [FacetChoice]]
+
+  static func showTitle(_ facets: ArtifactFacets?, of counted: ArtifactQuery?, draft: ArtifactQuery) -> String {
+    guard counted == draft, let total = facets?.total else { return PhoneText.showResults }
+    return PhoneText.showCount(total)
+  }
 
   func offers(_ kind: ArtifactFilterKind) -> Bool { choices[kind] != nil }
 
@@ -225,11 +231,19 @@ struct RecentEntry: Identifiable, Equatable, Sendable {
 }
 
 struct RecentPage: Equatable, Sendable {
-  static let limit = 100
-
   let entries: [RecentEntry]
   let closed: Set<String>
   let cursor: String?
+
+  static func error(_ error: Error) -> APIError {
+    if let known = error as? APIError { return known }
+    switch OfflineFailure.of(error) {
+    case .unauthorized: return .unauthorized
+    case .denied, .unreadable, .refused: return .server(status: 404, code: nil, message: nil)
+    case .rateLimited(let seconds): return .rateLimited(retryAfterSeconds: seconds)
+    case .unavailable, .closed: return .transport("")
+    }
+  }
 
   static func decode(_ value: JSONValue) throws -> RecentPage {
     guard let rows = value["items"]?.arrayValue else { throw APIError.invalidResponse }
@@ -308,6 +322,7 @@ enum ContinueList {
 
 enum SpaceOrder {
   static let tiles = 6
+  static let compactTiles = 4
 
   static func sorted(_ spaces: [ArtifactSummary], opened: [String: Date]) -> [ArtifactSummary] {
     spaces.map { (row: $0, opened: opened[$0.id], updated: RelativeStamp.parse($0.updatedAt ?? "")) }
