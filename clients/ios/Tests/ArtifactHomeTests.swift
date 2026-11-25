@@ -190,8 +190,71 @@ final class ArtifactHomeTests: XCTestCase {
   func testTheRecentClientOfTheSyncAnswersTheHome() {
     XCTAssertEqual(RecentPage.error(OfflineFailure.unauthorized), .unauthorized)
     XCTAssertEqual(RecentPage.error(OfflineFailure.denied), .server(status: 404, code: nil, message: nil))
-    XCTAssertEqual(RecentPage.error(OfflineFailure.unreadable), .server(status: 404, code: nil, message: nil))
+    XCTAssertEqual(RecentPage.error(OfflineFailure.unreadable), .invalidResponse)
+    XCTAssertEqual(RecentPage.error(OfflineFailure.refused(.tooLarge)), .invalidResponse)
     XCTAssertEqual(RecentPage.error(URLError(.notConnectedToInternet)), .transport(""))
+  }
+
+  @MainActor
+  func testAPageAskedForBeforeAReloadNeverRunsWithWhatTheReloadBrought() async {
+    let backend = HeldPages(holds: false)
+    let model = ArtifactListModel()
+    await model.reload(api: backend, query: ArtifactQuery(term: "old")) {}
+    let more = Task { await model.loadMore(api: backend) {} }
+    let reload = Task { await model.reload(api: backend, query: ArtifactQuery(term: "new")) {} }
+    await more.value
+    await reload.value
+    let later = await backend.pages.filter { $0.1 > 0 }.map(\.0)
+    XCTAssertFalse(later.contains("new"))
+    XCTAssertEqual(model.query.term, "new")
+    XCTAssertEqual(model.rows.count, 50)
+    XCTAssertFalse(model.loadingMore)
+    XCTAssertNil(model.moreFailure)
+
+    let recents = HeldRecents()
+    let home = ArtifactHomeModel()
+    await home.loadRecent(api: recents) {}
+    let next = Task { await home.loadMoreRecent(api: recents) {} }
+    let again = Task { await home.loadRecent(api: recents) {} }
+    await next.value
+    await again.value
+    XCTAssertFalse(home.recentLoadingMore)
+    XCTAssertNil(home.recentMoreFailure)
+    XCTAssertEqual(home.recent.map(\.id), ["first2"])
+    XCTAssertEqual(home.recentCursor, "c")
+  }
+
+  @MainActor
+  func testOnlyTheServersOwnRefusalEndsTheRecentListAndABrokenAnswerKeepsIt() async {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [RecentAnswers.self]
+    let api = AgnesAPI(
+      origin: URL(string: "https://agnes.example.com")!, token: "pat", session: URLSession(configuration: configuration))
+    let home = ArtifactHomeModel()
+    let good = #"{"items": [{"artifact_id": "a", "accessible": true, "last_opened_at": "2026-11-20T10:00:00Z"}]}"#
+    RecentAnswers.answer = (200, Data(good.utf8))
+    await home.loadRecent(api: api) {}
+    XCTAssertEqual(home.recent.map(\.id), ["a"])
+    let broken = [
+      (200, Data("<html>".utf8)), (200, Data("{}".utf8)), (200, Data(repeating: 32, count: OfflineRecentList.bytes + 1)),
+      (404, Data("<html>".utf8)),
+    ]
+    for answer in broken {
+      RecentAnswers.answer = answer
+      await home.loadRecent(api: api) {}
+      XCTAssertEqual(home.recent.map(\.id), ["a"])
+      XCTAssertNotNil(home.recentFailure)
+    }
+    let refusals = [(404, #"{"error": "recent_artifacts_disabled"}"#), (404, #""Not Found""#), (403, #"{"error": "x"}"#)]
+    for (status, detail) in refusals {
+      RecentAnswers.answer = (200, Data(good.utf8))
+      await home.loadRecent(api: api) {}
+      XCTAssertNil(home.recentFailure)
+      RecentAnswers.answer = (status, Data(#"{"detail": \#(detail)}"#.utf8))
+      await home.loadRecent(api: api) {}
+      XCTAssertEqual(home.recent, [])
+      XCTAssertNil(home.recentFailure)
+    }
   }
 
   func testPhoneMatchesComeFirstOnlyWhereTheServerWouldNotNarrowThem() {
@@ -235,7 +298,42 @@ final class ArtifactHomeTests: XCTestCase {
   }
 }
 
+private final class RecentAnswers: URLProtocol {
+  nonisolated(unsafe) static var answer = (200, Data())
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let head = HTTPURLResponse(url: request.url!, statusCode: Self.answer.0, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Self.answer.1)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+private actor HeldRecents: ArtifactsBackend {
+  private var firsts = 0
+
+  func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
+    throw APIError.invalidResponse
+  }
+  func artifactFacets(_ query: ArtifactQuery) async throws -> ArtifactFacets { throw APIError.invalidResponse }
+  func spacesOffered() async throws -> Bool? { nil }
+
+  func recentArtifacts(cursor: String?) async throws -> RecentPage {
+    if cursor == nil { firsts += 1 }
+    let id = cursor == nil ? "first\(firsts)" : "old"
+    return RecentPage(
+      entries: [RecentEntry(id: id, title: id, openedAt: Date())], closed: [], cursor: cursor == nil ? "c" : nil)
+  }
+}
+
 private actor HeldPages: ArtifactsBackend {
+  private(set) var pages: [(String, Int)] = []
+  private let holds: Bool
+
+  init(holds: Bool = true) { self.holds = holds }
+
   private(set) var asked = 0
   private(set) var waiting = 0
   private var held: CheckedContinuation<Void, Never>?
@@ -244,7 +342,8 @@ private actor HeldPages: ArtifactsBackend {
 
   func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
     asked += 1
-    if offset > 0 {
+    pages.append((query.term, offset))
+    if offset > 0, holds {
       waiting += 1
       await withCheckedContinuation { held = $0 }
     }

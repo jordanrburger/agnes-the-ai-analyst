@@ -155,15 +155,18 @@ final class ArtifactListModel {
     if let paging, loadingMore { return await paging.value }
     guard phase == .loaded, !refreshing, hasMore, !loadingMore else { return }
     loadingMore = true
-    let task = Task { await nextPage(api: api, onUnauthorized: onUnauthorized) }
+    let (current, offset, query) = (generation, nextOffset, query)
+    moreFailure = nil
+    let task = Task { await nextPage(query, from: offset, current, api: api, onUnauthorized: onUnauthorized) }
     paging = task
     await task.value
   }
 
-  private func nextPage(api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void) async {
-    let current = generation
-    let offset = nextOffset
-    moreFailure = nil
+  private func nextPage(
+    _ query: ArtifactQuery, from offset: Int, _ current: Int, api: any ArtifactsBackend,
+    onUnauthorized: @MainActor () -> Void
+  ) async {
+    guard current == generation else { return }
     defer { if current == generation { loadingMore = false } }
     do {
       let found = try await fill(api: api, query: query, from: offset)
@@ -294,16 +297,17 @@ final class ArtifactHomeModel {
     if let paging, recentLoadingMore { return await paging.value }
     guard let cursor = recentCursor, !recentLoading, !recentLoadingMore else { return }
     recentLoadingMore = true
-    let task = Task { await nextRecent(cursor, api: api, onUnauthorized: onUnauthorized) }
+    let current = recentGeneration
+    recentMoreFailure = nil
+    let task = Task { await nextRecent(cursor, current, api: api, onUnauthorized: onUnauthorized) }
     paging = task
     await task.value
   }
 
   private func nextRecent(
-    _ cursor: String, api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void
+    _ cursor: String, _ current: Int, api: any ArtifactsBackend, onUnauthorized: @MainActor () -> Void
   ) async {
-    let current = recentGeneration
-    recentMoreFailure = nil
+    guard current == recentGeneration else { return }
     defer { if current == recentGeneration { recentLoadingMore = false } }
     do {
       let page = try await api.recentArtifacts(cursor: cursor)

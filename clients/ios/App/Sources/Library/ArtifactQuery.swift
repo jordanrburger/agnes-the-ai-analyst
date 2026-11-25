@@ -239,7 +239,8 @@ struct RecentPage: Equatable, Sendable {
     if let known = error as? APIError { return known }
     switch OfflineFailure.of(error) {
     case .unauthorized: return .unauthorized
-    case .denied, .unreadable, .refused: return .server(status: 404, code: nil, message: nil)
+    case .denied: return .server(status: 404, code: nil, message: nil)
+    case .unreadable, .refused: return .invalidResponse
     case .rateLimited(let seconds): return .rateLimited(retryAfterSeconds: seconds)
     case .unavailable, .closed: return .transport("")
     }

@@ -425,7 +425,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
     return try await offlineRead(
       "/api/me/recent-artifacts", query: query, limit: OfflineRecentList.bytes, expensive: expensive,
-      constrained: constrained)
+      constrained: constrained, endsList: true)
   }
 
   func offlinePages(id: String) async throws -> OfflinePageList {
@@ -468,7 +468,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
 
   private func offlineRead(
     _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true,
-    constrained: Bool = false, empty: (String, String?) -> Bool = { _, _ in false }
+    constrained: Bool = false, endsList: Bool = false, empty: (String, String?) -> Bool = { _, _ in false }
   ) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
@@ -495,6 +495,9 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     if http.statusCode == 404, let detail = value?["detail"], let code = detail["error"]?.stringValue,
       empty(code, detail["message"]?.stringValue)
     { return (.null, nil) }
+    if endsList, [403, 404].contains(http.statusCode), value?["detail"] != nil,
+      http.url.map({ RedirectGuard.sameOrigin($0, origin) }) == true
+    { throw OfflineFailure.denied }
     guard http.statusCode == 200 else {
       throw OfflineFailure.of(
         status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
