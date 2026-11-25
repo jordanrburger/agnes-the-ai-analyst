@@ -149,7 +149,7 @@ def decide(*, change_id: str, user_id: str, decision: str, digest: str, now: dat
     return {"state": "approved", "execution_jti": jti}
 
 
-def _held_from(row: dict, raw_query: str, body: bytes) -> HeldRequest:
+def _held_from(row: dict, raw_query: str, body: bytes, idempotency_key: str = "") -> HeldRequest:
     return HeldRequest(
         method=str(row["method"]),
         path=str(row["path"]),
@@ -157,6 +157,7 @@ def _held_from(row: dict, raw_query: str, body: bytes) -> HeldRequest:
         content_type=str(row.get("content_type") or ""),
         body=body,
         path_params={},
+        idempotency_key=idempotency_key,
     )
 
 
@@ -202,6 +203,8 @@ async def _replay(app: Any, row: dict, held: HeldRequest, token: str) -> httpx.R
     headers = {"Authorization": f"Bearer {token}"}
     if held.content_type:
         headers["Content-Type"] = held.content_type
+    if held.idempotency_key:
+        headers["Idempotency-Key"] = held.idempotency_key
     transport = httpx.ASGITransport(app=_BrokerReplayApp(app, row["chat_session_id"]))
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
         with broker_replay(row["chat_session_id"]), admin_change_attribution(row["id"], row["chat_session_id"]):
@@ -243,8 +246,8 @@ async def execute(app: Any, change_id: str, execution_jti: str) -> None:
         if sealed is None:
             await _conclude(row, execution_jti, state="failed", state_reason="request_unavailable")
             return
-        raw_query, body = sealed
-        held = _held_from(row, raw_query, body)
+        raw_query, body, idempotency_key = sealed
+        held = _held_from(row, raw_query, body, idempotency_key)
         if request_digest(held) != row.get("request_digest"):
             await _conclude(row, execution_jti, state="failed", state_reason="integrity")
             return

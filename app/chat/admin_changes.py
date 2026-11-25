@@ -27,6 +27,7 @@ DECLINES_BEFORE_PAUSE = 3
 DECLINE_PAUSE = timedelta(minutes=30)
 IDENTICAL_RAN_WINDOW = timedelta(minutes=10)
 MAX_BODY_BYTES = 65536
+MAX_IDEMPOTENCY_KEY_CHARS = 255
 RESULT_CAP_BYTES = 1048576
 STALE_APPROVED = timedelta(minutes=5)
 RESULT_RETENTION = timedelta(hours=1)
@@ -86,6 +87,7 @@ class HeldRequest:
     content_type: str
     body: bytes
     path_params: dict[str, str]
+    idempotency_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,15 +130,16 @@ def request_digest(held: HeldRequest) -> str:
 
     import hashlib
 
-    return digest_of(
-        {
-            "method": held.method.upper(),
-            "path": held.path,
-            "raw_query": held.raw_query,
-            "content_type": held.content_type,
-            "body_sha256": hashlib.sha256(held.body).hexdigest(),
-        }
-    )
+    fields = {
+        "method": held.method.upper(),
+        "path": held.path,
+        "raw_query": held.raw_query,
+        "content_type": held.content_type,
+        "body_sha256": hashlib.sha256(held.body).hexdigest(),
+    }
+    if held.idempotency_key:
+        fields["idempotency_key"] = held.idempotency_key
+    return digest_of(fields)
 
 
 def _is_json_type(content_type: str) -> bool:
@@ -145,7 +148,9 @@ def _is_json_type(content_type: str) -> bool:
 
 
 def holdable(held: HeldRequest) -> bool:
-    return len(held.body) <= MAX_BODY_BYTES
+    key = held.idempotency_key
+    key_ok = len(key) <= MAX_IDEMPOTENCY_KEY_CHARS and all(" " <= ch <= "~" for ch in key)
+    return len(held.body) <= MAX_BODY_BYTES and key_ok
 
 
 def body_unparsed(held: HeldRequest) -> bool:
@@ -169,11 +174,14 @@ def parsed_body(held: HeldRequest) -> Any:
         return None
 
 
-def request_payload(raw_query: str, body: bytes) -> dict[str, str]:
-    return {"raw_query": raw_query, "body_b64": base64.b64encode(body).decode("ascii")}
+def request_payload(raw_query: str, body: bytes, idempotency_key: str = "") -> dict[str, str]:
+    payload = {"raw_query": raw_query, "body_b64": base64.b64encode(body).decode("ascii")}
+    if idempotency_key:
+        payload["idempotency_key"] = idempotency_key
+    return payload
 
 
-def unseal_request(row: dict) -> tuple[str, bytes] | None:
+def unseal_request(row: dict) -> tuple[str, bytes, str] | None:
     from src.repositories import chat_admin_changes_repo
 
     change_id = str(row.get("id") or "")
@@ -182,7 +190,7 @@ def unseal_request(row: dict) -> tuple[str, bytes] | None:
     payload = chat_admin_changes_repo().get_request(change_id)
     if not isinstance(payload, dict) or "raw_query" not in payload or "body_b64" not in payload:
         return None
-    return str(payload["raw_query"]), base64.b64decode(payload["body_b64"])
+    return str(payload["raw_query"]), base64.b64decode(payload["body_b64"]), str(payload.get("idempotency_key") or "")
 
 
 def _person_group_ids(user_id: str) -> set[str]:
@@ -702,7 +710,7 @@ def hold(
             route_template=route_template,
             content_type=held.content_type or None,
             request_digest=digest,
-            request=request_payload(held.raw_query, held.body),
+            request=request_payload(held.raw_query, held.body, held.idempotency_key),
             preview=preview,
             expires_at=expires_at,
             now=now,

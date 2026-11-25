@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -288,6 +289,16 @@ def test_digest_changes_with_any_byte():
     a = _held({"a": 1})
     b = _held({"a": 2})
     assert request_digest(a) != request_digest(b)
+    assert request_digest(a) != request_digest(replace(a, idempotency_key="hr-june"))
+
+
+def test_an_idempotency_key_is_sealed_with_the_held_request(service_world):
+    args = service_world.hold_args()
+    keyed = replace(args["held"], idempotency_key="hr-june")
+    row = hold(**{**args, "held": keyed})
+    assert admin_changes.unseal_request(row)[2] == "hr-june"
+    assert row["request_digest"] == request_digest(keyed)
+    assert not admin_changes.holdable(replace(keyed, idempotency_key="x" * 256))
     assert timedelta(minutes=1) < admin_changes.STALE_APPROVED
 
 

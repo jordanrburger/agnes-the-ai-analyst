@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _AUTHORIZATION = b"authorization"
 _CONTENT_TYPE = b"content-type"
+_IDEMPOTENCY_KEY = b"idempotency-key"
 _TOOL_HEADER = b"x-agnes-tool"
 _REPLAY_REFUSED = "admin_change_replay_refused"
 
@@ -125,6 +126,7 @@ class ChatAdminChangeMiddleware:
             content_type=_header(scope, _CONTENT_TYPE),
             body=_body_of(messages),
             path_params=_path_params(app, method, path),
+            idempotency_key=_header(scope, _IDEMPOTENCY_KEY),
         )
 
     async def _replay(self, scope, receive, send, payload: dict) -> None:
