@@ -17,7 +17,7 @@ from src.parquet_publish import atomic_publish
 logger = logging.getLogger(__name__)
 
 _SET_ASIDE_SUFFIX = ".prev"
-_SET_ASIDE_IDENTITY = re.compile(r"[0-9]+--?[0-9]+-[0-9]+", re.ASCII)
+_SET_ASIDE_IDENTITY = re.compile(r"(?:0|[1-9][0-9]*)-(?:0|-?[1-9][0-9]*)-(?:0|[1-9][0-9]*)", re.ASCII)
 
 
 def _db_identity(db_file: Path) -> str | None:
