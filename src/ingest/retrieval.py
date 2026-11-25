@@ -911,7 +911,7 @@ def _search_with_meta(
         return {"results": [], "truncated": False, "cap": None, "truncated_source": None, "timed_out": False}
 
     chunks_repo = corpus_chunks_repo()
-    ontology_terms = active_expansions(query)
+    ontology_terms = active_expansions(query, scope)
     rank_query = " ".join([query, *ontology_terms]) if ontology_terms else query
     # Two bounds, composed — see the module docstring's "Scale bounds": the
     # P0 SQL-side candidate cap (knowledge.retrieval.max_candidate_chunks,

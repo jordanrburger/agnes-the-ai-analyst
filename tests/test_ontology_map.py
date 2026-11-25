@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from src.search import ontology_map
 from src.search.ontology_map import Term, expansions, terms_from_models
 from tests.helpers.read_scope import collection_scope
 
@@ -69,12 +70,23 @@ def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
     )
     scope = collection_scope([cid])
 
-    monkeypatch.setattr(retrieval, "active_expansions", lambda query: [])
+    monkeypatch.setattr(retrieval, "active_expansions", lambda query, scope: [])
     plain = retrieval.search_with_meta(scope, "service")
     assert plain["results"] == []
     assert "ontology_terms" not in plain
 
-    monkeypatch.setattr(retrieval, "active_expansions", lambda query: ["app"])
+    monkeypatch.setattr(retrieval, "active_expansions", lambda query, scope: ["app"])
     mapped = retrieval.search_with_meta(scope, "service")
     assert mapped["ontology_terms"] == ["app"]
     assert [r["text"] for r in mapped["results"]] == ["restart procedure for the payments app"]
+
+
+@pytest.mark.parametrize(("may_read", "expected"), [(True, ["microservice", "app"]), (False, [])])
+def test_terms_come_only_from_models_the_caller_can_read(monkeypatch, may_read, expected):
+    import app.api.semantic_models as semantic_models
+
+    row = {"id": "m1", "document_json": {"semantic_model": [MODEL["model"]]}}
+    monkeypatch.setattr(ontology_map, "_ontology_rows", lambda: [row])
+    monkeypatch.setattr(semantic_models, "_can_read_model", lambda principal, model_row, conn: may_read)
+    terms = ontology_map.load_terms({"id": "u"}, None)
+    assert expansions("which service is down", terms) == expected
