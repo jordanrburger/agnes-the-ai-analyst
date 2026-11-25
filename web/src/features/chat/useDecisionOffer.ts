@@ -4,6 +4,18 @@ import type { DecisionOfferApi, DecisionOfferEnvelope } from './decisionOfferApi
 import type { TranscriptItem } from './model'
 import { lastAnsweredTurn } from './useQuestionOffer'
 
+const lastCleanTurn = (items: readonly TranscriptItem[]): string | null => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item?.kind === 'notice' && item.notice.tone === 'error') return null
+    if (item?.kind === 'message') {
+      if (item.message.stopRequested || item.message.status === 'failed') return null
+      return lastAnsweredTurn(items.slice(0, i + 1))
+    }
+  }
+  return null
+}
+
 export const decisionOfferKey = (chatId: string | null) => ['chat', 'decision-offer', chatId]
 
 export const useDecisionOffer = ({
@@ -37,7 +49,8 @@ export const useDecisionOffer = ({
   })
   const sawTurn = useRef<{ chatId: string | null; live: boolean }>({ chatId, live: false })
   const asked = useRef<string | null>(null)
-  const finished = lastAnsweredTurn(items)
+  const finished = lastCleanTurn(items)
+  const latest = lastAnsweredTurn(items)
   const cleared = !questionFirst || (finished !== null && questionNoneFor === finished)
   useEffect(() => {
     if (sawTurn.current.chatId !== chatId) sawTurn.current = { chatId, live: false }
@@ -53,5 +66,7 @@ export const useDecisionOffer = ({
       .catch(() => undefined)
   }, [on, turnInFlight, waiting, finished, cleared, current.data, chatId, client, queryClient])
   const shown = current.data
-  return on && !turnInFlight && shown?.offer && shown.offer.turn_id === finished ? shown : null
+  const offer = shown?.offer
+  const visible = offer && (offer.outcome === null || offer.turn_id === latest)
+  return on && !turnInFlight && visible ? shown : null
 }

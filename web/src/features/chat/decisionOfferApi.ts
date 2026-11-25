@@ -5,6 +5,7 @@ export type DecisionOfferKind = 'two_answers' | 'rule_vs_definition' | 'not_conf
 
 export type DecisionOfferOutcome =
   | 'settled'
+  | 'answered'
   | 'disagreed'
   | 'not_sure'
   | 'asked'
@@ -31,6 +32,7 @@ export interface DecisionOffer {
   outcome: DecisionOfferOutcome | null
   reading: string | null
   waits_for_review: boolean
+  binding: boolean
 }
 
 export interface DecisionSentTo {

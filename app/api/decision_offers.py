@@ -33,9 +33,16 @@ class DecisionOfferOut(BaseModel):
     turn_id: str | None = None
     asked_by: str | None = Field(None, description="Who forwarded this to the caller, when someone did.")
     note: str | None = None
-    outcome: Literal["settled", "disagreed", "not_sure", "asked", "not_me", "stopped", "closed"] | None = None
+    outcome: (
+        Literal["settled", "answered", "disagreed", "not_sure", "asked", "not_me", "stopped", "closed"] | None
+    ) = None
     reading: str | None = None
     waits_for_review: bool = False
+    binding: bool = Field(
+        False,
+        description="True when the caller's answer becomes the company answer; otherwise it goes to the people who "
+        "decide (decision owners, or curators for a fact).",
+    )
 
 
 class SentTo(BaseModel):

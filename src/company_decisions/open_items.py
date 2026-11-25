@@ -133,6 +133,18 @@ def _support_source(item: Mapping[str, Any], support: int) -> str:
     return f"Learned from {people}" + (f", {month}" if month else "")
 
 
+def memory_authors(item: Mapping[str, Any]) -> frozenset[str]:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo
+
+    people = {str(item["created_by"])} if item.get("created_by") else set()
+    if item.get("proposal_id"):
+        proposal = improvement_proposals_repo().get(str(item["proposal_id"]), reader=MemoryReader.organisation())
+        if proposal:
+            people |= _proposal_authors(proposal)
+    return frozenset(people)
+
+
 def _clash_items(
     items: Sequence[Mapping[str, Any]], definitions: Sequence[Definition], support: Mapping[str, int]
 ) -> list[OpenItem]:
@@ -159,6 +171,7 @@ def _clash_items(
                     terms=tuple(sorted(definition.variants)),
                     domain_id=(item.get("domain_ids") or [None])[0],
                     item_ids=(str(item["id"]),),
+                    author_ids=memory_authors(item),
                 )
             )
             break
@@ -186,6 +199,7 @@ def _unconfirmed_items(items: Sequence[Mapping[str, Any]], definitions: Sequence
                 terms=tuple(terms),
                 domain_id=(item.get("domain_ids") or [None])[0],
                 item_ids=(str(item["id"]),),
+                author_ids=memory_authors(item),
             )
         )
     return out

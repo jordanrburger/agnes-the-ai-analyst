@@ -202,7 +202,7 @@ class DecisionOffer(Base):
         ),
         CheckConstraint("surface IN ('web', 'claude_code', 'link')", name="ck_decision_offers_surface"),
         CheckConstraint(
-            "outcome IS NULL OR outcome IN ('settled', 'disagreed', 'not_sure', 'asked', 'not_me', 'stopped', 'closed')",
+            "outcome IS NULL OR outcome IN ('settled', 'answered', 'disagreed', 'not_sure', 'asked', 'not_me', 'stopped', 'closed')",
             name="ck_decision_offers_outcome",
         ),
         CheckConstraint("(outcome IS NULL) = (outcome_at IS NULL)", name="ck_decision_offers_outcome_at"),

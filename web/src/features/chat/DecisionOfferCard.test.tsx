@@ -27,6 +27,7 @@ const offer: DecisionOffer = {
   outcome: null,
   reading: null,
   waits_for_review: false,
+  binding: true,
 }
 
 const makeClient = (overrides: Partial<DecisionOfferClient> = {}): DecisionOfferClient => ({
@@ -74,6 +75,38 @@ describe('DecisionOfferCard', () => {
     expect(client.answerDecisionOffer).toHaveBeenCalledWith('off_1', 'A')
   })
 
+  it('sends an answer without decision rights to the people who decide', async () => {
+    const client = makeClient({
+      answerDecisionOffer: vi.fn().mockResolvedValue({
+        offer: { ...offer, binding: false, outcome: 'answered', reading: 'B' },
+        sent_to: null,
+      }),
+    })
+    const rootRoute = createRootRoute({
+      component: () => (
+        <DecisionOfferCard offer={{ ...offer, binding: false }} seed="agnes" client={client} />
+      ),
+    })
+    const router = createRouter({
+      routeTree: rootRoute,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    expect(
+      await screen.findByText(
+        'Your answer goes to the people who decide this. Agnes tells you what they decide.',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'B is right' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
+    )
+  })
+
   it('asks a suggested person and says where it was sent', async () => {
     const client = makeClient({
       decisionOfferPeople: vi
@@ -94,7 +127,7 @@ describe('DecisionOfferCard', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Ask Dana Novak' }))
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Agnes asks Dana Novak in their chat app and in their next Agnes conversation. It tells you here when they answer.',
+      'Agnes asks Dana Novak in their chat app and in their next Agnes conversation. You get a notice when they answer.',
     )
     expect(client.askDecisionOffer).toHaveBeenCalledWith(
       'off_1',

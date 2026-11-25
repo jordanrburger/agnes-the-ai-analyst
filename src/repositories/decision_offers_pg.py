@@ -8,11 +8,12 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.models.company_decisions import DecisionOffer
+from src.models.company_decisions import DecisionOffer, DecisionRequest
 
 OFFER_KINDS = ("two_answers", "rule_vs_definition", "not_confirmed")
 OFFER_SURFACES = ("web", "claude_code", "link")
-OFFER_OUTCOMES = ("settled", "disagreed", "not_sure", "asked", "not_me", "stopped", "closed")
+OFFER_OUTCOMES = ("settled", "answered", "disagreed", "not_sure", "asked", "not_me", "stopped", "closed")
+CONVERSATION_SURFACES = ("web", "claude_code")
 
 
 class DecisionOffersPgRepository:
@@ -93,8 +94,25 @@ class DecisionOffersPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def open_in_conversations(self, user_id: str) -> list[dict[str, Any]]:
+        t = self._table
+        stmt = (
+            sa.select(t)
+            .where(t.c.user_id == user_id, t.c.surface.in_(CONVERSATION_SURFACES), t.c.outcome.is_(None))
+            .order_by(t.c.offered_at)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def move_to_conversation(
-        self, offer_id: str, *, user_id: str, surface: str, chat_id: str, turn_id: str | None
+        self,
+        offer_id: str,
+        *,
+        user_id: str,
+        surface: str,
+        chat_id: str,
+        turn_id: str | None,
+        match: str | None = "asked",
     ) -> dict[str, Any] | None:
         if surface not in OFFER_SURFACES:
             raise ValueError(f"unknown_offer_surface:{surface}")
@@ -102,8 +120,8 @@ class DecisionOffersPgRepository:
         taken = sa.exists().where(t.c.surface == surface, t.c.chat_id == chat_id)
         stmt = (
             sa.update(t)
-            .where(t.c.id == offer_id, t.c.user_id == user_id, t.c.surface == "link", t.c.outcome.is_(None), ~taken)
-            .values(surface=surface, chat_id=chat_id, turn_id=turn_id, match="asked")
+            .where(t.c.id == offer_id, t.c.user_id == user_id, t.c.outcome.is_(None), ~taken)
+            .values(surface=surface, chat_id=chat_id, turn_id=turn_id, match=match)
             .returning(*t.c)
         )
         with self._engine.begin() as conn:
@@ -150,7 +168,18 @@ class DecisionOffersPgRepository:
 
     def settled_keys(self) -> set[str]:
         t = self._table
-        stmt = sa.select(t.c.item_key).where(t.c.outcome == "settled").distinct()
+        requests = cast(sa.Table, DecisionRequest.__table__)
+        decided = sa.select(requests.c.id).where(requests.c.status == "decided")
+        stmt = (
+            sa.select(t.c.item_key)
+            .where(
+                sa.or_(
+                    t.c.outcome == "settled",
+                    sa.and_(t.c.outcome == "answered", t.c.result_ref.in_(decided)),
+                )
+            )
+            .distinct()
+        )
         with self._engine.connect() as conn:
             return {str(r[0]) for r in conn.execute(stmt)}
 

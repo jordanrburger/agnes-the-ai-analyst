@@ -36666,11 +36666,12 @@ export interface components {
         };
         DecisionOfferOut: {
             asked_by?: string | null;
+            binding: boolean;
             item_id?: string | null;
             kind: "two_answers" | "rule_vs_definition" | "not_confirmed";
             note?: string | null;
             offer_id: string;
-            outcome?: ("settled" | "disagreed" | "not_sure" | "asked" | "not_me" | "stopped" | "closed") | null;
+            outcome?: ("settled" | "answered" | "disagreed" | "not_sure" | "asked" | "not_me" | "stopped" | "closed") | null;
             question: string;
             reading?: string | null;
             readings?: components["schemas"]["ReadingOut"][];

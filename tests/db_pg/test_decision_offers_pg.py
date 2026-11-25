@@ -61,38 +61,83 @@ def _user(user_id: str) -> dict:
     return users_repo().get_by_id(user_id)
 
 
-def test_arr_clash_is_offered_settled_once_and_reaches_the_next_person(lab):
-    from src.company_decisions import offers
+def _one(lab, sql: str, **params):
+    return lab.connect().execute(sa.text(sql), params).mappings().all()
 
+
+def test_only_decision_rights_make_an_answer_binding(lab, monkeypatch):
+    from src.company_decisions import offers, rights
+
+    assert not [i for i in offers.items_for(_user("teacher")) if "mem_arr" in i.item_ids]
     items = offers.items_for(_user("anna"))
     clash = [i for i in items if i.kind == "rule_vs_definition"]
     assert [i.item_ids for i in clash] == [("mem_arr",)]
     assert [r.statement for r in clash[0].readings] == [DEFINITION, RULE]
     assert not [i for i in items if "mem_renewal" in i.item_ids and i.kind == "rule_vs_definition"]
 
+    monkeypatch.setattr(rights, "user_holds_rights", lambda user_id, domain_id: user_id == "anna")
     card = offers.offer_after_turn(_user("anna"), chat_id="c1", turn_id="t1", text="What was our ARR in October?")
-    assert card is not None and card["kind"] == "rule_vs_definition"
+    assert card is not None and card["kind"] == "rule_vs_definition" and card["binding"] is True
     again = offers.offer_after_turn(_user("anna"), chat_id="c1", turn_id="t2", text="And ARR in September?")
     assert again["offer_id"] == card["offer_id"]
     assert offers.offer_after_turn(_user("ben"), chat_id="c2", turn_id="t1", text="How is churn defined?") is None
-    late = offers.offer_after_turn(_user("ben"), chat_id="c3", turn_id="t1", text="Show ARR by segment")
+    ben = offers.offer_after_turn(_user("ben"), chat_id="c3", turn_id="t1", text="Show ARR by segment")
+    cara = offers.offer_after_turn(_user("cara"), chat_id="c4", turn_id="t1", text="ARR by region")
+    assert ben["binding"] is False
+
+    answered = offers.answer(ben["offer_id"], user=_user("ben"), reading="B")
+    assert answered["outcome"] == "answered"
+    assert _one(lab, "SELECT id FROM company_decisions") == []
+    filed = _one(lab, "SELECT id, status, origin, requested_by FROM decision_requests")
+    assert [(r["status"], r["origin"], r["requested_by"]) for r in filed] == [("open", "person", "ben")]
+    assert [i for i in offers.items_for(_user("cara")) if i.kind == "rule_vs_definition"]
 
     settled = offers.answer(card["offer_id"], user=_user("anna"), reading="A")
     assert settled["outcome"] == "settled"
-    rows = lab.connect().execute(sa.text("SELECT statement, decided_by_user_id, status FROM company_decisions")).all()
-    assert [(r.statement, r.decided_by_user_id, r.status) for r in rows] == [(DEFINITION, "anna", "active")]
-    retire = (
-        lab.connect()
-        .execute(
-            sa.text("SELECT count(*) FROM improvement_proposals WHERE action = 'retire' AND target_id = 'mem_arr'")
-        )
-        .scalar()
-    )
-    assert retire == 1
+    decisions = _one(lab, "SELECT id, statement, decided_by_user_id, status FROM company_decisions")
+    assert [(r["statement"], r["decided_by_user_id"], r["status"]) for r in decisions] == [
+        (DEFINITION, "anna", "active")
+    ]
+    retire = _one(lab, "SELECT id FROM improvement_proposals WHERE action = 'retire' AND target_id = 'mem_arr'")
+    assert len(retire) == 1
+    closed = _one(lab, "SELECT status, decision_id FROM decision_requests WHERE id = :i", i=filed[0]["id"])
+    assert [(r["status"], r["decision_id"]) for r in closed] == [("decided", decisions[0]["id"])]
 
-    assert not [i for i in offers.items_for(_user("cara")) if i.kind == "rule_vs_definition"]
-    disagreed = offers.answer(late["offer_id"], user=_user("ben"), reading="B")
+    disagreed = offers.answer(cara["offer_id"], user=_user("cara"), reading="B")
     assert disagreed["outcome"] == "disagreed"
+    review = _one(
+        lab,
+        "SELECT status, origin, origin_ref FROM decision_requests WHERE id = "
+        "(SELECT result_ref FROM decision_offers WHERE id = :o)",
+        o=cara["offer_id"],
+    )
+    assert [(r["status"], r["origin"], r["origin_ref"]) for r in review] == [
+        ("open", "decision_review", decisions[0]["id"])
+    ]
+    assert not [i for i in offers.items_for(_user("cara")) if i.kind == "rule_vs_definition"]
+
+
+def test_an_open_card_follows_the_topic_and_facts_need_a_curator(lab, monkeypatch):
+    from src.company_decisions import offers
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    card = offers.offer_after_turn(_user("anna"), chat_id="c1", turn_id="t1", text="ARR for October")
+    moved = offers.offer_after_turn(_user("anna"), chat_id="c2", turn_id="t1", text="ARR for November")
+    assert moved["offer_id"] == card["offer_id"] and moved["turn_id"] == "t1"
+    assert offers.offer_for_chat("c1", _user("anna")) is None
+
+    fact = next(i for i in offers.items_for(_user("ben")) if i.key == "unconfirmed:mem_renewal")
+    shown = offers.for_link(_user("ben"), fact.public_id)
+    assert shown["binding"] is False
+    assert offers.answer(shown["offer_id"], user=_user("ben"), reading="no")["outcome"] == "answered"
+    assert memory_items_repo().get("mem_renewal", reader=MemoryReader.organisation())["status"] == "active"
+
+    monkeypatch.setattr(offers, "_curated", lambda user_id: None if user_id == "cara" else set())
+    curated = offers.for_link(_user("cara"), fact.public_id)
+    assert curated["binding"] is True
+    assert offers.answer(curated["offer_id"], user=_user("cara"), reading="no")["outcome"] == "settled"
+    assert memory_items_repo().get("mem_renewal", reader=MemoryReader.organisation())["status"] != "active"
 
 
 def test_weekly_limit_and_not_me(lab):
@@ -132,4 +177,6 @@ def test_an_ask_reaches_the_colleague_in_their_next_conversation(lab, monkeypatc
     shown = offers.offer_after_turn(_user("cara"), chat_id="c7", turn_id="t1", text="What is on my plate today?")
     assert shown["asked_by"] == "Anna" and shown["note"] == "Board deck needs one number"
     assert offers.offer_after_turn(_user("cara"), chat_id="c8", turn_id="t1", text="And tomorrow?") is None
-    assert offers.answer(shown["offer_id"], user=_user("cara"), reading="B")["outcome"] == "settled"
+    assert offers.answer(shown["offer_id"], user=_user("cara"), reading="B")["outcome"] == "answered"
+    asker = _one(lab, "SELECT kind FROM notifications WHERE user_id = 'anna'")
+    assert "decision_offer_answered" in {r["kind"] for r in asker}

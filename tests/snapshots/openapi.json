@@ -58873,6 +58873,12 @@
             "description": "Who forwarded this to the caller, when someone did.",
             "title": "Asked By"
           },
+          "binding": {
+            "default": false,
+            "description": "True when the caller's answer becomes the company answer; otherwise it goes to the people who decide (decision owners, or curators for a fact).",
+            "title": "Binding",
+            "type": "boolean"
+          },
           "item_id": {
             "anyOf": [
               {
@@ -58913,6 +58919,7 @@
               {
                 "enum": [
                   "settled",
+                  "answered",
                   "disagreed",
                   "not_sure",
                   "asked",

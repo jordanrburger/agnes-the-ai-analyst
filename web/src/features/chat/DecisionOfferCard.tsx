@@ -28,8 +28,13 @@ export const DECISION_OFFER_COPY = {
   notMe: 'Not me',
   stop: "Don't ask me about this",
   appliesToEveryone:
-    "Your answer applies to everyone. If someone answers differently later, the area's curator decides.",
-  approvesProposal: 'Your answer approves or rejects what a colleague taught Agnes.',
+    'You decide questions like this, so your answer becomes the company answer for everyone.',
+  goesToDeciders:
+    'Your answer goes to the people who decide this. Agnes tells you what they decide.',
+  curatorAnswer: 'You look after this knowledge, so your answer counts.',
+  approvesProposal:
+    'You look after this knowledge, so your answer approves or rejects what a colleague taught Agnes.',
+  goesToCurators: 'Your answer goes to the people who look after this knowledge.',
   askedBy: (name: string) => `${name} asks you to decide.`,
   peopleLoading: 'Finding people who may know…',
   peopleFailed: "Couldn't find people who may know. Pick someone below.",
@@ -40,12 +45,17 @@ export const DECISION_OFFER_COPY = {
   ask: 'Ask',
   asking: 'Sending…',
   sent: (sentTo: DecisionSentTo) =>
-    `Agnes asks ${sentTo.name} ${CHANNEL_WORDS[sentTo.channel]}. It tells you here when they answer.`,
-  sentSomewhere: 'Sent. Agnes tells you when they answer.',
+    `Agnes asks ${sentTo.name} ${CHANNEL_WORDS[sentTo.channel]}. You get a notice when they answer.`,
+  sentSomewhere: 'Sent. You get a notice when they answer.',
   settled: 'Thanks. That is now the company answer.',
-  confirmed: 'Thanks. Agnes will use that.',
-  disagreed: 'Thanks. Someone answered differently before you, so the curator will decide.',
-  notSureDone: "Thanks. We'll ask someone else.",
+  confirmed: 'Thanks. Agnes marks it confirmed.',
+  retired: "Thanks. Agnes won't use it any more.",
+  answered:
+    'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
+  answeredFact: 'Thanks. Your answer went to the people who look after this knowledge.',
+  disagreed:
+    'Thanks. This was settled differently before, so Agnes asks the people who decide it to look again.',
+  notSureDone: 'Thanks. Agnes leaves this one for someone else.',
   notMeDone: "Got it. We won't ask you this one again.",
   stopped: "We won't ask you again.",
   gone: 'Someone settled this already. Thanks anyway.',
@@ -64,7 +74,15 @@ const KIND_BADGE: Record<DecisionOfferKind, string> = {
   not_confirmed: DECISION_OFFER_COPY.notConfirmed,
 }
 
-type Settled = 'settled' | 'disagreed' | 'not_sure' | 'asked' | 'not_me' | 'stopped' | 'gone'
+type Settled =
+  | 'settled'
+  | 'answered'
+  | 'disagreed'
+  | 'not_sure'
+  | 'asked'
+  | 'not_me'
+  | 'stopped'
+  | 'gone'
 
 const fromOutcome = (offer: DecisionOffer): Settled | null => {
   switch (offer.outcome) {
@@ -77,12 +95,19 @@ const fromOutcome = (offer: DecisionOffer): Settled | null => {
   }
 }
 
-const settledText = (settled: Settled, offer: DecisionOffer, sentTo: DecisionSentTo | null) => {
+const settledText = (
+  settled: Settled,
+  offer: DecisionOffer,
+  sentTo: DecisionSentTo | null,
+  reading: string | null,
+) => {
+  const fact = offer.kind === 'not_confirmed'
   switch (settled) {
     case 'settled':
-      return offer.kind === 'not_confirmed'
-        ? DECISION_OFFER_COPY.confirmed
-        : DECISION_OFFER_COPY.settled
+      if (!fact) return DECISION_OFFER_COPY.settled
+      return reading === 'no' ? DECISION_OFFER_COPY.retired : DECISION_OFFER_COPY.confirmed
+    case 'answered':
+      return fact ? DECISION_OFFER_COPY.answeredFact : DECISION_OFFER_COPY.answered
     case 'disagreed':
       return DECISION_OFFER_COPY.disagreed
     case 'not_sure':
@@ -104,6 +129,17 @@ const failureCode = (error: unknown): string =>
   error instanceof ApiError && (error.status === 409 || error.status === 404)
     ? errorCode(error)
     : ''
+
+const footnote = (offer: DecisionOffer) => {
+  if (offer.kind !== 'not_confirmed')
+    return offer.binding
+      ? DECISION_OFFER_COPY.appliesToEveryone
+      : DECISION_OFFER_COPY.goesToDeciders
+  if (!offer.binding) return DECISION_OFFER_COPY.goesToCurators
+  return offer.waits_for_review
+    ? DECISION_OFFER_COPY.approvesProposal
+    : DECISION_OFFER_COPY.curatorAnswer
+}
 
 export type DecisionOfferClient = Pick<
   DecisionOfferApi,
@@ -131,6 +167,7 @@ export const DecisionOfferBody = ({
 }) => {
   const [settled, setSettled] = useState<Settled | null>(() => fromOutcome(offer))
   const [sent, setSent] = useState<DecisionSentTo | null>(sentTo)
+  const [picked, setPicked] = useState<string | null>(offer.reading)
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState('')
   const [other, setOther] = useState<PersonOption | null>(null)
@@ -156,7 +193,10 @@ export const DecisionOfferBody = ({
   }
   const answer = useMutation({
     mutationFn: (reading: string) => client.answerDecisionOffer(offer.offer_id, reading),
-    onSuccess: (next) => done(next, 'settled'),
+    onSuccess: (next, reading) => {
+      setPicked(next.offer?.reading ?? reading)
+      done(next, offer.binding ? 'settled' : 'answered')
+    },
     onError: fail,
     meta: { errorShownInline: true, success: { inPlace: true } },
   })
@@ -245,7 +285,7 @@ export const DecisionOfferBody = ({
       )}
       {settled ? (
         <p className="tw:m-0 tw:text-sm" role="status">
-          {settledText(settled, offer, sent)}
+          {settledText(settled, offer, sent, picked)}
         </p>
       ) : (
         <>
@@ -270,7 +310,12 @@ export const DecisionOfferBody = ({
               {DECISION_OFFER_COPY.notSure}
             </Button>
             {!asking && (
-              <Button size="small" disabled={busy} onClick={() => setAsking(true)}>
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setAsking(true)}
+              >
                 {DECISION_OFFER_COPY.askSomeone}
               </Button>
             )}
@@ -332,11 +377,7 @@ export const DecisionOfferBody = ({
               </div>
             </div>
           )}
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            {offer.kind === 'not_confirmed' && offer.waits_for_review
-              ? DECISION_OFFER_COPY.approvesProposal
-              : DECISION_OFFER_COPY.appliesToEveryone}
-          </p>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{footnote(offer)}</p>
           <div className="tw:flex tw:flex-wrap tw:gap-3">
             <ButtonInline
               className="tw:text-sm"
