@@ -3,6 +3,8 @@ import {
   AudioLinesIcon,
   PauseIcon,
   PlayIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
   SlidersHorizontalIcon,
   SquareIcon,
   Volume2Icon,
@@ -15,6 +17,7 @@ import { IconButton } from '../../patterns/IconButton'
 import { formatNumber } from '../../patterns/numberFormat'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
+import { markFor, paragraphStep, type ReadingSpot } from './readAloudMarks'
 
 type Plan = components['schemas']['ArtifactReadAloudPlan']
 export type ReadAloudState = 'idle' | 'preparing' | 'playing' | 'paused'
@@ -27,6 +30,10 @@ const RATES = [0.75, 1, 1.25, 1.5, 2] as const
 const RATE_KEY = 'agnes.readAloud.rate'
 const VOICE_KEY = 'agnes.readAloud.voice.'
 const PREPARING_REASON = 'Preparing the audio. The first part plays as soon as it is ready.'
+const LEAD_IN_S = 0.2
+const BACK_GRACE_S = 2
+const NOT_FOUND =
+  'Read aloud does not read that passage. It may be hidden or left out of the reading.'
 
 function stored(key: string): string | null {
   try {
@@ -62,6 +69,32 @@ function readAloudError(err: unknown): string {
   return humanError(err)
 }
 
+function blocked(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'NotAllowedError'
+}
+
+function seek(element: HTMLAudioElement, at: number): Promise<void> {
+  if (at <= 0) return Promise.resolve()
+  const apply = () => {
+    const length = Number.isFinite(element.duration) ? element.duration : 0
+    element.currentTime = Math.max(0, at * length - LEAD_IN_S)
+  }
+  if (element.readyState >= 1) {
+    apply()
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      element.removeEventListener('loadedmetadata', done)
+      element.removeEventListener('error', done)
+      apply()
+      resolve()
+    }
+    element.addEventListener('loadedmetadata', done)
+    element.addEventListener('error', done)
+  })
+}
+
 function notReady(err: unknown): boolean {
   return err instanceof ApiError && (errorCode(err.detail) ?? err.code) === 'part_not_ready'
 }
@@ -79,6 +112,10 @@ export interface ReadAloud {
   pickLanguage: (code: string) => void
   pickVoice: (voice: string) => void
   pickRate: (rate: number) => void
+  readFrom: (exact: string, before: string) => void
+  back: () => void
+  forward: () => void
+  canStep: boolean
 }
 
 export function useReadAloud(
@@ -169,7 +206,7 @@ export function useReadAloud(
   )
 
   const playFrom = useCallback(
-    async (index: number, start: Plan, ticket: number) => {
+    async (index: number, start: Plan, ticket: number, offset = 0) => {
       const element = audio.current ?? (audio.current = new Audio())
       at.current = index
       if (!paused.current) setState('preparing')
@@ -194,6 +231,8 @@ export function useReadAloud(
         if (ticket !== run.current) return
         element.src = url
         element.playbackRate = rateRef.current
+        await seek(element, offset)
+        if (ticket !== run.current) return
         element.onended = () => {
           if (ticket !== run.current) return
           void playFrom(index + 1, current, ticket)
@@ -207,11 +246,43 @@ export function useReadAloud(
         setState('playing')
       } catch (err) {
         if (ticket !== run.current) return
+        if (blocked(err) && element.src) {
+          paused.current = true
+          setState('paused')
+          toast.info('Press play to start reading.')
+          return
+        }
         stop()
         toast.error(readAloudError(err))
       }
     },
     [awaitPart, fetchPart, stop],
+  )
+
+  const awaitMarks = useCallback(
+    async (start: Plan, ticket: number): Promise<Plan | null> => {
+      let current = start
+      for (let poll = 0; poll < POLL_LIMIT; poll += 1) {
+        if (ticket !== run.current) return null
+        if ((current.marks ?? []).length || current.status !== 'preparing') return current
+        await wait(POLL_MS)
+        if (ticket !== run.current) return null
+        current = await fetchPlan(current.voice ? { voice: current.voice } : {})
+        setPlan(current)
+      }
+      return current
+    },
+    [fetchPlan],
+  )
+
+  const jump = useCallback(
+    (spot: ReadingSpot, current: Plan) => {
+      run.current += 1
+      const ticket = run.current
+      audio.current?.pause()
+      void playFrom(spot.part, current, ticket, spot.at)
+    },
+    [playFrom],
   )
 
   const begin = useCallback(
@@ -256,6 +327,64 @@ export function useReadAloud(
   }
 
   const rememberedVoice = (lang: string | undefined) => (lang ? stored(VOICE_KEY + lang) : null)
+
+  const spotNow = (): ReadingSpot => {
+    const element = audio.current
+    const length = element && Number.isFinite(element.duration) ? element.duration : 0
+    const played = element && element.src !== SILENCE ? element.currentTime : 0
+    return { part: at.current, at: length ? played / length : 0 }
+  }
+
+  const step = (direction: -1 | 1) => {
+    if (!plan || state === 'idle') return
+    const element = audio.current
+    const length = element && Number.isFinite(element.duration) ? element.duration : 0
+    const grace = length ? BACK_GRACE_S / length : 0
+    const spot = paragraphStep(plan.marks ?? [], spotNow(), direction, grace)
+    if (!spot) {
+      if (direction === 1) stop()
+      return
+    }
+    jump(spot, plan)
+  }
+
+  const readFrom = async (exact: string, before: string, resumeAt: ReadingSpot) => {
+    run.current += 1
+    const ticket = run.current
+    const wasIdle = state === 'idle'
+    const wasPaused = state === 'paused'
+    paused.current = false
+    audio.current?.pause()
+    setState('preparing')
+    try {
+      const voice = plan?.voice ?? rememberedVoice(plan?.language)
+      const first =
+        plan && (plan.marks ?? []).length
+          ? plan
+          : await fetchPlan(voice ? { voice } : plan?.language ? { lang: plan.language } : {})
+      if (ticket !== run.current) return
+      setPlan(first)
+      const current = await awaitMarks(first, ticket)
+      if (!current || ticket !== run.current) return
+      const marks = current.marks ?? []
+      const index = markFor(marks, exact, before)
+      if (index === null) {
+        if (wasIdle) setState('idle')
+        else {
+          paused.current = wasPaused
+          jump(resumeAt, current)
+        }
+        toast.info(NOT_FOUND)
+        return
+      }
+      const mark = marks[index]
+      if (mark) jump({ part: mark.part, at: mark.at }, current)
+    } catch (err) {
+      if (ticket !== run.current) return
+      setState('idle')
+      toast.error(readAloudError(err))
+    }
+  }
 
   return {
     state: enabled ? state : 'idle',
@@ -304,6 +433,14 @@ export function useReadAloud(
       store(RATE_KEY, String(next))
       if (audio.current) audio.current.playbackRate = next
     },
+    readFrom: (exact: string, before: string) => {
+      const resumeAt = spotNow()
+      unlock()
+      void readFrom(exact, before, resumeAt)
+    },
+    back: () => step(-1),
+    forward: () => step(1),
+    canStep: (plan?.marks ?? []).some((m) => m.block),
   }
 }
 
@@ -353,8 +490,20 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
   const { state, plan } = reader
   const active = state !== 'idle'
   const settings = settingsItems(reader)
+  const stepping = active && reader.canStep
   return (
     <>
+      {stepping && (
+        <IconButton
+          label="Back a paragraph"
+          tooltipPlacement="bottom"
+          variant="invisible"
+          size="icon-sm"
+          onClick={reader.back}
+        >
+          <SkipBackIcon aria-hidden size={16} />
+        </IconButton>
+      )}
       {state === 'playing' ? (
         <IconButton
           label="Pause reading"
@@ -393,6 +542,17 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
           onClick={reader.start}
         >
           <Volume2Icon aria-hidden size={16} />
+        </IconButton>
+      )}
+      {stepping && (
+        <IconButton
+          label="Forward a paragraph"
+          tooltipPlacement="bottom"
+          variant="invisible"
+          size="icon-sm"
+          onClick={reader.forward}
+        >
+          <SkipForwardIcon aria-hidden size={16} />
         </IconButton>
       )}
       {active && (
@@ -439,6 +599,11 @@ export function readAloudMenuItems(reader: ReadAloud): OverflowMenuItem[] {
         ? { label: 'Resume reading', onSelect: reader.resume }
         : { label: 'Read aloud', disabled: true, disabledReason: PREPARING_REASON },
   ]
+  if (reader.canStep)
+    items.push(
+      { label: 'Back a paragraph', onSelect: reader.back },
+      { label: 'Forward a paragraph', onSelect: reader.forward },
+    )
   const settings = settingsItems(reader)
   if (settings.length) items.push({ label: 'Reading settings', items: settings })
   items.push({ label: 'Stop reading', onSelect: reader.stop })

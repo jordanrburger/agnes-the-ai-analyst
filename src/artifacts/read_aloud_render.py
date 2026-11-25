@@ -20,6 +20,9 @@ JOB_KIND = "artifact-read-aloud-render"
 JOB_BUDGET_S = 1500
 ENQUEUE_WINDOW_S = 600
 BUSY_RETRY_S = 60
+SNAP_S = 1.8
+PAUSE_S = 0.15
+FRAME_S = 0.05
 
 
 def enqueue_render(
@@ -67,6 +70,13 @@ def _live(artifact_id: str, number: int) -> bool:
     return bool(version) and version.get("state") == "live"
 
 
+def _samples(wav: bytes) -> tuple[Any, int]:
+    import soundfile
+
+    samples, rate = soundfile.read(io.BytesIO(wav), dtype="float32")
+    return samples, int(rate)
+
+
 def _mp3(wav: bytes) -> bytes:
     import soundfile
 
@@ -74,6 +84,57 @@ def _mp3(wav: bytes) -> bytes:
     out = io.BytesIO()
     soundfile.write(out, samples, rate, format="MP3")
     return out.getvalue()
+
+
+def _pauses(samples: Any, rate: int) -> list[float]:
+    import numpy
+
+    mono = samples if samples.ndim == 1 else samples.mean(axis=1)
+    step = max(1, int(FRAME_S * rate))
+    frames = len(mono) // step
+    if not frames:
+        return []
+    energy = numpy.sqrt((mono[: frames * step].reshape(frames, step) ** 2).mean(axis=1))
+    quiet = energy < 0.1 * float(numpy.median(energy))
+    pauses: list[float] = []
+    start = None
+    for i, still in enumerate([*quiet.tolist(), False]):
+        if still and start is None:
+            start = i
+        elif not still and start is not None:
+            if (i - start) * FRAME_S >= PAUSE_S:
+                pauses.append((start + i) / 2 * FRAME_S)
+            start = None
+    return pauses
+
+
+def _snap(manifest: dict, index: int, samples: Any, rate: int) -> None:
+    duration = len(samples) / float(rate or 1)
+    pauses = _pauses(samples, rate)
+    if not duration or not pauses:
+        return
+    last = 0.0
+    for mark in manifest.get("marks") or []:
+        if mark.get("part") != index or not mark.get("at"):
+            continue
+        guess = float(mark["at"]) * duration
+        free = [p for p in pauses if p > last + PAUSE_S and abs(p - guess) <= SNAP_S]
+        start = min(free, key=lambda p: abs(p - guess)) if free else max(guess, last)
+        mark["at"] = round(start / duration, 4)
+        last = start
+
+
+def _snap_made(artifact_id: str, number: int, voice_id: str, manifest: dict) -> None:
+    import soundfile
+
+    for index, done in enumerate(manifest.get("ready") or []):
+        if not done:
+            continue
+        try:
+            samples, rate = soundfile.read(read_aloud.part_path(artifact_id, number, voice_id, index), dtype="float32")
+        except Exception:
+            continue
+        _snap(manifest, index, samples, rate)
 
 
 def _seconds(wav: bytes) -> float:
@@ -91,7 +152,9 @@ def _write_part(path: Any, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-def _texts(artifact_id: str, number: int, language: str | None) -> tuple[list[str], str, bool, str]:
+def _texts(
+    artifact_id: str, number: int, language: str | None
+) -> tuple[list[str], list[dict[str, Any]], str, bool, str]:
     from src.artifacts.read_aloud_visible import visible_text
     from src.artifacts.service import service
 
@@ -99,8 +162,8 @@ def _texts(artifact_id: str, number: int, language: str | None) -> tuple[list[st
     blocks, truncated, source = visible_text(html)
     available = sorted({v.language for v in read_aloud.voices()})
     language = language or read_aloud.detect_language(" ".join(blocks), available)
-    texts = [read_aloud.speakable(chunk, language) for chunk in read_aloud.chunk_text(blocks)]
-    return [t for t in texts if t], language, truncated, source
+    texts, marks = read_aloud.reading(blocks, language)
+    return texts, marks, language, truncated, source
 
 
 def run_render_job(payload: dict) -> dict:
@@ -114,19 +177,24 @@ def run_render_job(payload: dict) -> dict:
         pointer = read_aloud.read_default(artifact_id, number) or {}
         chosen = read_aloud.voice(pointer.get("voice"))
     manifest = read_aloud.read_manifest(artifact_id, number, chosen.id) if chosen else None
-    if not manifest or manifest.get("revision") != MODEL_REVISION:
-        texts, language, truncated, source = _texts(artifact_id, number, chosen.language if chosen else None)
+    if not manifest or manifest.get("revision") != MODEL_REVISION or "marks" not in manifest:
+        texts, marks, language, truncated, source = _texts(artifact_id, number, chosen.language if chosen else None)
         if chosen is None:
             chosen = read_aloud.default_voice(language) or read_aloud.default_voice("en")
             if chosen is None:
                 return {"skipped": "no voice"}
             read_aloud.write_default(artifact_id, number, language, chosen.id)
             manifest = read_aloud.read_manifest(artifact_id, number, chosen.id)
-        if not manifest or manifest.get("revision") != MODEL_REVISION or manifest.get("texts") != texts:
+        if manifest and manifest.get("revision") == MODEL_REVISION and manifest.get("texts") == texts:
+            manifest["marks"] = marks
+            _snap_made(artifact_id, number, chosen.id, manifest)
+            read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+        else:
             manifest = {
                 "voice": chosen.id,
                 "language": chosen.language,
                 "texts": texts,
+                "marks": marks,
                 "ready": [False] * len(texts),
                 "truncated": truncated,
                 "source": source,
@@ -177,6 +245,7 @@ def _synthesize(
                 timings.append(round(time.monotonic() - part_start, 1))
                 audio += _seconds(wav)
                 _write_part(read_aloud.part_path(artifact_id, number, chosen.id, index), _mp3(wav))
+                _snap(manifest, index, *_samples(wav))
                 manifest["ready"][index] = True
                 manifest["updated_at"] = time.time()
                 read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)

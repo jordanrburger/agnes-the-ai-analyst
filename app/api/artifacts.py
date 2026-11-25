@@ -2238,7 +2238,7 @@ def read_aloud_plan(
         and manifest.get("status") == "preparing"
         and time.time() - float(manifest.get("updated_at") or 0) > read_aloud.STALLED_AFTER_S
     )
-    if manifest is None or manifest.get("status") == "failed" or stalled:
+    if manifest is None or manifest.get("status") == "failed" or stalled or "marks" not in manifest:
         enqueue_render(pub["id"], number, chosen.id if chosen else None)
     view = read_aloud.manifest_view(manifest)
     read_aloud.touch(pub["id"], number)
@@ -2254,6 +2254,7 @@ def read_aloud_plan(
         "texts": view["texts"],
         "ready": view["ready"],
         "truncated": view["truncated"],
+        "marks": view["marks"],
     }
 
 

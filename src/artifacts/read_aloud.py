@@ -628,22 +628,73 @@ def _sentences(block: str, limit: int) -> list[str]:
     return pieces
 
 
-def chunk_text(blocks: list[str]) -> list[str]:
-    chunks: list[str] = []
-    current = ""
+def _chunked(blocks: list[str]) -> list[list[tuple[str, bool]]]:
+    chunks: list[list[tuple[str, bool]]] = []
+    current: list[tuple[str, bool]] = []
+    size = 0
     for block in blocks:
         text = block if block[-1] in ".!?…:;" else f"{block}."
         limit = FIRST_CHUNK_CHARS if not chunks else CHUNK_CHARS
-        for piece in _sentences(text, limit):
+        for number, piece in enumerate(_sentences(text, limit)):
             limit = FIRST_CHUNK_CHARS if not chunks else CHUNK_CHARS
-            if current and len(current) + 1 + len(piece) > limit:
+            if current and size + 1 + len(piece) > limit:
                 chunks.append(current)
-                current = piece
-            else:
-                current = f"{current} {piece}" if current else piece
+                current, size = [], 0
+            size = size + 1 + len(piece) if current else len(piece)
+            current.append((piece, number == 0))
     if current:
         chunks.append(current)
     return chunks
+
+
+def chunk_text(blocks: list[str]) -> list[str]:
+    return [" ".join(piece for piece, _ in chunk) for chunk in _chunked(blocks)]
+
+
+_MARK_BREAK = re.compile(r"(?<=[.!?…])\s+")
+_SHORT_WORD = re.compile(r"(?:^|\s)[a-zà-ž]{1,4}\.$")
+
+
+def _mark_sentences(piece: str) -> list[str]:
+    sentences: list[str] = []
+    for part in _MARK_BREAK.split(piece):
+        if sentences and (not part[:1].isupper() or _SHORT_WORD.search(sentences[-1])):
+            sentences[-1] = f"{sentences[-1]} {part}"
+        else:
+            sentences.append(part)
+    return sentences
+
+
+def reading(blocks: list[str], language: str) -> tuple[list[str], list[dict[str, Any]]]:
+    texts: list[str] = []
+    marks: list[dict[str, Any]] = []
+    for chunk in _chunked(blocks):
+        spoken: list[str] = []
+        starts: list[tuple[int, str, bool]] = []
+        position = 0
+        carried = False
+        for piece, opens in chunk:
+            words = speakable(piece, language)
+            carried = carried or opens
+            if not words:
+                continue
+            if spoken:
+                position += 1
+            sentences = _mark_sentences(piece)
+            for number, sentence in enumerate(sentences):
+                before = speakable(" ".join(sentences[:number]), language) if number else ""
+                at = position + min(len(words), len(before) + 1 if before else 0)
+                starts.append((at, sentence, carried and number == 0))
+            spoken.append(words)
+            position += len(words)
+            carried = False
+        text = " ".join(spoken)
+        if not text:
+            continue
+        for offset, piece, opens in starts:
+            marks.append({"part": len(texts), "at": round(offset / len(text), 4), "text": piece, "block": opens})
+        texts.append(text)
+    return texts, marks
 
 
 def detect_language(text: str, available: list[str]) -> str:
@@ -774,12 +825,13 @@ def evict(keep: Path | None = None) -> int:
 
 def manifest_view(manifest: dict | None) -> dict[str, Any]:
     if not manifest:
-        return {"status": "preparing", "texts": [], "ready": [], "truncated": False}
+        return {"status": "preparing", "texts": [], "ready": [], "truncated": False, "marks": []}
     return {
         "status": manifest.get("status", "preparing"),
         "texts": list(manifest.get("texts") or []),
         "ready": list(manifest.get("ready") or []),
         "truncated": bool(manifest.get("truncated")),
+        "marks": list(manifest.get("marks") or []),
         "language": manifest.get("language"),
         "updated_at": manifest.get("updated_at", time.time()),
     }

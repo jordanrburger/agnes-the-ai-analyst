@@ -1277,15 +1277,21 @@ export function useArtifactViewer(
   const passageRef = useRef(passageTarget)
   passageRef.current = passageTarget
   const canLink = passageTarget !== null
+  const canListen = readAloudOn && !!data?.url && !trashed && !comparing
+  const listenRef = useRef(canListen)
+  listenRef.current = canListen
+  const readAloudRef = useRef(readAloud)
+  readAloudRef.current = readAloud
   useEffect(() => {
     postToFrame({
       type: 'pub-config',
       comment: canComment,
       link: canLink,
       ask: askLabel,
+      listen: listenRef.current,
       ...frameExtraRef.current,
     })
-  }, [canComment, canLink, askLabel, frameExtraKey])
+  }, [canComment, canLink, askLabel, frameExtraKey, canListen])
   const anchorsRef = useRef(anchors)
   anchorsRef.current = anchors
   useEffect(() => {
@@ -1333,6 +1339,7 @@ export function useArtifactViewer(
       comment: mayComment.current === true && !copyShownRef.current,
       link: passageRef.current !== null && !copyShownRef.current,
       ask: askLabelRef.current,
+      listen: listenRef.current,
       ...frameExtraRef.current,
     })
     if (scrollTo.current !== null) {
@@ -1355,6 +1362,7 @@ export function useArtifactViewer(
         (msg.type === 'pub-comment' ||
           msg.type === 'pub-ask' ||
           msg.type === 'pub-select' ||
+          msg.type === 'pub-read-from' ||
           msg.type === 'pub-passage-link') &&
         (msg.page ?? null) !== shownPageRef.current
       )
@@ -1386,6 +1394,10 @@ export function useArtifactViewer(
         if (panelNow.current !== 'comments' || mayComment.current !== true || copyShownRef.current)
           return
         selectPassage.current(selected)
+      } else if (msg.type === 'pub-read-from') {
+        const from = framePassage(msg)
+        if (!from || !listenRef.current || msg.page != null) return
+        readAloudRef.current.readFrom(from.exact, from.prefix)
       } else if (msg.type === 'pub-passage-link') {
         const target = passageRef.current
         const url = target && passageLink(target.url, target.version, target.page, msg.fragment)

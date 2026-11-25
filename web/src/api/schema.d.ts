@@ -31557,11 +31557,18 @@ export interface components {
             label: string;
             voices?: components["schemas"]["ArtifactReadAloudVoice"][];
         };
+        ArtifactReadAloudMark: {
+            at: number;
+            block: boolean;
+            part: number;
+            text: string;
+        };
         ArtifactReadAloudPlan: {
             chunks: number;
             detected_language: string;
             language: string;
             languages: components["schemas"]["ArtifactReadAloudLanguage"][];
+            marks?: components["schemas"]["ArtifactReadAloudMark"][];
             ready?: boolean[];
             status: "preparing" | "ready" | "failed";
             texts?: string[];

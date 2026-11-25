@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 
+import numpy
+
 from src.artifacts import read_aloud
 from src.artifacts.read_aloud import (
     CHUNK_CHARS,
@@ -11,6 +13,7 @@ from src.artifacts.read_aloud import (
     speakable,
     speech_blocks,
 )
+from src.artifacts.read_aloud_render import _snap
 
 
 def test_speech_blocks_read_what_a_reader_sees():
@@ -60,6 +63,22 @@ def test_chunks_start_short_and_keep_every_word():
     assert len(chunks[0]) <= FIRST_CHUNK_CHARS
     assert all(len(c) <= CHUNK_CHARS for c in chunks)
     assert " ".join(chunks).split() == " ".join(blocks).split()
+    texts, marks = read_aloud.reading(["Přehled", "Tržby (1,2 mil. Kč) rostly. Náklady klesly.", *blocks], "cs")
+    assert texts[0].startswith("Přehled. Tržby minus 1,2 milionu korun rostly. Náklady klesly.")
+    first = [(m["text"], m["block"]) for m in marks[:3]]
+    assert first == [("Přehled.", True), ("Tržby (1,2 mil. Kč) rostly.", True), ("Náklady klesly.", False)]
+    assert texts[0][round(marks[2]["at"] * len(texts[0])) :].startswith("Náklady")
+    assert [m["part"] for m in marks] == sorted(m["part"] for m in marks)
+    assert {m["part"] for m in marks} == set(range(len(texts)))
+    rate = 1000
+    samples = numpy.full(4000, 0.5, dtype="float32")
+    samples[900:1100] = 0
+    samples[2400:2600] = 0
+    spoken = {
+        "marks": [{"part": 0, "at": 0.0}, {"part": 0, "at": 0.3}, {"part": 0, "at": 0.55}, {"part": 0, "at": 0.6}]
+    }
+    _snap(spoken, 0, samples, rate)
+    assert [round(m["at"] * 4, 1) for m in spoken["marks"]] == [0.0, 1.0, 2.5, 2.5]
 
 
 def test_every_language_has_a_default_voice_with_codes():

@@ -11,6 +11,11 @@ the document. Agnes reads it from the beginning and goes on through the whole
 document. On a phone, **Read aloud** is in the menu next to the artifact's
 title.
 
+To start somewhere else, select a word or a few words in the document and
+choose **Read from here** in the menu that appears next to the selection.
+Agnes starts reading at the sentence you selected, whether it was already
+reading or not.
+
 Agnes prepares the audio of each version when it is published, so a document
 usually starts playing at once. When it is not ready yet, for example right
 after an edit, the button is dimmed while the audio is prepared and playback
@@ -20,6 +25,9 @@ rest is still being prepared.
 While it reads, the same place shows:
 
 - **Pause reading** and **Resume reading**.
+- **Back a paragraph** and **Forward a paragraph**. Back goes to the start of
+  the paragraph being read, and to the paragraph before it when the current
+  one has only just started. A table row counts as a paragraph.
 - **Reading settings**, the sliders icon; its tooltip names the reading language:
   - **Language**: Agnes picks the language the document is written in and
     marks it **Detected from the text**; choose another one to hear the
