@@ -34,9 +34,8 @@ means the data source refused your own permission). Start the answer with that
 it is restricted for the person and give the package page link from
 `request_access_packages` to ask for access. Never state, bold or present its
 empty, zero or masked result as a figure, and never answer "no data". In a
-chat, call `package_access_offer` in the same turn with that package slug and the
-restricted table ids: its card lets the person request access. Say in one
-sentence what the card does and do not repeat its link.
+web chat a Request access card is shown by itself: say in one sentence that it is
+shown, do not call `package_access_offer` for it and do not repeat its link.
 
 Tables in `agnes catalog` have a `query_mode`:
 

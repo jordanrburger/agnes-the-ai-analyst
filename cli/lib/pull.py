@@ -3336,7 +3336,8 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "response lists a table under `row_scope.restricted_tables`, it is "
         "restricted for this person: start with that and the package page it "
         "names to ask for access, and never present its empty or zero result "
-        "as a figure. In a chat, call `package_access_offer` in the same turn.",
+        "as a figure. In a web chat a Request access card is shown by itself: mention it "
+        "in one sentence, do not call `package_access_offer` for it.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

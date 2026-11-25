@@ -43,7 +43,12 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import type { PackageAccessClient } from '../package-access/api'
 import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
-import { packageAccessCardOf } from '../package-access/packageAccessCardResult'
+import {
+  offeredPackageSlugs,
+  packageAccessCardOf,
+  queryAccessOffersOf,
+} from '../package-access/packageAccessCardResult'
+import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
@@ -571,6 +576,23 @@ export const AssistantMessage = ({
                     ]
                   : []
               })}
+            {packageAccess &&
+              (() => {
+                const shown = offeredPackageSlugs(steps)
+                return steps.flatMap((part) =>
+                  queryAccessOffersOf(part).flatMap((offer) => {
+                    if (shown.has(offer.slug)) return []
+                    shown.add(offer.slug)
+                    return [
+                      <QueryAccessOfferCard
+                        key={`${part.tool_use_id}:${offer.slug}`}
+                        offer={offer}
+                        client={packageAccess}
+                      />,
+                    ]
+                  }),
+                )
+              })()}
             {workflowRunCards &&
               steps.flatMap((part) => {
                 const card = runCardOf(part)

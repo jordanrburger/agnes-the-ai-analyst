@@ -9,6 +9,7 @@ import {
   writtenOut,
 } from './answerTables'
 import type { ToolPart } from './model'
+import { queryAccessOffersOf } from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 const lookup = (result: unknown, extra: Partial<ToolPart> = {}): ToolPart =>
@@ -163,5 +164,24 @@ describe('spreadsheet exports', () => {
       'name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5\ntiny,-1e-7',
     )
     expect(tableTsv(table).split('\n')[1]).toBe('\'=HYPERLINK("x")\t-5')
+  })
+
+  it('draws no figure for a restricted result that is empty or all zero, and offers its package once', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [
+        {
+          table: 'orders',
+          restricted_by: 'policy',
+          state: 'no_access',
+          request_access_packages: [{ slug: 'finance', name: 'Finance', url: 'https://x/p' }],
+        },
+      ],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(answerTableOf(lookup({ columns: ['n'], rows: [[7]], row_scope }))).not.toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([{ slug: 'finance', tables: ['orders'] }])
+    expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
   })
 })

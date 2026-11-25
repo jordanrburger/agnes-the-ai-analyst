@@ -1304,7 +1304,8 @@ def row_scope_payload(
         if urls:
             payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
         payload["note"] += (
-            ". In a chat, call package_access_offer in the same turn with the package slug and these table ids"
+            ". In a web chat a Request access card is shown by itself: say in one sentence that it is shown, "
+            "do not call package_access_offer for it and do not repeat its link"
         )
     return payload
 

@@ -287,7 +287,7 @@ class TestPackageAccessRequestsSmoke:
             "access_policies": {"enabled": True},
             "access_requests": {
                 "destination": destination,
-                "url_template": "https://tickets.example.org/new?package={package}&table={table}&who={user_email}&why={reason}",
+                "url_template": "https://tickets.example.org/new?package={package}&slug={package_slug}&table={table}&who={user_email}&why={reason}",
                 "webhook_url": "https://hooks.example.org/access",
             },
         }
@@ -311,7 +311,7 @@ class TestPackageAccessRequestsSmoke:
         body = made.json()
         assert body["created"] is True and body["request"]["status"] == "opened"
         assert body["url"] == (
-            "https://tickets.example.org/new?package=orders-pkg&table="
+            "https://tickets.example.org/new?package=Orders&slug=orders-pkg&table="
             f"{table_id}&who=analyst%40test.com&why=need%20it%20%26%20more"
         )
         pat = c.post("/auth/tokens", json={"name": "cli"}, headers=a)
