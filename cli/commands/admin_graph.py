@@ -82,7 +82,9 @@ def collection_extract(
     use `agnes admin sharepoint facts-extract` for it.
 
     Needs a full admin credential: the token a plain `agnes login` issues is
-    narrowed and is refused, so sign in with `agnes init --as-admin`.
+    narrowed and is refused. Use a full-surface personal access token, or run
+    `agnes init --as-admin --server-url <url>` (add `--force` in a workspace
+    that is already set up).
     """
     resp = api_post(f"/api/admin/graph/collections/{collection_id}/extract")
     if resp.status_code != 202:
