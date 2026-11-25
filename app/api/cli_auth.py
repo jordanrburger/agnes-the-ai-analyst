@@ -19,6 +19,7 @@ from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ANCESTOR_TOKEN_IDS_CLAIM, lineage_claims
 from app.coordination.factory import coordination, resolve_backend_name
 from app.instance_config import get_public_url, get_value
+from cli.elevation import MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo
 from src.repositories.cli_auth_codes import CliAuthCodeRepository
@@ -333,10 +334,6 @@ async def exchange(
         expires_at=str(expires_at),
         token_id=token_id,
     )
-
-
-MIN_ELEVATION_MINUTES = 5
-MAX_ELEVATION_MINUTES = 24 * 60
 
 
 class RescopeSurfaceRequest(BaseModel):

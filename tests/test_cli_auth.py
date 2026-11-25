@@ -960,28 +960,81 @@ def test_refresh_groups_shows_server_message_for_a_refusal(monkeypatch):
 def test_elevate_asks_with_the_sign_in_and_falls_back_when_it_expires(monkeypatch):
     from datetime import datetime, timedelta
 
-    from cli.config import get_token, save_elevation, save_token
+    from cli.config import elevation_token, get_token, save_elevation, save_token
 
     monkeypatch.setenv("AGNES_SERVER", "https://example.test")
     save_token("signed-in", email="a@example.com")
     save_elevation("old-elevated", (datetime.now(UTC) + timedelta(minutes=10)).isoformat(), "old")
     asked_with = []
+    replies = []
 
     def fake_post(path, **kwargs):
         asked_with.append((path, get_token(), kwargs.get("json")))
-        expires = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
-        return _make_response(200, {"token": "elevated", "expires_at": expires, "token_id": "t1", "surface": "all"})
+        return replies.pop(0)
+
+    def minted(token, lifetime):
+        expires = (datetime.now(UTC) + lifetime).isoformat()
+        return _make_response(200, {"token": token, "expires_at": expires, "token_id": token, "surface": "all"})
 
     with (
         patch("cli.commands.auth.api_post", side_effect=fake_post),
-        patch("cli.commands.auth._revoke_server_token", return_value=True) as revoke,
+        patch("cli.client.revoke_token", return_value=True) as revoke,
     ):
-        result = runner.invoke(app, ["auth", "elevate"])
+        replies.append(_make_response(503, {"detail": "down"}))
+        failed = runner.invoke(app, ["auth", "elevate"])
+        assert failed.exit_code == 1
+        assert elevation_token() == "old-elevated"
+        revoke.assert_not_called()
 
-    assert result.exit_code == 0, result.output
-    assert asked_with == [("/cli/auth/rescope-surface", "signed-in", {"ttl_minutes": 60})]
-    revoke.assert_called_once_with("old-elevated")
+        replies.append(minted("ninety-days", timedelta(days=90)))
+        older_server = runner.invoke(app, ["auth", "elevate"])
+        assert older_server.exit_code == 1
+        assert "does not support a time-limited elevation" in older_server.output
+        revoke.assert_called_once_with("ninety-days")
+        assert elevation_token() == "old-elevated"
+
+        revoke.reset_mock()
+        replies.append(minted("elevated", timedelta(hours=1)))
+        result = runner.invoke(app, ["auth", "elevate"])
+        assert result.exit_code == 0, result.output
+        revoke.assert_called_once_with("old-elevated")
+
+    assert [call[1:] for call in asked_with] == [("signed-in", {"ttl_minutes": 60})] * 3
     assert get_token() == "elevated"
 
     save_elevation("elevated", (datetime.now(UTC) - timedelta(minutes=1)).isoformat(), "t1")
     assert get_token() == "signed-in"
+
+
+def test_a_revoked_elevation_falls_back_to_the_sign_in_and_a_new_login_revokes_it(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from cli import client
+    from cli.config import elevation_token, get_token, save_elevation, save_token
+
+    monkeypatch.setenv("AGNES_SERVER", "https://example.test")
+    save_token("signed-in", email="a@example.com")
+    save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
+    sent_with = []
+
+    def fake_send(method, send, wait):
+        import httpx
+
+        sent_with.append(get_token())
+        request = httpx.Request(
+            "GET", "https://example.test/api/me", headers={"Authorization": f"Bearer {get_token()}"}
+        )
+        return httpx.Response(401 if get_token() == "elevated" else 200, json={}, request=request)
+
+    with patch("cli.client.maintenance.send_with_maintenance_wait", side_effect=fake_send):
+        resp = client.api_get("/api/me")
+
+    assert resp.status_code == 200
+    assert sent_with == ["elevated", "signed-in"]
+    assert elevation_token() is None
+
+    save_elevation("elevated-2", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t2")
+    with patch("cli.client.revoke_token", return_value=True) as revoke:
+        save_token("new-sign-in", email="a@example.com")
+    revoke.assert_called_once_with("elevated-2", server="https://example.test")
+    assert get_token() == "new-sign-in"

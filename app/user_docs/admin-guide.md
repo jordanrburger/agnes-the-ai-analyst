@@ -1238,8 +1238,8 @@ allow.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
-creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
-or use a full-surface personal access token.
+creates isn't one, so these commands answer `403` with it. Run `agnes auth elevate`
+first, or use a full-surface personal access token.
 
 1. Build a list to review on the server (technical):
    `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,

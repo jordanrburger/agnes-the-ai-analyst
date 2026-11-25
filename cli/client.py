@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 from cli import maintenance
-from cli.config import _config_dir, get_server_url, get_token
+from cli.config import _config_dir, drop_revoked_elevation, get_server_url, get_token
 from cli.server_moved import is_redirect, moved_server_message
 from cli.update_check import _installed_version, _version_lt
 
@@ -574,6 +574,23 @@ def _close_shared_client() -> None:
 atexit.register(_close_shared_client)
 
 
+def _sent_bearer(resp: httpx.Response) -> str | None:
+    try:
+        header = resp.request.headers.get("Authorization")
+    except Exception:
+        return None
+    if not isinstance(header, str) or not header.startswith("Bearer "):
+        return None
+    return header.removeprefix("Bearer ").strip() or None
+
+
+def retry_without_revoked_elevation(resp: httpx.Response, resend: Callable[[], httpx.Response]) -> httpx.Response:
+    if resp.status_code != 401 or not drop_revoked_elevation(_sent_bearer(resp)):
+        return resp
+    print("agnes: the elevation was revoked on the server; using your sign-in.", file=sys.stderr)
+    return resend()
+
+
 def _request(
     method: str,
     path: str,
@@ -589,7 +606,10 @@ def _request(
             return getattr(client, method.lower())(path, **kwargs)
 
     try:
-        resp = maintenance.send_with_maintenance_wait(method, send, wait=on_client is None)
+        resp = retry_without_revoked_elevation(
+            maintenance.send_with_maintenance_wait(method, send, wait=on_client is None),
+            lambda: maintenance.send_with_maintenance_wait(method, send, wait=on_client is None),
+        )
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc
     if maintenance.is_maintenance_response(resp):
@@ -639,6 +659,30 @@ def api_delete(
     (`get_client` builds a fresh client per call, so closing it affects
     nothing else)."""
     return _request("DELETE", path, timeout=timeout, on_client=on_client, **kwargs)
+
+
+REVOKE_TIMEOUT = 5.0
+
+
+def revoke_token(token: str | None, *, server: str | None = None) -> bool:
+    if not token:
+        return False
+    try:
+        import jwt as pyjwt
+
+        token_id = pyjwt.decode(token, options={"verify_signature": False}).get("jti")
+    except Exception:
+        return False
+    if not token_id:
+        return False
+    path = f"/auth/tokens/{token_id}"
+    if server:
+        path = server.rstrip("/") + path
+    try:
+        resp = api_delete(path, timeout=REVOKE_TIMEOUT, headers={"Authorization": f"Bearer {token}"})
+    except Exception:
+        return False
+    return resp.status_code == 204
 
 
 def api_patch(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:

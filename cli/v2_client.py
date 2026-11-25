@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from cli import maintenance
-from cli.client import query_timeout
+from cli.client import query_timeout, retry_without_revoked_elevation
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.server_moved import is_redirect, redirect_body
@@ -59,7 +59,10 @@ def _parse_error_body(r: httpx.Response) -> Any:
 
 
 def _send(method: str, send: Callable[[float | None], httpx.Response]) -> httpx.Response:
-    r = maintenance.send_with_maintenance_wait(method, send)
+    r = retry_without_revoked_elevation(
+        maintenance.send_with_maintenance_wait(method, send),
+        lambda: maintenance.send_with_maintenance_wait(method, send),
+    )
     if maintenance.is_maintenance_response(r):
         raise V2MaintenanceError(method, r)
     return r

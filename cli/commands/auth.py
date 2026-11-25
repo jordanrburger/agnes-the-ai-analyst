@@ -15,6 +15,7 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.elevation import DEFAULT_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
 from cli.error_render import credential_refusal_text, refusal_sentence, super_admin_refusal_text
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.server_moved import classify_redirect, is_redirect, moved_server_message
@@ -414,40 +415,9 @@ def _revoke_server_token(token: str | None = None) -> bool:
     or predates PATs), or an unreachable server — so `logout` can report
     what actually happened server-side instead of assuming success.
     """
-    token = token if token is not None else get_token()
-    if not token:
-        return False
-    try:
-        import jwt as pyjwt
+    from cli.client import revoke_token
 
-        claims = pyjwt.decode(token, options={"verify_signature": False})
-        token_id = claims.get("jti")
-    except Exception:
-        return False
-    if not token_id:
-        return False
-    try:
-        from cli.client import api_delete
-
-        # The bearer is the token being revoked, passed EXPLICITLY (Devin
-        # Review on #2529). `cli.client.get_client` builds its
-        # `Authorization` header from `get_token()`, which `logout` has
-        # already cleared by the time this runs — the DELETE therefore went
-        # out unauthenticated, the server rejected it, and the credential
-        # stayed valid until expiry while the local file was gone. A
-        # per-request header wins over the client's own, and nothing here
-        # re-reads the file, so local-first ordering is unchanged.
-        resp = api_delete(
-            f"/auth/tokens/{token_id}",
-            timeout=BEST_EFFORT_TIMEOUT,
-            headers={"Authorization": f"Bearer {token}"},
-        )
-    except Exception:
-        return False
-    # Only a confirmed 204 is a revocation: a 401 (the very bug above) must
-    # be reported as `server_token_revoked: false`, never swallowed into a
-    # cheerful "Server-side token revoked."
-    return resp.status_code == 204
+    return revoke_token(token if token is not None else get_token())
 
 
 def _drop_telemetry_token(cli_token: str | None) -> str:
@@ -911,28 +881,40 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
         typer.echo(f"Elevated  : until {_local_time(elevation['expires_at'])} (agnes auth elevate --drop ends it)")
 
 
-DEFAULT_ELEVATION_MINUTES = 60
-MIN_ELEVATION_MINUTES = 5
-MAX_ELEVATION_MINUTES = 24 * 60
-
-
 def _local_time(iso: str) -> str:
     from datetime import datetime
 
     try:
-        return datetime.fromisoformat(iso).astimezone().strftime("%H:%M %Z").strip()
+        moment = datetime.fromisoformat(iso).astimezone()
     except ValueError:
         return iso
+    if moment.date() == datetime.now().astimezone().date():
+        return moment.strftime("%H:%M %Z").strip()
+    return moment.strftime("%Y-%m-%d %H:%M %Z").strip()
 
 
 def _end_elevation() -> bool:
-    from cli.config import clear_elevation
+    from cli.client import revoke_token
+    from cli.config import _read_token_file, _token_server, clear_elevation
 
+    server = _token_server(_read_token_file() or {})
     record = clear_elevation()
     token = (record or {}).get("token")
     if token:
-        _revoke_server_token(str(token))
+        revoke_token(str(token), server=server)
     return record is not None
+
+
+def _elevation_too_long(expires_at: str, minutes: int) -> bool:
+    from datetime import UTC, datetime, timedelta
+
+    try:
+        expiry = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return True
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    return expiry > datetime.now(UTC) + timedelta(minutes=minutes + 2)
 
 
 @auth_app.command("elevate")
@@ -961,7 +943,8 @@ def elevate(
     import json as _json
     import os
 
-    from cli.config import _with_token_override, save_elevation, signed_in_token
+    from cli.client import revoke_token
+    from cli.config import _with_token_override, elevation_token, save_elevation, signed_in_token
 
     if drop:
         ended = _end_elevation()
@@ -981,7 +964,6 @@ def elevate(
     if not base:
         _emit_typed_error("not_signed_in", "Not signed in. Run: agnes auth login", as_json=as_json)
         raise typer.Exit(1)
-    _end_elevation()
     with _with_token_override(base):
         resp = api_post("/cli/auth/rescope-surface", json={"ttl_minutes": minutes})
     if resp.status_code != 200:
@@ -994,11 +976,26 @@ def elevate(
         _emit_typed_error(code, message, as_json=as_json)
         raise typer.Exit(1)
     body = resp.json()
-    save_elevation(body["token"], str(body.get("expires_at") or ""), body.get("token_id"))
+    expires_at = str(body.get("expires_at") or "")
+    if _elevation_too_long(expires_at, minutes):
+        revoked = revoke_token(body["token"])
+        _emit_typed_error(
+            "elevation_unsupported",
+            "Elevation refused: this server does not support a time-limited elevation and issued a longer "
+            f"token (until {_local_time(expires_at) or 'never'}), which was "
+            + ("revoked." if revoked else "not revoked: revoke it on your profile page.")
+            + " Use a browser session for admin work on this server.",
+            as_json=as_json,
+        )
+        raise typer.Exit(1)
+    previous = elevation_token()
+    save_elevation(body["token"], expires_at, body.get("token_id"))
+    if previous and previous != body["token"]:
+        revoke_token(previous)
     if as_json:
         typer.echo(_json.dumps({"elevated": True, "expires_at": body.get("expires_at")}))
         return
-    until = _local_time(str(body.get("expires_at") or ""))
+    until = _local_time(expires_at)
     typer.echo(f"Elevated: full admin access until {until}.")
     typer.echo("After that the CLI uses your normal sign-in again. End it early: agnes auth elevate --drop")
 
