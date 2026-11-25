@@ -661,6 +661,16 @@ def test_history_card_actions_use_fixed_phrases(seeded_app):
     assert len(items) == 3
 
 
+def test_history_leaves_out_refused_requests(seeded_app):
+    _log("ai.key.update", {"removed": ["api_key"]})
+    for _ in range(4):
+        _log("ai.key.update", {"status": 403})
+    _log("chat.secrets.update", {"status": 403})
+    entries = _history(seeded_app, limit=1)
+    assert [e["changes"] for e in entries] == [[{"text": "AI key: updated", "area": "ai", "key": None}]]
+    assert len(_history(seeded_app)) == 1
+
+
 def test_history_area_filter_and_limit(seeded_app):
     _log("slack.secret.set", {})
     _log("instance_config.update", _diff(("instance.name", "A", "B")))
