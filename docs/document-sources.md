@@ -97,9 +97,11 @@ result = sync_documents(source, collection_id)
 ```
 
 - The loader's `metadata["source"]` (change it with `id_key`) is the document id: `stable_id` is `<prefix>:<source>`,
-  `path` is the source without its scheme, and an `http(s)` source becomes `source_url`. An `http(s)` source is cut to scheme, host and path first: user info, query and fragment
-  (signed-URL tokens) never reach the id, the path, the filename or the logs. Two sources that differ only by query then collide, so a loader
-  whose ids live in the query needs an `id_key` that points at a stable field. A loaded document without
+  `path` is the source without its scheme, and an `http(s)` source becomes `source_url`. A source of the form
+  `scheme://...` (http, https, s3, ftp, file) is cut to scheme, host and path first: user info, query and fragment
+  (signed-URL tokens) never reach the id, the path, the filename or the logs. Two sources that differ only by query
+  then collide, so a loader whose ids live in the query needs an `id_key` that points at a stable field. A loaded
+  document without
   that key raises `MissingDocumentId`.
 - Consecutive loaded documents with the same id (the pages of one PDF) become one document. The same id coming back
   after another one raises `DuplicateDocumentId`.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
+from itertools import groupby
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -68,7 +69,9 @@ class LangChainSource:
             self._pending[document.stable_id] = document
             yield SourceChange(document.stable_id)
         if seen:
-            stored = _stored_ids(self._collection_id, self._prefix)
+            from src.repositories import corpus_file_sources_repo
+
+            stored = corpus_file_sources_repo().stable_ids(self._collection_id, self._prefix)
             gone = sorted(stored - seen)
             if self._refuses(len(stored), len(gone)):
                 raise UnsafeDeletion(
@@ -86,20 +89,9 @@ class LangChainSource:
         return self._pending.pop(stable_id)
 
     def _documents(self) -> Iterator[IncomingDocument]:
-        source: str | None = None
-        head: LoaderDocument | None = None
-        parts: list[str] = []
-        for item in self._loader.lazy_load():
-            current = self._source_of(item)
-            if current != source and source is not None and head is not None:
-                yield self._build(source, parts, head)
-                parts = []
-            if current != source:
-                head = item
-            source = current
-            parts.append(item.page_content)
-        if source is not None and head is not None:
-            yield self._build(source, parts, head)
+        for source, group in groupby(self._loader.lazy_load(), key=self._source_of):
+            items = list(group)
+            yield self._build(source, [item.page_content for item in items], items[0])
 
     def _source_of(self, item: LoaderDocument) -> str:
         value = item.metadata.get(self._id_key)
@@ -118,31 +110,20 @@ class LangChainSource:
             modified_at=self._modified_of(head),
         )
 
-    def _title_of(self, item: LoaderDocument) -> str | None:
-        if not self._title_key:
-            return None
+    def _title_of(self, item: LoaderDocument) -> str:
         title = _UNSAFE_FILENAME.sub(" ", str(item.metadata.get(self._title_key) or "")).strip()
-        return title[:MAX_TITLE_CHARS].strip() or None
+        return title[:MAX_TITLE_CHARS].strip()
 
     def _modified_of(self, item: LoaderDocument) -> datetime | None:
-        if not self._modified_key:
-            return None
         value = item.metadata.get(self._modified_key)
-        if isinstance(value, datetime):
-            return value if value.tzinfo else value.replace(tzinfo=UTC)
-        if not isinstance(value, str):
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.strip())
+            except ValueError:
+                return None
+        if not isinstance(value, datetime):
             return None
-        try:
-            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
-
-def _stored_ids(collection_id: str, prefix: str) -> set[str]:
-    from src.repositories import corpus_file_sources_repo
-
-    return corpus_file_sources_repo().stable_ids(collection_id, prefix)
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def _canonical(source: str) -> str:
