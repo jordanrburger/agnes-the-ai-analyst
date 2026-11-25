@@ -185,6 +185,11 @@ def diagnose(
     )
 
 
+def http_status_of(exc: BaseException) -> int | None:
+    leaf = failure_leaf(exc)
+    return _http_status(leaf) if leaf is not None else None
+
+
 def is_auth_failure(exc: BaseException) -> bool:
     leaf = failure_leaf(exc)
     return leaf is not None and _http_status(leaf) in (401, 403)
