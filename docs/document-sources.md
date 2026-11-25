@@ -605,24 +605,35 @@ Collection with indexed documents keeps its reservation until retirement.
 
 ### Retiring a pilot before an image rollback
 
+Before upgrading, record the current image digest and PostgreSQL revision.
+Verify that the database and the corresponding document storage can be restored
+to the same recovery point. A roll-forward on the current schema can retain
+pilot data. Returning to a schema before managed sources requires retiring them.
+
 Withdraw the managed provider types on the lab instance before stopping the
 reader schedules. Remove the affected reader credentials and retire only the
 dedicated pilot Collections using the normal Collection delete operation. A
 busy refresh causes a conflict and leaves the Collection in place. Wait for
 the refresh to finish and retry the retirement. Wait for both Collection
-purge jobs to succeed before proceeding.
+purge jobs to succeed before proceeding. Stop every application process and
+worker before running the database downgrade.
 
 Confirm the retired Collection IDs have no remaining file, source or chunk
-rows and no downloadable knowledge packages. Deleting the configuration or
-expiring the access lease on its own is insufficient because an older image
-does not recognize document-reader leases. The upstream source remains the
-authority for a subsequent rebuild of those Collections.
+rows and no downloadable knowledge packages. Confirm that all delegated
+SharePoint reader enrollments have been removed. The upstream source remains
+the authority for a subsequent rebuild of those Collections.
 
 A pre-pilot binary refuses to start against an unknown Alembic revision. The
-candidate's downgrade also refuses to remove document-reader enforcement while
-protected file, source or chunk rows remain. Rehearse on a disposable copy and
-leave the revision check enabled. For an image at `0654_issue_comment_automated`
-and a candidate at `0658_document_reader_workbooks`, use the candidate's
-migrator to downgrade the drained copy to `0654_issue_comment_automated` before
-starting the older image. Check health and access to a preserved legacy
-Collection before using the same procedure in the fleet environment.
+[exact-target downgrade helper](migrations.md#migration-step-in-cicd) commits
+each revision separately. Its dry run lists the revisions. Rehearse the real
+downgrade on a disposable copy to exercise the guards before changing the
+instance. For an image at `0656_fast_path_decisions` and a candidate at
+`0659_sharepoint_reader_binding`, use the candidate's helper with
+`--target-rev 0656_fast_path_decisions`. With managed content still present,
+the downgrade can stop at `0657_document_reader_access` after removing workbook
+evidence. Upgrading again creates an empty workbook evidence table. Restore
+the matching backup if this happens and pilot data must be retained.
+
+Confirm the exact target revision before starting the older image with schema
+checks enabled. Verify instance health and read access to a preserved ordinary
+Collection before reopening the instance.
