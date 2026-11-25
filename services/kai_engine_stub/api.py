@@ -1010,6 +1010,56 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nThanks, calculating now."),
         {"type": "finish"},
     ],
+    "fouroptions": [
+        _text("Before I write any SQL, I need your decisions on the points below.\n\n"),
+        _tool_call(
+            "call_q4",
+            "AskUserQuestion",
+            {
+                "questions": [
+                    {
+                        "question": "What counts as a small or unknown group in the 'Other' bucket of section 1?",
+                        "header": "Other bucket",
+                        "options": [
+                            {
+                                "label": "Under 10 people/week (Recommended)",
+                                "description": "Instances with fewer than 10 active people in the week fall into 'Other'.",
+                            },
+                            {
+                                "label": "Under 5 people/week",
+                                "description": "A lower threshold keeps more instances named.",
+                            },
+                            {
+                                "label": "Top 8 named, rest Other",
+                                "description": "Rank-based cut: the eight largest instances stay named, the rest go into 'Other'.",
+                            },
+                            {"label": "No Other bucket", "description": "Name every instance, however small."},
+                        ],
+                        "multiSelect": False,
+                    },
+                    {
+                        "question": "How should internal people be identified for the with/without split?",
+                        "header": "Internal split",
+                        "options": [
+                            {
+                                "label": "By email domain (Recommended)",
+                                "description": "Users whose email domain is the company's own are internal; the rest are external.",
+                            },
+                            {
+                                "label": "By instance name",
+                                "description": "Treat specific instances as internal, which needs a list from you.",
+                            },
+                        ],
+                        "multiSelect": False,
+                    },
+                ]
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_q4"},
+        _tool_output("call_q4", {"answers": {}}),
+        _text("\n\nThanks, building the sections now."),
+        {"type": "finish"},
+    ],
     "planexit": [
         _text("Here is my plan.\n\n"),
         _tool_call(

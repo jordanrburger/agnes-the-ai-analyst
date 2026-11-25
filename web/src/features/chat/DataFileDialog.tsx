@@ -17,7 +17,7 @@ export const DataFileDialog = ({
   onClose: () => void
 }) => {
   const [file, setFile] = useState<File | null>(null)
-  const [register, setRegister] = useState(false)
+  const [register, setRegister] = useState(true)
   const [tableName, setTableName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,20 +51,16 @@ export const DataFileDialog = ({
   return (
     <DialogShell
       open
-      title="Upload a data file"
+      title="Add data as a table"
       onDismiss={onClose}
       error={error}
       body={
         <>
           <p>
-            CSV, Parquet, or Excel files land in your chat workspace so {brand} can read them in the
-            next session. Optionally register the file as a queryable table (workspace-local, no
-            admin required). Max 20 MB.
+            Add a CSV, Parquet or Excel file as a table {brand} can query in this conversation. Only
+            you and this conversation see it. Max 20 MB.
           </p>
-          <p>
-            This file is only available in this conversation. To reuse a file you already uploaded
-            elsewhere, pick it from your previous uploads instead of uploading it again.
-          </p>
+          <p>Already uploaded it in another chat? Use + › From another chat instead.</p>
         </>
       }
       actions={
@@ -100,7 +96,7 @@ export const DataFileDialog = ({
       <Checkbox
         checked={register}
         onCheckedChange={(on) => setRegister(on === true)}
-        description="Registers the file so agnes query can reach it in-session (workspace-local, not the admin registry)."
+        description="Untick to just attach the file."
       >
         Save as queryable table
       </Checkbox>
