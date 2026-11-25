@@ -43,10 +43,17 @@ read row by row, each value with its column name, for example "Region:
 Germany. Revenue: 6.8 million". Brackets, symbols, dates and common
 abbreviations are spoken as words, so "+21 %" becomes "plus 21 percent",
 "(1 200)" in a statement becomes "minus 1200" and "e.g." becomes "for
-example". It skips menus, code blocks and anything hidden on the page. A very
-long document (about 120,000 characters, some 60 pages) is read up to that
-point, and Agnes says so when it stops there. Numbers that a page draws only
-once it is open, such as live data, are not read.
+example". It skips menus, code blocks and anything hidden on the page,
+including a closed section and whatever a tab or a language switch hides when
+the page opens: Agnes reads the page as it first appears on a desktop screen.
+Text the page's own scripts write is read too; live data is not. A very long
+document (about 120,000 characters, some 60 pages) is read up to that point,
+and Agnes says so when it stops there.
+
+To see the page as a reader does, Agnes opens it once in the isolated browser
+it also uses for render checks. On an Agnes without that browser (it needs the
+apps runner), Agnes reads the page's HTML instead: text hidden by the page's
+scripts or by more complex styles may then be read as well.
 
 The voice runs on your Agnes, so the document's text is not sent to any
 outside service. An administrator can turn the feature off with the switch

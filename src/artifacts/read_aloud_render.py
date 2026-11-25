@@ -167,7 +167,7 @@ def _texts(
     from src.artifacts.service import service
 
     html = service().read_html_text(artifact_id, number)
-    blocks, truncated, source = visible_text(html)
+    blocks, truncated, source = visible_text(artifact_id, number, html)
     available = sorted({v.language for v in read_aloud.voices()})
     language = language or read_aloud.detect_language(" ".join(blocks), available)
     texts, marks = read_aloud.reading(blocks, language)

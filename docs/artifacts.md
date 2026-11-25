@@ -3331,6 +3331,21 @@ Structured output matters: the job asks for JSON matching a small schema,
 so pick `strict` when your server supports JSON-schema-guided decoding,
 else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
+## Read aloud: which text is read
+
+The `artifact-read-aloud-render` job speaks the text a reader sees of one live
+version. It gets it from one render in the render service's isolated browser
+(scripts on, the page's own reader-host embed opened with a single-use
+read-aloud grant, no identity and no data token, egress limited to the reader
+host), which returns the visible text blocks and tables; see
+[`architecture.md` → Render service](architecture.md#render-service), *Read
+aloud*. The author's document runs only there, sandboxed and served under
+`CONTENT_CSP` as for any reader (ART-4); the worker never executes it. Without
+the apps runner, or when the render fails or shows no text, the job reads the
+version's HTML with the Python reader instead, which misses visibility decided
+by scripts or compound selectors. Live data is never read: the audio is shared
+by every reader of the version.
+
 ## Cover images and link previews
 
 Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is

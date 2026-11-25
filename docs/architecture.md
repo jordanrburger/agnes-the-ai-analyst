@@ -2181,6 +2181,30 @@ only while the job runs. Access logs show `g` and `c` on embed URLs as
 `{token}`; the browser redacts token-like query parameters in reported URLs and
 error text.
 
+**Read aloud.** The `artifact-read-aloud-render` job asks the same sidecar
+for one render of the version it is about to speak (`app/render/visible_text.py`,
+`POST /renders/run` with `extract: blocks` and no screenshot), at a 1280x800
+viewport and through the same narrow reader connection, so the voice reads what
+a reader sees: the browser runs the page's scripts, waits for it to settle and
+walks the rendered DOM, skipping elements that are hidden (`hidden`,
+`aria-hidden`, `display`, `visibility`, `checkVisibility()`, so a closed
+`<details>` too), menus and code, and returns text blocks and tables with header
+flags. It is not a render job: no row, no evidence, no caller, and it runs
+whatever `artifact_content_and_design_separation` says, but it counts against
+`render.max_concurrent` in the sidecar (a busy sidecar is retried four times,
+ten seconds apart). The page opens with a **read-aloud grant**
+(`ra.` prefix, minted by the job, single use, alive for the render timeout plus
+30 s): the reader host checks the host, the share, the version number, that the
+artifact is not trashed and that the version is live with the same hash, then
+serves the plain embed with no identity, no data token and no menu; viewer and
+shared data are never fetched, so the audio, shared by all readers of the
+version, holds no one's data. Asset URLs carry a `read_aloud` binding that holds
+only for that live version until the grant's deadline. When the sidecar is
+absent, refuses, times out, or the page shows no text, the job reads the
+version's HTML with the Python reader in `src/artifacts/read_aloud.py`
+(`hidden`, `aria-hidden`, inline styles and simple `<style>` selectors); the
+manifest records which (`source`: `rendered` or `static`).
+
 **Retrieval.** Results are visible to the caller that asked only (same person
 and same principal), checked on every read; an artifact render also re-checks
 that the caller can still read the artifact. Evidence is deleted after
