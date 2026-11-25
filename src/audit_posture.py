@@ -943,7 +943,6 @@ POSTURE: dict[str, str] = {
     # SAME handlers, so they carry the SAME audit posture. Removed with 0138.
     "DELETE /api/facts/corrections/{subject_kind}/{subject_id}": "graph.correction.delete",
     "POST /api/admin/facts/stats/rebuild": "graph.stats.rebuild",
-    "POST /api/admin/facts/collections/{collection_id}/extract": "graph.collection.extract",
     "POST /api/facts/aggregate": "graph.aggregate",
     "POST /api/facts/edges": "graph.edges",
     "POST /api/facts/ingest": "graph.ingest",

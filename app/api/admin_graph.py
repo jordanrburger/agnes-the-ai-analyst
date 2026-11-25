@@ -76,6 +76,23 @@ def facts_stats_rebuild(
     return {**result, "acl_membership_collections_rebuilt": acl["collections_rebuilt"]}
 
 
+# Retired `/api/admin/facts/*` path — one release of grace, same rationale as
+# `app/api/graph.py`'s `legacy_router`, which documents it in full.
+legacy_router = APIRouter(prefix="/api/admin/facts", tags=["admin"], include_in_schema=False)
+
+for _route in list(router.routes):
+    legacy_router.add_api_route(
+        _route.path[len("/api/admin/graph") :] or "/",
+        _route.endpoint,
+        methods=sorted(_route.methods),
+        response_model=_route.response_model,
+        status_code=_route.status_code,
+        name=f"legacy_{_route.name}",
+        include_in_schema=False,
+    )
+del _route
+
+
 class CollectionExtractJob(BaseModel):
     job_id: str
     status: str
@@ -124,23 +141,6 @@ def graph_collection_extract(
         status=jobs[0]["status"],
         jobs=[CollectionExtractJob(job_id=job["id"], status=job["status"]) for job in jobs],
     )
-
-
-# Retired `/api/admin/facts/*` path — one release of grace, same rationale as
-# `app/api/graph.py`'s `legacy_router`, which documents it in full.
-legacy_router = APIRouter(prefix="/api/admin/facts", tags=["admin"], include_in_schema=False)
-
-for _route in list(router.routes):
-    legacy_router.add_api_route(
-        _route.path[len("/api/admin/graph") :] or "/",
-        _route.endpoint,
-        methods=sorted(_route.methods),
-        response_model=_route.response_model,
-        status_code=_route.status_code,
-        name=f"legacy_{_route.name}",
-        include_in_schema=False,
-    )
-del _route
 
 
 class AliasProvenanceRebuildRequest(BaseModel):
