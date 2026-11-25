@@ -38,7 +38,7 @@ import {
 import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
 import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
-import { historyKey } from './historyCache'
+import { historyKey, takePrefetchedHistory } from './historyCache'
 import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
@@ -1190,16 +1190,22 @@ export const useChatSession = ({
       setRevalidating(true)
     } else setLoading(true)
     opening.current = chatId
+    const fresh = takePrefetchedHistory(queryClient, chatId)
     const prefetching =
       !cached && queryClient.getQueryState(historyKey(chatId))?.fetchStatus === 'fetching'
-    const first = prefetching
-      ? queryClient
-          .query({
-            queryKey: historyKey(chatId),
-            queryFn: () => live.current.client.messages(chatId, live.current.newestFirst === true),
-          })
-          .then((page) => (live.current.chatId === chatId ? page : null))
-      : readHistory(chatId)
+    const first = fresh
+      ? Promise.resolve(fresh)
+      : prefetching
+        ? queryClient
+            .query({
+              queryKey: historyKey(chatId),
+              queryFn: () => live.current.client.messages(chatId, live.current.newestFirst === true),
+            })
+            .then((page) => {
+              takePrefetchedHistory(queryClient, chatId)
+              return live.current.chatId === chatId ? page : null
+            })
+        : readHistory(chatId)
     first.then(
       (page) => {
         if (cancelled || !page) return

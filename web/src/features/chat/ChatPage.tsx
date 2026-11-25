@@ -436,7 +436,7 @@ export const ChatPage = ({
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
-    enabled: chatId !== null && agentConversations && (row === undefined || lookupThread),
+    enabled: chatId !== null && lookupThread,
     staleTime: 60_000,
     retry: false,
     meta: { errorShownInline: true },
