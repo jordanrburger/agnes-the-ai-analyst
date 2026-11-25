@@ -43,15 +43,21 @@ const failedWhileAway = (query: Query): boolean =>
   query.state.status === 'error' && serverUnavailable(query.state.error)
 
 export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
-  let waiting = false
-  return client.getQueryCache().subscribe((event) => {
-    if (waiting || event.type !== 'updated' || event.action.type !== 'error') return
+  const cache = client.getQueryCache()
+  const stillFailed = () => cache.findAll({ type: 'active', predicate: failedWhileAway }).length > 0
+  let recovering = false
+  const recover = async () => {
+    for (let round = 0; round === 0 || stillFailed(); round += 1) {
+      await serverIsBack(round)
+      await client.refetchQueries({ type: 'active', predicate: failedWhileAway })
+    }
+    recovering = false
+  }
+  return cache.subscribe((event) => {
+    if (recovering || event.type !== 'updated' || event.action.type !== 'error') return
     if (!serverUnavailable(event.action.error)) return
-    waiting = true
-    void serverIsBack().then(() => {
-      waiting = false
-      void client.refetchQueries({ type: 'active', predicate: failedWhileAway })
-    })
+    recovering = true
+    void recover()
   })
 }
 

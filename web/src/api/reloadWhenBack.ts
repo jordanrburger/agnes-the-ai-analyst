@@ -19,15 +19,15 @@ const answers = async (): Promise<boolean> => {
 
 const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
-async function untilItAnswers(): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
+async function untilItAnswers(waitsSoFar: number): Promise<void> {
+  for (let attempt = waitsSoFar; ; attempt += 1) {
     await pause(Math.min(1_000 * 2 ** attempt, LONGEST_WAIT_MS))
     if (await answers()) return
   }
 }
 
-export function serverIsBack(): Promise<void> {
-  back ??= untilItAnswers().finally(() => {
+export function serverIsBack(waitsSoFar = 0): Promise<void> {
+  back ??= untilItAnswers(waitsSoFar).finally(() => {
     back = null
   })
   return back
