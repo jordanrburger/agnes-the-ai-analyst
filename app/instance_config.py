@@ -62,16 +62,7 @@ _loaded_once: bool = False
 # `load_instance_config` returns early whenever it is not.
 _last_good_config: dict | None = None
 
-# ``(mtime_ns, size)`` of the writable overlay the last time this process
-# built `_instance_config` from it (or ``None`` when no overlay file existed
-# at that point). Compared against the file's CURRENT stat on every
-# `load_instance_config()` call so a save from a SIBLING process — this
-# deployment's `app`, `scheduler` and `extraction-worker` are separate
-# processes off the same image, each with its own copy of this module — is
-# observed within seconds, with no restart and no explicit `reset_cache()`
-# call from the process that didn't handle the save. See
-# `_overlay_fingerprint`.
-_overlay_cache_fingerprint: tuple[int, int] | None = None
+_overlay_cache_fingerprint: tuple[int, int, int] | None = None
 
 # ``id(_instance_config)`` at the moment this module itself last built and
 # cached it. The test suite widely relies on
@@ -146,20 +137,17 @@ def _overlay_file(state_dir):
     return state_dir / "instance.yaml"
 
 
-def _overlay_fingerprint(path) -> tuple[int, int] | None:
-    """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
-    can't be stat'd. A plain ``stat()`` — no read — so it works even while
-    the file is unreadable to this process (0600 + uid mismatch): staleness
-    detection must not depend on the same permission the content read can
-    fail on. Two fields, not one: relying on mtime alone risks a same-tick
-    collision on filesystems with coarse timestamp resolution; a changed
-    size alone is still detected even then.
+def _overlay_fingerprint(path) -> tuple[int, int, int] | None:
+    """Return the overlay's mtime, size and ctime, or None if stat fails.
+
+    Ctime also detects permission and ownership changes that leave the
+    contents intact. Other processes can observe changes without a reset.
     """
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
 
 
 def _clear_derived_config_caches() -> None:
@@ -327,7 +315,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     return config
 
 
-def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | None) -> dict | None:
+def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int, int] | None) -> dict | None:
     global _instance_config
     with _instance_config_lock:
         cached = _instance_config
@@ -349,7 +337,7 @@ def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | No
 
 
 def _publish_instance_config(
-    overlay_path: Any, fingerprint: tuple[int, int] | None, generation: int, config: dict, *, good: bool
+    overlay_path: Any, fingerprint: tuple[int, int, int] | None, generation: int, config: dict, *, good: bool
 ) -> bool:
     global _instance_config, _loaded_once, _last_good_config
     global _overlay_cache_fingerprint, _last_built_instance_config_id

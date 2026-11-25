@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import ExitStack
@@ -32,7 +33,7 @@ from src.ingest.document_source_config import (
     available_document_source_types,
     reviewed_manifest_digest,
 )
-from src.ingest.reviewed_text_evidence import load_review_manifest, reviewed_text_evidence
+from src.ingest.reviewed_text_evidence import InvalidReviewedEvidence, load_review_manifest, reviewed_text_evidence
 from src.ingest.source_sync import CollectionSink, IncomingDocument, SourceChange
 from src.ingest.table_evidence import NativeTextEvidence
 from src.repositories import document_reader_access_repo, source_connections_repo, system_secrets_repo, users_repo
@@ -40,6 +41,7 @@ from src.repositories import document_reader_access_repo, source_connections_rep
 if TYPE_CHECKING:
     from src.ingest.sharepoint_document_scope import SharePointDocumentScope
 
+logger = logging.getLogger(__name__)
 MAX_DOCUMENTS = 500
 ACCESS_LIFETIME = timedelta(minutes=5)
 _MICROSOFT_DOCUMENT_SCOPES = (
@@ -511,13 +513,17 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             sink = CollectionSink(managed_connection_id=connection_id)
             files = corpus_files_repo()
             manifest_digest = reviewed_manifest_digest(connection_id)
-            manifest = (
-                load_review_manifest(get_data_dir(), manifest_digest, connection_id, refresh.collection_id)
-                if manifest_digest is not None
-                else None
-            )
+            manifest = None
+            if manifest_digest is not None:
+                try:
+                    manifest = load_review_manifest(
+                        get_data_dir(), manifest_digest, connection_id, refresh.collection_id
+                    )
+                except InvalidReviewedEvidence as exc:
+                    logger.warning("Reviewed evidence unavailable for connection %s: %s", connection_id, exc)
             progress = _SnapshotProgress(
-                _previous_checkpoint(refresh.cursor, refresh.collection_id), reviewed_manifest_sha256=manifest_digest
+                _previous_checkpoint(refresh.cursor, refresh.collection_id),
+                reviewed_manifest_sha256=manifest.manifest_sha256 if manifest is not None else None,
             )
             if isinstance(model, SharePointDocumentConfig):
                 assert sharepoint is not None and sharepoint_token is not None
@@ -531,7 +537,13 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                 if evidence is not None and evidence.source_sha256 != raw.source_sha256:
                     raise ManagedDocumentSyncError("The table evidence does not match the supplied revision")
                 if manifest is not None and isinstance(evidence, NativeTextEvidence):
-                    evidence = reviewed_text_evidence(manifest, evidence.source_sha256, raw.markdown) or evidence
+                    try:
+                        evidence = reviewed_text_evidence(manifest, evidence.source_sha256, raw.markdown) or evidence
+                    except InvalidReviewedEvidence as exc:
+                        logger.warning(
+                            "Reviewed evidence unavailable for a document in connection %s: %s", connection_id, exc
+                        )
+                        evidence = None
                 document = _project(connection_id, user_id, raw)
                 result = sink.ingest(refresh.collection_id, document)
                 current = files.get(result.file_id)
@@ -574,11 +586,7 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                     checkpoint.documents[stable_id] = cached
             revisions = dict(prepared.values())
             current_connection = source_connections_repo().get(connection_id)
-            if (
-                current_connection != row
-                or vault.get(secret_name) != value
-                or reviewed_manifest_digest(connection_id) != manifest_digest
-            ):
+            if current_connection != row or vault.get(secret_name) != value:
                 raise ManagedDocumentSyncError("Document reader configuration changed during synchronization")
             if isinstance(model, SharePointDocumentConfig) and (
                 sharepoint_reader_binding(model, user_id, secret.subject) != sharepoint

@@ -178,6 +178,10 @@ Queries based on an older manifest remain incomplete until the next successful r
 Document needs a review of its new revision. Answers a reader has already received remain in their
 conversation.
 
+If a refresh cannot verify the staged manifest or a reviewed span, it logs the failure and continues
+publishing the verified reader inventory for search. Exact answers that depend on the unavailable
+evidence remain incomplete.
+
 Every visible document in the selected snapshot needs source coverage for
 an exact result. PDF and Office renderings and converted page bodies remain
 searchable. Their rendered tables alone cannot establish source coverage.

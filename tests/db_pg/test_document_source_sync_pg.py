@@ -1221,8 +1221,10 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
             }
         ).encode()
         digest = hashlib.sha256(payload).hexdigest()
-        (directory / f"{digest}.json").write_bytes(payload)
+        path = directory / f"{digest}.json"
+        path.write_bytes(payload)
         approvals["prose"] = digest
+        return path
 
     class Prose(DriveFixture):
         def __init__(self):
@@ -1314,6 +1316,32 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
     assert len(indexed) == 3
     approvals.clear()
     assert exact(total).status == "incomplete"
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert len(access.visible_file_ids("prose", "u")) == 2
+    assert exact(total).status == "incomplete"
+
+    approved_path = approve(records)
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert exact(total).total == "12.50"
+    approved_path.unlink()
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert len(access.visible_file_ids("prose", "u")) == 2
+    assert exact(total).status == "incomplete"
+
+    approve([[[9, 6, 10], *records[0][1:]]])
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert len(access.visible_file_ids("prose", "u")) == 2
+    assert exact(total).status == "incomplete"
+
+    approve(records)
+    load_manifest = sync.load_review_manifest
+
+    def load_then_replace(*args):
+        manifest = load_manifest(*args)
+        approve(records, stores_cover_offers=False)
+        return manifest
+
+    monkeypatch.setattr(sync, "load_review_manifest", load_then_replace)
     assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
     assert len(access.visible_file_ids("prose", "u")) == 2
     assert exact(total).status == "incomplete"
