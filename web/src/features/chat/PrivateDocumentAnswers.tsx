@@ -328,7 +328,10 @@ function PrivateAnswer({
                     {
                       label: 'Record identifier',
                       value: (
-                        <ul className="tw:list-disc tw:ps-4">
+                        <ul
+                          className="tw:list-disc"
+                          style={{ paddingInlineStart: 'var(--space-4)' }}
+                        >
                           {item.record_key_parts.map((value, index) => (
                             <li key={index}>{value}</li>
                           ))}
