@@ -2566,6 +2566,7 @@ def _run_sync(
             extracts_dir = data_dir / "extracts"
 
             profiles = profile_repo()
+            profile_owner_by_name = {r["name"]: r["id"] for r in table_registry_repo().list_all()}
             profiled = 0
             for source_name, table_names in views.items():
                 for table_name in table_names[:10]:  # Limit per sync
@@ -2573,9 +2574,12 @@ def _run_sync(
                     pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                     if not pq_path.exists():
                         continue
+                    owner_id = profile_owner_by_name.get(table_name)
+                    if owner_id is None:
+                        continue
                     try:
-                        profile = run_profiler_worker(table_name, table_name, str(pq_path), timeout_sec=600)
-                        profiles.save(table_name, profile)
+                        profile = run_profiler_worker(table_name, owner_id, str(pq_path), timeout_sec=600)
+                        profiles.save(owner_id, profile)
                         profiled += 1
                     except SubprocessJobError as pe:
                         # Worker-side failure — log subprocess stderr tail
