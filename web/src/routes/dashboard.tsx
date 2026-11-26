@@ -12,6 +12,7 @@ import {
   useHomeSummary,
 } from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
+import { usePinOrderSnapshot } from '../features/dashboard/Tiles'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
 import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
@@ -84,8 +85,11 @@ function DashboardRoute() {
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
   const [before, setBefore] = useState<HomeLayout | null>(null)
+  const pinOrder = usePinOrderSnapshot(client)
+  const [pinsBefore, setPinsBefore] = useState<string[] | undefined>(undefined)
   const startArranging = () => {
     setBefore(layout)
+    setPinsBefore(column ? pinOrder.take() : undefined)
     setArranging(true)
   }
   const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
@@ -223,13 +227,18 @@ function DashboardRoute() {
             onReset={() => change(DEFAULT_LAYOUT)}
             onDone={() => {
               setBefore(null)
+              setPinsBefore(undefined)
               setArranging(false)
             }}
             onCancel={
               column
                 ? () => {
-                    if (before && JSON.stringify(before) !== JSON.stringify(layout)) update(before)
+                    const sections = !!before && JSON.stringify(before) !== JSON.stringify(layout)
+                    if (sections) update(before)
+                    const numbers = pinOrder.putBack(pinsBefore)
+                    if (sections || numbers) toast('Changes discarded', '', { id: 'home-layout' })
                     setBefore(null)
+                    setPinsBefore(undefined)
                     setArranging(false)
                   }
                 : undefined
