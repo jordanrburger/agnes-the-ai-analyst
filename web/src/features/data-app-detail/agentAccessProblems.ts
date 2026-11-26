@@ -166,7 +166,15 @@ function tabUnknown(code: string, fields: Fields): string | null {
   return `${name ? `${kind} "${name}"` : `A ${kind}`} is on tab "${fields.tab ?? ''}", which the file does not declare under "tabs". ${FIX}`
 }
 
+function sentence(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 export function problemText(problem: AgentAccessProblem): string {
+  return sentence(describe(problem))
+}
+
+function describe(problem: AgentAccessProblem): string {
   const fields = fieldsOf(problem.detail)
   const known = MESSAGES[problem.code]
   if (known) return known(fields)
