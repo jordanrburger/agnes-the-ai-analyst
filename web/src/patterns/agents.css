@@ -1170,6 +1170,10 @@
   visibility: hidden;
 }
 
+.agents-conversation .chat-gutter:has(> .chat-thread-header) {
+  padding-top: 2px;
+}
+
 .agent-panel {
   min-width: 0;
 }
@@ -2135,6 +2139,12 @@
 @media (hover: none) {
   .agents-simple .list-row[data-action-reveal]:not([data-size='hero']) {
     --list-row-action-reserve: calc(var(--list-row-action-size) + var(--list-row-action-gap));
+  }
+
+  .agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__action {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
   }
 }
 
