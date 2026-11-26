@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from connectors.confluence.source import ConfluenceSourceError
-from src.ingest.scheduled_document_sync import DELETION_REFUSED, record_run, sync_settings
-from src.ingest.source_sync import SourceChange, sync_documents
+from src.ingest.scheduled_document_sync import DELETION_REFUSED, record_run, sync_settings, sync_state
+from src.ingest.source_sync import CollectionSink, SourceChange, sync_documents
 
 logger = logging.getLogger(__name__)
 
@@ -26,19 +26,23 @@ def sync_connection(row: dict[str, Any], *, force: bool, job_id: Any) -> tuple[d
             return None, "connection not found"
         config = sync_settings(current)
         started = datetime.now(UTC).isoformat()
-        counts = None
+        counts = inventory = None
         try:
-            counts, error = _sync_space(connection_id, config, force=force)
+            counts, error, inventory = _sync_space(connection_id, config, force=force)
         except ConfluenceSourceError as exc:
             error = str(exc)
         except Exception as exc:
             logger.warning("Confluence sync: connection %s failed (%s)", connection_id, type(exc).__name__)
             error = "Confluence sync failed. Check the connection and try again."
-        record_run(connection_id, config, started=started, job_id=job_id, counts=counts, error=error)
+        record_run(
+            connection_id, config, started=started, job_id=job_id, counts=counts, error=error, inventory=inventory
+        )
         return counts, error
 
 
-def _sync_space(connection_id: str, config: dict[str, Any], *, force: bool) -> tuple[dict[str, int], str | None]:
+def _sync_space(
+    connection_id: str, config: dict[str, Any], *, force: bool
+) -> tuple[dict[str, int], str | None, dict[str, str] | None]:
     from connectors.confluence.service import open_service_source, service_stable_id_prefix
     from src.collection_sources import connections_for_collection
     from src.ingest.document_source_access import reserved_connection_id
@@ -63,23 +67,44 @@ def _sync_space(connection_id: str, config: dict[str, Any], *, force: bool) -> t
             raise ConfluenceSourceError("the Confluence service account token has not been stored")
         prefix = service_stable_id_prefix(connection_id, config)
         stored = corpus_file_sources_repo().stable_ids(collection_id, prefix)
-        with open_service_source(connection_id, config, token, dict.fromkeys(stored, "")) as source:
+        saved = sync_state(config).get("inventory")
+        previous = {stable_id: saved.get(stable_id, "") if isinstance(saved, dict) else "" for stable_id in stored}
+        with open_service_source(connection_id, config, token, previous) as source:
             changes = list(source.changes(None))
-            result = sync_documents(source, collection_id, changes=(change for change in changes if not change.deleted))
+            _, inventory = source.completed_checkpoint()
+            sink = CollectionSink(atomic_replacement=True)
+            result = sync_documents(
+                source,
+                collection_id,
+                sink=sink,
+                changes=(change for change in changes if not change.deleted and change.stable_id in stored),
+            )
+            result.unchanged += sum(previous.get(stable_id) == version for stable_id, version in inventory.items())
             removals = {change.stable_id for change in changes if change.deleted}
             removals.update(stored & result.unindexable)
-            for stable_id in result.unindexable:
+            if not force and len(stored) >= MASS_DELETE_MINIMUM and len(removals) * 2 > len(stored):
+                raise ConfluenceSourceError(
+                    f"{len(removals)} of {len(stored)} indexed pages would be removed. {DELETION_REFUSED}. "
+                    "Check the Space and its permissions, then confirm the removal."
+                )
+            added = sync_documents(
+                source,
+                collection_id,
+                sink=sink,
+                changes=(change for change in changes if not change.deleted and change.stable_id not in stored),
+            )
+            result.added += added.added
+            result.updated += added.updated
+            result.unchanged += added.unchanged
+            result.failed.update(added.failed)
+            for stable_id in result.unindexable | added.unindexable:
                 result.failed.pop(stable_id, None)
             if removals and not result.failed:
-                if not force and len(stored) >= MASS_DELETE_MINIMUM and len(removals) * 2 > len(stored):
-                    raise ConfluenceSourceError(
-                        f"{len(removals)} of {len(stored)} indexed pages would be removed. {DELETION_REFUSED}. "
-                        "Check the Space and its permissions, then confirm the removal."
-                    )
                 source.probe_service_space()
                 removed = sync_documents(
                     source,
                     collection_id,
+                    sink=sink,
                     changes=(SourceChange(stable_id, deleted=True) for stable_id in sorted(removals)),
                 )
                 result.deleted = removed.deleted
@@ -94,10 +119,14 @@ def _sync_space(connection_id: str, config: dict[str, Any], *, force: bool) -> t
                 f" The index is retaining {kept} previously indexed {'page' if kept == 1 else 'pages'} "
                 "pending a successful sync."
             )
-    return {
-        "added": result.added,
-        "updated": result.updated,
-        "unchanged": result.unchanged,
-        "deleted": result.deleted,
-        "failed_count": len(result.failed),
-    }, error
+    return (
+        {
+            "added": result.added,
+            "updated": result.updated,
+            "unchanged": result.unchanged,
+            "deleted": result.deleted,
+            "failed_count": len(result.failed),
+        },
+        error,
+        dict(inventory) if error is None else None,
+    )

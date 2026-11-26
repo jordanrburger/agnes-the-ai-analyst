@@ -3411,134 +3411,129 @@ async def apply_split(
         )
 
     plan = await _compute_split_plan(row, n=body.n, min_modified=body.min_modified, drive_id=None)
-    base_config = _cloned_base_config(row)
 
-    # Mint the shared target NOW if it doesn't exist yet (a named target, or
-    # the "mint one after the source" default) — deferred until the plan
-    # above has actually succeeded, and minted AT MOST once for the whole
-    # split, never once per folder or once per part (that would be exactly
-    # the fork this default exists to avoid). `per_folder_collections=True`
-    # leaves `shared_collection_ref` `None`, and each folder mints its own
-    # below, as before.
-    shared_collection_id: Optional[str] = None
-    if shared_collection_ref is not None:
-        shared_collection_id = shared_collection_ref["id"]
-        if shared_collection_id is None:
-            shared_collection_id = _create_named_collection(
-                name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
-            )
-            minted = file_corpora_repo().get(shared_collection_id)
-            if minted is not None:
-                shared_collection_ref = _collection_ref(minted)
+    def commit_split(shared_collection_ref: dict[str, Any] | None) -> dict[str, Any]:
+        repo = source_connections_repo()
+        base_config = _cloned_base_config(row)
 
-    extraction_cfg: Dict[str, Any] = {}
-    if body.min_modified:
-        extraction_cfg["crawl"] = {"min_modified": body.min_modified}
-    facts_cfg: Dict[str, Any] = {}
-    if body.retry_mode is not None:
-        facts_cfg["retry_mode"] = body.retry_mode
-    if body.transport is not None:
-        facts_cfg["transport"] = body.transport
-    if facts_cfg:
-        extraction_cfg["facts"] = facts_cfg
+        shared_collection_id: Optional[str] = None
+        if shared_collection_ref is not None:
+            shared_collection_id = shared_collection_ref["id"]
+            if shared_collection_id is None:
+                shared_collection_id = _create_named_collection(
+                    name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
+                )
+                if minted := file_corpora_repo().get(shared_collection_id):
+                    shared_collection_ref = _collection_ref(minted)
 
-    split_created_at = datetime.now(timezone.utc).isoformat()
+        extraction_cfg: Dict[str, Any] = {}
+        if body.min_modified:
+            extraction_cfg["crawl"] = {"min_modified": body.min_modified}
+        facts_cfg: Dict[str, Any] = {}
+        if body.retry_mode is not None:
+            facts_cfg["retry_mode"] = body.retry_mode
+        if body.transport is not None:
+            facts_cfg["transport"] = body.transport
+        if facts_cfg:
+            extraction_cfg["facts"] = facts_cfg
 
-    created: List[Dict[str, Any]] = []
-    for part, (name, group) in enumerate(zip(target_names, plan["groups"]), start=1):
-        scope_rows = []
-        for folder in group["folders"]:
-            if shared_collection_id is not None:
-                collection_id = shared_collection_id
-            else:
-                collection_id = _create_scope_collection(
-                    connection_name=name,
-                    display_path=folder["name"],
-                    source_scope_id=folder["id"],
+        split_created_at = datetime.now(timezone.utc).isoformat()
+
+        created: List[Dict[str, Any]] = []
+        with _sharepoint_explicit_collection_target(shared_collection_id):
+            for part, (name, group) in enumerate(zip(target_names, plan["groups"]), start=1):
+                scope_rows = []
+                for folder in group["folders"]:
+                    if shared_collection_id is not None:
+                        collection_id = shared_collection_id
+                    else:
+                        collection_id = _create_scope_collection(
+                            connection_name=name,
+                            display_path=folder["name"],
+                            source_scope_id=folder["id"],
+                            created_by=user.get("id"),
+                        )
+                    scope_rows.append(
+                        {
+                            "source_scope_id": folder["id"],
+                            "display_path": folder["name"],
+                            "anonymize": False,
+                            "collection_id": collection_id,
+                            "access_mode": "manual",
+                            "drive_id": plan["drive_id"],
+                            "include_excluded_subtrees": False,
+                        }
+                    )
+
+                new_config: Dict[str, Any] = {
+                    **base_config,
+                    "scopes": scope_rows,
+                    "split": {
+                        "parent_connection_id": connection_id,
+                        "part": part,
+                        "n": body.n,
+                        "created_at": split_created_at,
+                    },
+                }
+                if extraction_cfg:
+                    new_config["extraction"] = dict(extraction_cfg)
+
+                new_id = str(uuid4())
+                repo.create(
+                    id=new_id,
+                    name=name,
+                    source_type="sharepoint",
+                    config=new_config,
+                    token_env=row.get("token_env"),
+                    is_default=False,
                     created_by=user.get("id"),
                 )
-            scope_rows.append(
-                {
-                    "source_scope_id": folder["id"],
-                    "display_path": folder["name"],
-                    "anonymize": False,
-                    "collection_id": collection_id,
-                    "access_mode": "manual",
-                    "drive_id": plan["drive_id"],
-                    "include_excluded_subtrees": False,
-                }
-            )
-
-        new_config: Dict[str, Any] = {
-            **base_config,
-            "scopes": scope_rows,
-            "split": {
-                "parent_connection_id": connection_id,
-                "part": part,
-                "n": body.n,
-                "created_at": split_created_at,
-            },
-        }
-        if extraction_cfg:
-            new_config["extraction"] = dict(extraction_cfg)
-
-        new_id = str(uuid4())
-        await run_in_threadpool(
-            _write_sharepoint_targets,
-            (shared_collection_id,),
-            repo.create,
-            id=new_id,
-            name=name,
-            source_type="sharepoint",
-            config=new_config,
-            token_env=row.get("token_env"),
-            is_default=False,
-            created_by=user.get("id"),
-        )
-        created.append(
-            {
-                "id": new_id,
-                "name": name,
-                "folders": [_public_folder(f) for f in group["folders"]],
-                "documents": group["documents"],
-            }
-        )
-
-    if body.start:
-        usable, _readiness_error = _extraction_readiness()
-        if usable:
-            from src.repositories import jobs_repo
-
-            for entry in created:
-                new_row = repo.get(entry["id"])
-                if new_row is None:
-                    continue
-                job = jobs_repo().enqueue(
-                    "corpus-extraction",
-                    {"connection_id": entry["id"]},
-                    idempotency_key=_extraction_idempotency_key(entry["id"]),
+                created.append(
+                    {
+                        "id": new_id,
+                        "name": name,
+                        "folders": [_public_folder(f) for f in group["folders"]],
+                        "documents": group["documents"],
+                    }
                 )
-                _record_extraction_dispatch(new_row, job["id"])
 
-    log_safe(
-        user_id=user.get("id"),
-        action="sharepoint_connection.split_apply",
-        resource=f"source_connection:{connection_id}",
-        params={
-            "n": body.n,
-            "min_modified": body.min_modified,
-            "transport": body.transport,
-            "retry_mode": body.retry_mode,
-            "start": body.start,
-            "created_ids": [c["id"] for c in created],
-            "shared_collection_id": shared_collection_id,
-            "per_folder_collections": body.per_folder_collections,
-        },
-        result="success",
-    )
+            if body.start:
+                usable, _readiness_error = _extraction_readiness()
+                if usable:
+                    from src.repositories import jobs_repo
+
+                    for entry in created:
+                        new_row = repo.get(entry["id"])
+                        if new_row is None:
+                            continue
+                        job = jobs_repo().enqueue(
+                            "corpus-extraction",
+                            {"connection_id": entry["id"]},
+                            idempotency_key=_extraction_idempotency_key(entry["id"]),
+                        )
+                        _record_extraction_dispatch(new_row, job["id"])
+
+        log_safe(
+            user_id=user.get("id"),
+            action="sharepoint_connection.split_apply",
+            resource=f"source_connection:{connection_id}",
+            params={
+                "n": body.n,
+                "min_modified": body.min_modified,
+                "transport": body.transport,
+                "retry_mode": body.retry_mode,
+                "start": body.start,
+                "created_ids": [c["id"] for c in created],
+                "shared_collection_id": shared_collection_id,
+                "per_folder_collections": body.per_folder_collections,
+            },
+            result="success",
+        )
+
+        return {"connections": created, "collection": shared_collection_ref}
 
     response.headers["Deprecation"] = "true"
-    return {"connections": created, "collection": shared_collection_ref}
+    return await run_in_threadpool(commit_split, shared_collection_ref)
 
 
 # ---------------------------------------------------------------------------

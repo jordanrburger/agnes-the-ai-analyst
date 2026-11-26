@@ -54,7 +54,7 @@ def run_due(payload: dict[str, Any] | None) -> dict[str, Any]:
     if not only:
         taken = {str(row.get("id")) for row in selected}
         for row in rows:
-            failure = _sync_state(sync_settings(row)).get("last_error")
+            failure = sync_state(sync_settings(row)).get("last_error")
             if failure and str(row.get("id")) not in taken:
                 errors.append({"slug": str(row.get("name") or row.get("id")), "error": str(failure)})
     return {**totals, "connections": synced, "errors": errors}
@@ -69,13 +69,13 @@ def sync_settings(row: dict[str, Any]) -> dict[str, Any]:
     return config if isinstance(config, dict) else {}
 
 
-def _sync_state(config: dict[str, Any]) -> dict[str, Any]:
+def sync_state(config: dict[str, Any]) -> dict[str, Any]:
     state = config.get("sync")
     return state if isinstance(state, dict) else {}
 
 
 def _last_run_at(row: dict[str, Any]) -> str:
-    return str(_sync_state(sync_settings(row)).get("last_run_at") or "")
+    return str(sync_state(sync_settings(row)).get("last_run_at") or "")
 
 
 def _is_due(row: dict[str, Any], now: datetime) -> bool:
@@ -93,13 +93,16 @@ def record_run(
     job_id: Any,
     counts: dict[str, int] | None,
     error: str | None,
+    inventory: dict[str, str] | None = None,
 ) -> None:
     from src.repositories import source_connections_repo
 
-    bookkeeping = dict(_sync_state(config))
+    bookkeeping = dict(sync_state(config))
     bookkeeping.update({"last_run_at": started, "last_job_id": job_id, "last_error": error})
     if counts is not None:
         bookkeeping["last_result"] = counts
+    if inventory is not None:
+        bookkeeping["inventory"] = inventory
     try:
         source_connections_repo().config_patch(connection_id, {"sync": bookkeeping})
     except Exception:

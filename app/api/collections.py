@@ -37,6 +37,7 @@ import re
 import threading
 import unicodedata
 from collections.abc import Iterator
+from functools import partial
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -64,6 +65,7 @@ from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
+from src.db_pg import after_commit
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.ingest.tabular import file_id_suffix
@@ -1442,17 +1444,16 @@ def _purge_children_and_content(
                 children.append(child)
                 stack.append(child["id"])
 
-    child_blob_paths = {c.get("storage_path") for c in children if c.get("storage_path")}
+    child_blob_paths = {path for child in children if (path := child.get("storage_path"))}
     for child in children:
-        _schedule_derived_purge(collection_id, child["id"])
+        after_commit(partial(_schedule_derived_purge, collection_id, child["id"]))
         chunks_repo.delete_for_file(child["id"])
         cf_repo.delete(child["id"])
     for blob in child_blob_paths:
-        if cf_repo.count_by_storage_path(collection_id, blob) == 0:
-            delete_corpus_file(blob)
+        after_commit(partial(_delete_unreferenced_corpus_blob, collection_id, blob))
 
     if not defer_row_purge:
-        _schedule_derived_purge(collection_id, row["id"])
+        after_commit(partial(_schedule_derived_purge, collection_id, row["id"]))
     chunks_repo.delete_for_file(row["id"])
 
     # Claims are derived from the content too, and the content is being
@@ -1464,7 +1465,7 @@ def _purge_children_and_content(
     # facts flag off, which is the default.
     purged = _purge_facts_claims_for_replaced_file(row["id"])
     if purged or children:
-        _sweep_facts_orphans_after_delete(trigger=f"replace_file:{row['id']}")
+        after_commit(partial(_sweep_facts_orphans_after_delete, trigger=f"replace_file:{row['id']}"))
     if purged:
         logger.info(
             "facts claims purged on content replace collection=%s file_id=%s claims=%d",
@@ -1473,6 +1474,11 @@ def _purge_children_and_content(
             purged,
         )
     return purged
+
+
+def _delete_unreferenced_corpus_blob(collection_id: str, storage_path: str) -> None:
+    if corpus_files_repo().count_by_storage_path(collection_id, storage_path) == 0:
+        delete_corpus_file(storage_path)
 
 
 def _ingest_incomplete(row: dict) -> bool:
@@ -1720,8 +1726,8 @@ def _write_corpus_file(
         # extension-only rename keeps the sha yet allocates a new blob —
         # skipping cleanup there leaked the old file on disk (the replaced
         # delete+insert path cleaned unconditionally).
-        if old_blob and old_blob != storage_path and cf_repo.count_by_storage_path(collection_id, old_blob) == 0:
-            delete_corpus_file(old_blob)
+        if old_blob and old_blob != storage_path:
+            after_commit(partial(_delete_unreferenced_corpus_blob, collection_id, old_blob))
     else:
         needs_processing = True  # brand new row always needs processing
         file_id = cf_repo.add(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Iterable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -105,12 +106,19 @@ class SyncResult:
 
 
 class CollectionSink:
-    def __init__(self, *, adopt_unmapped_paths: bool = False, managed_connection_id: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        adopt_unmapped_paths: bool = False,
+        managed_connection_id: str | None = None,
+        atomic_replacement: bool = False,
+    ) -> None:
         from src.repositories import corpus_file_sources_repo
 
         self._sources = corpus_file_sources_repo()
         self._adopt_unmapped_paths = adopt_unmapped_paths
         self._managed_connection_id = managed_connection_id
+        self._atomic_replacement = atomic_replacement
 
     @staticmethod
     def _require_collection(collection_id: str) -> None:
@@ -121,7 +129,8 @@ class CollectionSink:
             raise CollectionUnavailable(f"collection {collection_id} does not exist or was deleted")
 
     def ingest(self, collection_id: str, document: IncomingDocument) -> IngestOutcome:
-        from app.api.collections import _upsert_corpus_file
+        from app.api.collections import _collection_write_lease, _upsert_corpus_file
+        from src.db_pg import bound_transaction
         from src.file_storage import store_corpus_bytes
 
         self._require_collection(collection_id)
@@ -135,45 +144,53 @@ class CollectionSink:
             filename = document.markdown_filename
             path, moved_aside = self._free_path(collection_id, document, current_id)
             stored = store_corpus_bytes(collection_id, filename, document.markdown.encode("utf-8"))
-            file_id, needs_processing, _claims_purged = _upsert_corpus_file(
-                collection_id,
-                path=path,
-                stable_id=document.stable_id,
-                source_doc_id=content_hash[:16],
-                source_sha256_meta=content_hash,
-                filename=filename,
-                sha256=stored.sha256,
-                file_type=stored.ext.lstrip(".") or None,
-                size_bytes=stored.size_bytes,
-                storage_path=stored.storage_path,
-                sources_repo=self._sources,
-                managed_connection_id=self._managed_connection_id,
-            )
-            sync_source_url(
-                self._sources,
-                corpus_file_id=file_id,
-                source_url=safe_source_url(document.source_url),
-                modified_at=document.modified_at,
-            )
-        if needs_processing:
-            from src.ingest.runner import ingest_file
-
-            status = ingest_file(file_id, preloaded_text=document.markdown, image_count=document.image_count)
-            if status != "indexed":
-                from src.repositories import corpus_files_repo
-
-                row = corpus_files_repo().get(file_id)
-                detail = (row or {}).get("processing_detail")
-                raise (
-                    IngestRejected(filename, detail)
-                    if status == "rejected"
-                    else IngestIncomplete(filename, status, detail)
+            replacing_atomically = self._atomic_replacement and current_id is not None
+            with ExitStack() as stack:
+                if replacing_atomically:
+                    stack.enter_context(_collection_write_lease(collection_id, self._managed_connection_id))
+                    stack.enter_context(bound_transaction())
+                file_id, needs_processing, _claims_purged = _upsert_corpus_file(
+                    collection_id,
+                    path=path,
+                    stable_id=document.stable_id,
+                    source_doc_id=content_hash[:16],
+                    source_sha256_meta=content_hash,
+                    filename=filename,
+                    sha256=stored.sha256,
+                    file_type=stored.ext.lstrip(".") or None,
+                    size_bytes=stored.size_bytes,
+                    storage_path=stored.storage_path,
+                    sources_repo=self._sources,
+                    managed_connection_id=self._managed_connection_id,
                 )
+                sync_source_url(
+                    self._sources,
+                    corpus_file_id=file_id,
+                    source_url=safe_source_url(document.source_url),
+                    modified_at=document.modified_at,
+                )
+                if needs_processing and replacing_atomically:
+                    self._index(file_id, filename, document)
+        if needs_processing and not replacing_atomically:
+            self._index(file_id, filename, document)
         if moved_aside:
             raise PathTaken(f"{document.stable_id}: its path is held by another document, stored under {path}")
         if current_id is None:
             return IngestOutcome(file_id, "added")
         return IngestOutcome(file_id, "updated" if needs_processing else "unchanged")
+
+    @staticmethod
+    def _index(file_id: str, filename: str, document: IncomingDocument) -> None:
+        from src.ingest.runner import ingest_file
+        from src.repositories import corpus_files_repo
+
+        status = ingest_file(file_id, preloaded_text=document.markdown, image_count=document.image_count)
+        if status != "indexed":
+            row = corpus_files_repo().get(file_id)
+            detail = (row or {}).get("processing_detail")
+            raise (
+                IngestRejected(filename, detail) if status == "rejected" else IngestIncomplete(filename, status, detail)
+            )
 
     def _free_path(self, collection_id: str, document: IncomingDocument, current_id: str | None) -> tuple[str, bool]:
         from src.repositories import corpus_files_repo

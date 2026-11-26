@@ -155,7 +155,7 @@ People read the synced files according to their Collection and file grants in Ag
 
 A `confluence_service` connection syncs current pages from one Confluence Cloud Space. It starts with a dedicated, empty, private Collection owned by the administrator who configures the connection. The Space is set by numeric ID. The Atlassian Cloud ID identifies the gateway tenant and the site URL supplies the original page links. Sync reads the account's scoped API token from the connection vault on every run.
 
-Each page is identified by its Confluence page ID within the connection. A complete listing and a verified Space are required before the run can remove pages. Pages that fail to download or index prevent removals in that run. The scheduled worker and its deletion confirmation are shared with Google Drive. The service-account setup is available on PostgreSQL and supports page text. Collection grants in Agnes control access to the synced copy.
+Each page is identified by its Confluence page ID within the connection. The worker stores page version fingerprints after a successful sync and skips body downloads for indexed pages whose versions are unchanged. An unsuccessful replacement leaves the previous version searchable. A complete listing and a verified Space are required before the run can remove pages. Pages that fail to download or index prevent removals in that run. When a proposed mass removal needs confirmation, subsequent runs leave the same pages in the index until the change is confirmed or the listing changes. The service-account setup is available on PostgreSQL and supports page text. Collection grants in Agnes control access to the synced copy.
 
 ## Google Drive with reader access
 

@@ -474,10 +474,12 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
     inventory = {None: (200, [landing_id, "720"], "next"), "next": (200, ["591"], None)}
     blank_pages = {landing_id}
     unavailable_pages: set[str] = set()
+    revised_pages: set[str] = set()
+    reads: list[str] = []
 
     def page(id_):
         content = "<p><br></p>" if id_ in blank_pages else f"<p>Pilot index marker for runbook {id_}</p>"
-        revision = timedelta(hours=1) if id_ == "720" and id_ in blank_pages else timedelta()
+        revision = timedelta(hours=1) if id_ in revised_pages else timedelta()
         return {
             "id": id_,
             "spaceId": "8401",
@@ -501,8 +503,9 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
             status, ids, cursor = inventory[request.url.params.get("cursor")]
             headers = {"Link": f'<{pages_path}?cursor={cursor}>; rel="next"'} if cursor else {}
             return httpx.Response(status, json={"results": [page(id_) for id_ in ids]}, headers=headers)
-        assert path in (f"/wiki/api/v2/pages/{landing_id}", "/wiki/api/v2/pages/720", "/wiki/api/v2/pages/591")
-        page_id = path.rsplit("/", 1)[-1]
+        page_id = path.removeprefix("/wiki/api/v2/pages/")
+        assert page_id.isdecimal(), path
+        reads.append(page_id)
         if page_id in unavailable_pages:
             return httpx.Response(503)
         return httpx.Response(200, json=page(page_id))
@@ -531,7 +534,9 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
     assert run_due(None)["connections"] == 0
 
     payload = {"connection_id": connection}
+    reads.clear()
     replay = run_due(payload)
+    assert set(reads) == {landing_id}
     assert (
         replay["added"],
         replay["updated"],
@@ -561,6 +566,7 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
 
     inventory = {None: (200, [landing_id, "720"], None)}
     unavailable_pages.add("720")
+    revised_pages.add("720")
     partial = run_due(payload)
     assert (partial["deleted"], partial["failed"]) == (0, 1)
     assert "1 previously indexed page pending" in partial["errors"][0]["error"]
@@ -573,6 +579,19 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
     assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [None, None]
     assert chunks.list_for_file(primary) == []
     assert chunks.list_for_file(secondary) == []
+
+    original = [str(page_id) for page_id in range(801, 811)]
+    new = [str(page_id) for page_id in range(811, 815)]
+    inventory = {None: (200, original, None)}
+    assert run_due(payload)["added"] == 10
+    inventory = {None: (200, [*original[:4], *new], None)}
+    for _ in range(2):
+        guarded = run_due(payload)
+        assert (guarded["deleted"], guarded["added"]) == (0, 0)
+        assert "6 of 10 indexed pages would be removed" in guarded["errors"][0]["error"]
+        assert sources.stable_ids(CORPUS_ID, stable_prefix) == {f"{stable_prefix}{page_id}" for page_id in original}
+    confirmed = run_due({**payload, "force": True})
+    assert (confirmed["deleted"], confirmed["added"], confirmed["errors"]) == (6, 4, [])
 
 
 def test_a_temporary_path_held_by_another_document_is_refused_without_writing(repos, indexed):
