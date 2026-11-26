@@ -240,6 +240,8 @@ describe('ask about chosen files', () => {
     const doc = (name: string) => ({
       key: name,
       fileId: `cf_${name}`,
+      collectionId: 'col_1',
+      passage: '',
       name,
       url: null,
       snippet: '',

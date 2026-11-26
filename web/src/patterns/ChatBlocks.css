@@ -159,12 +159,16 @@
   height: 34px;
 }
 
-.chat-things__row[data-selectable] {
+.chat-things__row[data-selectable],
+.chat-things__row[data-openable] {
   cursor: pointer;
 }
 
 .chat-things__row[data-selected],
-.chat-things__row[data-selected]:hover {
+.chat-things__row[data-selected]:hover,
+.chat-things__row[data-current],
+.chat-things__row[data-current]:hover,
+.chat-things__row[data-current]:focus-within {
   background: var(--ds-primary-tint);
 }
 

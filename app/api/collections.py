@@ -2899,6 +2899,55 @@ def _text_page(text: str, offset: int, limit: int, *, continues_beyond: bool = F
     }
 
 
+_MATCH_LEAD_CHARS = 1500
+_HEADING_LINE = re.compile(r"^#{1,6}\s", re.MULTILINE)
+_FIND_MAX_CHARS = 400
+
+
+def _locate(text: str, find: str | None) -> tuple[int, int] | None:
+    words = re.findall(r"\S+", find or "")
+    if not words:
+        return None
+    hit = re.search(r"\s+".join(re.escape(word) for word in words), text, re.IGNORECASE)
+    return (hit.start(), hit.end()) if hit else None
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _lead_in(text: str, start: int, lead: int) -> int:
+    floor = max(0, start - lead)
+    heading = None
+    for found in _HEADING_LINE.finditer(text, floor, start):
+        heading = found.start()
+    if heading is not None:
+        return heading
+    gap = text.rfind("\n\n", floor, start)
+    if gap >= 0:
+        earlier = text.rfind("\n\n", floor, gap)
+        return (earlier if earlier >= 0 else gap) + 2
+    if floor == 0:
+        return 0
+    line = text.find("\n", floor, start)
+    return line + 1 if line >= 0 else floor
+
+
+def _page_around(text: str, offset: int, limit: int, find: str | None, *, continues_beyond: bool = False) -> dict:
+    found = _locate(text, find)
+    if found is None:
+        return _text_page(text, offset, limit, continues_beyond=continues_beyond)
+    start, end = found
+    offset = _lead_in(text, start, min(_MATCH_LEAD_CHARS, limit // 3))
+    page = _text_page(text, offset, limit, continues_beyond=continues_beyond)
+    shown = page["text"]
+    if start - offset >= len(shown):
+        return page
+    before = _utf16(shown[: start - offset])
+    page["match"] = {"start": before, "end": before + _utf16(shown[start - offset : end - offset])}
+    return page
+
+
 def _document_text_visible(caller: Any, collection_id: str) -> bool:
     """Whether ``caller`` may read a TIERED collection's document TEXT — raw
     bytes, the text preview, and chunk-backed search snippets — as opposed to
@@ -3105,6 +3154,7 @@ async def preview_file(
     file_id: str,
     offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     limit: int = _PREVIEW_MAX_CHARS,
+    find: Annotated[str | None, Query(max_length=_FIND_MAX_CHARS)] = None,
     user=Depends(get_current_user),
 ):
     """What to show for this file, and how — the modal's single fetch.
@@ -3129,6 +3179,11 @@ async def preview_file(
     file: ``total_chars`` counts that window and, when the file continues
     past it, the last page is still ``truncated: true`` with no
     ``next_offset`` — the byte cap is reported, never hidden by paging.
+
+    ``find`` (optional, a search hit's passage) moves the page to where that
+    passage first appears, matching case- and whitespace-insensitively, and
+    adds ``match`` (``start``/``end`` within this page's ``text``). A passage
+    that is not in the text leaves the page exactly as without it.
 
     Deliberately one endpoint for every format: the client should not have to
     know which extensions are streamable, which are text and which are only
@@ -3216,10 +3271,10 @@ async def preview_file(
             return {
                 **base,
                 "kind": "text",
-                **_text_page(media_text, offset, limit),
+                **_page_around(media_text, offset, limit, find),
                 "source": "extracted",
             }
-        page = _text_page(media_text, offset, limit)
+        page = _page_around(media_text, offset, limit, find)
         return {
             **base,
             "kind": "image" if ext != "pdf" else "pdf",
@@ -3253,7 +3308,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_text_page(text, offset, limit, continues_beyond=clipped),
+            **_page_around(text, offset, limit, find, continues_beyond=clipped),
             "source": "file",
         }
 
@@ -3262,7 +3317,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_text_page(text, offset, limit),
+            **_page_around(text, offset, limit, find),
             "source": "extracted",
         }
 

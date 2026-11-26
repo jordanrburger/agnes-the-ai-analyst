@@ -1,5 +1,5 @@
 import { Button, Tooltip } from '@keboola/design'
-import { Copy, FileSearch } from '@keboola/design/icons'
+import { Copy, Eye, FileSearch } from '@keboola/design/icons'
 import { Fragment, memo, useState } from 'react'
 import { AppLink } from '../../patterns/AppLink'
 import { ChatCaption, ChatThingList, type ChatThingTone } from '../../patterns/ChatBlocks'
@@ -14,6 +14,8 @@ import {
 } from './foundDocuments'
 import { retriesSearch, searchOutcomeCopy } from './searchOutcome'
 import { ASK_AGAIN_WAITS } from './timedOutApproval'
+import { previewId } from './documentPreview'
+import { previewable } from './useDocumentPane'
 
 export const DOCUMENTS_SHOWN = 5
 
@@ -64,10 +66,16 @@ const FoundList = ({
   documents,
   where,
   onAskAbout,
+  onPreview,
+  previewing,
+  anchor,
 }: {
   documents: readonly FoundDocument[]
   where: string
   onAskAbout?: (chosen: readonly FoundDocument[]) => void
+  onPreview?: (document: FoundDocument, anchor: string) => void
+  previewing: string | null
+  anchor: string
 }) => {
   const [open, setOpen] = useState(false)
   const [selecting, setSelecting] = useState(false)
@@ -76,6 +84,8 @@ const FoundList = ({
   const linked = documents.filter((document) => document.url)
   const chosen = documents.filter((document) => picked.has(document.key))
   const chosenLinked = chosen.filter((document) => document.url)
+  const canPreview = (document: FoundDocument) => Boolean(onPreview) && previewable(document)
+  const isPreviewing = (document: FoundDocument) => previewing === previewId(anchor, document)
   const stopSelecting = () => {
     setSelecting(false)
     setPicked(new Set())
@@ -195,19 +205,38 @@ const FoundList = ({
             .join(' · ') || undefined,
         meta: document.folder || undefined,
         snippet: document.snippet || undefined,
+        onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
+        current: !selecting && isPreviewing(document),
         hoverActions:
-          document.url && !selecting ? (
-            <Tooltip tooltip="Copy link" placement="top" triggerAsChild>
-              <Button
-                variant="invisible"
-                size="icon-xs"
-                aria-label={`Copy link to ${document.name}`}
-                onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
-              >
-                <Copy aria-hidden />
-              </Button>
-            </Tooltip>
-          ) : undefined,
+          selecting || (!canPreview(document) && !document.url) ? undefined : (
+            <>
+              {canPreview(document) && (
+                <Tooltip tooltip="Preview" placement="top" triggerAsChild>
+                  <Button
+                    variant="invisible"
+                    size="icon-xs"
+                    aria-label={`Preview ${document.name}`}
+                    aria-pressed={isPreviewing(document)}
+                    onClick={() => onPreview?.(document, anchor)}
+                  >
+                    <Eye aria-hidden />
+                  </Button>
+                </Tooltip>
+              )}
+              {document.url && (
+                <Tooltip tooltip="Copy link" placement="top" triggerAsChild>
+                  <Button
+                    variant="invisible"
+                    size="icon-xs"
+                    aria-label={`Copy link to ${document.name}`}
+                    onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
+                  >
+                    <Copy aria-hidden />
+                  </Button>
+                </Tooltip>
+              )}
+            </>
+          ),
       }))}
       footer={
         !selecting &&
@@ -231,6 +260,9 @@ export const DocumentResults = memo(function DocumentResults({
   asked,
   onResend,
   onAskAbout,
+  onPreview,
+  previewing = null,
+  anchor = '',
   disabled = false,
   disabledReason,
 }: {
@@ -238,6 +270,9 @@ export const DocumentResults = memo(function DocumentResults({
   asked: string
   onResend?: (text: string) => void
   onAskAbout?: (chosen: readonly FoundDocument[]) => void
+  onPreview?: (document: FoundDocument, anchor: string) => void
+  previewing?: string | null
+  anchor?: string
   disabled?: boolean
   disabledReason?: string
 }) {
@@ -247,7 +282,16 @@ export const DocumentResults = memo(function DocumentResults({
       ? `Tried ${folderLabel(search.tried)}`
       : ''
   if (!search.outcome)
-    return <FoundList documents={search.documents} where={where} onAskAbout={onAskAbout} />
+    return (
+      <FoundList
+        documents={search.documents}
+        where={where}
+        onAskAbout={onAskAbout}
+        onPreview={onPreview}
+        previewing={previewing}
+        anchor={anchor}
+      />
+    )
   const copy = searchOutcomeCopy(search.outcome)
   const retry = onResend && retriesSearch(search.outcome)
   return (
