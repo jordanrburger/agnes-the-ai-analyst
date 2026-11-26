@@ -59,6 +59,7 @@
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
+  var rowReads = Object.create(null);
   var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
@@ -373,9 +374,9 @@
     return seconds > 0 ? seconds : 3600;
   }
 
-  function announce() {
+  function announce(reason) {
     for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](Agnes.freshness()); } catch (err) { /* an author's handler is not our problem */ }
+      try { listeners[i](Agnes.freshness(), reason === "sync" ? "sync" : undefined); } catch (err) { continue; }
     }
   }
 
@@ -670,6 +671,24 @@
     schedule();
   }
 
+  function copyBody(body) {
+    if (!body || typeof body !== "object") { return body; }
+    return typeof structuredClone === "function" ? structuredClone(body) : JSON.parse(JSON.stringify(body));
+  }
+
+  function readRows(name) {
+    var shared = rowReads[name];
+    if (shared && shared.cache === cache && shared.manifest === manifest) { return shared.promise.then(copyBody); }
+    var promise = call("/" + encodeURIComponent(name), { method: "GET" });
+    var entry = { cache: cache, manifest: manifest, promise: promise };
+    rowReads[name] = entry;
+    var release = function () {
+      if (rowReads[name] === entry) { delete rowReads[name]; }
+    };
+    promise.then(release, release);
+    return promise;
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -685,12 +704,10 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
-      return call("/" + encodeURIComponent(name), { method: "GET" })
+      return readRows(name)
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
-            return Agnes.refresh().then(function () {
-              return call("/" + encodeURIComponent(name), { method: "GET" });
-            });
+            return Agnes.refresh().then(function () { return readRows(name); });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;
@@ -1406,7 +1423,7 @@
       document.addEventListener("agnes:data-sync", function () {
         if (disconnected || syncing) { return; }
         cache = {};
-        syncing = loadManifest().then(announce, function () { return null; });
+        syncing = loadManifest().then(function () { announce("sync"); }, function () { return null; });
         syncing.then(function () { syncing = null; });
       });
     }

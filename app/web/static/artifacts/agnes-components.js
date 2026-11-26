@@ -30,6 +30,8 @@
   var waiting = [];
   var inflight = new Map();
   var subscribed = false;
+  var dataFingerprint = null;
+  var TICKING_FIELDS = { stale_seconds: true, auto_refresh_due: true };
   var listening = false;
   var expiryTimer = null;
   var expiryAt = 0;
@@ -432,13 +434,34 @@
     }, Math.min(expires - Date.now() + 250, MAX_TIMEOUT_MS));
   }
 
+  function fingerprint(freshness) {
+    var state = freshness || {};
+    var queries = (state.queries || []).map(function (query) {
+      var stable = {};
+      Object.keys(query || {}).forEach(function (field) {
+        if (!TICKING_FIELDS[field]) { stable[field] = query[field]; }
+      });
+      return stable;
+    });
+    return JSON.stringify([state.mode || null, state.held || null, !!state.numbers, !!state.disconnected, queries]);
+  }
+
   function subscribe() {
     if (subscribed) { return; }
     subscribed = true;
     window.Agnes.components = window.AgnesComponents;
     var initial = true;
-    window.Agnes.onData(function () {
+    window.Agnes.onData(function (freshness, reason) {
+      var next = fingerprint(freshness);
+      var changed = next !== dataFingerprint;
+      dataFingerprint = next;
       if (initial) { return; }
+      if (!changed && reason === "sync") {
+        registry.slice().forEach(function (el) {
+          if (el._failed) { el.update(); }
+        });
+        return;
+      }
       inflight = new Map();
       refreshAll();
     });
@@ -603,8 +626,10 @@
           }));
         }).then(function (results) {
           if (self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
+          var shown = queryNames(self);
           self._rendered = true;
           self._results = results;
+          self._failed = results.some(function (result, i) { return !!shown[i] && !result.ok; });
           self._waitingKey = null;
           self._shownKey = key;
           self._shownSelection = requested;

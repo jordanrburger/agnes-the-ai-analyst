@@ -1076,7 +1076,14 @@ author's own bytes, so a document must not touch `Agnes` before
 `DOMContentLoaded` — an inline script that calls it at the top level fails
 with `ReferenceError: Agnes is not defined`. In `viewer` mode a reader's
 first `Agnes.data(name)` answers `409 refresh_required` on the wire and the
-helper runs the queries for that reader once before resolving. In `shared` mode
+helper runs the queries for that reader once before resolving. Calls for the
+same name while a read is in flight share it, so a name is read once before and
+once after that refresh. When the viewer page signals that newer data exists
+(`agnes:data-sync`) and the re-read manifest shows no change in any query's
+refresh time, error, generation or completeness, the `<agnes-*>` components keep
+their rows and re-read only a panel whose last read failed; that sync announce is
+the one `onData` handlers receive with a second argument, `"sync"`. Every other
+announce re-reads every panel. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself
