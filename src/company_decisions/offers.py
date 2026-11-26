@@ -94,7 +94,7 @@ def _budget(user_id: str, now: datetime) -> tuple[set[str], int]:
             excluded.add(row["item_key"])
         if row["offered_at"] >= since:
             excluded.add(row["item_key"])
-            if row["surface"] in (WEB, CLAUDE_CODE):
+            if row["surface"] in (WEB, CLAUDE_CODE) and not row.get("asked_by"):
                 used += 1
     used += sum(1 for row in memory_question_asks_repo().history(user_id) if row["asked_at"] >= since)
     return excluded, used
@@ -407,12 +407,17 @@ def _decide_proposal(user: Mapping[str, Any], item: OpenItem, approve: bool, not
         raise DecisionError(exc.code, exc.status) from exc
 
 
-def _verify(item_id: str) -> None:
+def _verify(approved: Mapping[str, Any]) -> None:
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_items_repo
 
+    item_id = str(approved["id"])
     items = memory_items_repo()
     with items.transaction() as conn:
-        items.set_verification(item_id, "verified", conn=conn)
+        items.lock_items([item_id], conn=conn)
+        current = items.get(item_id, conn=conn, reader=MemoryReader.organisation()) or {}
+        if current.get("revision") == approved.get("revision") and current.get("status") == "active":
+            items.set_verification(item_id, "verified", conn=conn)
 
 
 def _confirm_item(user: Mapping[str, Any], item: OpenItem, right: bool, note: str | None) -> str:
@@ -434,8 +439,8 @@ def _apply(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, 
         if item.waits_for_review:
             decided = _decide_proposal(user, item, right, note)
             created = decided.get("item") or {}
-            if right and created.get("id"):
-                _verify(str(created["id"]))
+            if right and created.get("id") and created.get("revision") is not None:
+                _verify(created)
             return str(item.proposal_id)
         return _confirm_item(user, item, right, note)
     decision_id = _record_decision(user, item, chosen, offer_id)
@@ -503,23 +508,36 @@ def _file_request(
 def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: str | None) -> str:
     from src.repositories.decision_requests_pg import ORIGIN_PERSON
 
-    if item.kind == TWO_ANSWERS and item.proposal_id:
+    if item.kind == TWO_ANSWERS and item.proposal_id and _sees_whole_conflict(item):
         from src.company_decisions.memory_conflicts import file_for_proposal
         from src.repositories import decision_requests_repo
-        from src.repositories.decision_requests_pg import RequestStateError
+        from src.repositories.decision_requests_pg import CONTEXT_MAX, RequestStateError
 
         conflict = file_for_proposal(item.proposal_id)
         if conflict is not None:
+            requests = decision_requests_repo()
+            line = f"{_person_name(user)} answered in a conversation with Agnes: {chosen.label}. {chosen.statement}"
             try:
-                decision_requests_repo().vote(str(conflict["id"]), str(user["id"]), "web")
+                requests.vote(str(conflict["id"]), str(user["id"]), "web")
+                context = f"{conflict.get('context') or ''}\n\n{line}".strip()
+                requests.update_text(str(conflict["id"]), {"context": context[:CONTEXT_MAX]})
             except RequestStateError:
-                logger.warning("decision-offer: vote on %s not recorded", conflict["id"], exc_info=True)
+                logger.warning("decision-offer: answer on %s not recorded", conflict["id"], exc_info=True)
             return str(conflict["id"])
 
     context = f"{_person_name(user)} answered in a conversation with Agnes: {chosen.label}. {chosen.statement}"
     if note:
         context += f" Their note: “{note}”"
     return str(_file_request(user, item, context=context, origin=ORIGIN_PERSON)["id"])
+
+
+def _sees_whole_conflict(item: OpenItem) -> bool:
+    from src.corporate_memory.conflict_owner import contradicted_item_ids
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().get(str(item.proposal_id), reader=MemoryReader.organisation())
+    return proposal is not None and set(contradicted_item_ids(proposal)) <= set(item.item_ids)
 
 
 def _fact_url(item: OpenItem) -> str:
@@ -632,7 +650,9 @@ def answer(offer_id: str, *, user: Mapping[str, Any], reading: str, note: str | 
     if note and len(note) > NOTE_MAX:
         raise DecisionError("note_too_long", 422)
     row = _own_open(offer_id, str(user["id"]))
-    with decision_offers_repo().item_lock(str(row["item_key"])):
+    with decision_offers_repo().item_lock(str(row["item_key"])) as locked:
+        if not locked:
+            raise DecisionError("answer_in_progress", 409)
         return _answer(row, user=user, reading=reading, note=note)
 
 

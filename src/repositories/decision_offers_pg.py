@@ -87,16 +87,17 @@ class DecisionOffersPgRepository:
         return dict(row._mapping) if row is not None else None
 
     @contextmanager
-    def item_lock(self, item_key: str) -> Iterator[None]:
+    def item_lock(self, item_key: str) -> Iterator[bool]:
         key = {"k": f"decision_offer:{item_key}"}
         with self._engine.connect() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+            got = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
             conn.commit()
             try:
-                yield
+                yield got
             finally:
-                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
-                conn.commit()
+                if got:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    conn.commit()
 
     def open_asks(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
@@ -144,7 +145,9 @@ class DecisionOffersPgRepository:
 
     def history(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
-        stmt = sa.select(t.c.item_key, t.c.surface, t.c.offered_at, t.c.outcome).where(t.c.user_id == user_id)
+        stmt = sa.select(t.c.item_key, t.c.surface, t.c.offered_at, t.c.outcome, t.c.asked_by).where(
+            t.c.user_id == user_id
+        )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 

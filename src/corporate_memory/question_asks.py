@@ -143,7 +143,7 @@ def _decision_cards_since(user_id: str, since: datetime) -> int:
     return sum(
         1
         for row in decision_offers_repo().history(user_id)
-        if row["surface"] in DECISION_SURFACES and row["offered_at"] >= since
+        if row["surface"] in DECISION_SURFACES and row["offered_at"] >= since and not row.get("asked_by")
     )
 
 
