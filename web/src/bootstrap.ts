@@ -202,7 +202,6 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       sheets: z.boolean().optional(),
-      read_aloud: z.boolean().optional(),
       sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
@@ -278,7 +277,6 @@ export const BootstrapSchema = z.object({
       knowledge: z.boolean().optional(),
       company_decisions: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
-      agents_inbox_next: z.boolean(),
       agent_data_app_access: z.boolean().optional(),
       data_app_viewer: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
@@ -306,7 +304,6 @@ export const BootstrapSchema = z.object({
       artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
-      claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
@@ -314,6 +311,7 @@ export const BootstrapSchema = z.object({
       connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
       computer_site_link: z.boolean().optional(),
+      better_search: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

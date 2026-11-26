@@ -137,7 +137,7 @@ def test_a_rejected_personal_sign_in_points_at_reconnecting():
     text = connection_error_text(SOURCE, diag, NEVER, is_admin=False)
     assert text == (
         'Connection to MCP source "CRM Tools" failed: your sign-in for this source was rejected (HTTP 401). '
-        "Reconnect it at /connections/src_crm."
+        "Reconnect it at /settings/connections?source=src_crm."
     )
 
 
@@ -158,7 +158,7 @@ def test_disabled_removed_and_tool_error_wording():
     [
         ("missing_scope", "The Slack connection lacks permission for this action."),
         ("channel_not_found", "Slack could not open that conversation. Check the link and your access in Slack."),
-        ("token_revoked", "Slack rejected your sign-in. Reconnect Slack at /connections/src_crm."),
+        ("token_revoked", "Slack rejected your sign-in. Reconnect Slack at /settings/connections?source=src_crm."),
     ],
 )
 def test_slack_tool_errors_give_a_specific_remedy(error, expected):
@@ -198,7 +198,7 @@ def test_a_credential_that_cannot_be_loaded_is_a_transient_agnes_failure_not_a_r
 def test_a_rejected_personal_sign_in_still_asks_to_reconnect():
     diag = diagnose(_status_error(401, "Client error '401 Unauthorized'"), "handshake", personal_credential=True)
     assert diag.personal_credential and not diag.credential_unavailable
-    assert "Reconnect it at /connections/src_crm." in connection_error_text(SOURCE, diag, NEVER, is_admin=False)
+    assert "Reconnect it at /settings/connections?source=src_crm." in connection_error_text(SOURCE, diag, NEVER, is_admin=False)
 
 
 def test_a_deleted_source_falls_back_to_its_id():

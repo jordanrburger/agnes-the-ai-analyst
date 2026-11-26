@@ -1150,3 +1150,18 @@ class TestRepository:
         repo.claim_delivery(t["id"], "b", status="ignored", received_at=now)
         repo.claim_delivery(t["id"], "c", status="accepted", run_id="r", received_at=now - timedelta(hours=2))
         assert repo.count_accepted_since(t["id"], now - timedelta(hours=1)) == 1
+
+
+def test_a_delivery_for_a_deactivated_owner_starts_no_run(trig_env):
+    from src.repositories import agent_triggers_repo, users_repo
+
+    t = _created(trig_env)
+    users_repo().update(id="owner1", active=False)
+
+    r = _agnes_fire(trig_env, t, delivery="d-left")
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "agent_owner_deactivated"
+    assert _jobs(trig_env) == []
+    assert agent_triggers_repo().get_delivery(t["id"], "d-left")["status"] == "owner_deactivated"
+    assert agent_triggers_repo().get(t["id"])["last_status"] == "owner_deactivated"

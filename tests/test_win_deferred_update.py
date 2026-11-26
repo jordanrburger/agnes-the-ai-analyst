@@ -337,7 +337,7 @@ def test_venv_base_python_falls_back_to_the_venvs_version(tmp_path):
     assert h._venv_base_python(str(tmp_path / "missing")) is None
 
 
-def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
+def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False, stderr="error: invalid wheel"):
     def run(cmd, **k):
         if cmd[:3] == ["uv", "tool", "dir"]:
             return _FakeProc(0, stdout=str(tool_dir / "bin" if "--bin" in cmd else tool_dir))
@@ -345,7 +345,7 @@ def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
             installs.append(cmd)
             if partial:
                 (tool_dir / h._TOOL_PKG / "Lib").mkdir(parents=True, exist_ok=True)
-            return _FakeProc(install_rc, stderr="" if install_rc == 0 else "error: invalid wheel")
+            return _FakeProc(install_rc, stderr="" if install_rc == 0 else stderr)
         return _FakeProc(0, stdout=f"agnes {version}\n")
 
     return run
@@ -401,7 +401,17 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
 def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path, mode):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
-    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True))
+    progress = ["Resolved 74 packages in 1.20s", "Prepared 74 packages in 3.40s", "Installed 74 packages in 5.60s"]
+    progress += [f" + dependency-{i}==1.0.{i}" for i in range(73)]
+    progress.append(" + agnes-the-ai-analyst==0.72.2 (from file:///C:/Users/<user>/.config/agnes/cache/x.whl)")
+    error = [
+        "error: Failed to install entrypoints for `agnes-the-ai-analyst`",
+        "  Caused by: failed to write C:\\Users\\<user>\\.local\\bin\\agnes.exe",
+        "  Caused by: trampoline not written",
+    ]
+    stderr = "\n".join(progress + error)
+    monkeypatch.setattr(h.subprocess, "run",
+                        _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True, stderr=stderr))
 
     assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
 
@@ -413,6 +423,11 @@ def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_pat
     assert status["last_outcome"] == "failure"
     assert status["consecutive_failures"] == 2
     assert "rc=2" in status["last_failure_reason"]
+    assert "Caused by: trampoline not written" in status["last_failure_reason"]
+    failed = next(x for x in (cfg / "deferred-update.log").read_text().splitlines() if "uv install failed" in x)
+    assert all(line.strip() in failed for line in error)
+    assert "dependency-" not in failed
+    assert len(failed) < 400
 
 
 def test_run_defers_while_another_helper_holds_the_swap(monkeypatch, tmp_path):
@@ -576,3 +591,13 @@ def test_the_registered_mcp_command_is_recognised_as_a_server(monkeypatch, profi
 
     assert h._launcher_in(subprocess.list2cmdline(registered)) == _BIN
     assert h._launcher_in(subprocess.list2cmdline([*registered[:-1], "statusline"])) is None
+
+
+def test_recorded_reason_is_redacted_like_upgrade_status(tmp_path):
+    from cli import upgrade_status as us
+
+    assert [p.pattern for p in h._SECRET_PATTERNS] == [p.pattern for p in us._SECRET_PATTERNS]
+    assert h._REASON_LEN == us.MAX_REASON_LEN
+    h._write_status(str(tmp_path), success=False, reason="rc=2: error: GET https://user:s3cret@index.example/simple")
+    assert "s3cret" not in json.loads((tmp_path / "upgrade_status.json").read_text())["last_failure_reason"]
+    assert "aaaa" not in h.output_tail("error: " + "x" * 100 + "?token=" + "a" * 50, 30)

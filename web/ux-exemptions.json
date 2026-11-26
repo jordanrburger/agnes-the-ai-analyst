@@ -266,11 +266,6 @@
       "count": 2,
       "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
     },
-    "features/agents-list/AgentDetail.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
-    },
     "features/agents-list/AgentLookDialog.tsx": {
       "kind": "debt",
       "count": 2,
@@ -1589,6 +1584,10 @@
     "features/agents-list/NewAgentGallery.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
+    },
+    "features/agents-list/SharedAgentsDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside the Shared with you dialog; it ends when the dialog closes."
     },
     "features/agents-list/TopicTree.tsx": {
       "kind": "debt",

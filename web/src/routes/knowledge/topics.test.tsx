@@ -170,7 +170,7 @@ function mount(path: string) {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path.split('?')[0]!,
     routes: [{ path: path.split('?')[0]!, spa: true }],
-    switches: { plugins_destination: true, agents_inbox_next: false, knowledge: true },
+    switches: { plugins_destination: true, knowledge: true },
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(

@@ -713,6 +713,10 @@ _Avoid_: Connector query, tool query, MCP query, sync
 A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in: the owner when the query is certified and in its daily check, the caller in a Certified Query Run. Its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
 _Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
 
+**Input fingerprint**:
+What a certification remembers about each Certified query input it was made on: how many rows the input returned, a hash of those rows that does not depend on their order, and when they were read. A Certified Query Check that reads all its inputs compares its own rows with it and names the inputs that changed; a changed input alone never fails the check, only the result does. A check that stops on an input error compares nothing, and for a certification made before fingerprints were stored there is nothing to compare with, so no input is named. It holds no row values.
+_Avoid_: Input hash, row hash, checksum, snapshot
+
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
 _Avoid_: Partial data, truncated (which means a query's row cap)
@@ -896,10 +900,6 @@ _Avoid_: Vector search, AI search, smart search
 **Access end date**:
 The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
 _Avoid_: Valid until, expiry, expiration, revoke date
-
-**Read aloud**:
-Hearing an Artifact version spoken by a voice that runs on the instance, from the speaker button on the Artifact page: the text a reader sees, in the Artifact's detected language or one the reader picks, in the reader's chosen **voice** and speed. It starts at the top, or at a selected sentence through **Read from here** in the selection menu, and moves back and forward a paragraph at a time. The audio is prepared in parts when a version is published, and each part plays as soon as it is ready. The text is never sent to an outside service.
-_Avoid_: Text to speech (in user-facing copy), narration, audio version, listen mode
 
 ## Apps
 
@@ -1769,15 +1769,15 @@ The one directory group per Group Source, chosen by its own ID (for Google Works
 _Avoid_: Admin mapping, admin sync group, super-admin group
 
 **Content admin**:
-The role of the people who run an instance day to day: it reaches all data and every admin action except those reserved for a Super admin, and it includes neither Transcript access nor Audit log access. It is the group stored as Admin, so existing grants and directory mappings keep working; while super admin mode is off the role is still shown as Admin and holds everything, both rights included. Elsewhere in this glossary, "admin" means a Content admin or a Super admin.
+The role of the people who run an instance day to day: it reaches all data and every admin action except those reserved for a Super admin, and it includes none of Transcript access, Audit log access and Full data access (without Full data access it is filtered by row policies and reads documents by its own SharePoint permissions). It is the group stored as Admin, so existing grants and directory mappings keep working; while super admin mode is off the role is still shown as Admin and holds everything, all three rights included. Elsewhere in this glossary, "admin" means a Content admin or a Super admin.
 _Avoid_: Admin (for this role, while super admin mode is on), limited admin, standard admin
 
 **Super admin mode**:
-The state of an instance in which the Admin role is split into Content admin and Super admin, and Transcript access and Audit log access are rights a Super admin grants. The operator turns it on in the instance configuration file and names at least one Super admin there; it applies only on an instance that keeps its state in Postgres. While it is off, every admin is as before.
+The state of an instance in which the Admin role is split into Content admin and Super admin, and Transcript access, Audit log access and Full data access are rights a Super admin grants. The operator turns it on in the instance configuration file and names at least one Super admin there; it applies only on an instance that keeps its state in Postgres. While it is off, every admin is as before.
 _Avoid_: Super admin feature, role split, strict admin mode
 
 **Super admin**:
-A person who does everything a Content admin does and also decides who is a Content admin or a Super admin, grants and revokes Transcript access and Audit log access, changes Instance settings and system secrets, and manages Protected accounts; they hold both rights without being granted them. The operator names the first Super admins in the instance configuration file and a Super admin adds others; a directory group never confers the role. Super admins exist only while super admin mode is on, which the operator turns on in that file; while it is off, every admin is as before.
+A person who does everything a Content admin does and also decides who is a Content admin or a Super admin, grants and revokes Transcript access, Audit log access and Full data access, changes Instance settings and system secrets, and manages Protected accounts; they hold the first two rights without being granted them, and Full data access only when granted. The operator names the first Super admins in the instance configuration file and a Super admin adds others; a directory group never confers the role. Super admins exist only while super admin mode is on, which the operator turns on in that file; while it is off, every admin is as before.
 _Avoid_: Root, superuser, owner
 
 **Transcript access**:
@@ -1788,8 +1788,12 @@ _Avoid_: Conversation access, session access, content access
 The right to read the audit trail of everyone: who did what and when, in the activity feed, the observability views and the audit table. It is granted and held like Transcript access. Everyone still reads their own audit rows, and usage figures (sessions, tokens, cost, tools) stay with every admin.
 _Avoid_: Audit access, activity access, log access
 
+**Full data access**:
+The right to read every row of a table that has a row policy and every document, whatever the policy or the SharePoint permission says. It applies only while super admin mode is on: then a Content admin without it reads like any other person, filtered by row policies and by their own SharePoint permissions, while still seeing and managing every table and collection. Only a Super admin grants it, to a group whose members an admin chose (never a directory or synced group), and nobody holds it without a grant, a Super admin included; it adds nothing for someone who is not an admin; a Super admin may grant it to themselves, and the grant is the record. Every read that uses it is marked in the audit log. While super admin mode is off, every admin reads past both as before, and that is marked too.
+_Avoid_: Row policy bypass, god mode, unfiltered access, data override
+
 **Protected account**:
-A Super admin, or anyone who holds Transcript access or Audit log access, directly or through a group. Only a Super admin may reset its password, delete, deactivate or take it over, revoke its tokens or mint one for it (a service account), open Agnes as it or move what it owns away from it, and only a Super admin changes the members of the groups that confer these roles.
+A Super admin, or anyone who holds Transcript access, Audit log access or Full data access, directly or through a group. Only a Super admin may reset its password, delete, deactivate or take it over, revoke its tokens or mint one for it (a service account), open Agnes as it or move what it owns away from it, and only a Super admin changes the members of the groups that confer these roles.
 _Avoid_: Privileged account, admin account (a Content admin is not protected)
 
 **External SSO Sign-in**:
@@ -1855,6 +1859,10 @@ _Avoid_: org sync, HR sync, directory import (that is the admin's import), user 
 **Departure**:
 A person who has left: the identity provider says so (Entra account disabled or deleted, Okta deprovisioned or deleted, Google suspended, archived or deleted). They are marked at once; after the grace period (`directory.sync.departure_grace_days`, 30 days) they drop out of the chart, counts and search, and admins still see them in the departed list. Their records, Admin Edits and Job Description are kept, and a person who comes back is the same person. An Okta suspension is leave, not a Departure. An import or SCIM source that stops listing a person also makes a Departure: the row is kept until the grace period ends, while a revert or removing the whole source deletes at once. While a Main Source is set, the highest source in the Source Order that holds the person and is not a provider decides, and a provider disabling an active person is only a notice in Review. Without a Main Source a person leaves when every source that knows them lets them go, so an import or SCIM source that still lists the person keeps them active, and a provider disabling the account is a notice in Review there too.
 _Avoid_: deletion, offboarding, deactivation (that is the account), termination
+
+**Deactivated owner**:
+The state of something whose owner's account an admin has deactivated. The thing stays theirs and readable, but stops acting for them: an agent starts no chat, schedule or triggered run; an App that reads as its owner or as each viewer gets no data; a workflow starts no scheduled run and ignores a call from another system; an Artifact's live data is held and its webhooks send nothing. It ends when the account is active again or an admin moves the thing to an active owner; a schedule that came due meanwhile then runs once, while a trigger delivery or webhook notice from that time is not sent later. An App or workflow that runs as a service account is not in this state when the person who set it up leaves. Shown as **Owner deactivated**.
+_Avoid_: Departure (the identity provider says the person left; the account may still be active), orphaned, ownerless (the owner is still recorded), paused (a Pause is the owner's own brake), disabled
 
 **SCIM source**:
 A source an identity provider or a service of an HR system pushes people to over SCIM 2.0 with a bearer token an admin issued for it. A person is paired by the SCIM user's employee number, then work email, then alias, and two users with one work email are never merged. It has a place in the Source order like an import (and can be the Main Source), never provisions groups, and a user deactivated by the pusher is a Departure while deleting one removes the person from that source only.
@@ -2037,7 +2045,7 @@ An MCP Source whose tools run with each person's own credential instead of one s
 _Avoid_: personal source, user-scoped connection
 
 **Connection access request**:
-A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it.
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card.
 _Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
@@ -2183,10 +2191,6 @@ _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definit
 **Agent look**:
 The small bot that stands for one named agent wherever it appears: a body colour and shape that tell agents apart. Agnes chooses it from the agent's purpose and keeps it distinct from the owner's other agents; the owner can choose it by hand or let Agnes choose again. Not the agent's name or its Agent Panel.
 _Avoid_: Avatar on its own (a person has an avatar too), icon, mascot
-
-**Today digest**:
-The list on the Agents page of what a person's own agents did since the start of their day: every run of an agent they own, whatever started it except a chat turn, newest first. Read only; what still waits on the person is in the Inbox.
-_Avoid_: Activity feed, run log, daily report
 
 **Autonomous Agent**:
 An agent used as a colleague that works without anyone typing to it: it starts from a schedule or a trigger, reports into the Agent Conversation or an Agent Topic of the person it works for, and, where the instance allows it, also sends that person one Slack direct message carrying only the conversation title and a link. It is not a separate kind of agent: any agent can run unattended, and the word describes how a run was started. Not the Personal Agent that watches a person's artifacts and wakes on its own batches of events (that one has its own settings and its own owner). Exists only where autonomous agents are turned on.
@@ -2348,6 +2352,30 @@ _Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure p
 **Teams app package**:
 The zip file an admin uploads to their organization's Teams app catalog so people can find and add the Teams bot in Teams: a manifest naming the bot and the 1:1 scope, and two icons. It is built and uploaded by the admin in their own tenant; Agnes does not ship one.
 _Avoid_: Teams app (on its own), manifest (it is one file of the package), bot package
+
+**Admin change**:
+A write a chat makes with its person's admin rights, from the person's own web chat while the rollout is on. Depending on its Admin change category it is run at once and shown to the person, or held until the person runs it with **Run it**, declines it with **Don't run**, or it expires, or it is refused. The person sees them in the conversation and in **Admin changes by your chats**. Not an Admin's own change in the web app, and not an Approval card of the agent's own tools.
+_Avoid_: Admin action, delegated write, pending approval
+
+**Admin change category**:
+The kind of admin work a chat's write belongs to, such as data apps or the authority graph (grants and group membership). Each category has one Chat admin policy, and a few things belong to no category and are always refused from a chat.
+_Avoid_: Admin scope, permission group, risk class
+
+**Chat admin policy**:
+What the instance lets a chat do for one Admin change category: allow (run it at once), ask (hold it for the person's OK) or deny (refuse it). An admin sets it in the server settings with the Trusted sources list; a chat can never change either. A conversation that read Untrusted content, or a change that uses an Outside value, asks even where the policy is allow.
+_Avoid_: Chat permissions, admin mode
+
+**Trusted source**:
+A source whose content does not make a conversation untrusted when a chat reads it: Agnes's own data and tools and the person's own messages always count, and an admin adds connectors, email domains and web address prefixes in the server settings. A trusted source can still carry text an outsider wrote.
+_Avoid_: Allowlist, safe source, verified source
+
+**Untrusted content**:
+Content a chat read from any source that is not a Trusted source, such as a public web page, mail from another domain, or anything Agnes could not classify. Reading it marks the conversation, shown as a banner, and until the person clicks **I have checked the content** every change that the Chat admin policy would allow waits for their OK instead.
+_Avoid_: Tainted content, external content
+
+**Outside value**:
+An email address, host or identifier that first appeared in Untrusted content a conversation read. A change that uses one goes to the person's card even after they checked the content, unless the person typed it themselves.
+_Avoid_: Tainted value, external value
 
 ## Voice
 

@@ -186,8 +186,6 @@ def _validate(payload: dict) -> dict[str, Any]:
             "color_scheme": scheme if scheme in ("light", "dark") else "light",
             "full_page": bool(payload.get("full_page")),
             "deadline_s": max(1, timeout_s - 5),
-            "extract": "blocks" if payload.get("extract") == "blocks" else None,
-            "screenshot": payload.get("screenshot") is not False,
         },
     }
 

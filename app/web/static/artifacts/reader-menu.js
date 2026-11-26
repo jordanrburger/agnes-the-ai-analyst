@@ -494,6 +494,10 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   if (sharingUrl.indexOf("https:") !== 0 && sharingUrl.indexOf("http:") !== 0) {
     sharingUrl = "";
   }
+  var nearbyUrl = script.getAttribute("data-nearby") || "";
+  if (nearbyUrl.indexOf("https:") !== 0 && nearbyUrl.indexOf("http:") !== 0) {
+    nearbyUrl = "";
+  }
   var editUrl = script.getAttribute("data-edit") || "";
   if (editUrl.indexOf("https:") !== 0 && editUrl.indexOf("http:") !== 0) {
     editUrl = "";
@@ -1155,6 +1159,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     var pagesLink = el("a", "pubmenu-row-title", "Pages in this artifact");
     pagesLink.href = pagesUrl;
     groupRow(readGroup, pagesLink);
+    readRows += 1;
+  }
+  if (nearbyUrl && !isHidden("nearby")) {
+    var nearbyLink = el("a", "pubmenu-row-title", "Nearby artifacts");
+    nearbyLink.href = nearbyUrl;
+    groupRow(readGroup, nearbyLink, "Other artifacts on a similar topic");
     readRows += 1;
   }
   if (readRows) { panel.appendChild(readGroup); }

@@ -428,15 +428,24 @@ def _mint_user_pat(user: dict, *, surface: str = "all", typ: str = "pat", extra_
     return jwt_token
 
 
+def _ensure_chat_session(session_id: str, email: str) -> None:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    chat_session_repo().create_session(user_email=email, surface=Surface.WEB, session_id=session_id)
+
+
 def _runner_token(user: dict) -> dict:
     from app.auth.access import mint_session_jwt
 
+    _ensure_chat_session("chat-1", user["email"])
     return {"Authorization": f"Bearer {mint_session_jwt(user['email'], 'chat-1')}"}
 
 
 def _broker_chat_token(user: dict) -> dict:
     from app.auth.jwt import create_access_token
 
+    _ensure_chat_session("chat-1", user["email"])
     token = create_access_token(
         user_id=user["id"],
         email=user["email"],

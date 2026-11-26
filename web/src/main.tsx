@@ -1,14 +1,16 @@
 import './randomUuidPolyfill'
 import { TooltipProvider } from '@keboola/design'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { createQueryClient } from './api/queryClient'
+import { createQueryClient, reloadQueriesWhenServerIsBack } from './api/queryClient'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
 import { refreshAgentOnWrite } from './features/agents-list/agentQueries'
+import { prepareOpenedAgent } from './features/agents-list/activityQuery'
 import { watchIdentity } from './api/identityChange'
 import { watchNewVersion } from './api/newVersion'
+import { reloadWhenServerIsBack } from './api/reloadWhenBack'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
 import { navigateInApp, routeLinkClick, setAppNavigate } from './clientLinks'
@@ -28,7 +30,7 @@ window.addEventListener('vite:preloadError', (event) => {
     return
   }
   event.preventDefault()
-  window.location.reload()
+  void reloadWhenServerIsBack()
 })
 
 const bootstrap = readBootstrap()
@@ -42,6 +44,8 @@ if (bootstrap.version)
     }),
   )
 const queryClient = createQueryClient()
+prepareOpenedAgent(queryClient, api, bootstrap.user.can_chat === true, bootstrap.user.id)
+reloadQueriesWhenServerIsBack(queryClient)
 api.use(refreshAgentOnWrite(queryClient))
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)

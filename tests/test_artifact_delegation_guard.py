@@ -58,6 +58,13 @@ def test_agent_ask_is_hidden_from_an_artifact_conversation():
     assert _delegation_hidden_tool_names(boom) == {"agent_ask"}
 
 
+def _ensure_chat_session(session_id: str, email: str) -> None:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    chat_session_repo().create_session(user_email=email, surface=Surface.WEB, session_id=session_id)
+
+
 def test_the_responses_route_refuses_an_artifact_conversation(monkeypatch, shared_app, tmp_path):
     import uuid
 
@@ -79,6 +86,7 @@ def test_the_responses_route_refuses_an_artifact_conversation(monkeypatch, share
     resource_grants_repo().create(everyone["id"], "chat", "chat")
     agents_repo().create(id=str(uuid.uuid4()), owner_user_id="owner1", name="Finops", slug="finops-reviewer")
     monkeypatch.setattr(guard, "session_is_artifact_conversation", lambda sid: sid == "chat_x")
+    _ensure_chat_session("chat_x", "owner@test.com")
     token = create_access_token("owner1", "owner@test.com", extra_claims={"chat_session_id": "chat_x", "scope": "chat"})
     resp = TestClient(shared_app).post(
         "/api/v1/agents/finops-reviewer/responses",

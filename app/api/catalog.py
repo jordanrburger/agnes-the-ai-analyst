@@ -108,7 +108,7 @@ def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
     )
 
 
-def _profile_restriction(table_name: str, user: dict) -> dict | None:
+def _profile_restriction(table_name: str, user: dict, *, admin_bypass: bool = False) -> dict | None:
     """Table access policies (§11's "sharper leak"): a stored profile's
     min/max/sample_values/top_values are row CONTENT, computed from the
     physical table at sync/refresh time — independent of any policy
@@ -142,22 +142,23 @@ def _profile_restriction(table_name: str, user: dict) -> dict | None:
     if not row or not row.get("access_policy_sql"):
         return None
 
-    from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
+    if admin_bypass:
+        from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
 
-    try:
-        relation = policied_relation(row["id"], user)
-    except (PolicyIdentityUnresolvable, PolicyError):
-        relation = None
+        try:
+            relation = policied_relation(row["id"], user)
+        except (PolicyIdentityUnresolvable, PolicyError):
+            relation = None
 
-    if relation is not None and not relation.policied:
-        return None
+        if relation is not None and not relation.policied:
+            return None
 
     return {
         "table_id": row["id"],
         "policy_restricted": True,
         "message": (
             "this table has an access policy attached; per-column profile statistics "
-            "(min/max/sample values/top values) are withheld for non-admin callers"
+            "(min/max/sample values/top values) are withheld for every caller"
         ),
     }
 
@@ -435,7 +436,7 @@ def refresh_profile(
 
         registry_row = table_registry_repo().get(table_name) or table_registry_repo().get_by_name(table_name)
         invalidate_for_table(registry_row["id"] if registry_row else table_name)
-        restricted = _profile_restriction(table_name, user)
+        restricted = _profile_restriction(table_name, user, admin_bypass=True)
         if restricted is not None:
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}

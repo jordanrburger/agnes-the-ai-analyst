@@ -1278,7 +1278,7 @@ def data_app_get(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_get({slug})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> dict:
     """Deploy (or redeploy) a hosted data app — app owner or Admin only.
 
@@ -1603,7 +1603,7 @@ def data_app_view_read(slug: str, view: str, parameters: dict | None = None) -> 
         raise ValueError(_mcp_error(f"data_app_view_read({slug}, {view})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
     """Call one declared action of a hosted data app: a write the app itself performs.
 
@@ -1634,7 +1634,7 @@ def data_app_action_call(slug: str, action: str, parameters: dict | None = None)
         raise ValueError(_mcp_error(f"data_app_action_call({slug}, {action})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_ui_command(slug: str, target: str, parameters: dict | None = None) -> dict:
     """Ask the person's open view of a hosted data app to do one declared UI step.
 
@@ -1689,7 +1689,7 @@ def _require_declared_safe(slug: str, kind: str, name: str) -> None:
         )
 
 
-@tool(read_only=True, open_world=True)
+@tool(read_only=True, open_world=True, content_origin="connector")
 def data_app_action_read(slug: str, action: str, parameters: dict | None = None) -> dict:
     """Read through one declared read-only action of a hosted data app, without an approval card.
 
@@ -1719,7 +1719,7 @@ def data_app_action_read(slug: str, action: str, parameters: dict | None = None)
         raise ValueError(_mcp_error(f"data_app_action_read({slug}, {action})", exc)) from exc
 
 
-@tool(read_only=True, open_world=True)
+@tool(read_only=True, open_world=True, content_origin="connector")
 def data_app_ui_step(slug: str, target: str, parameters: dict | None = None) -> dict:
     """Ask the person's open view of a hosted data app to do one non-destructive UI step, without an approval card.
 
@@ -2538,7 +2538,10 @@ def data_app_set_settings(
     """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
 
     ``idle_timeout_s`` (60-172800), ``sleep_mode`` and ``files_cache_ttl_s``
-    apply live. ``env`` (names to set, merged into the existing set),
+    apply live. An owner may set ``idle_timeout_s`` only up to the app's
+    ``sleep_limits.max_idle_timeout_s`` (``idle_timeout_above_limit``) and
+    ``pause`` only while ``sleep_limits.owner_pause_allowed`` is true
+    (``admin_required_for_pause``); an Admin is not limited. ``env`` (names to set, merged into the existing set),
     ``unset_env`` (names to drop) and ``size`` are baked into the container, so
     the result says ``redeploy_required`` and a ``data_app_deploy`` applies
     them. ``size`` is the app's size class (``xsmall`` 512 MiB / 0.5 CPU,
@@ -2879,7 +2882,7 @@ def data_app_jobs_list(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_jobs_list({slug})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_job_run(slug: str, job: str, params: dict | None = None) -> dict:
     """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 

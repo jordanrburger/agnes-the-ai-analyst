@@ -921,7 +921,7 @@ def test_install_failure_increments_failure_counter(monkeypatch, tmp_path):
         patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
         patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
     ):
-        mock_run.return_value = MagicMock(returncode=42)  # install fails
+        mock_run.return_value = MagicMock(returncode=42, stdout="", stderr="")
         result = runner.invoke(app, ["self-upgrade", "--quiet"])
         assert result.exit_code == 1
     assert us.consecutive_failures() == 1

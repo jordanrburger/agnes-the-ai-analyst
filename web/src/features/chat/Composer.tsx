@@ -230,11 +230,11 @@ export const Composer = ({
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
-                brand={brand}
                 artifacts={canArtifacts}
                 connection={connect}
                 disabled={locked || sendHeld}
-                mediaHint={mediaUpload?.hint}
+                mediaAccept={mediaUpload?.accept}
+                onFiles={attachments.addFiles}
                 onChoose={(action) => onDialogChange(action)}
               />
               {call}

@@ -18,7 +18,7 @@ export type CheckBody = components['schemas']['ShareOutcomeRequest']
 
 export const CHECKING = 'Checking live data access…'
 export const APPROVAL_STEP =
-  "An admin can allow them the data in Share on the open artifact, where that is turned on, or add them to a group the live data's service account may serve."
+  "An admin can allow them the data in Share, where that is turned on, or add them to a group the live data's service account may serve."
 
 export interface OutcomeLine {
   text: string
@@ -205,6 +205,9 @@ export function leftOutOf(
       role: o.effective_level ? roleName(o.effective_level) : null,
     }))
 }
+
+export const allowedText = (count: number): string =>
+  `Data allowed for ${pluralize(count, 'person', 'people')}.`
 
 export function partialToast(left: readonly LeftOut[], saved: boolean): string {
   const added = left.filter((p) => p.role === null).length

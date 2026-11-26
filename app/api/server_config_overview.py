@@ -26,6 +26,7 @@ from app.api.server_config_ai_providers import (
 )
 from app.api.server_config_layout import AREAS, FIELDS, card_shown
 from app.switches import switch_value
+from src.audit_helpers import classify_result
 from src.sharepoint_access import read_model
 from src.source_anchors import DOCUMENT_MODE_REFUSAL
 
@@ -177,6 +178,13 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             return {}
     return raw if isinstance(raw, dict) else {}
+
+
+def _refused(row: dict[str, Any]) -> bool:
+    status = _params(row).get("status")
+    if isinstance(status, int) and not isinstance(status, bool) and status >= 400:
+        return True
+    return classify_result(row.get("result")) in ("denied", "error")
 
 
 def _diff_items(row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -334,6 +342,7 @@ def _restart_state() -> RestartState:
         )
     except Exception:  # noqa: BLE001 - a broken audit read must not hide the rest of the overview
         rows = []
+    rows = [row for row in rows if not _refused(row)]
     return RestartState(
         can_restart=can_restart,
         reason=None if can_restart else "This server can't restart itself. Ask whoever runs it to restart Agnes.",
@@ -1173,7 +1182,7 @@ def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[dateti
     changes: list[tuple[datetime, str]] = []
     for row in rows:
         at = _aware(row.get("timestamp"))
-        if at is None:
+        if at is None or _refused(row):
             continue
         action = str(row.get("action"))
         resource = str(row.get("resource") or "")
@@ -1198,19 +1207,27 @@ def build_history_response(area: str | None = None, limit: int = 50) -> ServerCo
     from src.repositories import audit_repo
 
     since = datetime.now(UTC) - timedelta(days=_HISTORY_WINDOW_DAYS)
-    fetch = min(_HISTORY_SCAN_CAP, limit * 10 if area else limit * 3)
-    rows, _ = audit_repo().query(action_in=HISTORY_ACTIONS, since=since, limit=fetch)
+    page = min(_HISTORY_SCAN_CAP, limit * 10 if area else limit * 3)
 
     built: list[tuple[dict[str, Any], datetime, list[tuple[str, str]]]] = []
-    for row in rows:
-        at = _aware(row.get("timestamp"))
-        pairs = _row_items(row)
-        if at is None or not pairs:
-            continue
-        if area and not any(a == area for a, _ in pairs):
-            continue
-        built.append((row, at, pairs))
-        if len(built) >= limit:
+    cursor = None
+    scanned = 0
+    while len(built) < limit and scanned < _HISTORY_SCAN_CAP:
+        rows, cursor = audit_repo().query(
+            action_in=HISTORY_ACTIONS, since=since, cursor=cursor, limit=min(page, _HISTORY_SCAN_CAP - scanned)
+        )
+        scanned += len(rows)
+        for row in rows:
+            at = _aware(row.get("timestamp"))
+            pairs = [] if _refused(row) else _row_items(row)
+            if at is None or not pairs:
+                continue
+            if area and not any(a == area for a, _ in pairs):
+                continue
+            built.append((row, at, pairs))
+            if len(built) >= limit:
+                break
+        if cursor is None or not rows:
             break
 
     names = _who({str(r.get("user_id")) for r, _, _ in built if r.get("user_id")})

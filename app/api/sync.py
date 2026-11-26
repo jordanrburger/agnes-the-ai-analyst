@@ -925,11 +925,6 @@ def _run_materialized_pass(
                     max_bytes=sf_max_bytes,
                 )
             elif row_source_type == "claude_enterprise":
-                from app.switches import switch_value
-
-                if not switch_value("claude_enterprise_analytics"):
-                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
-                    continue
                 from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
                 from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
 

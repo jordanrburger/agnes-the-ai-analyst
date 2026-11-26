@@ -796,10 +796,16 @@
       var incomplete = false;
       var staleRows = false;
       var refusals = [];
+      var missingColumns = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
+        Object.keys(q.missing_columns || {}).forEach(function (input) {
+          q.missing_columns[input].forEach(function (column) {
+            missingColumns.push({ query: q.name, column: input + "." + column });
+          });
+        });
         if (q.refusal && q.refusal.kind) {
           refusals.push({
             query: q.name,
@@ -832,6 +838,7 @@
         incomplete: incomplete,
         stale: staleRows,
         refusals: refusals,
+        missing_columns: missingColumns,
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,

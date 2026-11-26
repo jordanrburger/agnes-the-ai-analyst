@@ -721,6 +721,11 @@ def test_a_scheduled_slot_starts_one_run(svc):
     assert jobs.latest_slot("every 15m", activation["activated_at"], activation["activated_at"]) is None
     slot = jobs.latest_slot("every 15m", activation["activated_at"], soon)
     assert slot == activation["activated_at"] + timedelta(minutes=15)
+    from src.repositories import users_repo
+
+    users_repo().update(id=activation["owner_user_id"], active=False)
+    assert jobs.start_due_schedules(soon) == 0
+    users_repo().update(id=activation["owner_user_id"], active=True)
     assert jobs.start_due_schedules(soon) == 1
     assert jobs.start_due_schedules(soon) == 0
 

@@ -1405,4 +1405,62 @@ describe('transcript reducer', () => {
     )
     expect(cards).toHaveLength(1)
   })
+
+  it('adds a pending admin change decision for a request frame and settles it on a resolved frame', () => {
+    const asked = run([
+      frame({
+        type: 'admin_change_request',
+        request_id: 'c1',
+        digest: 'sha256:abc',
+        preview: { summary: 'Register the table orders.', why: ['Needs a look.'] },
+        turn_id: 't1',
+      }),
+    ])
+    expect(asked.decisions.c1).toMatchObject({
+      kind: 'admin_change',
+      decision: null,
+      digest: 'sha256:abc',
+      askReason: ['Needs a look.'],
+    })
+    const settled = transcriptReducer(
+      asked,
+      frame({ type: 'admin_change_resolved', request_id: 'c1', state: 'declined' }),
+    )
+    expect(settled.decisions.c1).toMatchObject({ kind: 'admin_change', decision: 'declined' })
+  })
+
+  it('adds a done item for a done frame once', () => {
+    const done = frame({
+      type: 'admin_change_done',
+      request_id: 'c2',
+      summary: 'Create the data app.',
+      status: 200,
+      failed: false,
+    })
+    const state = run([done, done])
+    expect(state.items.filter((i) => i.kind === 'admin_change_done')).toEqual([
+      {
+        kind: 'admin_change_done',
+        requestId: 'c2',
+        summary: 'Create the data app.',
+        status: 200,
+        failed: false,
+        turnId: undefined,
+      },
+    ])
+  })
+
+  it('sets the outside content state from an outside_content frame', () => {
+    const state = run([
+      frame({
+        type: 'outside_content',
+        tainted: true,
+        sources: [{ source_kind: 'web', source_label: 'example.com', first_seen_at: 'now' }],
+      }),
+    ])
+    expect(state.outsideContent.tainted).toBe(true)
+    expect(state.outsideContent.sources).toEqual([
+      { kind: 'web', label: 'example.com', firstSeenAt: 'now' },
+    ])
+  })
 })

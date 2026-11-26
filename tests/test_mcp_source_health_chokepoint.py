@@ -319,3 +319,34 @@ def test_a_failing_store_is_swallowed_with_a_warning(monkeypatch, tmp_path, capl
     mcp_source_health.wait_for_pending(5.0)
     assert result.text == "tool says no"
     assert any("could not record the last check" in r.getMessage() for r in caplog.records)
+
+
+def test_a_401_after_the_session_refreshed_the_personal_token_marks_the_sign_in_rejected(status, monkeypatch):
+    from datetime import datetime, timezone
+
+    rows: dict[str, dict] = {"row": {"refresh_token": "r0", "updated_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}}
+    marked: list[str] = []
+
+    class Tokens:
+        def get(self, source_id, user_id):
+            return dict(rows["row"])
+
+        def mark_expired(self, source_id, user_id, *, written_before=None):
+            marked.append("expired")
+            return True
+
+        def mark_rejected(self, source_id, user_id, *, written_before=None):
+            if rows["row"]["updated_at"] <= written_before:
+                marked.append("rejected")
+            return True
+
+    async def refreshing_headers(source, *, caller_user_id=None, caller_agent_id=None):
+        rows["row"] = {"refresh_token": "r1", "updated_at": datetime.now(timezone.utc)}
+        return {"Authorization": f"Bearer {TOKEN}"}
+
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: Tokens())
+    monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
+    monkeypatch.setattr(mcp_client, "_resolve_http_headers_async", refreshing_headers)
+    with stub_server() as base:
+        _fails(_source(f"{base}/status401", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
+    assert marked == ["rejected"]

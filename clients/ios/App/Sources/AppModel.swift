@@ -61,7 +61,9 @@ final class AppModel {
   private(set) var accounts: [Account] = []
   private(set) var counts: [String: Int] = [:]
   @ObservationIgnored private var readings: [String: NeedsYouCountReading] = [:]
-  private(set) var signingIn = false
+  private(set) var signingIn = false {
+    didSet { if oldValue, !signingIn { links.wake() } }
+  }
   private(set) var signInError: String?
   private(set) var notice: String?
   private(set) var noticeKind: NoticeKind?
@@ -75,7 +77,10 @@ final class AppModel {
   var sceneActive = false {
     didSet {
       servers.active = sceneActive
-      if sceneActive { outbox.wake() }
+      if sceneActive {
+        outbox.wake()
+        links.wake()
+      }
     }
   }
   var path: [ScreenRoute] = []
@@ -85,7 +90,9 @@ final class AppModel {
   }
   private(set) var shownCounts: [String: Int] = [:]
   var typedInstance: String
-  var addingServer = false
+  var addingServer = false {
+    didSet { if oldValue, !addingServer { links.signInClosed() } }
+  }
 
   let push: PushRegistrar
   let commentDrafts: CommentDraftStore
@@ -94,10 +101,11 @@ final class AppModel {
   let outbox: CommentOutbox
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
+  let links: UniversalLinks
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
 
-  @ObservationIgnored private let webSignIn = WebSignIn()
+  @ObservationIgnored private let webSignIn: @MainActor (URL, String) async throws -> URL
   @ObservationIgnored private let store: AccountStoring
   @ObservationIgnored private let teardown: Teardown
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
@@ -140,8 +148,16 @@ final class AppModel {
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
     commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard,
-    servers: ServerWatch? = nil
+    servers: ServerWatch? = nil, links: UniversalLinks? = nil,
+    webSignIn: (@MainActor (URL, String) async throws -> URL)? = nil
   ) {
+    if let webSignIn {
+      self.webSignIn = webSignIn
+    } else {
+      let session = WebSignIn()
+      self.webSignIn = { try await session.run(url: $0, callbackScheme: $1) }
+    }
+    self.links = links ?? UniversalLinks()
     self.servers = servers ?? ServerWatch()
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -152,7 +168,7 @@ final class AppModel {
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.store = accounts ?? AccountStore()
     self.teardown = teardown ?? Self.networkTeardown
-    self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
+    self.openExternal = openExternal ?? { HandOffs.shared.open($0) }
     self.needsYouBackend = needsYouBackend ?? { $0 }
     self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
     self.pendingStore = pendingUnregisters ?? PendingUnregisterKeychain()
@@ -164,6 +180,7 @@ final class AppModel {
     self.conversationLookup = conversationLookup ?? { $0 }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
+    self.links.app = self
     push.badgeSeed = { [weak self] origin in
       self?.readings[origin].map { BadgeSeed(count: $0.count, asOf: $0.asOf) }
     }
@@ -242,6 +259,7 @@ final class AppModel {
       store.select(nil)
       phase = .signedOut(notice: nil)
       push.endAll()
+      links.wake()
     }
     outbox.wake()
   }
@@ -251,6 +269,7 @@ final class AppModel {
       guard let self, self.isCurrent(account) else { return }
       let hosts = self.offline.readerHosts(origin: account.origin)
       if !hosts.isEmpty { self.readerHosts[account.origin, default: []].formUnion(hosts) }
+      self.links.wake()
     }
     offline.begin(account)
   }
@@ -329,9 +348,13 @@ final class AppModel {
       return
     }
     signingIn = true
-    defer { signingIn = false }
+    var adopted = false
+    defer {
+      if !adopted { links.signInFailed() }
+      signingIn = false
+    }
     do {
-      let callback = try await webSignIn.run(url: url, callbackScheme: SignInCallback.scheme)
+      let callback = try await webSignIn(url, SignInCallback.scheme)
       let code: String
       switch SignInCallback.code(from: callback, attempt: attempt) {
       case .success(let value): code = value
@@ -348,6 +371,7 @@ final class AppModel {
         signInError = PhoneText.signInFailed
         return
       }
+      adopted = true
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
       Task { await push.refresh() }
       Task { await refreshReaderOrigins() }
@@ -379,6 +403,7 @@ final class AppModel {
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts = AccountStore.ordered(accounts + [account])
+    links.signedIn()
     addingServer = false
     commentDrafts.purge(origin: account.origin, keeping: account.session)
     offline.end(origin: account.origin, keeping: account.session)
@@ -427,6 +452,7 @@ final class AppModel {
     needsYou = NeedsYouModel(knownCount: counts[account.origin] ?? 0)
     phase = .signedIn(account.session)
     store.select(account.origin)
+    links.wake()
   }
 
   private func showSignedOut(notice: String?) {
@@ -436,6 +462,7 @@ final class AppModel {
     tapSerial += 1
     store.select(nil)
     phase = .signedOut(notice: notice)
+    links.wake()
   }
 
   private func removeLocally(_ account: Account) -> PushBinding? {
@@ -469,6 +496,7 @@ final class AppModel {
       say(PhoneText.signOutFailed(account.session.displayHost), kind: .signOutFailed(origin: account.origin))
       return
     }
+    links.signedOut()
     unregistering.insert(pending.key)
     commentDrafts.purge(origin: account.origin)
     let binding = removeLocally(account)
@@ -625,36 +653,62 @@ final class AppModel {
     readerHosts[account.origin, default: []].insert(host)
   }
 
+  func linkMatch(for url: URL) -> LinkMatch {
+    LinkAccounts.match(
+      for: url, accounts: accounts.map(\.origin), readerOrigins: readerOrigins, readerHosts: readerHosts)
+  }
+
   func linkTarget(for url: URL) -> (link: ArtifactLink, account: Account)? {
-    guard
-      let origin = LinkAccounts.origin(
-        for: url, accounts: accounts.map(\.origin), readerOrigins: readerOrigins, readerHosts: readerHosts),
+    guard case .match(let origin) = linkMatch(for: url),
       let account = accounts.first(where: { $0.origin == origin }),
       let link = ArtifactLink.classify(url, origin: account.session.originURL)
     else { return nil }
     return (link, account)
   }
 
-  func refreshReaderOrigins() async {
-    await withTaskGroup(of: Void.self) { group in
+  @discardableResult
+  func refreshReaderOrigins(timeout: TimeInterval? = nil) async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
       for account in accounts {
-        group.addTask { await self.refreshReaderOrigin(of: account) }
+        group.addTask { await self.refreshReaderOrigin(of: account, timeout: timeout) }
       }
+      return await group.reduce(true) { $0 && $1 }
     }
   }
 
-  func refreshReaderOrigin(of account: Account) async {
-    guard let api = Self.api(for: account) else { return }
+  func discoverReaderOrigins(within limit: TimeInterval) async -> Bool {
+    let refresh = Task { await refreshReaderOrigins(timeout: limit) }
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(limit))
+      refresh.cancel()
+    }
+    let answered = await withTaskCancellationHandler {
+      await refresh.value
+    } onCancel: {
+      refresh.cancel()
+    }
+    deadline.cancel()
+    return answered
+  }
+
+  @discardableResult
+  func refreshReaderOrigin(of account: Account, timeout: TimeInterval? = nil) async -> Bool {
+    guard let origin = account.session.originURL else { return true }
+    let api = AgnesAPI(origin: origin, token: account.session.token, timeout: timeout ?? AgnesAPI.defaultTimeout)
     readerOriginSerial[account.origin, default: 0] += 1
     let serial = readerOriginSerial[account.origin]
     let outcome = await fetchReaderOrigin(api)
-    guard isCurrent(account) else { return }
-    if case .unauthorized = outcome {
+    guard isCurrent(account) else { return true }
+    switch outcome {
+    case .failed: return false
+    case .unauthorized:
       expire(account)
-      return
+    case .found(let origin):
+      guard readerOriginSerial[account.origin] == serial else { return true }
+      readerOrigins[account.origin] = origin
+      links.wake()
     }
-    guard readerOriginSerial[account.origin] == serial, case .found(let origin) = outcome else { return }
-    readerOrigins[account.origin] = origin
+    return true
   }
 
   nonisolated private static let networkReaderOrigin: (AgnesAPI) async -> ReaderOriginOutcome = { api in
@@ -676,6 +730,27 @@ final class AppModel {
     if session?.origin != account.origin { show(account) }
     path = [.artifact(route)]
     tab = .agents
+  }
+
+  func showLinkedArtifact(_ route: ArtifactRoute, in account: Account) {
+    guard session?.origin == account.origin else { return showArtifact(route, in: account) }
+    path.append(.artifact(route))
+    tab = .agents
+  }
+
+  var switchLosesText: Bool {
+    drafts.hasUnsent || path.contains { $0.agentSlug != nil }
+  }
+
+  func signInForLink(to origin: String?) {
+    if session != nil { beginAddingServer() }
+    if let origin { typedInstance = ServerDisplay.host(origin) }
+  }
+
+  func forgetPendingTap() {
+    tapSerial += 1
+    pendingTap = nil
+    blockedTap = nil
   }
 
   func open(_ route: AgentRoute) {
@@ -1005,6 +1080,7 @@ final class AppModel {
   }
 
   func handleTap(_ payload: PushPayload, action: PushAction = .open) async {
+    links.drop()
     let credential = phase == .locked ? nil : push.target(for: payload)?.credential
     await handleTap(PendingTap(payload: payload, action: action, credential: credential))
   }

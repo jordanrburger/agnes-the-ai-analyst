@@ -32,6 +32,39 @@ export const hasOpenView = (text: string): boolean => {
   return opened > closed
 }
 
+export interface AnswerPiece {
+  kind: 'prose' | 'view'
+  text: string
+}
+
+const HIDDEN_BLOCK = /(^|\n)```(?:next_actions|sources|run_report)[^\n]*\n[\s\S]*?(\n```|$)/g
+
+const shownProse = (text: string) => text.replace(HIDDEN_BLOCK, '').trim() !== ''
+
+export const answerPieces = (text: string): AnswerPiece[] =>
+  rawPieces(text).filter((piece) => piece.kind === 'view' || shownProse(piece.text))
+
+const rawPieces = (text: string): AnswerPiece[] => {
+  const pieces: AnswerPiece[] = []
+  let at = 0
+  for (const match of text.matchAll(ANY)) {
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0)
+    const end = (match.index ?? 0) + match[0].length
+    if (text.slice(at, start).trim()) pieces.push({ kind: 'prose', text: text.slice(at, start) })
+    pieces.push({ kind: 'view', text: text.slice(start, end) })
+    at = end
+  }
+  const rest = text.slice(at)
+  const openers = [...rest.matchAll(OPENING)]
+  const open = openers.at(-1)
+  if (open) {
+    const start = (open.index ?? 0) + (open[1]?.length ?? 0)
+    if (rest.slice(0, start).trim()) pieces.push({ kind: 'prose', text: rest.slice(0, start) })
+    pieces.push({ kind: 'view', text: rest.slice(start) })
+  } else if (rest.trim() || pieces.length === 0) pieces.push({ kind: 'prose', text: rest })
+  return pieces
+}
+
 export const viewKeyOf = (source: string): string => {
   let hash = 5381
   for (let i = 0; i < source.length; i += 1) hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0

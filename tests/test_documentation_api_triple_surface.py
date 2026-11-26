@@ -455,6 +455,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Chat workspace file upload — any authenticated user can upload data/image/document
     # files into their per-user workspace so Claude sees them in the next session.
     "/api/chat/uploads": ("chat upload", "chat_upload_file"),
+    "/api/chat/admin-changes/{change_id}": ("chat admin-change wait", "admin_change_wait"),
     # Maintained digests (K4, #799) — admin CRUD, triple-surface. Surfaces
     # (CLI `agnes admin digest …` + MCP tools) land in Task 7 — these two
     # entries are RED until then by design (see the K4 plan's Task 3).
@@ -2335,14 +2336,6 @@ _EXEMPT: dict[str, str] = {
         "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
         "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
     ),
-    "/api/artifacts/{artifact_id}/read-aloud": (
-        "the viewer's play button: how many audio parts a version is read in and in which language; no CLI or MCP "
-        "twin by design, since an agent reads the text itself through `artifact_content` and `agnes artifact read`"
-    ),
-    "/api/artifacts/{artifact_id}/read-aloud/{index}": (
-        "one audio part of a version read aloud, played by the viewer; no CLI or MCP twin by design: the response "
-        "is an MP3 byte stream for a person listening, not a JSON-shaped tool result"
-    ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
         "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "
@@ -4163,11 +4156,6 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
-    "/api/v1/agent-runs/recent": (
-        "the Agents page's 'Today' digest, a web summary of runs the person can already read run by run with "
-        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
-        "the same rows would add no capability"
-    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -5474,12 +5462,32 @@ _EXEMPT: dict[str, str] = {
         "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
         "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
     ),
+    "/api/v1/agents/{agent_id}/listing": (
+        "which shared agents the caller keeps in their own /agents web list - a web-only arrangement "
+        "of that page; agents and the CLI reach a shared agent by its name whether listed or not, "
+        "so no CLI/MCP surface"
+    ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "
         "that `agnes agent list` and the agent_list MCP tool already read through "
         "/api/v1/agents, with what each one is doing; no new agent-reachable data, "
         "so no separate CLI/MCP surface"
     ),
+    "/api/chat/admin-changes/{change_id}/decision": (
+        "browser-only by design: the person decides on the card in their own web session; "
+        "no CLI or MCP surface may decide"
+    ),
+    "/api/chat/sessions/{chat_id}/outside-content/clear": (
+        "browser-only by design: only the person clears the outside-content warning, so no CLI or MCP surface may do it"
+    ),
+    "/api/chat/sessions/{chat_id}/admin-changes": (
+        "the web card loader; the chat reads its own requests through admin_change_wait "
+        "and agnes chat admin-change wait"
+    ),
+    "/api/chat/sessions/{chat_id}/outside-content": (
+        "the web banner's loader; the state is the person's to read in the chat"
+    ),
+    "/api/me/admin-changes": ("the person's web list; the audit log is the CLI and MCP surface of the same events"),
     "/api/chat/overview": (
         "read model for the /chats web page — the caller's own conversations "
         "the rail and `agnes chat sessions` already read through /api/chat/sessions, "

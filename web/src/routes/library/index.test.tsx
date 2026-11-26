@@ -193,7 +193,7 @@ function mount(path = '/library', pluginsDestination = true) {
       { path: '/library', spa: true },
       { path: '/plugins', spa: true },
     ],
-    switches: { plugins_destination: pluginsDestination, agents_inbox_next: false },
+    switches: { plugins_destination: pluginsDestination },
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(
