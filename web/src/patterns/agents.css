@@ -1170,7 +1170,10 @@
   visibility: hidden;
 }
 
-.split-view__column--pane .agents-conversation .chat-gutter:has(> .chat-thread-header) {
+.split-view:not([data-wide])
+  .split-view__column--pane
+  .agents-conversation
+  .chat-gutter:has(> .chat-thread-header) {
   padding-top: 2px;
 }
 
