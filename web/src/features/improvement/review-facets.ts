@@ -1,4 +1,5 @@
 import type { Facet } from '../../patterns'
+import { autopilotOn } from './autopilot'
 import { STATUS_FACET, type StateFacet } from './proposal-columns'
 import { checkState } from './check-state'
 import { domainLabel, label, TARGET_LABELS } from './format'
@@ -24,7 +25,7 @@ const stateFacets = (
   counts: FacetCounts,
 ): Facet<ProposalSummary>[] => {
   if (state === 'status') return [STATUS_FACET]
-  if (state === 'none') return []
+  if (state === 'none' || autopilotOn()) return []
   return [
     {
       key: 'check',
@@ -56,17 +57,21 @@ export function reviewFacets(
       ...withCounts(counts.action),
     },
     ...stateFacets(state, checks, counts),
-    {
-      key: 'domain',
-      label: 'Domain',
-      multi: true,
-      values: (row) =>
-        row.domain_ids.length > 0
-          ? row.domain_ids.map((id) => domainLabel(domains, id))
-          : [NO_DOMAIN_LABEL],
-      order: domainNames,
-      ...withCounts(counts.domain),
-    },
+    ...(autopilotOn()
+      ? []
+      : [
+          {
+            key: 'domain',
+            label: 'Domain',
+            multi: true,
+            values: (row: ProposalSummary) =>
+              row.domain_ids.length > 0
+                ? row.domain_ids.map((id) => domainLabel(domains, id))
+                : [NO_DOMAIN_LABEL],
+            order: domainNames,
+            ...withCounts(counts.domain),
+          },
+        ]),
   ]
   if (kinds.length > 1)
     facets.unshift({

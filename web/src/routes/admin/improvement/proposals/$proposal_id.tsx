@@ -1,3 +1,4 @@
+import { autopilotOn } from '../../../../features/improvement/autopilot'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -119,7 +120,7 @@ function ProposalRoute() {
   })
   const isAdmin = bootstrap.user.is_admin
   const statusOn = reviewStatusOn(bootstrap)
-  const checksLead = bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilotOn(bootstrap) && bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
