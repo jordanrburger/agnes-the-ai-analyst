@@ -52,17 +52,17 @@ const APP = {
 const reply = (data: unknown) =>
   Promise.resolve({ data, response: { ok: true, status: 200 } as Response })
 
-function fakeApi(rollbackFails = false) {
+const refuse = (detail: string) =>
+  Promise.resolve({ error: { detail }, response: { ok: false, status: 409 } as Response })
+
+function fakeApi(rollbackFails = false, revokeFails = false) {
   const posted: string[] = []
   const api = {
     GET: vi.fn(() => reply({ count: 3, deployments: [LIVE, EARLIER, FAILED, APPROVED] })),
     POST: vi.fn((path: string) => {
       posted.push(path)
-      if (rollbackFails && path.endsWith('/rollback'))
-        return Promise.resolve({
-          error: { detail: 'rollback_sha_unavailable' },
-          response: { ok: false, status: 409 } as Response,
-        })
+      if (rollbackFails && path.endsWith('/rollback')) return refuse('rollback_sha_unavailable')
+      if (revokeFails && path.endsWith('/unapprove')) return refuse('unapprove_target_not_approved')
       return reply({})
     }),
   } as unknown as ApiClient
@@ -80,17 +80,28 @@ function renderSection(api: ApiClient) {
 }
 
 describe('rollback targets', () => {
+  const ROWS = [LIVE, EARLIER, FAILED, APPROVED]
+
   it('finds the live version from the deployed commit', () => {
     expect(liveDeploymentId([LIVE, EARLIER], LIVE.sha)).toBe('live')
     expect(liveDeploymentId([LIVE, EARLIER], null)).toBeNull()
   })
 
   it('offers any earlier deployed version, approved or not, but not the live one', () => {
-    expect(canRollBackTo(EARLIER, APP, 'live')).toBe(true)
-    expect(canRollBackTo(LIVE, APP, 'live')).toBe(false)
-    expect(canRollBackTo(FAILED, APP, 'live')).toBe(false)
-    expect(canRollBackTo(EARLIER, { ...APP, is_draft: true }, 'live')).toBe(false)
-    expect(canRollBackTo(EARLIER, { ...APP, repo_mode: 'external' }, 'live')).toBe(false)
+    expect(canRollBackTo(EARLIER, APP, ROWS)).toBe(true)
+    expect(canRollBackTo(LIVE, APP, ROWS)).toBe(false)
+    expect(canRollBackTo(FAILED, APP, ROWS)).toBe(false)
+    expect(canRollBackTo(EARLIER, { ...APP, is_draft: true }, ROWS)).toBe(false)
+    expect(canRollBackTo(EARLIER, { ...APP, repo_mode: 'external' }, ROWS)).toBe(false)
+  })
+
+  it('keeps a retry when the rollback to a version failed to start', () => {
+    const retry = deployment({ id: 'retry', sha: EARLIER.sha, state: 'failed' })
+    const rows = [retry, LIVE, EARLIER]
+    const app = { ...APP, deployed_sha: EARLIER.sha }
+    expect(liveDeploymentId(rows, EARLIER.sha)).toBeNull()
+    expect(canRollBackTo(EARLIER, app, rows)).toBe(true)
+    expect(canRollBackTo(LIVE, app, rows)).toBe(true)
   })
 })
 
@@ -132,6 +143,18 @@ describe('DeploymentsSection', () => {
     await waitFor(() => expect(posted).toHaveLength(3))
     expect(posted[2]).toBe('/api/data-apps/{slug}/deployments/{deployment_id}/unapprove')
     expect(await within(dialog).findByText(/no longer in the app repository/)).toBeTruthy()
+  })
+
+  it('says the version stayed approved when taking the approval back also fails', async () => {
+    const { api, posted } = fakeApi(true, true)
+    renderSection(api)
+    await userEvent.click(await screen.findByRole('button', { name: 'Roll back to bbbbbbb' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Approve and roll back anyway' }),
+    )
+    await waitFor(() => expect(posted).toHaveLength(3))
+    expect(await within(dialog).findByText(/still approved/)).toBeTruthy()
   })
 
   it('points a flagged version at the newest approved one instead', async () => {

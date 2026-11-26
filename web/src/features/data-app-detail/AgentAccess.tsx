@@ -36,6 +36,7 @@ const HELP =
 const WRITER = 'The agent that builds the app writes it into agnes-config/views.json.'
 const NEEDS_DESCRIPTION = `The app has no description for agents yet. ${WRITER}`
 const NEEDS_SYNC = 'The description changed. Sync to use it.'
+
 function syncProblems(error: unknown): AgentAccessProblem[] {
   if (!(error instanceof ApiError)) return []
   const detail = error.detail as { problems?: AgentAccessProblem[] } | undefined

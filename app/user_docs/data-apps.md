@@ -298,7 +298,8 @@ an admin, you get these sections below the app's header:
 - **Deployments** lists every deploy, newest first, with its outcome and who
   started it. Open one (**Details**) to read a summary, the deploy check's
   findings and its log, add a note, approve it or revoke its approval, or
-  choose **Roll back** on an earlier approved production deployment.
+  choose **Roll back** on any earlier production deployment that deployed. The
+  version running now is marked **Live**.
 - **Jobs** lists the commands the app runs on a schedule and their runs.
 - **App-owned tables** lists the app's own tables with their columns, row count
   and size, and gives you the query to read one from your terminal. Declaring
@@ -793,17 +794,22 @@ Every time an app is deployed, {{ brand }} keeps a record: which version
 (commit) went out, who started it, whether it worked, and the last lines of the
 app's log from that moment, so you can see why a deploy failed without the app
 running. A deploy that was refused or failed is recorded too. Only the app's
-owner and admins see this history. Every succeeded deployment starts as
-**Not approved**; only an **Approved** version can be rolled back to. To keep
-anyone from rolling back to a bad version, simply do not approve it, or add a
-**note** to it (up to 500 characters, for example "first version, do not roll
-back"); a note stays on its row and is shown in the table and in the details.
-Approved a version by mistake? Choose **Revoke approval**; you can approve it
-again later. If a new version
-misbehaves, roll back to an earlier approved version; the app is redeployed on
-that code and the rollback is recorded as a deployment of its own. A version
-can only be rolled back to while its commit still exists in the app's
-repository. The
+owner and admins see this history; the version running now is marked
+**Live**. Every succeeded deployment starts as **Not approved**. **Approved**
+marks a version as safe to go back to; approve one in its details. If a new
+version misbehaves, choose **Roll back** on any earlier version that deployed;
+the app is redeployed on that code and the rollback is recorded as a deployment
+of its own. Rolling back to a version that is not approved yet approves it in
+the same confirmation, and if the rollback is refused the approval is taken back.
+To warn people off a bad version, add a **note** to it (up to 500 characters,
+for example "first version, do not roll back"); a note stays on its row and is
+shown in the table, in the details and in the rollback confirmation. Rolling
+back to a version with a note that is not approved asks you to roll back anyway
+and offers the newest approved version instead, and approving a version with a
+note asks first. Approved a version by mistake? Choose **Revoke approval**; you
+can approve it again later. If a rollback fails to start, the version keeps its
+**Roll back** button so you can try again. A version can only be rolled back to
+while its commit still exists in the app's repository. The
 history keeps the most recent deployments of each app (50 by default; an admin
 can change it) and goes away when the app is deleted. It is available when your
 {{ brand }} runs on the Postgres backend.
@@ -876,13 +882,16 @@ off). Turn it on and agents can read the app; it saves at once and is off by
 default. A person asking an agent is read as that person; a schedule or an agent
 working alone is read as the app's owner; it never sees more than the app would
 show them. Under it, **Limit to these agents** limits reading to the agents you pick
-from a list of the agents you can reach, each shown with its name and description; with it off, every agent that can open
+from a list of the agents you can reach, each shown with its name and description.
+Turning it on saves nothing until you pick the first agent, and the last agent on
+the list cannot be removed while the limit is on: turn the limit off instead. With it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
 agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
-A status line says whether the app is ready, has no description for
-agents yet, or has a changed description to sync. **Sync description** reads the
-description again after a deploy, and **More info** shows what agents know about
+A status line says who can read the app (every agent, how many agents from the
+list, or Off when agent access is off), or that it has no description for agents
+yet or a changed description to sync. **Sync description** reads the
+description again after a deploy, and **What agents know** shows what agents know about
 the app and what they can read.
 
 Agents can read an app only when its owner or an admin has turned agent access

@@ -169,8 +169,16 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
       try {
         return await client.rollback(app.slug, d.id)
       } catch (error) {
-        if (approving) await client.unapproveDeployment(app.slug, d.id).catch(() => undefined)
-        throw error
+        if (!approving) throw error
+        const revoked = await client.unapproveDeployment(app.slug, d.id).then(
+          () => true,
+          () => false,
+        )
+        if (revoked) throw error
+        throw new Error(
+          `${humanError(error)} The version is still approved. Revoke the approval in its details if it is not safe to go back to.`,
+          { cause: error },
+        )
       }
     },
     onSuccess: (_data, d) => {
@@ -180,6 +188,7 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
         queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
       ])
     },
+    onError: (_error, d) => refresh(d.id),
   })
   const approve = useMutation({
     mutationFn: (deploymentId: string) => client.approveDeployment(app.slug, deploymentId),
@@ -202,30 +211,36 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
 
 type DeploymentActions = ReturnType<typeof useDeploymentActions>
 
+function latestAttempt(
+  rows: DataAppDeployment[],
+  deployedSha: string | null | undefined,
+): DataAppDeployment | null {
+  if (!deployedSha) return null
+  return rows.find((d) => d.mode === 'prod' && d.sha === deployedSha) ?? null
+}
+
 export function liveDeploymentId(
   rows: DataAppDeployment[],
   deployedSha: string | null | undefined,
 ): string | null {
-  if (!deployedSha) return null
-  return (
-    rows.find((d) => d.mode === 'prod' && d.state === 'succeeded' && d.sha === deployedSha)?.id ??
-    null
-  )
+  const latest = latestAttempt(rows, deployedSha)
+  return latest?.state === 'succeeded' ? latest.id : null
 }
 
 export function canRollBackTo(
   d: DataAppDeployment,
   app: Pick<DataAppDetail, 'is_draft' | 'deployed_sha' | 'repo_mode'>,
-  liveId: string | null,
+  rows: DataAppDeployment[],
 ): boolean {
+  const latest = latestAttempt(rows, app.deployed_sha)
+  const running = latest ? latest.state !== 'failed' : Boolean(app.deployed_sha)
   return (
     !app.is_draft &&
     app.repo_mode !== 'external' &&
     d.mode === 'prod' &&
     isDeployed(d) &&
     Boolean(d.sha) &&
-    d.id !== liveId &&
-    d.sha !== app.deployed_sha
+    !(running && d.sha === app.deployed_sha)
   )
 }
 
@@ -567,7 +582,7 @@ export function DeploymentsSection({
   const rows = list.data?.deployments ?? []
   const shaOf = (id: string) => rows.find((r) => r.id === id)?.sha
   const liveId = liveDeploymentId(rows, app.deployed_sha)
-  const canRollBack = (d: DataAppDeployment) => canRollBackTo(d, app, liveId)
+  const canRollBack = (d: DataAppDeployment) => canRollBackTo(d, app, rows)
   const startRollBack = (d: DataAppDeployment) => {
     actions.rollback.reset()
     setDetailId(null)
