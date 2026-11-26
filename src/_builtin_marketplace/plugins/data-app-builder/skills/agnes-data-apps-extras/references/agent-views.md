@@ -4,11 +4,17 @@ Every hosted app that agents should read needs this file. Without it the
 **Allow agents to read this app** switch stays at `needs_description`. Always
 start from the template below; do not invent the shape.
 
+Prerequisites: an admin has turned on **Agent access to data apps** in Server
+settings (it is off by default, and it needs Postgres), and the app is hosted
+by Agnes. The description is read from Agnes's own repository, so a linked or
+external app has none.
+
 ## Template
 
 Copy it to `agnes-config/views.json`, replace every placeholder, delete what
-the app does not need, commit and deploy, then press **Sync description** in the
-app page's **Agents** section.
+the app does not need and deploy. In the app page's **Agents** section the
+owner turns on **Allow agents to read this app** (the **Sync description**
+button stays disabled until then), then presses **Sync description**.
 
 ```json
 {
@@ -40,10 +46,10 @@ app page's **Agents** section.
   "charts": [
     {
       "name": "open-amount-trend",
-      "title": "Open amount over time",
-      "description": "Open amount per day.",
+      "title": "Open amount",
+      "description": "The amount of each open item for the chosen region.",
       "metric": "open-amount",
-      "goal": "The line should stay flat or fall.",
+      "goal": "A few large items should not dominate the total.",
       "tab": "overview"
     }
   ]
@@ -54,8 +60,11 @@ app page's **Agents** section.
 
 - `about` (up to 2000 characters) and at least one view or metric are required;
   everything else is optional.
-- Names (`name`, tab `id`): `[a-z][a-z0-9_-]{0,63}`; parameter names
-  `[a-z][a-z0-9_]{0,63}`.
+- Names: `[a-z][a-z0-9_-]{0,63}`; a tab `id` may also start with a digit;
+  parameter names `[a-z][a-z0-9_]{0,63}`.
+- A tab needs `id` and `label`, a metric needs `name`, `label` and
+  `description`, and a chart needs `name`, `title` and `description`; each is
+  refused without them.
 - A view has either one read-only `sql` statement naming its parameters as
   `:name`, or a `table` to show whole (for example an app-owned table
   `app_<slug>_<table>`). Parameter types: `string`, `number`, `date`; each is
@@ -65,7 +74,8 @@ app page's **Agents** section.
   file declares, or the sync is refused.
 - Limits: 50 views, 20 parameters per view, 20 tabs, 50 metrics, 50 charts,
   20 actions, 30 UI targets; the file is at most 256 KiB.
-- Unknown keys are refused.
+- Unknown keys inside `ui` are refused; an unrecognised top-level key is
+  ignored, so a misspelt `metrics` silently declares nothing.
 
 ## Optional: actions and UI targets
 
@@ -97,25 +107,33 @@ Add only when an agent must write through the app or drive its screen:
   `identity_headers` entry is required when actions exist; header names start
   with `x-`, never `x-agnes`.
 - A UI target needs `name`, `description` and `kind` (`navigate`, `open`,
-  `fill`, `click`); `destructive` defaults to false.
+  `fill`, `click`); `destructive` defaults to false. Declaring a target does
+  nothing on its own: the app must listen for the `agnes:command` message from
+  the page and answer with `agnes:command-result` within 12 seconds, or the
+  command is reported as failed.
 
 ## Without the web page: chat, MCP, CLI
 
 The web page's **Sync description** button is not the only way. In order:
 
-1. **Write the file** into the app's repository at `agnes-config/views.json`:
-   in a git checkout, commit and push; in chat or over MCP, use
-   `data_app_file_put` on the draft, then `data_app_publish_draft` (or
-   `data_app_deploy`). The sync reads the *deployed* file, so deploy first.
-2. **Turn access on and sync** (owner or Admin only), from a terminal or a chat
-   sandbox that has the CLI:
+1. **Write the file** into the app's Git repository at
+   `agnes-config/views.json`. In chat, commit and push it to the draft branch
+   through the Git relay or credential flow in the skill's section 0b, then
+   follow the normal publish flow. `data_app_file_put` does not do this: it
+   uploads files into the app's own file store, not source code. An MCP client
+   without Git access asks the owner to commit and push it. The sync reads the
+   *deployed* file, so wait for the live deploy before syncing.
+2. **Turn access on and sync** from a terminal signed in as the app owner or an
+   Admin:
 
    ```bash
    agnes app agent-access <slug> --on --sync
    ```
 
-   `--on` is needed once; `--sync` after every deploy that changes the file.
-   The REST calls behind it are `PUT /api/data-apps/<slug>/agent-access`
+   A chat sandbox's brokered credential cannot change agent access, so in chat
+   the owner runs this in their own terminal or uses the app's **Agents**
+   section. `--on` is needed once; `--sync` after every deploy that changes the
+   file. The REST calls behind it are `PUT /api/data-apps/<slug>/agent-access`
    with `{"enabled": true}` and `POST /api/data-apps/<slug>/agent-access/sync`.
 3. **Verify** with `agnes app agent-info <slug>` or the `data_app_agent_info`
    tool: `status` must be `ready`. `needs_description` means the file is
@@ -123,9 +141,10 @@ The web page's **Sync description** button is not the only way. In order:
    a deploy changed it, so run the sync again.
 
 MCP has tools to read the description (`data_app_agent_info`) but none to turn
-access on or sync it. An agent with only MCP writes and deploys the file, then
-asks the owner to press **Sync description** or run the command above; it
-says so instead of reporting the app as ready.
+access on or sync it. An agent that cannot do step 2 writes and deploys the
+file, then asks the owner to turn on **Allow agents to read this app** and press
+**Sync description**, or to run the command above; it says so instead of
+reporting the app as ready.
 
 ## Check it
 

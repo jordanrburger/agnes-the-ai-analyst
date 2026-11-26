@@ -105,7 +105,9 @@ package ids the app is built on (up to the limits `parse_data_package_ids`
 enforces). Leave the key out and the app's recorded packages stay as they
 were; `"data_packages": []` declares none. It is declarative metadata, not an
 access grant: sharing the package with the app's readers stays a separate step.
-Outside a deploy, `data_app_set_data_package_ids` sets the same list.
+An app with no tables still needs `"tables": {}` next to the key, because the
+file's `tables` object is validated before `data_packages` is read. Outside a
+deploy, `data_app_set_data_package_ids` sets the same list.
 
 `declareTable()` at startup and `agnes-config/tables.json` at deploy are not
 exclusive — use either, or both (the file runs first, at deploy time; a

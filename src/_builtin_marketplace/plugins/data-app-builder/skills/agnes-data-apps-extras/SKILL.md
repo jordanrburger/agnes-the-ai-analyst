@@ -409,27 +409,34 @@ skipped.
 
 An app that agents should read ships `agnes-config/views.json`. Start from the
 template in `references/agent-views.md`, never from memory, so every app has
-the same shape. Deploy, then sync the description in the app's **Agents**
-section.
+the same shape. Deploy, then have the owner turn on **Allow agents to read this
+app** in the app's **Agents** section and sync the description; the template
+says how to do it from chat, MCP and the CLI.
 
 ## 14. After it works: alerts, query cache, cost
 
 - **Alerts.** When the admin has Alerts on, tell the owner they can be told about
   a deploy that succeeded or failed and about app errors (bell, Telegram, Slack
-  channel, signed webhook). Set it with the `data_app_alerts_set` tool or
-  `agnes app alerts set <slug>`, try it with `data_app_alerts_test`, and read
+  channel, signed webhook). `data_app_alerts_set` or `agnes app alerts set <slug>`
+  sets the events, the bell and Telegram; Slack channels and webhooks are added
+  separately with `data_app_alert_slack_channel_add` and
+  `data_app_alert_webhook_add` (CLI: `alerts slack add`, `alerts webhook add`).
+  Try it with `data_app_alerts_test`, and read
   `data_app_alerts_deliveries` if nothing arrives. Never ask for or store a
   webhook secret in the app's code; it is shown once. Drafts and linked apps have
   no alerts.
-- **Query cache.** The same query by the same reader is reused while the data it
-  reads is unchanged (default 60 seconds), and identical simultaneous queries
-  share one run. Keep an app's queries stable and parameterised instead of
-  building a new string per request, and do not rely on a result being fresh
-  within that window.
+- **Query cache.** The same query by the same reader can be reused while the data
+  it reads is unchanged (default 60 seconds), and identical simultaneous queries
+  share one run. Queries over remote or internal tables are not stored, and
+  nondeterministic queries are not shared. Keep an app's queries stable and
+  parameterised instead of building a new string per request, and do not rely on
+  a result being fresh within that window.
 - **Query cost.** `data_app_query_cost` (or `agnes app query-cost <slug>`) shows
   how long an app's queries ran and how much they scanned. Read it before
-  shipping a dashboard that runs many queries per page load; it names the
-  people behind the queries, so tell users it is recorded.
+  shipping a dashboard that runs many queries per page load. Per-person
+  attribution applies only to an app whose data identity is viewer; an app that
+  reads as its owner shows its usage under the owner. It names the people behind
+  the queries, so tell users it is recorded.
 
 ## References
 
