@@ -1112,11 +1112,14 @@ async def create_group(
             raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
         g = repo.get(created["id"])
     else:
-        g = repo.create(
-            name=name,
-            description=payload.description,
-            created_by=user.get("email"),
-        )
+        try:
+            g = repo.create(
+                name=name,
+                description=payload.description,
+                created_by=user.get("email"),
+            )
+        except (sa_exc.IntegrityError, duckdb.ConstraintException):
+            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
         _audit(
             conn,
             user["id"],

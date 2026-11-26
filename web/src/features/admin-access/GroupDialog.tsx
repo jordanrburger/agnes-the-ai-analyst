@@ -14,6 +14,8 @@ import { OWNED_TERM } from './groups'
 import { unitProblem } from './unitGroups'
 import { UnitSource } from './UnitSource'
 
+const GROUP_NAME_MAX_LENGTH = 120
+
 export interface GroupDialogProps {
   open: boolean
   mode: 'create' | 'rename'
@@ -145,6 +147,7 @@ export function GroupDialog({
         <TextInput
           id={nameId}
           value={name}
+          maxLength={GROUP_NAME_MAX_LENGTH}
           disabled={nameLocked}
           onValueChange={(next) => {
             setName(next)
