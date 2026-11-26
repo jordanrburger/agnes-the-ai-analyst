@@ -197,3 +197,18 @@ describe('framePassage', () => {
     ).toEqual({ exact: 'and don’t', prefix: 'focus, ', suffix: ' stop.' })
   })
 })
+
+it('does not snap a selection across a block edge into the heading before it', () => {
+  expect(
+    framePassage({
+      type: 'pub-ask',
+      exact: 'Bookings beat the target.',
+      prefix: 'Highlights',
+      suffix: 'Heads-up',
+      edges: [true, true],
+    }),
+  ).toMatchObject({ exact: 'Bookings beat the target.', prefix: 'Highlights' })
+  expect(
+    framePassage({ type: 'pub-ask', exact: 'ookings beat', prefix: 'HighlightsB', suffix: '' }),
+  ).toMatchObject({ exact: 'HighlightsBookings beat' })
+})

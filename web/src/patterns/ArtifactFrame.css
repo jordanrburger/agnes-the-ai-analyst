@@ -29,6 +29,11 @@
   opacity: 1;
 }
 
+.artifact-frame__doc[data-leaving],
+.artifact-frame__doc:not([data-shown]) {
+  pointer-events: none;
+}
+
 .artifact-frame__cover {
   position: absolute;
   inset: 0;

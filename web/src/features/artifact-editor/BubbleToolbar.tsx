@@ -66,6 +66,7 @@ export function BubbleToolbar({
   onFormula,
   extra,
   agnesRow,
+  tail,
 }: {
   editor: Editor
   mode: EditorMode
@@ -73,6 +74,7 @@ export function BubbleToolbar({
   onFormula?: (seed: string) => void
   extra?: (openAgnes: () => void) => ReactNode
   agnesRow?: (back: () => void) => ReactNode
+  tail?: ReactNode
 }) {
   const [row, setRow] = useState<Row>('marks')
   const bar = useRef<HTMLDivElement>(null)
@@ -248,6 +250,12 @@ export function BubbleToolbar({
                   </Mark>
                 )}
                 {extra?.(() => switchTo('agnes'))}
+                {tail && (
+                  <>
+                    <Separator orientation="vertical" style={{ marginInline: 2, height: 18 }} />
+                    {tail}
+                  </>
+                )}
               </>
             )}
           </>

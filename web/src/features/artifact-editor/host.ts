@@ -21,7 +21,7 @@ export interface EditorHost {
 export interface EditorCaret extends QuoteSelector {
   edge?: 'start' | 'end'
   key?: string
-  format?: 'bold' | 'italic'
+  format?: 'bold' | 'italic' | 'select'
   scrollTop?: number
 }
 

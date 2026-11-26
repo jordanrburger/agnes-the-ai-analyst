@@ -20,6 +20,43 @@ describe('ArtifactFrame', () => {
     expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts')
   })
 
+  it('keeps the shown page until the next one loads when it swaps', async () => {
+    const view = (key: string) => (
+      <ArtifactFrame
+        title="Q3 review"
+        seed="a"
+        swap
+        loadKey={key}
+        load={() => Promise.resolve(`https://reader.example/p/x/w/${key}`)}
+      />
+    )
+    const { container, rerender } = render(view('1'))
+    await waitFor(() => expect(container.querySelector('iframe')).toBeTruthy())
+    act(() => {
+      container.querySelector('iframe')!.dispatchEvent(new Event('load'))
+    })
+    await waitFor(() =>
+      expect(container.querySelector('iframe')?.hasAttribute('data-shown')).toBe(true),
+    )
+    rerender(view('2'))
+    await waitFor(() => expect(container.querySelectorAll('iframe')).toHaveLength(2))
+    const [old, fresh] = Array.from(container.querySelectorAll('iframe')) as [
+      HTMLIFrameElement,
+      HTMLIFrameElement,
+    ]
+    expect(old.hasAttribute('data-shown')).toBe(true)
+    expect(old.hasAttribute('data-leaving')).toBe(true)
+    expect(fresh.hasAttribute('data-shown')).toBe(false)
+    act(() => {
+      fresh.dispatchEvent(new Event('load'))
+    })
+    await waitFor(() => expect(container.querySelectorAll('iframe')).toHaveLength(1))
+    expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+      'https://reader.example/p/x/w/2',
+    )
+    expect(container.querySelector('iframe')?.hasAttribute('data-shown')).toBe(true)
+  })
+
   it('says so and offers Open when nothing can be framed', async () => {
     render(
       <ArtifactFrame
