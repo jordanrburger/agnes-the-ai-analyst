@@ -551,7 +551,6 @@ class ChatSessionPgRepository:
     def list_profile_conversations(
         self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
     ) -> list[ChatSession]:
-        """Every live conversation with messages under one profile subject, newest first."""
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -708,7 +707,9 @@ class ChatSessionPgRepository:
             return set()
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"),
+                sa.text(
+                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"
+                ),
                 {"ids": list(session_ids), "email": user_email},
             ).all()
         return {r[0] for r in rows}

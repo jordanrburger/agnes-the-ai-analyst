@@ -1,5 +1,6 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { Archive, Plus, X } from 'lucide-react'
+import { AppLink } from '../../patterns/AppLink'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
@@ -14,6 +15,7 @@ export interface AskSheetProps {
   chatId: string | null
   chats: AskChat[]
   historyFailed?: boolean
+  hasOlder?: boolean
   onRetryHistory?: () => void
   onSelect: (id: string | null, agentId?: string | null) => void
   onForget: (id: string) => void
@@ -29,6 +31,7 @@ export function AskSheet({
   chatId,
   chats,
   historyFailed = false,
+  hasOlder = false,
   onRetryHistory,
   onSelect,
   onForget,
@@ -93,6 +96,11 @@ export function AskSheet({
               )}
             </span>
           ))}
+          {hasOlder && (
+            <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
+              Older conversations are in <AppLink href="/chats">All chats</AppLink>
+            </span>
+          )}
           {historyFailed && (
             <span
               role="status"

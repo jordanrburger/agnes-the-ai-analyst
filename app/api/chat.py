@@ -1748,6 +1748,9 @@ async def get_chats_overview(
     return await asyncio.to_thread(build_chats_list, request.app, user, look_next(request))
 
 
+_APP_ASK_TABS = 20
+
+
 @router.get(
     "/sessions",
     response_model=list[ChatSessionRow] | ChatSessionsPage,
@@ -1863,7 +1866,7 @@ def list_sessions(
                     else []
                 )
             else:
-                candidates = repo.list_profile_conversations(user["email"], profile, subject)
+                candidates = repo.list_profile_conversations(user["email"], profile, subject, _APP_ASK_TABS + 1)
             asked = [s for s in candidates if not session_audience.hidden_under_view_as(s, user)]
             return _project_sessions(user["id"], asked, {}, _subject_resolver(_resolve_session_subjects(asked, user)))
         if profile == ARTIFACT_DISCUSS_SLUG:

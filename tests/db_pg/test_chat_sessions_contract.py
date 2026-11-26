@@ -730,6 +730,29 @@ def test_app_ask_conversations_list_every_live_one_with_messages_newest_first(re
     assert found == ([] if _is_duckdb(repo) else [second.id, first.id])
 
 
+def test_an_app_ask_conversation_past_the_limit_is_left_out_of_the_list_but_still_found_by_id(repo):
+    made = []
+    for minutes in range(3):
+        s = repo.create_session(
+            user_email="fin@x.com", surface=Surface.WEB, profile="data-app-ask", profile_subject_id="cfo"
+        )
+        _seed_message(repo, s.id, datetime.now(UTC) + timedelta(minutes=minutes))
+        made.append(s)
+    listed = [s.id for s in repo.list_profile_conversations("fin@x.com", "data-app-ask", "cfo", 2)]
+    if _is_duckdb(repo):
+        assert listed == []
+        return
+    assert listed == [made[2].id, made[1].id]
+    oldest = repo.get_session(made[0].id)
+    assert oldest is not None
+    assert (oldest.user_email, oldest.profile, oldest.profile_subject_id, oldest.archived) == (
+        "fin@x.com",
+        "data-app-ask",
+        "cfo",
+        False,
+    )
+
+
 _INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
 
 

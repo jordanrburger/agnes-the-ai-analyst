@@ -133,7 +133,6 @@ _ASK_CONTEXT_LINE = re.compile(r"^About the [a-z]+ “[^\n]*” \([a-z_]+ id: [^
 
 
 def without_ask_context(user_message: str) -> str:
-    """The message without the "About the app “…” (data_app id: …)" line a page adds in front."""
     return _ASK_CONTEXT_LINE.sub("", user_message.lstrip(), count=1)
 
 

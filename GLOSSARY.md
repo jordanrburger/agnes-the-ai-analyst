@@ -1040,7 +1040,7 @@ How an App's access chip names whose data access the App uses: reads as you or a
 _Avoid_: Runs as, run-as user, data owner
 
 **App conversation** (an App):
-A conversation a person started in the Ask bar of an App opened inside Agnes. It is saved with their account and is private to them; the panel under the App shows their newest ones as tabs named after the question, and the address carries the open one as `?chat=<id>`. Archive takes one off the tabs, with Undo for ten seconds; it stays in the chat page's archived list. It also appears on the chat page with Asked in and the App's name.
+A conversation a person starts from the Ask bar of an App opened inside Agnes, kept with their account and private to them. It also appears among their chats, marked as asked in that App.
 _Avoid_: Ask chat, app chat history, delete (for archiving)
 
 ## Brain

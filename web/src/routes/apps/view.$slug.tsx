@@ -25,7 +25,11 @@ import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
 import { ShowConversationButton } from '../../features/data-app-view/ShowConversationButton'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
-import { askChatList, type AskChat } from '../../features/data-app-view/askHistory'
+import {
+  askChatList,
+  hasOlderAskChats,
+  type AskChat,
+} from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
 import { chatsApi } from '../../features/chats/api'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
@@ -245,12 +249,14 @@ function DataAppViewRoute() {
   }, [askChatId, lastQuestion, ask.agentId])
   const chats = askChatList(askSessions.data, seen, archived)
   const [openedFromLink, setOpenedFromLink] = useState(false)
-  const linkedChat = search.chat ?? null
+  const [linkedChat] = useState(() => search.chat ?? null)
   const linked = useQuery({
     queryKey: ['app-ask-linked', slug, linkedChat],
     queryFn: () => chatApi(api).appAskSession(slug, linkedChat ?? ''),
     enabled: canAsk && Boolean(linkedChat) && !openedFromLink,
     retry: false,
+    staleTime: 0,
+    gcTime: 0,
   })
   useEffect(() => {
     if (!linkedChat || openedFromLink) return
@@ -259,7 +265,7 @@ function DataAppViewRoute() {
       toast.error(humanError(linked.error))
       return
     }
-    if (!linked.isSuccess) return
+    if (!linked.isSuccess || !linked.isFetchedAfterMount || linked.isFetching) return
     setOpenedFromLink(true)
     const row = linked.data
     if (!row) {
@@ -283,18 +289,21 @@ function DataAppViewRoute() {
     linked.isError,
     linked.error,
     linked.isSuccess,
+    linked.isFetchedAfterMount,
+    linked.isFetching,
     linked.data,
     ask,
     navigate,
   ])
+  const chatInAddress = search.chat ?? null
   useEffect(() => {
     if (!openedFromLink && linkedChat) return
-    if ((askChatId ?? undefined) === (linkedChat ?? undefined)) return
+    if ((askChatId ?? undefined) === (chatInAddress ?? undefined)) return
     void navigate({
       search: ({ chat: _old, ...rest }) => (askChatId ? { ...rest, chat: askChatId } : rest),
       replace: true,
     })
-  }, [askChatId, linkedChat, openedFromLink, navigate])
+  }, [askChatId, chatInAddress, linkedChat, openedFromLink, navigate])
   const submit = (text: string) => {
     setLastQuestion(text)
     ask.ask(text)
@@ -535,6 +544,7 @@ function DataAppViewRoute() {
                     chatId={ask.chatId}
                     chats={chats}
                     historyFailed={askSessions.isError}
+                    hasOlder={hasOlderAskChats(askSessions.data)}
                     onRetryHistory={() => void askSessions.refetch()}
                     onSelect={ask.openChat}
                     onForget={(id) => forget.mutate(id)}

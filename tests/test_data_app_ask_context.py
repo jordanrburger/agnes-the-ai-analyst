@@ -162,7 +162,7 @@ def _list_app_asks(monkeypatch, *, can_view: bool, chat: str | None = None, link
 def test_app_ask_conversations_are_listed_for_someone_who_can_open_the_app(monkeypatch):
     result, repo = _list_app_asks(monkeypatch, can_view=True)
     assert result == []
-    repo.list_profile_conversations.assert_called_once_with("viewer@example.com", "data-app-ask", "cfo-daily-os")
+    repo.list_profile_conversations.assert_called_once_with("viewer@example.com", "data-app-ask", "cfo-daily-os", 21)
 
 
 def test_app_ask_conversations_answer_404_without_access_to_the_app(monkeypatch):
@@ -206,9 +206,7 @@ def test_a_linked_app_ask_conversation_resolves_outside_the_newest_page(monkeypa
         {"profile": "workflow-designer"},
     ],
 )
-def test_a_linked_app_ask_conversation_answers_nothing_when_it_is_not_a_live_one_about_the_app(
-    monkeypatch, overrides
-):
+def test_a_linked_app_ask_conversation_answers_nothing_when_it_is_not_a_live_one_about_the_app(monkeypatch, overrides):
     import app.api.chat as chat_api
 
     monkeypatch.setattr(chat_api, "_project_sessions", lambda uid, rows, *rest: [s.id for s in rows])

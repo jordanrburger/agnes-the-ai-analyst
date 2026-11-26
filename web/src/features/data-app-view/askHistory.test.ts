@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askChatList } from './askHistory'
+import { ASK_TABS, askChatList, hasOlderAskChats } from './askHistory'
 
 const SAVED = [
   { id: 'c2', title: 'Why did cash drop in October?', agent_id: 'a1' },
@@ -50,5 +50,27 @@ describe('askChatList', () => {
       new Set(),
     )
     expect(list.map((chat) => chat.title)).toEqual(['Why did cash drop?', 'Question about A “B” C'])
+  })
+
+  it('shows the newest tabs and says when older conversations were left out', () => {
+    const many = Array.from({ length: ASK_TABS + 1 }, (_, i) => ({ id: `c${i}`, title: `Q${i}` }))
+    expect(askChatList(many, [], new Set())).toHaveLength(ASK_TABS)
+    expect(hasOlderAskChats(many)).toBe(true)
+    expect(hasOlderAskChats(many.slice(0, ASK_TABS))).toBe(false)
+  })
+
+  it('falls back to the place when an older title was cut inside the page context', () => {
+    const list = askChatList(
+      [
+        { id: 't1', title: 'About the app “CFO Daily OS — Financials” (data_app i…' },
+        { id: 't2', title: 'About the app “CFO Daily OS — Monthly financials and cash…' },
+      ],
+      [],
+      new Set(),
+    )
+    expect(list.map((chat) => chat.title)).toEqual([
+      'Question about Financials',
+      'Question about Monthly financials and cash…',
+    ])
   })
 })
