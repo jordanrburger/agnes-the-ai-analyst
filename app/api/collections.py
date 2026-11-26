@@ -1565,13 +1565,13 @@ def _upsert_corpus_file_serialized(
     collection_id: str, upload: UploadFile, *, rejected_detail: dict | None = None, **fields: Any
 ) -> tuple[dict, bool, int] | None:
     storage_path = fields.get("storage_path")
-    with _corpus_file_write_lock:
+    with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
-        file_id, needs_processing, claims_purged = _upsert_corpus_file(collection_id, **fields)
+        file_id, needs_processing, claims_purged = _write_corpus_file(collection_id, **fields)
         cf_repo = corpus_files_repo()
         if rejected_detail is not None:
             cf_repo.set_status(file_id, status="rejected", detail=rejected_detail)
@@ -1602,21 +1602,20 @@ def _collection_write_lease(collection_id: str, managed_connection_id: str | Non
 
 
 def _record_storage_rejection(collection_id: str, filename: str, detail: object) -> dict | None:
-    with _corpus_file_write_lock:
+    with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
-        with _collection_write_lease(collection_id):
-            files = corpus_files_repo()
-            file_id = files.add(
-                corpus_id=collection_id,
-                filename=filename,
-                sha256="",
-                file_type=None,
-                size_bytes=None,
-                storage_path=None,
-            )
-            files.set_status(file_id, status="rejected", detail={"reason": f"storage_error:{detail}"})
-            return files.get(file_id)
+        files = corpus_files_repo()
+        file_id = files.add(
+            corpus_id=collection_id,
+            filename=filename,
+            sha256="",
+            file_type=None,
+            size_bytes=None,
+            storage_path=None,
+        )
+        files.set_status(file_id, status="rejected", detail={"reason": f"storage_error:{detail}"})
+        return files.get(file_id)
 
 
 def _write_corpus_file(

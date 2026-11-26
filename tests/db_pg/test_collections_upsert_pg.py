@@ -583,6 +583,35 @@ def _e2e_client(pg_engine_at_head, monkeypatch, tmp_path):
     return client, auth, cr.json()["id"]
 
 
+def test_manual_upload_with_one_postgres_worker_connection(pg_engine_at_head, monkeypatch, tmp_path):
+    import asyncio
+
+    from src import db_pg
+    from src.repositories import corpus_files_repo
+
+    monkeypatch.setenv("AGNES_PG_POOL_SIZE", "3")
+    monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+    monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+    monkeypatch.setattr(db_pg, "_reserved_loop", None)
+
+    async def reserve_for_app_loop():
+        db_pg.reserve_connections_for_running_loop()
+
+    asyncio.run(reserve_for_app_loop())
+    try:
+        client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
+        response = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files={"files": ("notes.md", b"# Notes", "text/markdown")},
+            headers=auth,
+        )
+        assert response.status_code == 201, response.text
+        [uploaded] = response.json()
+        assert corpus_files_repo().get(uploaded["file_id"])["filename"] == "notes.md"
+    finally:
+        db_pg.dispose()
+
+
 @pytest.mark.parametrize("reserve_while_storing", [False, True])
 def test_storage_rejection_respects_a_new_document_reservation(
     pg_engine_at_head, monkeypatch, tmp_path, reserve_while_storing

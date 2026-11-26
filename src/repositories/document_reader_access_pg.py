@@ -6,8 +6,10 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from threading import BoundedSemaphore, Lock, local
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
+from weakref import WeakKeyDictionary
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -67,6 +69,64 @@ class DocumentReaderRefresh:
     authority: dict[str, Any] | None = None
 
 
+@dataclass
+class _AdvisorySession:
+    connection: Connection
+    held: dict[str, bool]
+
+
+class _AdvisorySessions:
+    def __init__(self, engine: Engine) -> None:
+        from src.db_pg import _LOOP_RESERVED_CONNECTIONS, _resolve_pool_settings, create_pg_engine
+
+        size, overflow, timeout = _resolve_pool_settings()
+        self._timeout = max(timeout, 0)
+        self._slots = BoundedSemaphore(max(size + max(overflow, 0) - _LOOP_RESERVED_CONNECTIONS, 1))
+        self._engine = create_pg_engine(
+            engine.url,
+            poolclass=sa.pool.NullPool,
+            isolation_level="AUTOCOMMIT",
+            connect_args={"connect_timeout": max(timeout, 1)},
+        )
+        self._local = local()
+
+    @contextmanager
+    def session(self) -> Iterator[_AdvisorySession]:
+        from src.db_pg import statement_budget_ms
+
+        existing = getattr(self._local, "session", None)
+        if existing is not None:
+            yield existing
+            return
+        budget = statement_budget_ms()
+        timeout = self._timeout if budget is None else min(self._timeout, budget / 1000)
+        if not self._slots.acquire(timeout=timeout):
+            raise sa.exc.TimeoutError(f"No document reader lock connection was free after {timeout:g}s")
+        try:
+            with self._engine.connect() as connection:
+                session = _AdvisorySession(connection, {})
+                self._local.session = session
+                try:
+                    yield session
+                finally:
+                    del self._local.session
+        finally:
+            self._slots.release()
+
+
+_ADVISORY_SESSIONS: WeakKeyDictionary[Engine, _AdvisorySessions] = WeakKeyDictionary()
+_ADVISORY_SESSIONS_LOCK = Lock()
+
+
+def _advisory_sessions(engine: Engine) -> _AdvisorySessions:
+    with _ADVISORY_SESSIONS_LOCK:
+        sessions = _ADVISORY_SESSIONS.get(engine)
+        if sessions is None:
+            sessions = _AdvisorySessions(engine)
+            _ADVISORY_SESSIONS[engine] = sessions
+        return sessions
+
+
 class DocumentReaderAccessPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -75,19 +135,22 @@ class DocumentReaderAccessPgRepository:
     def _advisory_lock(self, key: str, *, shared: bool = False) -> Iterator[bool]:
         suffix = "_shared" if shared else ""
         params = {"key": key}
-        with self._engine.connect() as conn:
-            acquired = bool(
-                conn.execute(
-                    sa.text(f"SELECT pg_try_advisory_lock{suffix}(hashtextextended(:key, 0))"), params
-                ).scalar()
-            )
-            conn.commit()
+        with _advisory_sessions(self._engine).session() as session:
+            held = session.held.get(key)
+            if held is not None:
+                yield shared and held
+                return
+            conn = session.connection
+            acquired = conn.scalar(sa.text(f"SELECT pg_try_advisory_lock{suffix}(hashtextextended(:key, 0))"), params)
+            if not acquired:
+                yield False
+                return
+            session.held[key] = shared
             try:
-                yield acquired
+                yield True
             finally:
-                if acquired:
-                    conn.execute(sa.text(f"SELECT pg_advisory_unlock{suffix}(hashtextextended(:key, 0))"), params)
-                    conn.commit()
+                del session.held[key]
+                conn.execute(sa.text(f"SELECT pg_advisory_unlock{suffix}(hashtextextended(:key, 0))"), params)
 
     def refresh_lock(self, connection_id: str, user_id: str):
         return self._advisory_lock(f"document-reader-refresh:{connection_id}:{user_id}")
