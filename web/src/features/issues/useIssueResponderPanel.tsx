@@ -79,6 +79,7 @@ export function useIssueResponderPanel(
       resolving={resolve.isPending}
       onMarkDuplicate={(of, reason, version) => markDuplicate.mutate({ of, reason, version })}
       markingDuplicate={markDuplicate.isPending}
+      lookupReport={client.detail}
       onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
       awaitingReporterPending={awaiting.isPending}
       trackedNotice={trackedNotice}

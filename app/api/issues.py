@@ -414,6 +414,12 @@ class IssueTriageView(BaseModel):
     marks_duplicate: bool = Field(
         default=False, description="The caller can mark it a duplicate of another report now."
     )
+    duplicate_refusal: Literal["report_resolved", "not_triaged", "relink_pending", "withdraw_not_available"] | None = (
+        Field(
+            default=None,
+            description="Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
+        )
+    )
 
 
 class IssueQueueRow(BaseModel):

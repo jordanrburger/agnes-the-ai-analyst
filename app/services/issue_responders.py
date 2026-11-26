@@ -14,8 +14,12 @@ from src.issue_triage import (
     MOVE_REASSIGN,
     MOVE_TRIAGE,
     MOVE_UNSURE,
+    REFUSED_NOT_TRIAGED,
+    REFUSED_RELINK_PENDING,
+    REFUSED_RESOLVED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
+    REFUSED_WITHDRAW,
     REFUSED_WITHDRAW_PENDING,
     SUPPORT_MOVES,
     Responder,
@@ -296,20 +300,22 @@ def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[s
     ]
 
 
-def _marks_duplicate(
+def _duplicate_refusal(
     repo: Any,
     row: Mapping[str, Any],
     triage: Mapping[str, Any],
     relink: Mapping[str, Any] | None,
-) -> bool:
-    if row.get("status") == "resolved" or triage.get("state") == "waiting":
-        return False
+) -> str | None:
+    if row.get("status") == "resolved":
+        return REFUSED_RESOLVED
+    if triage.get("state") == "waiting":
+        return REFUSED_NOT_TRIAGED
     if relink is not None and relink["state"] == "sending":
-        return False
+        return REFUSED_RELINK_PENDING
     key = row.get("external_key")
     if not key or triage.get("responder_kind") == "support_tracker":
-        return True
-    return bool(repo.key_released(str(row["id"]), str(key)))
+        return None
+    return None if repo.key_released(str(row["id"]), str(key)) else REFUSED_WITHDRAW
 
 
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
@@ -331,6 +337,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     )
     relink = _relink_view(repo.relink(str(row["id"])))
     refused = relink is not None and relink["state"] == "refused"
+    refusal = _duplicate_refusal(repo, row, triage, relink)
     reassign_to = reassign_choices(
         rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
     )
@@ -338,7 +345,8 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         refused or repo.latest_release(str(row["id"])) is not None
     )
     return {
-        "marks_duplicate": _marks_duplicate(repo, row, triage, relink),
+        "marks_duplicate": refusal is None,
+        "duplicate_refusal": refusal,
         "state": triage["state"],
         "version": int(triage["version"]),
         "responder": responder_ref(responder) if responder else None,

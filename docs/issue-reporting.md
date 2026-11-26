@@ -930,7 +930,8 @@ participant tables themselves are not exposed.
 With responder queues on, a responder of a report, or an admin, marks it a
 **duplicate** of another report, its original, with a reason
 (`POST /api/issues/{id}/duplicate`, the Mark as duplicate form on the responder
-panel in `/me/issues`, `agnes issue duplicate <report> --of <original>
+panel in `/me/issues` and `/admin/issues`, which looks the original up with
+`GET /api/issues/{number}` and shows it before the mark, `agnes issue duplicate <report> --of <original>
 --reason ... --version N`, MCP `issue_mark_duplicate`). The reporter cannot mark
 their own report. The caller must also see the original and be allowed to add
 people to it (its reporter, a responder of it, or an admin;
@@ -941,7 +942,8 @@ duplicate answers `409 original_is_duplicate` (naming its original when the
 caller can see it), and a report other duplicates are tracked in cannot become a
 duplicate itself (`409 has_duplicates`: mark the other report a duplicate of it
 instead). `version` is the duplicate's `triage.version`, checked like a
-reassign.
+reassign. While it cannot be marked, `triage.duplicate_refusal` names the `409`
+the mark would answer, and the panel says why in place of the action.
 
 **What happens, in one transaction.**
 - The duplicate is resolved here with the note "Tracked in #N". Its reporter

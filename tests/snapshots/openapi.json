@@ -88383,6 +88383,24 @@
       "IssueTriageView": {
         "description": "Who has the report and how it got there. Only the report's responders and admins get it.",
         "properties": {
+          "duplicate_refusal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "report_resolved",
+                  "not_triaged",
+                  "relink_pending",
+                  "withdraw_not_available"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
+            "title": "Duplicate Refusal"
+          },
           "marks_duplicate": {
             "default": false,
             "description": "The caller can mark it a duplicate of another report now.",

@@ -587,6 +587,49 @@ describe('AdminIssuesPage responder controls', () => {
   })
 })
 
+describe('AdminIssuesPage duplicate mark', () => {
+  const DATA = { id: 'data', name: 'Data team', kind: 'group' }
+  const triage = (marks: boolean, refusal: string | null) => ({
+    state: 'decided',
+    version: 3,
+    responder: DATA,
+    moves: [],
+    reassign_to: [],
+    marks_duplicate: marks,
+    duplicate_refusal: refusal,
+  })
+
+  const open = async (detail: Record<string, unknown>) => {
+    mount(
+      {
+        'GET /api/admin/issues': () => json({ data: [{ ...OPEN_ONE, responder: DATA }], count: 1 }),
+        'GET /api/issues/i1': () => json(detail),
+      },
+      PILOT + '?report=i1',
+    )
+    return screen.findByRole('dialog')
+  }
+
+  it('offers the mark on a report a team the admin is not in holds', async () => {
+    const panel = await open({ ...DETAIL, triage: triage(true, null) })
+    expect(
+      await within(panel).findByRole('button', { name: 'Mark as duplicate…' }),
+    ).toBeInTheDocument()
+  })
+
+  it('says why a report cannot be marked a duplicate instead of hiding the action', async () => {
+    const panel = await open({
+      ...DETAIL,
+      external_key: 'TRACK-9',
+      triage: triage(false, 'withdraw_not_available'),
+    })
+    await within(panel).findByText(
+      'It can be marked a duplicate once support no longer holds TRACK-9.',
+    )
+    expect(within(panel).queryByRole('button', { name: 'Mark as duplicate…' })).toBeNull()
+  })
+})
+
 describe('AdminIssuesPage thread', () => {
   const THREAD = [
     { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },

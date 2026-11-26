@@ -1,6 +1,10 @@
 import { useState } from 'react'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Button, ButtonInline, Label, Select, Textarea, TextInput } from '@keboola/design'
+import { ApiError } from '../../api/errors'
+import { humanError } from '../../api/errorMessages'
 import { Note, Timestamp } from '../../patterns'
+import { statusBadge } from './columns'
 import { ResolveBox } from './IssueAdminPanel'
 import { PersonName } from './PersonName'
 import { PANEL } from './styles'
@@ -140,9 +144,63 @@ export interface IssueResponderPanelProps {
   resolving: boolean
   onMarkDuplicate: (of: string, reason: string, version: number) => void
   markingDuplicate: boolean
+  lookupReport: (ref: string) => Promise<IssueDetail>
   onAwaitingReporter: (waiting: boolean, version: number) => void
   awaitingReporterPending: boolean
   trackedNotice?: boolean
+}
+
+function duplicateUnavailable(detail: IssueDetail, triage: Triage): string | null {
+  switch (triage.duplicate_refusal) {
+    case 'not_triaged':
+      return 'It can be marked a duplicate once triage gives it to a team.'
+    case 'relink_pending':
+      return 'It can be marked a duplicate once support takes it again.'
+    case 'withdraw_not_available':
+      return (
+        'It can be marked a duplicate once support no longer holds ' + detail.external_key + '.'
+      )
+    default:
+      return null
+  }
+}
+
+function targetProblem(
+  detail: IssueDetail,
+  number: string | null,
+  target: UseQueryResult<IssueDetail, Error>,
+): string | undefined {
+  if (number === null) return 'Enter the number of the original report.'
+  const ref = '#' + number
+  if (target.isError) {
+    return target.error instanceof ApiError && target.error.status === 404
+      ? 'No report ' + ref + ' you can see.'
+      : 'Could not look up ' + ref + ': ' + humanError(target.error)
+  }
+  if (!target.data) return 'Looking up ' + ref + '…'
+  const original = target.data
+  if (original.id === detail.id) return 'That is this report.'
+  if (original.duplicate_of) {
+    const root = '#' + original.duplicate_of.number
+    return ref + ' is a duplicate of ' + root + ': mark this one a duplicate of ' + root + '.'
+  }
+  if (original.status === 'resolved') return ref + ' is resolved: pick an open report.'
+  return undefined
+}
+
+function DuplicateTarget({ original }: { original: IssueDetail }) {
+  const team = original.triage?.responder?.name
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1" id="iss-duplicate-target">
+      <span className="tw:text-sm tw:font-medium">
+        {'#' + original.number + ' · ' + original.title}
+      </span>
+      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+        {statusBadge(original, 'admin')}
+        {team ? <span className="tw:text-muted-foreground">{'Team: ' + team}</span> : null}
+      </span>
+    </div>
+  )
 }
 
 function MarkDuplicate({
@@ -150,11 +208,30 @@ function MarkDuplicate({
   triage,
   onMarkDuplicate,
   markingDuplicate,
-}: Pick<IssueResponderPanelProps, 'detail' | 'triage' | 'onMarkDuplicate' | 'markingDuplicate'>) {
+  lookupReport,
+}: Pick<
+  IssueResponderPanelProps,
+  'detail' | 'triage' | 'onMarkDuplicate' | 'markingDuplicate' | 'lookupReport'
+>) {
   const [open, setOpen] = useState(false)
   const [of, setOf] = useState('')
   const [reason, setReason] = useState('')
-  if (!triage.marks_duplicate) return null
+  const typed = of.trim().replace(/^#/, '')
+  const number = /^\d+$/.test(typed) ? typed : null
+  const target = useQuery({
+    queryKey: ['issue-duplicate-target', number],
+    queryFn: () => lookupReport(number!),
+    enabled: open && number !== null,
+    retry: false,
+  })
+  if (!triage.marks_duplicate) {
+    const why = duplicateUnavailable(detail, triage)
+    return why ? (
+      <p className="tw:text-sm tw:text-muted-foreground" id="iss-duplicate-unavailable">
+        {why}
+      </p>
+    ) : null
+  }
   if (!open) {
     return (
       <div>
@@ -164,7 +241,8 @@ function MarkDuplicate({
       </div>
     )
   }
-  const original = of.trim().replace(/^#/, '')
+  const problem = targetProblem(detail, number, target)
+  const original = problem === undefined ? target.data : undefined
   return (
     <div className="tw:flex tw:flex-col tw:gap-2" id="iss-duplicate">
       <Note tone="neutral" id="iss-duplicate-note">
@@ -182,7 +260,16 @@ function MarkDuplicate({
         onValueChange={setOf}
         placeholder="Report number, such as 42"
         inputMode="numeric"
+        aria-describedby="iss-duplicate-check"
       />
+      <div aria-live="polite" id="iss-duplicate-check">
+        {target.data && target.data.id !== detail.id ? (
+          <DuplicateTarget original={target.data} />
+        ) : null}
+        {number !== null && problem ? (
+          <p className="tw:text-sm tw:text-muted-foreground">{problem}</p>
+        ) : null}
+      </div>
       <Label htmlFor="iss-duplicate-reason">Reason</Label>
       <Textarea
         id="iss-duplicate-reason"
@@ -196,16 +283,10 @@ function MarkDuplicate({
           type="button"
           variant="secondary"
           disabled={markingDuplicate}
-          disabledReason={
-            !/^\d+$/.test(original)
-              ? 'Enter the number of the original issue.'
-              : reason.trim() === ''
-                ? 'Give a reason first.'
-                : undefined
-          }
-          onClick={() => onMarkDuplicate(original, reason.trim(), triage.version)}
+          disabledReason={problem ?? (reason.trim() === '' ? 'Give a reason first.' : undefined)}
+          onClick={() => original && onMarkDuplicate(original.id, reason.trim(), triage.version)}
         >
-          Mark as duplicate
+          {original ? 'Mark as duplicate of #' + original.number : 'Mark as duplicate'}
         </Button>
       </div>
     </div>
@@ -399,6 +480,7 @@ export function IssueResponderPanel({
   resolving,
   onMarkDuplicate,
   markingDuplicate,
+  lookupReport,
   onAwaitingReporter,
   awaitingReporterPending,
   trackedNotice = false,
@@ -424,6 +506,7 @@ export function IssueResponderPanel({
           triage={triage}
           onMarkDuplicate={onMarkDuplicate}
           markingDuplicate={markingDuplicate}
+          lookupReport={lookupReport}
         />
         <History triage={triage} holding={detail.answer_hold?.state === 'answering'} />
       </section>
