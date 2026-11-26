@@ -102,7 +102,6 @@ from app.chat.config import (
     ChatConfig,
     concurrency_cap_for,
     daily_spend_cap_for,
-    foundation_mcp_enabled,
     sandbox_rails_url,
 )
 from app.chat.context_clear import is_clear_command
@@ -1658,7 +1657,7 @@ _LOGIN_SCRUB_CACHE_SECONDS = 5.0
 
 
 def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[str, str]:
-    from src.computers.config import browser_enabled, screens_enabled, site_link_enabled
+    from src.computers.config import browser_enabled
 
     if not browser_enabled():
         return {}
@@ -1666,7 +1665,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     env = {"AGNES_COMPUTER_BROWSER": "1", "AGNES_COMPUTER_ID": str(computer["id"])}
     if sites:
         env["AGNES_COMPUTER_ALLOWED_SITES"] = ";".join(sites)
-    if sites and site_link_enabled():
+    if sites:
         from urllib.parse import quote
 
         from app.auth.public_url import shareable_origin
@@ -1677,7 +1676,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     from src.computers.logins import extension_env
 
     env.update(extension_env(computer))
-    if screens_enabled() and "AGNES_COMPUTER_LOGIN_TOKEN" in env:
+    if "AGNES_COMPUTER_LOGIN_TOKEN" in env:
         from src.computers.screens import profile_key
 
         env["AGNES_COMPUTER_SCREENS"] = "1"
@@ -6016,13 +6015,11 @@ class ChatManager:
             self._accepted_msg_ids.popitem(last=False)
 
     async def _fast_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import fast_conversation_allowed, fast_conversation_fresh, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -6044,13 +6041,11 @@ class ChatManager:
         return await self._preparation_owner_free(chat_id)
 
     async def _runtime_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import copilot_enabled, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -8055,8 +8050,6 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
             if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
                 env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
-        if not foundation_mcp_enabled():
-            env["AGNES_FOUNDATION_MCP"] = "0"
         from app.chat.tool_search import tool_search_enabled
 
         if tool_search_enabled():
@@ -8503,8 +8496,7 @@ class ChatManager:
         scopes["data_apps"] = "data_apps"
         if fixed:
             scopes["model"] = FAST_CONVERSATION_SCOPE
-        if foundation_mcp_enabled():
-            scopes["foundation_mcp"] = "foundation_mcp"
+        scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)
         if agent_id and _agent_uses_git_broker(agent_id):
             scopes["git"] = "git"

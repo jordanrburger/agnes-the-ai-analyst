@@ -36750,7 +36750,6 @@ export interface components {
             tables?: components["schemas"]["SourceTablesCell"] | null;
         };
         DataSourcesOverview: {
-            admin_uploads_shared: boolean;
             can_store_secrets: boolean;
             sources: components["schemas"]["DataSourceCard"][];
         };

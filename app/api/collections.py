@@ -50,7 +50,6 @@ from app.auth.access import (
     can_user_access_collection,
     can_user_edit_collection,
     collection_edit_refusal,
-    is_user_admin,
     require_collection_edit,
     unrestricted_admin_reaches,
 )
@@ -260,78 +259,6 @@ def _file_out(row: dict, source_url: str | None = None) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _maybe_auto_share_admin_upload(corpus_id: str, user: dict) -> str:
-    """Auto-share an admin's fresh Library upload to Everyone when
-    ``library.auto_share_admin_uploads`` is on; returns the collection's
-    resulting visibility (``"workspace"`` or ``"private"``).
-
-    Writes the same ordinary Everyone grant the share dialog would, so the
-    owner can revoke it per collection there — "auto" changes the default,
-    not the mechanics. Deliberately scoped to this creation path: the
-    chat-drop path (``app.corpus_ingest.create_single_file_artefact``) never
-    routes here, so an admin's ad-hoc chat file is not published.
-
-    A failed grant write must not fail the create — the collection then
-    stays private, and that is said out loud (``visibility: "private"`` in
-    the response plus a warning log) rather than silently reproducing the
-    "only admin sees the files" state this flag exists to prevent.
-    """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.switches import switch_value
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        # Restricted principal (co-session / agent-session): never an admin,
-        # so never an auto-share. Explicit per the PRINCIPAL_TYPES seam
-        # contract (app/auth/session_principal.py) — without this the same
-        # outcome would ride an accidental TypeError into the except below.
-        return "private"
-
-    try:
-        if not switch_value("library_auto_share_admin_uploads"):
-            return "private"
-        if not is_user_admin(user["id"]):
-            return "private"
-        from app.resource_types import ResourceType
-        from src.db import SYSTEM_EVERYONE_GROUP
-        from src.repositories import resource_grants_repo, user_groups_repo
-
-        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-        if not everyone:
-            logger.warning(
-                "auto_share_admin_uploads: %r group missing — collection %s left private",
-                SYSTEM_EVERYONE_GROUP,
-                corpus_id,
-            )
-            return "private"
-        from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
-
-        # Scoped, not group-held: the switch is called
-        # `library_auto_share_admin_uploads` and means the workspace, so the
-        # grant has to say the workspace rather than name a group that
-        # usually — but not always — holds it.
-        resource_grants_repo().ensure_grant(
-            everyone["id"],
-            ResourceType.COLLECTION.value,
-            corpus_id,
-            assigned_by=user["id"],
-            source=GRANT_SOURCE,
-            scope=SCOPE_EVERYONE,
-        )
-        logger.info(
-            "collection %s auto-shared to Everyone by admin %s (library.auto_share_admin_uploads)",
-            corpus_id,
-            user.get("email"),
-        )
-        return "workspace"
-    except Exception:
-        logger.warning(
-            "auto_share_admin_uploads: grant write failed — collection %s left private",
-            corpus_id,
-            exc_info=True,
-        )
-        return "private"
-
-
 @router.post("", status_code=201)
 async def create_collection(
     payload: CreateCollectionRequest,
@@ -342,13 +269,9 @@ async def create_collection(
     The corpus is owned by the creator (``created_by``) and is private to
     them — reachable via ownership without a ``resource_grants`` row (see
     ``can_access_collection``). Admins may additionally grant a corpus to
-    groups to share it. When the instance opts into
-    ``library.auto_share_admin_uploads``, a corpus created by an admin is
-    granted to the Everyone group at creation (workspace-visible, still
-    revocable in the share dialog).
+    groups to share it.
 
-    Returns the created collection object (id, slug, name, …) plus
-    ``visibility`` (``"workspace"`` when auto-shared, else ``"private"``).
+    Returns the created collection object (id, slug, name, …).
     ``slug`` is auto-generated from ``name`` when omitted, and an explicit
     ``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always
     resolves via ``/library/{slug}``; a collision on the unique slug index
@@ -391,9 +314,7 @@ async def create_collection(
     # starts here — the Library's upload flow creates the collection first, then
     # posts the files into it.
     mark_journey(user.get("id"), catalog_discovered=True)
-    out = _collection_out(row, None)
-    out["visibility"] = _maybe_auto_share_admin_upload(corpus_id, user)
-    return out
+    return _collection_out(row, None)
 
 
 def _accessible_corpus_ids(user) -> list[str]:

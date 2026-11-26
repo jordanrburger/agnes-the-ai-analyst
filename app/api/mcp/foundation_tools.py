@@ -3154,21 +3154,13 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not computers_on:
         hidden |= AGENT_COMPUTER_TOOL_NAMES
     try:
-        from src.computers.config import logins_enabled
-
-        logins_on = logins_enabled()
-    except Exception:  # noqa: BLE001
-        logins_on = False
-    if not logins_on:
-        hidden |= COMPUTER_LOGIN_TOOL_NAMES
-    try:
         from src.computers.config import browser_enabled
 
         browser_on = browser_enabled()
     except Exception:  # noqa: BLE001
         browser_on = False
     if not browser_on:
-        hidden |= COMPUTER_HAND_TOOL_NAMES
+        hidden |= COMPUTER_HAND_TOOL_NAMES | COMPUTER_LOGIN_TOOL_NAMES
     try:
         from app.chat.agent_conversations import topics_enabled
 

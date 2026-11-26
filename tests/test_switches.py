@@ -212,7 +212,7 @@ class TestRegistryIntegrity:
 
 
 class TestPortedFlagsAreUnchanged:
-    """PR1 must not change what any instance resolves. These pin the seven
+    """PR1 must not change what any instance resolves. These pin the
     flags' identity fields against the values they shipped with."""
 
     EXPECTED = {
@@ -228,17 +228,9 @@ class TestPortedFlagsAreUnchanged:
             "AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
             True,
         ),
-        # `default` is False since the #1656 audit follow-up (was
-        # grandfathered on); the config key and env var are what this class
-        # pins as unchanged.
-        "mcp_query_param_token": (
-            ("mcp", "allow_query_param_token"),
-            "AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN",
-            False,
-        ),
     }
 
-    def test_all_seven_are_present(self):
+    def test_all_are_present(self):
         assert {s.name for s in SWITCHES} >= set(self.EXPECTED)
 
     @pytest.mark.parametrize("name", sorted(EXPECTED))

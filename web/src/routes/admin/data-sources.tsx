@@ -187,7 +187,6 @@ function AdminDataSourcesRoute() {
           sources={overview.data?.sources ?? []}
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
           brand={bootstrap.instance.brand || 'Agnes'}
-          uploadsShared={overview.data?.admin_uploads_shared ?? false}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}

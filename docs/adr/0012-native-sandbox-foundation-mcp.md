@@ -99,10 +99,8 @@ token's subject only, the same way a read-only view-as narrows them.
   guarantee, so the server decides
   ([ADR 0019](0019-chat-admin-delegation.md),
   [`RBAC.md`](../RBAC.md#admin-rights-in-a-chat)).
-- An admin can turn the surface off on a running instance with
-  `chat.foundation_mcp_enabled` (default on, no restart). Off, the broker route
-  answers 404 `foundation_mcp_disabled`, and sessions spawned afterwards get no
-  `foundation_mcp` ticket and no `agnes-foundation` server; a session already
-  running keeps the server listed but every call to it is refused.
+- The surface was first behind a default-on kill switch,
+  `chat.foundation_mcp_enabled`. The switch was removed in the 2026-11 switch
+  cleanup: the surface is always on.
 - The wallet's reported transport (`X-Agnes-Transport`) labels this client
   `native`, as it does the runner's own wallet tools.
