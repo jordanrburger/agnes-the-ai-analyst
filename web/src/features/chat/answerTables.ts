@@ -203,6 +203,30 @@ const answerRows = (answer: string, need: number): string[][] => {
   ]
 }
 
+const figuresOf = (blocks: readonly ViewBlock[]): number[] =>
+  blocks.flatMap((block): number[] => {
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => figuresOf(tab.blocks))
+    if (block.type === 'section') return figuresOf(block.blocks)
+    if (block.type === 'metrics')
+      return block.items.flatMap((item) => (typeof item.value === 'number' ? [item.value] : []))
+    if (block.type === 'table')
+      return block.rows.flatMap((row) =>
+        Object.values(row).filter((v): v is number => typeof v === 'number'),
+      )
+    if (block.type === 'chart')
+      return block.data.flatMap((row) =>
+        Object.values(row).filter((v): v is number => typeof v === 'number'),
+      )
+    return []
+  })
+
+const viewShows = (answer: string, value: number) =>
+  splitViews(answer).some(
+    (piece) =>
+      piece.kind === 'view' &&
+      figuresOf(parseView(piece.source)?.view.blocks ?? []).some((figure) => figure === value),
+  )
+
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
   const values = firstValues(table)
@@ -297,6 +321,7 @@ export const answerExtras = (
     })
     for (const { part, table } of found) {
       const number = found.length === 1 && isDataLookup(part) ? keyNumberOf(table) : null
+      if (number && viewShows(answer, number.value)) continue
       if (number)
         shown.push({
           kind: 'number',

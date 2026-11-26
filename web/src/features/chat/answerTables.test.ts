@@ -120,6 +120,12 @@ describe('answer tables', () => {
     expect(both.get('s1')?.map((extra) => extra.kind)).toEqual(['table'])
     const alone = answerExtras([{ key: 's1', parts: [count] }], 'There are 1,204.')
     expect(alone.get('s1')?.[0]).toMatchObject({ kind: 'number', value: 1204 })
+    const metrics = (value: number) =>
+      `There are 1,204.\n\n\`\`\`agnes-view\n${JSON.stringify({ blocks: [{ type: 'metrics', items: [{ label: 'Sessions', value }] }] })}\n\`\`\``
+    expect(answerExtras([{ key: 's1', parts: [count] }], metrics(1204)).get('s1')).toBeUndefined()
+    expect(answerExtras([{ key: 's1', parts: [count] }], metrics(99)).get('s1')?.[0]?.kind).toBe(
+      'number',
+    )
     const record = lookup(
       { columns: ['month', 'mrr'], rows: [['2026-10', 5]] },
       { tool_use_id: 'm' },
