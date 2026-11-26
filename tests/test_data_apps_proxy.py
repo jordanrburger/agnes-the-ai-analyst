@@ -512,6 +512,32 @@ def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner
     assert fake_runner.up_calls  # wake fired exactly once
 
 
+def test_the_waking_page_names_the_app_and_wears_the_agnes_look(client_granted, fake_runner, sleeping_app):
+    r = client_granted.get("/apps/s/", headers={"accept": "text/html"})
+    assert r.status_code == 503
+    assert "<title>Starting S…</title>" in r.text
+    assert 'const NAME = "S";' in r.text
+    assert 'href="/static/css/design-tokens.css' in r.text
+    assert "const WOKE = true;" in r.text
+    assert 'const APP_PAGE_URL = "/apps/detail/s";' in r.text
+
+
+def test_the_waking_page_skips_agnes_styles_on_a_subdomain_with_no_known_origin(monkeypatch):
+    import app.auth.public_url as pinned_mod
+    import app.instance_config as public_url_mod
+    from app.api.data_apps_proxy import _waking_stylesheets
+
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: None, raising=True)
+    monkeypatch.setattr(pinned_mod, "pinned_public_base_url", lambda: None, raising=True)
+
+    class _Req:
+        scope = {"agnes_data_app_subdomain": "s"}
+
+    assert _waking_stylesheets(_Req()) == []
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "https://agnes.example.com/", raising=True)
+    assert all(href.startswith("https://agnes.example.com/static/css/") for href in _waking_stylesheets(_Req()))
+
+
 def _grace_ms_in(page: str) -> int:
     """The give-up horizon the holding page was actually handed, in seconds."""
     import re as _re
@@ -642,8 +668,8 @@ def test_holding_page_bounds_each_readiness_request_and_counts_http_errors(clien
     assert "if (!r.ok) throw" in r.text
     assert 'if (j.state === "error")' in r.text
     # A terminal state must not be announced under the still-starting heading.
-    assert '"App failed to start"' in r.text
-    assert "Still starting" in r.text  # kept for the genuinely slow cases
+    assert "couldn’t start" in r.text
+    assert "is taking longer than usual" in r.text  # kept for the genuinely slow cases
 
 
 def test_holding_page_bounds_its_retry_on_the_servers_own_start_grace(
@@ -984,6 +1010,15 @@ def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):
     assert r.status_code == 200
     assert r.json() == {"state": "deploying", "ready": False}
     assert data_apps_repo().get_by_slug("dep2")["state"] == "deploying"
+
+
+def test_a_deploy_in_progress_does_not_claim_the_app_was_asleep(client_granted, fake_runner):
+    _create_app_row(slug="dep3", state="deploying")
+    fake_runner._status = {"container": "starting", "ready": False}
+
+    r = client_granted.get("/apps/dep3/", headers={"accept": "text/html"})
+    assert r.status_code == 503
+    assert "const WOKE = false;" in r.text
 
 
 # ---------------------------------------------------------------------------

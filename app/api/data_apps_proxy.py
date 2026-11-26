@@ -678,16 +678,44 @@ def _readiness_poll_url(request: Request, slug: str) -> str:
     is configured, instead of relying on this function alone to prevent the
     loop.
     """
+    return f"{_agnes_origin(request) or ''}/api/data-apps/{slug}/readiness"
+
+
+def _agnes_origin(request: Request) -> str | None:
     if not request.scope.get("agnes_data_app_subdomain"):
-        return f"/api/data-apps/{slug}/readiness"
+        return ""
     from app.auth.public_url import pinned_public_base_url
     from app.instance_config import get_public_url
 
-    base = (get_public_url() or pinned_public_base_url() or "").rstrip("/")
-    return f"{base}/api/data-apps/{slug}/readiness" if base else f"/api/data-apps/{slug}/readiness"
+    return (get_public_url() or pinned_public_base_url() or "").rstrip("/") or None
 
 
-def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_seconds: int) -> Response:
+def _app_page_url(request: Request, slug: str) -> str | None:
+    origin = _agnes_origin(request)
+    return None if origin is None else f"{origin}/apps/detail/{slug}"
+
+
+_WAKING_STYLESHEETS = ("css/design-tokens.css", "css/look-next.css", "css/color-scales.css", "css/color-roles.css")
+
+
+def _waking_stylesheets(request: Request) -> list[str]:
+    origin = _agnes_origin(request)
+    if origin is None:
+        return []
+    from app.web.static_assets import static_url
+
+    return [f"{origin}{static_url(path)}" for path in _WAKING_STYLESHEETS]
+
+
+def _waking_response(
+    request: Request,
+    slug: str,
+    accepts_json: bool,
+    *,
+    grace_seconds: int,
+    app_name: str | None = None,
+    woke: bool = True,
+) -> Response:
     """The holding page (or its JSON equivalent).
 
     ``grace_seconds`` is the page's give-up horizon, decided by the caller
@@ -700,6 +728,7 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
     """
     if accepts_json:
         return JSONResponse({"status": "waking"}, status_code=503)
+    from app.instance_config import get_instance_theme
     from app.web.shell_templates import templates
 
     return templates.TemplateResponse(
@@ -707,6 +736,11 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
         "data_app_waking.html",
         {
             "slug": slug,
+            "app_name": app_name,
+            "woke": woke,
+            "app_page_url": _app_page_url(request, slug),
+            "instance_theme": get_instance_theme(),
+            "stylesheets": _waking_stylesheets(request),
             "readiness_url": _readiness_poll_url(request, slug),
             "start_grace_seconds": max(0, int(grace_seconds)),
             # The states this proxy would still serve from. The readiness
@@ -1155,13 +1189,24 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 # an error the caller would have to redeploy away.
                 await _trigger_wake(row)
                 # Wake just triggered: the boot starts now, so the full window.
-                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+                return _waking_response(
+                    request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+                )
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
-                return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+                return _waking_response(
+                    request,
+                    slug,
+                    accepts_json,
+                    grace_seconds=_remaining_start_grace(row),
+                    app_name=row.get("name"),
+                    woke=False,
+                )
             if comes_back_on_wake(status):
                 await _restart_gone(row)
-                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+                return _waking_response(
+                    request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+                )
             if container is not None:
                 detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(
@@ -1174,21 +1219,28 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     if state == "sleeping":
         await _trigger_wake(row)
         # Wake just triggered: the boot starts now, so the full window.
-        return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+        return _waking_response(
+            request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+        )
 
     if state == "deploying":
         # The deploy started before this page load; hand over what is left of
         # its window, not a fresh one per viewer.
-        return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+        return _waking_response(
+            request,
+            slug,
+            accepts_json,
+            grace_seconds=_remaining_start_grace(row),
+            app_name=row.get("name"),
+            woke=row.get("state_detail") == "waking",
+        )
 
     if state in ("stopped", "created"):
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
         if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
-            recovered = await _serve_if_listening_again(
-                request, slug, path, row, user, via_preview, credential_claims
-            )
+            recovered = await _serve_if_listening_again(request, slug, path, row, user, via_preview, credential_claims)
             if recovered is not None:
                 return recovered
         return _error_response(row)

@@ -64,6 +64,9 @@ const ASK_LEAVE_COPY = {
 }
 
 const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
+const WAKING_STATES = new Set(['sleeping', 'deploying'])
+const WAKING_POLL_MS = 3000
+const WAKING_POLL_LIMIT = 150
 
 function DataAppViewRoute() {
   const { slug } = Route.useParams()
@@ -81,6 +84,10 @@ function DataAppViewRoute() {
     queryKey: DETAIL_QUERY_KEY(slug),
     queryFn: () => (on ? client.get(slug) : Promise.reject(new ApiError('Not found', 404, []))),
     retry: on ? 1 : false,
+    refetchInterval: (q) =>
+      WAKING_STATES.has(q.state.data?.state ?? '') && q.state.dataUpdateCount <= WAKING_POLL_LIMIT
+        ? WAKING_POLL_MS
+        : false,
   })
   const app = query.data
   const servable =
@@ -244,7 +251,12 @@ function DataAppViewRoute() {
 
   return (
     <ViewerPage
-      query={query}
+      query={{
+        data: query.data,
+        isPending: query.isPending,
+        isError: query.isError && !query.data,
+        error: query.error,
+      }}
       bar={(entity) => {
         const state = appState(entity)
         return {
