@@ -1509,7 +1509,7 @@ def test_cursor_pages_bypass_the_shared_dispatch_and_numbered_pages_do_not():
 
 def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
     forward, calls = _client()
-    dispatch = SharedDispatch(_signed_in, max_bytes=3)
+    dispatch = SharedDispatch(_signed_in, max_bytes=120)
 
     async def scenario():
         for args in ({"page": 1}, {"page": 1}, {"page": 2}, {"page": 2}):
@@ -1519,3 +1519,4 @@ def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
 
     asyncio.run(scenario())
     assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}, {"page": 2}, {"page": 1}]
+    assert len(dispatch._calls) == 1

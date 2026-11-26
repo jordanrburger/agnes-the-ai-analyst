@@ -44,8 +44,9 @@ PLAIN_SQL = "SELECT SUM(amount) AS total FROM subs WHERE amount > $n"
 BAD = PassthroughOutcome(UPSTREAM_ERROR, "upstream_failed", "down", source_id="src-gh")
 
 
-def _input(tool: str = "search_issues") -> dict:
+def _input(tool: str = "search_issues", **extra) -> dict:
     return {
+        **extra,
         "name": "issues",
         "source": "github",
         "tool": tool,
@@ -419,10 +420,10 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
     assert upstream.calls == []
 
 
-def _second_query(joined, tool: str = "search_prs") -> None:
+def _second_query(joined, tool: str = "search_prs", **extra) -> None:
     from src.semantic import certified_query as binder
 
-    stored = query_inputs.stored(query_inputs.normalize_inputs([_input(tool)]))
+    stored = query_inputs.stored(query_inputs.normalize_inputs([_input(tool, **extra)]))
     specs = binder.normalize_parameters([{"name": "n", "type": "int"}])
     snapshot = binder.definition_snapshot(binder.parse_template(SQL).canonical_sql(), specs, None, stored)
     second = joined["repo"].create(
@@ -724,19 +725,26 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
     assert run_dispatch.active() is None
 
 
+@pytest.mark.parametrize(
+    ("paging", "upstream_calls"),
+    [({}, 1), ({"paging": {"cursor_arg": "after", "next_cursor_path": "next"}}, 2)],
+    ids=["shared", "cursor_paged_unshared"],
+)
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
-    svc, repos, live, joined, registry, runner, monkeypatch
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, upstream_calls
 ):
     from app.services import passthrough_call
     from connectors.mcp.client import ToolCallResult
     from src.artifacts import mcp_fetch
 
-    _second_query(joined, tool="search_issues")
+    if paging:
+        joined["check"](joined["recertify"](SQL, inputs=[_input(**paging)]))
+    _second_query(joined, tool="search_issues", **paging)
     pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
     sent: list = []
     charged: list = []
     audited: list = []
-    answer = json.dumps({"items": [{"id": 900001}]})
+    answer = json.dumps({"items": [{"id": 900001}], "next": None})
 
     async def call_tool_async(source, tool_name, arguments=None, **kwargs):
         sent.append((tool_name, kwargs["caller_user_id"]))
@@ -754,6 +762,6 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
     monkeypatch.setattr(passthrough_call, "_audit_call", lambda ctx, tool_id, *_a: audited.append(tool_id))
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
-    assert sent == [("search_issues", VIEWER["id"])]
+    assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
     assert len(charged) == 2 and audited == ["t-search_issues"] * 2
     assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2
