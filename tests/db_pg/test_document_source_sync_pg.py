@@ -20,14 +20,13 @@ CORPUS_ID = "col_wiki"
 EARLIER = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 
 
-@pytest.fixture
-def repos(pg_engine_at_head, monkeypatch, tmp_path):
-    with pg_engine_at_head.begin() as conn:
+def _use_repos(engine, monkeypatch, tmp_path):
+    with engine.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": CORPUS_ID, "slug": "wiki", "name": "Wiki", "by": "u"},
         )
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(engine.url))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db_pg as db_pg
 
@@ -39,7 +38,11 @@ def repos(pg_engine_at_head, monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def indexed(repos, monkeypatch):
+def repos(pg_engine_at_head, monkeypatch, tmp_path):
+    return _use_repos(pg_engine_at_head, monkeypatch, tmp_path)
+
+
+def _fake_indexing(repos, monkeypatch):
     seen: list[str] = []
 
     def fake_ingest_file(file_id, *, preloaded_text=None, image_count=0):
@@ -49,6 +52,11 @@ def indexed(repos, monkeypatch):
 
     monkeypatch.setattr("src.ingest.runner.ingest_file", fake_ingest_file)
     return seen
+
+
+@pytest.fixture
+def indexed(repos, monkeypatch):
+    return _fake_indexing(repos, monkeypatch)
 
 
 def _doc(stable_id: str, markdown: str, **extra) -> IncomingDocument:
@@ -1523,7 +1531,7 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
 
 
 def test_managed_collection_retirement_waits_for_projection_writers_and_drains_legacy_index(
-    repos, indexed, monkeypatch, pg_engine_at_head
+    pg_engine, monkeypatch, tmp_path
 ):
     from alembic import command
     from fastapi import HTTPException
@@ -1532,6 +1540,10 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     from app.worker.kinds import _run_collections_purge
     from tests.db_pg.test_alembic_roundtrip import _alembic_config
 
+    cfg = _alembic_config(str(pg_engine.url))
+    command.upgrade(cfg, "head")
+    repos = _use_repos(pg_engine, monkeypatch, tmp_path)
+    indexed = _fake_indexing(repos, monkeypatch)
     repos.users_repo().create("u", "owner@example.org", "Owner")
     repos.source_connections_repo().create(
         id="managed", name="Managed", source_type="google_drive_documents", config={}
@@ -1550,7 +1562,6 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     assert access.publish(
         refresh, {file_id: file["sha256"]}, None, verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
     )
-    cfg = _alembic_config(str(pg_engine_at_head.url))
     with pytest.raises(RuntimeError, match="Retire managed document Collections"):
         command.downgrade(cfg, "0654_issue_comment_automated")
     assert access.visible_file_ids("managed", "u") == {file_id}
@@ -1574,10 +1585,10 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     assert repos.file_corpora_repo().get(CORPUS_ID) is None
     assert repos.corpus_files_repo().get(file_id) is None
     assert chunks.list_for_corpus(CORPUS_ID) == []
-    with pg_engine_at_head.connect() as conn:
+    with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM corpus_file_sources")).scalar_one() == 0
     command.downgrade(cfg, "0654_issue_comment_automated")
-    with pg_engine_at_head.connect() as conn:
+    with pg_engine.connect() as conn:
         assert not sa.inspect(conn).has_table("document_source_collections")
 
 
