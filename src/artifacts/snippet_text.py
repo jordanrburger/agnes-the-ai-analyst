@@ -117,10 +117,10 @@ def _balanced(text: str) -> str:
     return "".join(out)
 
 
-def plain_markdown(text: str | None) -> str:
+def plain_markdown(text: str | None, limit: int | None = MAX_INPUT_CHARS) -> str:
     if not text:
         return ""
-    out = _without_comments(text)[:MAX_INPUT_CHARS]
+    out = _without_comments(text)[:limit]
     lines = [kept for kept in (_line(line) for line in out.splitlines()) if kept is not None]
     out = "\n".join(lines)
     out = _LINK.sub(r"\1", out)

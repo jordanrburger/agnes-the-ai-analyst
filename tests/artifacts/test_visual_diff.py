@@ -58,6 +58,17 @@ def test_changed_table_cell():
     assert changed_keys(new, BASE) == ["120"]
 
 
+def test_changed_text_in_a_card_box():
+    old = '<div class="kpi"><div><b>42 days</b> Median cycle</div><div><b>31</b> Deals</div></div>'
+    new = old.replace("42 days", "39 days")
+    assert block_texts(new) == ["39 days Median cycle", "31 Deals"]
+    assert changed_keys(new, old) == ["39 days Median cycle"]
+
+
+def test_box_with_blocks_inside_is_not_its_own_block():
+    assert block_texts("<div><p>One</p><section><h2>Two</h2></section></div>") == ["One", "Two"]
+
+
 def test_keys_are_truncated():
     long = "x" * 1000
     keys = changed_keys(f"<p>{long}</p>", "")
@@ -136,3 +147,11 @@ def test_changed_number_in_a_sentence_marks_only_that_word():
 def test_rewritten_block_has_no_word_marks():
     new = BASE.replace("<li>South</li>", "<li>Entirely different wording here</li>")
     assert changed_words(new, BASE) == {}
+
+
+def test_a_block_around_one_block_with_the_same_text_counts_once():
+    assert block_texts("<blockquote><p>Escalate</p></blockquote>") == ["Escalate"]
+    old = "<table><tr><td><div>42 days</div></td></tr></table><ul><li><p>Ship it</p></li></ul>"
+    new = old.replace("42 days", "39 days")
+    assert block_texts(new) == ["39 days", "Ship it"]
+    assert changed_keys(new, old) == ["39 days"]

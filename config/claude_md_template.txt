@@ -1441,7 +1441,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card opens a secure form, and the secret never reaches you.
 - A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.
-{% endif %}
+{{ agent_chat_setup.card_rails }}{% endif %}
 
 ## Personal instructions
 

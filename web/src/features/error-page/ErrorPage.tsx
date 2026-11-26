@@ -7,6 +7,7 @@ import { RequestPackageAccess } from '../package-access/RequestPackageAccess'
 import { AppLink } from '../../patterns/AppLink'
 import { useCopy } from '../../patterns/useCopy'
 import { StateView, type ViewState } from '../../patterns/StateView'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 
 const STATE: Record<PageError['tone'], ViewState> = {
   gone: 'not_found',
@@ -53,8 +54,7 @@ export function ErrorPage({ error, api }: { error: PageError; api?: ApiClient })
     )
   } else if (reason?.kind === 'artifact_unavailable') {
     title = 'You can’t open this artifact'
-    message =
-      'It may be private, or it may have been deleted. If someone sent you this link, you can request access.'
+    message = `It may be private, or it may have been deleted. ${CUT_LINK_HINT} If someone sent you this link, you can request access.`
     action = (
       <>
         {linkButton(

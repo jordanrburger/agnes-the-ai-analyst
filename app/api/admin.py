@@ -5432,6 +5432,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "collections",
     "backup",
     "telemetry",
     "certified_queries",
@@ -5857,6 +5858,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
+    "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -8889,6 +8891,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every run. Also list any table that references a skipped table through a "
                 "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
                 "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+            ),
+        },
+    },
+    "collections": {
+        "search_any_term_max_terms": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many words of a question the second, any-word pass of a Collections search may use "
+                "when the all-words pass finds too little. The default, 8, uses the first eight different words of "
+                "the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest "
+                "of the first 64 different words of the question instead. Common filler words are left out in both cases. Lower it on an instance with a very large corpus, "
+                "where a long question runs past the 10 second limit of that pass. Applies to every search "
+                "that uses the Collections index, including the documents gathered for monitored "
+                "indicators. Postgres only. Read on every search, so a save applies at once."
             ),
         },
     },
@@ -12865,6 +12882,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "settings_card_outcomes": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_card_outcomes", False),
+            "hint": (
+                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
+                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -13005,6 +13030,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Unset, it follows the new look: whoever sees the new look gets Home. "
                 "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
+            ),
+        },
+        "home_focus_layout_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members get Home in one column while home_focus_layout is on. "
+                "Empty means everyone. Names are case-insensitive; a name with no matching group is "
+                "ignored. Read on every page load."
             ),
         },
         "home_numbers_guided_add": {
@@ -24040,11 +24075,7 @@ def policy_builder_columns(
     # found" and only surfacing the real reason once a compile is attempted.
     base_rows, columns_error = _policy_builder_schema_columns(table_id, row, conn, bq)
 
-    # A profile may be keyed by the registry id or the table name depending
-    # on when/how it was saved (mirrors `catalog.py::get_table_profile`'s own
-    # `repo.get(table_name)` lookup -- profiles are keyed by whichever the
-    # caller passed at save time, historically the name).
-    profile = profile_repo().get(table_id) or profile_repo().get(name)
+    profile = profile_repo().get(table_id)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
     # No profile yet -- kick off a one-table on-demand background profile

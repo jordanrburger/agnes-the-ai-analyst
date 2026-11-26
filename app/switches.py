@@ -709,6 +709,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="settings_card_outcomes",
+        purpose="rollout",
+        issue=8056,
+        introduced="2026-11-23",
+        config_keys=("features", "settings_card_outcomes"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent learns what happened to the settings cards it proposed in a chat: at the start of the next "
+            "turn there it is told which were applied, declined, undone, failed or expired, wherever they were "
+            "decided, so it stops calling an applied change pending. In the owner's live turn it can withdraw a "
+            "card it proposed by mistake in the same chat (agent_settings_withdraw, which never applies "
+            "anything); the card then shows Withdrawn. It says a pending change waits for the person's OK on "
+            "the card and never that it is saved or set up. Off: no outcome note, no withdraw, wording as before."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -1075,6 +1096,26 @@ SWITCHES: tuple[Switch, ...] = (
             "in plain words what a person can do when there is nothing to pick, and asking Agnes to "
             "track a number is typed inside the dialog and opens a chat that is already working on "
             "it. Off: the dialog and Start here behave as before. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="home_focus_layout",
+        purpose="rollout",
+        introduced="2026-11-16",
+        issue=6491,
+        config_keys=("features", "home_focus_layout"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Home in one reading column where Agnes speaks first: one Up next list of what needs "
+            "you today (findings, decisions, approvals, agents, meetings and due tasks), then your "
+            "numbers and your recent work. Off: Home keeps its rows of half and full width "
+            "sections. On, features.home_focus_layout_groups narrows it to members of those groups "
+            "(empty means everyone). Needs home_dashboard on. Hides UI only."
         ),
     ),
     Switch(
@@ -4580,7 +4621,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
             "Also ranks by meaning over heading sections, with the embedding model under search.embeddings or, when none is set, "
-            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
+            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts and the reader's Similar sections for a selected passage."
         ),
     ),
     Switch(

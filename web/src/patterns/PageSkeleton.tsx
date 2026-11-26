@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { usePaneHost } from './PaneHost'
 import './patterns.css'
 
-export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder'
+export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder' | 'home'
 
 export interface PageSkeletonProps {
   kind?: PageSkeletonKind
@@ -65,7 +65,42 @@ function Field() {
   )
 }
 
+function Home() {
+  return (
+    <div className="page-skeleton__home">
+      <div className="page-skeleton__home-head">
+        <Bar slot="title" height="md" />
+        <Bar slot="date" />
+      </div>
+      <div className="page-skeleton__home-ask" />
+      <div className="page-skeleton__home-chips">
+        {[0, 1].map((chip) => (
+          <div className="page-skeleton__home-chip" key={chip} />
+        ))}
+      </div>
+      <div className="page-skeleton__home-section">
+        <Bar slot="heading" height="md" />
+        <div className="page-skeleton__home-lanes">
+          <div className="page-skeleton__home-tile" data-lane="needs" />
+          <div className="page-skeleton__home-side">
+            <div className="page-skeleton__home-tile" data-lane="side" />
+          </div>
+        </div>
+      </div>
+      <div className="page-skeleton__home-section">
+        <Bar slot="heading" height="md" />
+        <div className="page-skeleton__home-tiles">
+          {[0, 1, 2, 3].map((tile) => (
+            <div className="page-skeleton__home-tile" key={tile} />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Body({ kind, single }: { kind: PageSkeletonKind; single: boolean }) {
+  if (kind === 'home') return <Home />
   if (kind === 'detail' && single)
     return (
       <div className="page-skeleton__main">
@@ -147,7 +182,7 @@ export function PageSkeleton({
       <div aria-hidden="true" className={nav ? 'page-skeleton__with-nav' : undefined}>
         {nav && <div className="page-skeleton__nav" />}
         <div className={nav ? 'page-skeleton__article' : undefined}>
-          {!host && <Header />}
+          {!host && kind !== 'home' && <Header />}
           <Body kind={kind} single={single} />
         </div>
       </div>

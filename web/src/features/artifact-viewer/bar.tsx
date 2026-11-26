@@ -184,6 +184,11 @@ function sharingOf(artifact: ArtifactView, publicLinks: boolean) {
   }
 }
 
+export function onlyOwnerCanOpen(artifact: ArtifactView, publicLinks: boolean): boolean {
+  const { level, people } = sharingOf(artifact, publicLinks)
+  return level === 'private' && !people
+}
+
 function peopleWord(count: number): string {
   return pluralize(count, 'person', 'people')
 }

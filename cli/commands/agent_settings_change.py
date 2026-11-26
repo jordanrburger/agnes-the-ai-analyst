@@ -10,7 +10,7 @@ import typer
 from cli.client import api_get, api_post
 from cli.error_render import render_error
 
-settings_change_app = typer.Typer(help="Review, confirm, decline or undo settings changes your agents made from chat.")
+settings_change_app = typer.Typer(help="Review and decide settings changes your agents made from chat.")
 
 BASE = "/api/v1/agent-settings-changes"
 
@@ -22,6 +22,7 @@ class StatusChoice(StrEnum):
     undone = "undone"
     expired = "expired"
     failed = "failed"
+    withdrawn = "withdrawn"
 
 
 def _fail(resp) -> None:
@@ -170,3 +171,15 @@ def undo(
 
     Needs a full-surface personal token, since going back can widen what an agent may do."""
     _act(change_id, "undo", as_json)
+
+
+@settings_change_app.command("withdraw")
+def withdraw(
+    change_id: str = typer.Argument(..., help="Id of a pending change proposed in this chat"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Withdraw a change the agent proposed by mistake in this chat; nothing changes.
+
+    Works only inside the owner's live chat turn that proposed it, with the chat session's credential:
+    a person's own token is refused. An applied change is taken back with undo instead."""
+    _act(change_id, "withdraw", as_json)

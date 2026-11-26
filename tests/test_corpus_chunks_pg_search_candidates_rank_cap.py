@@ -257,3 +257,36 @@ def test_any_term_top_up_drops_stop_words_and_is_skipped_when_only_stop_words_re
         "acl",
         "check",
     ]
+
+
+_SIX = "alpha contract bravo agreement delta settlement"
+_NINE = "quarterly finance budget vendor audit invoice ledger report indemnification"
+
+
+@pytest.mark.parametrize(
+    ("query", "cap", "expected"),
+    [
+        (_SIX, None, ["alpha", "contract", "bravo", "agreement", "delta", "settlement"]),
+        (_SIX, 3, ["contract", "agreement", "settlement"]),
+        (_SIX, 1, ["settlement"]),
+        (_NINE, None, ["quarterly", "finance", "budget", "vendor", "audit", "invoice", "ledger", "report"]),
+        (_NINE, 4, ["quarterly", "finance", "invoice", "indemnification"]),
+    ],
+)
+def test_any_term_top_up_keeps_the_longest_terms_up_to_the_configured_cap(monkeypatch, query, cap, expected):
+    from app import instance_config
+
+    original = instance_config.get_value
+
+    def configured(*path, **kwargs):
+        if path == ("collections", "search_any_term_max_terms") and cap is not None:
+            return cap
+        return original(*path, **kwargs)
+
+    monkeypatch.setattr(instance_config, "get_value", configured)
+    engine = _FakeEngine()
+    repo = CorpusChunksPgRepository(engine)
+    repo.search_candidates(collection_scope(["col_1"]), query, limit=20)
+    top_up = [c[1] for c in engine.calls if "t0" in c[1]]
+    assert len(top_up) == 1
+    assert [top_up[0][k] for k in sorted(k for k in top_up[0] if k.startswith("t") and k[1:].isdigit())] == expected

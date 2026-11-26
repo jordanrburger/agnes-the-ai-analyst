@@ -73,15 +73,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "exempt: the open viewer page reports what the app did, a browser-only channel with no tool use",
     ),
     "agent_info": ("GET /api/data-apps/{slug}/agent-access", "app agent-info", "data_app_agent_info"),
-    "agent_access_set": (
-        "PUT /api/data-apps/{slug}/agent-access",
-        "app agent-access",
-        "exempt: the owner's decision to open an app to agents is never MCP-exposed, so an agent cannot grant itself access",
-    ),
+    "agent_access_set": ("PUT /api/data-apps/{slug}/agent-access", "app agent-access", "data_app_agent_access_set"),
     "agent_access_sync": (
         "POST /api/data-apps/{slug}/agent-access/sync",
         "app agent-access",
-        "exempt: publishing the app description to agents is the owner's decision, never MCP-exposed",
+        "data_app_agent_access_sync",
     ),
     "set_usage_tracking": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),

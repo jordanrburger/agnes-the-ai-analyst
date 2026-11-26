@@ -483,6 +483,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_focus_layout": SweptFlag(
+        ("features", "home_focus_layout"),
+        surface_needs_on=("home_dashboard",),
+    ),
     "home_numbers_guided_add": SweptFlag(
         ("features", "home_numbers_guided_add"),
         surface_needs_on=("home_dashboard",),
@@ -518,6 +522,7 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
+    "settings_card_outcomes": SweptFlag(("features", "settings_card_outcomes")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),

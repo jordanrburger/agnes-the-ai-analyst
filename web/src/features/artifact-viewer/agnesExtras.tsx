@@ -95,13 +95,7 @@ export function ChangePill({
       )}
       <TooltipProvider>
         <Tooltip tooltip={hint} placement="top" triggerAsChild>
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            aria-label={`${shown ? 'Hide changes' : 'Show changes'}. ${hint}`}
-            onClick={onToggle}
-          >
+          <Button type="button" variant="invisible" size="small" onClick={onToggle}>
             {shown ? 'Hide changes' : 'Show changes'}
           </Button>
         </Tooltip>
