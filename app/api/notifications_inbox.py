@@ -166,7 +166,7 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
         or {}
     )
     checked = memoized(("inbox_set", finding["set_id"]), lambda: repo.get_set(finding["set_id"])) or {}
-    if checked and not may_read_set(checked, user):
+    if checked and not memoized(("inbox_set_readable", checked["id"]), lambda: may_read_set(checked, user)):
         return None
     body = finding["headline"].strip().rstrip(".")
     if checked.get("scope") == "shared":
