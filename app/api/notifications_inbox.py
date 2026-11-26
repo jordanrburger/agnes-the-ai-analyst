@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import re
 from datetime import datetime
 from typing import Any, Literal
@@ -16,6 +17,8 @@ from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS, keep_acronyms
 from src.store_naming import humanize_name
 
 Section = Literal["needs_you", "updates"]
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
@@ -241,7 +244,14 @@ def _cached_admin_signals(user: dict) -> int | None:
     from app.auth.access import is_admin_session
     from app.services.admin_dashboard import needs_fixing_if_cached
 
-    if needs_fixing_if_cached() is None or not is_admin_session(user):
+    if needs_fixing_if_cached() is None:
+        return None
+    try:
+        admin = is_admin_session(user)
+    except Exception:
+        logger.warning("admin check for the unread count failed for %s", user.get("id"), exc_info=True)
+        return None
+    if not admin:
         return None
     return admin_signal_count(user, wait=False)
 
