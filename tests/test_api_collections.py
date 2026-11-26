@@ -2786,7 +2786,7 @@ class TestFilePreview:
 
         cid = self._collection(seeded_app, "Preview Find Window Edge")
         lead = "x" * (_LOCATE_WINDOW_CHARS - 20)
-        body_text = lead + "Renewal fee" + " " * 1660 + "applies.\n" + "tail\n" * 50
+        body_text = lead + "Renewal fee" + " " * 1660 + "applies.\nRenewal fee applies again.\n" + "tail\n" * 50
         fid = self._upload(seeded_app, cid, "report.txt", body_text.encode(), "text/plain")
 
         body = (
