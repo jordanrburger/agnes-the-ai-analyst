@@ -121,7 +121,8 @@ Do every step yourself; never send the person to click **Sync description**.
    `agnes-config/views.json`. In chat, commit and push it to the draft branch
    through the Git relay or credential flow in the skill's section 0b, then
    follow the normal publish flow. `data_app_file_put` does not do this: it
-   uploads files into the app's own file store, not source code. The sync
+   uploads files into the app's own file store, not source code. An MCP client
+   without Git access asks the owner to commit and push it. The sync
    reads the *deployed* file of the published app, never a draft branch or an
    undeployed commit, so wait for the live deploy and use the app's own slug,
    not the draft's.
@@ -139,6 +140,10 @@ Do every step yourself; never send the person to click **Sync description**.
    for the owner or an Admin, `problems` says why. `needs_description` means
    the file is missing, invalid or lacks `about` and a view or metric;
    `needs_sync` means a deploy changed it, so sync again.
+5. **Read every view once** with `data_app_view_read`: the sync checks the file,
+   not whether its queries run, so a view that names a missing table or column
+   fails only here. Call an action with `data_app_action_call` only when the
+   person asked you to try it, because it writes through the app.
 
 These calls work from the owner's or an Admin's own chat, MCP connector or
 terminal. An agent that runs with its own narrowed scope is refused; it then
