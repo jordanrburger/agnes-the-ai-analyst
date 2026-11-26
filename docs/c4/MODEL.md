@@ -1704,7 +1704,7 @@ Store naming, categories, version and purge rules, cover image variants and the 
 
 - Uses:
   - → `apiContentSystems` Content systems — Validates content-system payloads [in-process]
-  - → `coordination` Coordination backend — Review-in-flight marker [in-process or Redis]
+  - → `coordination` Coordination backend — Review-in-flight marker; reused dry-run verdicts and the per-user dry-run review cap [in-process or Redis]
   - → `appState` App state — Submissions, verdicts and Store entities [SQL]
   - → `wkLlmClient` LLM extraction client — LLM security review and craft review [in-process]
   - → `stateDisk` Instance data disk — Purges blocked bundles; caches cover-image variants [File]
@@ -3679,7 +3679,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiRender` Render service — Stores single-use render grants [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
   - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache, the single-flight lease of a fetch or certified input run and its progress [in-process or Redis]
-  - ← `apiStore` Store guardrails — Review-in-flight marker [in-process or Redis]
+  - ← `apiStore` Store guardrails — Review-in-flight marker; reused dry-run verdicts and the per-user dry-run review cap [in-process or Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [in-process or Redis]
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [in-process or Redis]
   - ← `apiOnboarding` Onboarding and self-service API — CLI login state; the once-a-minute Refresh my access lease [in-process or Redis]

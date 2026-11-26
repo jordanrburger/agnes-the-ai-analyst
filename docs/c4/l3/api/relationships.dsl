@@ -430,7 +430,7 @@ apiMarketplaceServer -> stateDisk "Marketplace clones and the bare-repo cache" "
 apiMarketplaceServer -> appState "resource_grants for plugins and Store entities; audit rows" "SQL"
 
 apiStore -> apiContentSystems "Validates content-system payloads" "in-process"
-apiStore -> coordination "Review-in-flight marker" "in-process or Redis"
+apiStore -> coordination "Review-in-flight marker; reused dry-run verdicts and the per-user dry-run review cap" "in-process or Redis"
 apiStore -> appState "Submissions, verdicts and Store entities" "SQL"
 apiStore -> wkLlmClient "LLM security review and craft review" "in-process"
 apiStore -> stateDisk "Purges blocked bundles; caches cover-image variants" "File"
