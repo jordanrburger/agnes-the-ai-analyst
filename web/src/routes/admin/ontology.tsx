@@ -163,7 +163,7 @@ function AdminOntologyRoute() {
           onReplaced: () => setSampleVersion((version) => version + 1),
           search: sampleSearch,
         }),
-      proposal: () => proposalSections(deps),
+      proposal: () => proposalSections(deps, typeSearch),
       review: () => reviewSections(deps, typeSearch),
       test: () => testSections(deps),
       publish: () => publishSections(deps, published, setNameEdit),

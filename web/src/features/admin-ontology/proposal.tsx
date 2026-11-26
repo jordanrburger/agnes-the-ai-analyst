@@ -1,12 +1,15 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ConfirmAction, Note, StateView } from '../../patterns'
+import { ConfirmAction, ListSearch, Note, StateView } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { pluralize } from '../../patterns/pluralize'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { documentSample, edgeTypes, nodeTypes, PROPOSAL_DOCUMENTS } from './api'
 import type { StepDeps } from './deps'
-import { exampleOf, typeDescription } from './model'
+import { exampleOf, synonymsOf, typeDescription } from './model'
+import type { TypeSearch } from './review'
+import { StepButton } from './StepButton'
 import { TextRows } from './TextRows'
 
 function ProposeAction({ deps }: { deps: StepDeps }) {
@@ -69,6 +72,7 @@ function proposedRows(deps: StepDeps) {
       return {
         key: `${kind}-${name}`,
         title: `${name} (${kind})`,
+        words: [name, typeDescription(spec ?? {}), ...synonymsOf(spec ?? {})],
         body: (
           <>
             {typeDescription(spec ?? {}) || 'No description.'}
@@ -86,8 +90,42 @@ function proposedRows(deps: StepDeps) {
   ]
 }
 
-export function proposalSections(deps: StepDeps): FormPageSection[] {
+function ProposedTypes({ deps, search }: { deps: StepDeps; search: TypeSearch }) {
   const rows = proposedRows(deps)
+  if (rows.length === 0)
+    return (
+      <StateView
+        state="empty"
+        message="No types yet. Run the proposal, or add types by hand in step 4."
+      />
+    )
+  const shown = rows.filter((row) => matchesAllTerms(row.words, search.term))
+  return (
+    <>
+      {(rows.length > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
+        <ListSearch
+          count={rows.length}
+          noun={{ one: 'type', other: 'types' }}
+          value={search.term}
+          onChange={search.setTerm}
+        />
+      )}
+      {shown.length ? (
+        <TextRows label="Proposed types" rows={shown} />
+      ) : (
+        <StateView
+          state="nothing_found"
+          message="No type matches. Clear the search to see every type."
+          action={
+            <StepButton kind="secondary" label="Clear search" onClick={() => search.setTerm('')} />
+          }
+        />
+      )}
+    </>
+  )
+}
+
+export function proposalSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
   return [
     {
       id: 'proposal-run',
@@ -100,15 +138,7 @@ export function proposalSections(deps: StepDeps): FormPageSection[] {
       title: 'What the draft holds',
       description:
         'An entity type is a kind of thing; a relationship type connects two of them. An example quote is shown only when it was found word for word in a sampled document.',
-      body: () =>
-        rows.length ? (
-          <TextRows label="Proposed types" rows={rows} />
-        ) : (
-          <StateView
-            state="empty"
-            message="No types yet. Run the proposal, or add types by hand in step 4."
-          />
-        ),
+      body: () => <ProposedTypes deps={deps} search={search} />,
     },
   ]
 }
