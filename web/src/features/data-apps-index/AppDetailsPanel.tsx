@@ -39,14 +39,14 @@ function dataAndFiles(
   app: DataAppDetail | undefined,
   fileCount: number | undefined,
 ): string {
-  const manages = row.my_role === 'owner' || row.my_role === 'admin'
+  const account = app?.service_account ?? row.service_account
   const parts = [
-    (manages ? readsAs : whatYouSee)({
+    (row.can_edit ? readsAs : whatYouSee)({
       dataIdentity: row.data_identity,
       isOwner: row.my_role === 'owner',
       ownerName: ownerNameOf(row),
-      serviceAccountName: app?.service_account?.name ?? null,
-      serviceAccountActive: app?.service_account?.active ?? null,
+      serviceAccountName: account?.name ?? null,
+      serviceAccountActive: account?.active ?? null,
     }),
   ]
   if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))

@@ -415,6 +415,7 @@ function DataAppViewRoute() {
                   ownerName: ownerLabel(entity.owner_name, entity.owner_email),
                   isOwner: entity.my_role === 'owner',
                   canManage: ownsAccess,
+                  canEdit: canManage,
                   agents: access.data
                     ? {
                         enabled: access.data.enabled,

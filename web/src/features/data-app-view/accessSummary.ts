@@ -9,6 +9,7 @@ export interface AccessChipInput {
   ownerName: string
   isOwner: boolean
   canManage: boolean
+  canEdit?: boolean
   agents?: { enabled: boolean; ready: boolean; allowed: number | null } | null
 }
 
@@ -25,7 +26,7 @@ function lower(text: string): string {
 }
 
 function dataText(app: AccessChipInput): string {
-  return lower(app.canManage ? readsAs(app) : whatYouSee(app))
+  return lower((app.canEdit ?? app.canManage) ? readsAs(app) : whatYouSee(app))
 }
 
 function agentsText(agents: AccessChipInput['agents']): string | null {
