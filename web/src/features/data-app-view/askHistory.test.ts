@@ -1,28 +1,39 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { forgetAskChat, readAskChats, rememberAskChat } from './askHistory'
+import { describe, expect, it } from 'vitest'
+import { askChatList } from './askHistory'
 
-describe('askHistory', () => {
-  beforeEach(() => window.localStorage.clear())
+const SAVED = [
+  { id: 'c2', title: 'Why did cash drop in October?', agent_id: 'a1' },
+  { id: 'c1', title: null, agent_id: null },
+]
 
-  it('remembers a chat once, newest first, with a short title', () => {
-    let chats = readAskChats('app', 'u@example.com')
-    expect(chats).toEqual([])
-    chats = rememberAskChat('app', 'u@example.com', chats, 'a', '  Why   did margin drop?  ')
-    chats = rememberAskChat('app', 'u@example.com', chats, 'b', 'x'.repeat(100))
-    chats = rememberAskChat('app', 'u@example.com', chats, 'a', 'again')
-    expect(chats.map((chat) => chat.id)).toEqual(['b', 'a'])
-    expect(chats[1]?.title).toBe('Why did margin drop?')
-    expect(chats[0]?.title).toHaveLength(60)
-    expect(readAskChats('app', 'u@example.com')).toEqual(chats)
-    expect(readAskChats('other', 'u@example.com')).toEqual([])
-    expect(readAskChats('app', 'someone@example.com')).toEqual([])
+describe('askChatList', () => {
+  it('lists the saved conversations newest first, with a fallback title', () => {
+    expect(askChatList(SAVED, [], new Set())).toEqual([
+      { id: 'c2', title: 'Why did cash drop in October?', agentId: 'a1' },
+      { id: 'c1', title: 'Question', agentId: null },
+    ])
   })
 
-  it('forgets one chat and keeps the rest', () => {
-    let chats = rememberAskChat('app', 'u@example.com', [], 'a', 'one')
-    chats = rememberAskChat('app', 'u@example.com', chats, 'b', 'two')
-    chats = forgetAskChat('app', 'u@example.com', chats, 'a')
-    expect(chats.map((chat) => chat.id)).toEqual(['b'])
-    expect(readAskChats('app', 'u@example.com').map((chat) => chat.id)).toEqual(['b'])
+  it('shows a conversation that was just started before the server lists it', () => {
+    const list = askChatList(
+      SAVED,
+      [{ id: 'c3', title: '  What   was EBITDA? ', agentId: 'a2' }],
+      new Set(),
+    )
+    expect(list[0]).toEqual({ id: 'c3', title: 'What was EBITDA?', agentId: 'a2' })
+  })
+
+  it('hides a conversation as soon as it is archived', () => {
+    const list = askChatList(SAVED, [], new Set(['c2']))
+    expect(list.map((chat) => chat.id)).toEqual(['c1'])
+  })
+
+  it('drops the page context older titles were cut from', () => {
+    const list = askChatList(
+      [{ id: 'c9', title: 'About the app “CFO Daily OS — Financials” (data_app id…' }],
+      [],
+      new Set(),
+    )
+    expect(list[0]?.title).toBe('Question about Financials')
   })
 })

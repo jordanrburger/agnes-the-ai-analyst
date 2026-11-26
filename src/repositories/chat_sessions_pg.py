@@ -548,6 +548,26 @@ class ChatSessionPgRepository:
             )
         return [_row_to_session(row) for row in (current, earlier) if row is not None]
 
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        """Every live conversation with messages under one profile subject, newest first."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND profile = :profile "
+                        "AND profile_subject_id = :subject AND archived = FALSE "
+                        "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) "
+                        "ORDER BY COALESCE(last_message_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(row) for row in rows]
+
     def release_profile_subject(self, profile_subject_id: str) -> int:
         """Let go of the sessions that were building ``profile_subject_id``.
 
@@ -688,9 +708,7 @@ class ChatSessionPgRepository:
             return set()
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"
-                ),
+                sa.text("SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"),
                 {"ids": list(session_ids), "email": user_email},
             ).all()
         return {r[0] for r in rows}

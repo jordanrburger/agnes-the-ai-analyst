@@ -1838,6 +1838,17 @@ def list_sessions(
             return _project_sessions(
                 user["id"], designer, {}, _subject_resolver(_resolve_session_subjects(designer, user))
             )
+        if profile == DATA_APP_ASK_SLUG:
+            from app.api.data_apps import _can_view, _get_row_or_404
+
+            if not _can_view(user, _get_row_or_404(subject, user=user)):
+                raise HTTPException(status_code=404, detail="data_app_not_found")
+            asked = [
+                s
+                for s in repo.list_profile_conversations(user["email"], profile, subject)
+                if not session_audience.hidden_under_view_as(s, user)
+            ]
+            return _project_sessions(user["id"], asked, {}, _subject_resolver(_resolve_session_subjects(asked, user)))
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the

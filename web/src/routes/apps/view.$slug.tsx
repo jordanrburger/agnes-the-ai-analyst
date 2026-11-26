@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { ViewerPage } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -25,12 +25,7 @@ import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
 import { ShowConversationButton } from '../../features/data-app-view/ShowConversationButton'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
-import {
-  forgetAskChat,
-  readAskChats,
-  rememberAskChat,
-  type AskChat,
-} from '../../features/data-app-view/askHistory'
+import { askChatList, type AskChat } from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
 import { chatsApi } from '../../features/chats/api'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
@@ -54,11 +49,14 @@ import { LeaveGuard } from '../../patterns/leaveGuard'
 
 interface ViewSearch {
   tab?: string
+  chat?: string
 }
 
 export const Route = createFileRoute('/apps/view/$slug')({
-  validateSearch: (raw: Record<string, unknown>): ViewSearch =>
-    typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {},
+  validateSearch: (raw: Record<string, unknown>): ViewSearch => ({
+    ...(typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {}),
+    ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
+  }),
   remountDeps: ({ params }) => params.slug,
   component: DataAppViewRoute,
 })
@@ -139,7 +137,8 @@ function DataAppViewRoute() {
   const navigate = Route.useNavigate()
   const startTabId = startTab?.id ?? null
   useEffect(() => {
-    if (startTabId) void navigate({ search: { tab: startTabId }, replace: true })
+    if (startTabId)
+      void navigate({ search: (prev) => ({ ...prev, tab: startTabId }), replace: true })
   }, [startTabId, navigate])
   const pinItems = usePinMenu({
     enabled: pinsOn && running,
@@ -176,8 +175,32 @@ function DataAppViewRoute() {
     retry: false,
   })
   const modelFollowUp = followUp.data ?? null
-  const viewer = bootstrap.user.email ?? ''
-  const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug, viewer))
+  const queryClient = useQueryClient()
+  const askSessionsKey = ['app-ask-sessions', slug]
+  const askSessions = useQuery({
+    queryKey: askSessionsKey,
+    queryFn: () => chatApi(api).appAskSessions(slug),
+    enabled: canAsk,
+    retry: false,
+  })
+  const [archived, setArchived] = useState<ReadonlySet<string>>(() => new Set())
+  const hide = (id: string, gone: boolean) =>
+    setArchived((current) => {
+      const next = new Set(current)
+      if (gone) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const restore = useMutation({
+    mutationFn: (chat: AskChat) => chatsApi(api).setArchived(chat.id, false),
+    onSuccess: (_done, chat) => {
+      hide(chat.id, false)
+      ask.openChat(chat.id, chat.agentId ?? null)
+      setPanel(ASK_PANEL)
+      void queryClient.invalidateQueries({ queryKey: askSessionsKey })
+    },
+    onError: (error: unknown) => toast.error(humanError(error)),
+  })
   const forget = useMutation({
     mutationFn: async (id: string) => {
       try {
@@ -186,24 +209,67 @@ function DataAppViewRoute() {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
     },
+    onMutate: (id) => hide(id, true),
     onSuccess: (_done, id) => {
-      setChats((known) => forgetAskChat(slug, viewer, known, id))
       if (id === ask.chatId) ask.openChat(null)
+      const chat = chats.find((row) => row.id === id) ?? { id, title: 'Question' }
+      toast(`Archived “${chat.title}”`, 'success', {
+        timeout: 10000,
+        action: { label: 'Undo', onClick: () => restore.mutate(chat) },
+      })
+      void queryClient.invalidateQueries({ queryKey: askSessionsKey })
     },
-    meta: { success: { inPlace: true } },
+    onError: (error: unknown, id) => {
+      hide(id, false)
+      toast.error(humanError(error))
+    },
   })
-  const lastQuestion = useRef('')
+  const [lastQuestion, setLastQuestion] = useState('')
   const [share, setShare] = useState(readShare)
   const splitArea = useRef<HTMLDivElement | null>(null)
   const askChatId = ask.chatId
+  const askTurnRunning = ask.session.state.turnInFlight
   useEffect(() => {
-    if (askChatId)
-      setChats((known) =>
-        rememberAskChat(slug, viewer, known, askChatId, lastQuestion.current, ask.agentId),
-      )
-  }, [askChatId, slug, viewer, ask.agentId])
+    if (askChatId && !askTurnRunning)
+      void queryClient.invalidateQueries({ queryKey: ['app-ask-sessions', slug] })
+  }, [askChatId, askTurnRunning, slug, queryClient])
+  const [seen, setSeen] = useState<AskChat[]>([])
+  useEffect(() => {
+    if (!askChatId) return
+    setSeen((known) =>
+      known.some((chat) => chat.id === askChatId)
+        ? known
+        : [{ id: askChatId, title: lastQuestion, agentId: ask.agentId }, ...known],
+    )
+  }, [askChatId, lastQuestion, ask.agentId])
+  const chats = askChatList(askSessions.data, seen, archived)
+  const [openedFromLink, setOpenedFromLink] = useState(false)
+  const linkedChat = search.chat ?? null
+  useEffect(() => {
+    if (!linkedChat || openedFromLink || !askSessions.data) return
+    setOpenedFromLink(true)
+    const row = askSessions.data.find((session) => session.id === linkedChat)
+    if (!row) {
+      toast.info('That conversation is archived or no longer exists.')
+      void navigate({
+        search: ({ chat: _gone, ...rest }) => rest,
+        replace: true,
+      })
+      return
+    }
+    ask.openChat(linkedChat, row.agent_id ?? null)
+    setPanel(ASK_PANEL)
+  }, [linkedChat, openedFromLink, askSessions.data, ask, navigate])
+  useEffect(() => {
+    if (!openedFromLink && linkedChat) return
+    if ((askChatId ?? undefined) === (linkedChat ?? undefined)) return
+    void navigate({
+      search: ({ chat: _old, ...rest }) => (askChatId ? { ...rest, chat: askChatId } : rest),
+      replace: true,
+    })
+  }, [askChatId, linkedChat, openedFromLink, navigate])
   const submit = (text: string) => {
-    lastQuestion.current = text
+    setLastQuestion(text)
     ask.ask(text)
     setPanel(ASK_PANEL)
   }

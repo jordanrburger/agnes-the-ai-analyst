@@ -129,3 +129,41 @@ def test_reads_run_without_an_approval_card_and_writes_keep_it():
     for write in ("data_app_action_call", "data_app_ui_command"):
         assert write not in runner._READ_ONLY_AGNES_MCP_TOOLS
         assert write not in runner._READ_ONLY_FOUNDATION_MCP_TOOLS
+
+
+def _list_app_asks(monkeypatch, *, can_view: bool):
+    from unittest.mock import MagicMock
+
+    import app.api.chat as chat_api
+    import app.api.data_apps as data_apps
+
+    repo = MagicMock()
+    repo.list_profile_conversations.return_value = []
+    monkeypatch.setattr(chat_api, "_get_repo", lambda request: repo)
+    monkeypatch.setattr(data_apps, "_get_row_or_404", lambda slug, user=None: _row())
+    monkeypatch.setattr(data_apps, "_can_view", lambda user, row: can_view)
+    result = chat_api.list_sessions(
+        request=MagicMock(),
+        archived=False,
+        all_=False,
+        limit=None,
+        cursor=None,
+        profile="data-app-ask",
+        subject="cfo-daily-os",
+        version=None,
+        collapse=False,
+        user={"id": "u-viewer", "email": "viewer@example.com"},
+    )
+    return result, repo
+
+
+def test_app_ask_conversations_are_listed_for_someone_who_can_open_the_app(monkeypatch):
+    result, repo = _list_app_asks(monkeypatch, can_view=True)
+    assert result == []
+    repo.list_profile_conversations.assert_called_once_with("viewer@example.com", "data-app-ask", "cfo-daily-os")
+
+
+def test_app_ask_conversations_answer_404_without_access_to_the_app(monkeypatch):
+    with pytest.raises(HTTPException) as refused:
+        _list_app_asks(monkeypatch, can_view=False)
+    assert refused.value.status_code == 404

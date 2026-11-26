@@ -709,6 +709,27 @@ def test_the_designer_lookup_answers_the_newest_on_pg_and_nothing_on_duckdb(repo
     assert repo.find_profile_sessions("someone.else@x.com", "workflow-designer", "wf-1") == []
 
 
+def test_app_ask_conversations_list_every_live_one_with_messages_newest_first(repo):
+    def made(subject: str, *, messages: bool = True, archived: bool = False, user: str = "fin@x.com"):
+        s = repo.create_session(
+            user_email=user, surface=Surface.WEB, profile="data-app-ask", profile_subject_id=subject
+        )
+        if messages:
+            _seed_message(repo, s.id, datetime.now(UTC))
+        if archived:
+            repo.archive_session(s.id)
+        return s
+
+    first = made("cfo")
+    second = made("cfo")
+    made("cfo", messages=False)
+    made("cfo", archived=True)
+    made("other-app")
+    made("cfo", user="someone.else@x.com")
+    found = [s.id for s in repo.list_profile_conversations("fin@x.com", "data-app-ask", "cfo")]
+    assert found == ([] if _is_duckdb(repo) else [second.id, first.id])
+
+
 _INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
 
 
