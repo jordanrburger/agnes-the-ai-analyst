@@ -331,10 +331,6 @@ def agent_bundle(
     audience = delivery.audience if delivery else audience_for(subject)
     overlay = delivery.overlay if delivery else None
     items = select_items(audience, overlay=overlay, disputed=delivery is None)
-    if delivery is None and autopilot_on():
-        paged = autopilot_bundle(subject, items, budget_tokens=budget_tokens)
-        if paged is not None:
-            return paged
     ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
@@ -344,6 +340,10 @@ def agent_bundle(
         ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock, reader=audience.reader
     )
     ranked = rank_items(items, support=support, recent_use=recent)
+    if delivery is None and autopilot_on():
+        paged = autopilot_bundle(subject, ranked, budget_tokens=budget_tokens)
+        if paged is not None:
+            return paged
     chosen = ranked if budget_tokens is None else greedy(ranked, token_estimate, budget_tokens)
     return {
         "mandatory": [],
@@ -360,7 +360,7 @@ def pages_budget() -> int:
     return quota(get_memory_rules_budget(), ORGANISATION)
 
 
-def autopilot_bundle(subject: Any, items: Sequence[dict], *, budget_tokens: int | None) -> dict | None:
+def autopilot_bundle(subject: Any, items: Sequence[Mapping], *, budget_tokens: int | None) -> dict | None:
     from src.brain_pages.delivery import page_index
 
     disputed = sorted((item for item in items if item.get("disputed")), key=lambda i: i["id"])
@@ -368,11 +368,19 @@ def autopilot_bundle(subject: Any, items: Sequence[dict], *, budget_tokens: int 
     index = page_index(subject, max(pages_budget() - disputed_tokens, 0))
     if index is None:
         return None
+    used = disputed_tokens + index.tokens
+    unpaged = [
+        item
+        for item in items
+        if not item.get("disputed") and index.covered.get(str(item["id"])) != int(item.get("revision") or 0)
+    ]
+    room = None if budget_tokens is None else max(budget_tokens - used, 0)
+    extra = unpaged if room is None else greedy(unpaged, token_estimate, room)
     return {
         "mandatory": [],
-        "approved": [bundle_item(item) for item in disputed],
+        "approved": [bundle_item(item) for item in [*disputed, *extra]],
         "pages": {**index.payload(), "refs": [list(ref) for ref in index.refs()]},
-        "token_estimate": disputed_tokens + index.tokens,
+        "token_estimate": used + sum(token_estimate(item) for item in extra),
         "token_budget": budget_tokens,
     }
 

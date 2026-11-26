@@ -79,3 +79,12 @@ def test_two_short_items_still_fold():
     out, rows = fold_small(logical, {}, frozenset())
     assert set(out.values()) == {("finance", "rev")}
     assert rows
+
+
+def test_one_subject_folds_only_within_the_area():
+    logical = {f"k{i}": ("finance", "kpis") for i in range(3)}
+    logical.update({"w": ("product", "warranty"), "b": ("brand", "guidelines")})
+    logical.update({"m": ("finance", "dso")})
+    out, _ = fold_small(logical, {}, same_area=True)
+    assert out["m"] == ("finance", "kpis")
+    assert out["w"] == ("product", "warranty") and out["b"] == ("brand", "guidelines")

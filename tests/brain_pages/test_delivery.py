@@ -67,3 +67,16 @@ def test_autopilot_lifts_the_domain_filter_for_company_items_only(monkeypatch):
     assert not delivery.admits(audience, group)
     restricted = delivery.DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(), restricted=True)
     assert not delivery.admits(restricted, company)
+
+
+def test_autopilot_bundle_also_pushes_facts_no_page_holds_yet(monkeypatch):
+    import src.brain_pages.delivery as pages
+
+    monkeypatch.setattr(pages, "page_index", lambda subject, budget: build_index(PAGES, budget))
+    monkeypatch.setattr(delivery, "pages_budget", lambda: 10_000)
+    on_page = {"id": "mi_art_fin", "revision": 3, "title": "ARR", "content": "ARR excludes fees."}
+    revised = {"id": "mi_art_hr", "revision": 4, "title": "Holidays", "content": "Each person has 26 days."}
+    new = {"id": "mi_new", "revision": 1, "title": "Returns", "content": "Bikes can be returned within 30 days."}
+    bundle = delivery.autopilot_bundle(object(), [on_page, revised, new], budget_tokens=None)
+    assert bundle is not None and bundle["pages"]["pages"]
+    assert [item["id"] for item in bundle["approved"]] == ["mi_art_hr", "mi_new"]

@@ -122,6 +122,7 @@ class PageIndex:
     summarised: list[Page]
     unlisted: int
     tokens: int
+    covered: dict[str, int] = field(default_factory=dict)
 
     def refs(self) -> list[tuple[str, int]]:
         found: dict[str, int] = {}
@@ -166,7 +167,13 @@ def build_index(pages: Sequence[Page], budget_tokens: int | None) -> PageIndex |
     unlisted = len(pages) - len(listed)
     tail = f"\n{INDEX_SHORT_NOTE.format(n=unlisted)}\n" if unlisted else ""
     text = head + "".join(lines) + tail
-    return PageIndex(text=text, pages=listed, summarised=summarised, unlisted=unlisted, tokens=tokens_for(text))
+    covered: dict[str, int] = {}
+    for page in pages:
+        for item_id, revision in page.items.items():
+            covered[item_id] = max(covered.get(item_id, 0), revision)
+    return PageIndex(
+        text=text, pages=listed, summarised=summarised, unlisted=unlisted, tokens=tokens_for(text), covered=covered
+    )
 
 
 def page_index(subject: Any, budget_tokens: int | None) -> PageIndex | None:

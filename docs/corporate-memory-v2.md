@@ -1070,7 +1070,10 @@ delivery is exactly as above.
   evidence (at most two), else "another person". The rules render it under the
   item's identity line; `knowledge_search` hits carry it too.
 - **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
-  notes as before; in `km_approved.md` only the disputed items; and the Brain
+  notes as before; in `km_approved.md` the disputed items and, ranked within the
+  budget, every company item no readable page holds at its current revision yet
+  (a new fact before the next page sync, a revised one, or one whose subject has
+  fewer than 3 facts); and the Brain
   page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
   id, link and the "In short" lines of every open topic page the caller may
   read (`readable_brain_ids`). It fits the organisation share of the memory
@@ -2433,9 +2436,16 @@ With `brain_autopilot` on, read on every call:
   item with a group, person or agent scope, or from a restricted source
   (`private_source_at`, SharePoint readability), stays off pages. Domain Brains
   get no new items, so their pages are trashed on the next sync. Domains stay
-  stored and only steer the grouping (the assignment still names an area after
-  the items' memory domain where one fits); turning the switch off brings the
-  domain Brains back.
+  stored and are only a hint for the grouping; turning the switch off brings
+  the domain Brains back.
+- **One subject per page.** The assignment (`assign_system(one_subject=True)`)
+  never files a fact under a topic about another subject to fill it, never
+  builds a catch-all ("Other", "General guidelines"), and starts a new topic for
+  a fact no listed topic covers. It sees each listed topic's item titles and
+  splits a topic whose items cover unrelated subjects. A topic with fewer than 3
+  facts folds only into a page of the same area (`fold_small(same_area=True)`);
+  with none, it waits off the pages, and its facts are pushed on their own (see
+  *Delivery from Brain pages*).
 - **A conflict on a page.** A disputed item's own view is attributed to the
   people who taught it (`load.with_own_views`), so the sentence reads "Petr says
   …; Jana says …". The page record keeps the disputed item ids (`disputed`).

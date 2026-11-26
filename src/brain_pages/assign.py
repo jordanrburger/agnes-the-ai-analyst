@@ -108,6 +108,33 @@ ASSIGN_SYSTEM = (
 )
 
 
+LONE_FACT_RULE = "A topic needs at least 3 items: put a lone fact into the nearest topic of its area. "
+ONE_SUBJECT_RULE = (
+    "A topic covers exactly one subject. Never file a fact under a topic about a different subject to fill it up, "
+    'and never make a catch-all topic such as "Other", "General guidelines" or "Miscellaneous": when no listed '
+    "topic covers a fact's subject, start a new topic for it, even with one item; a topic becomes a page once it "
+    "has 3 items. "
+)
+DOMAIN_AREA_RULE = "Areas: name an area after the items' memory domain when one fits. Otherwise group"
+FUNCTION_AREA_RULE = "Areas: memory domains are only a hint. Group"
+MIXED_TOPIC_RULE = (
+    "A listed topic whose items cover unrelated subjects, as its listed item titles show, is clearly wrong: split it "
+    "by subject. "
+)
+RESTRUCTURE_LEAD = "Restructures: only when the listed structure is clearly wrong"
+MAX_LISTED_TITLES = 30
+
+
+def assign_system(one_subject: bool) -> str:
+    if not one_subject:
+        return ASSIGN_SYSTEM
+    return (
+        ASSIGN_SYSTEM.replace(LONE_FACT_RULE, ONE_SUBJECT_RULE)
+        .replace(DOMAIN_AREA_RULE, FUNCTION_AREA_RULE)
+        .replace(RESTRUCTURE_LEAD, f"{MIXED_TOPIC_RULE}{RESTRUCTURE_LEAD}")
+    )
+
+
 @dataclass
 class AssignResult:
     assigned: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -136,6 +163,7 @@ def _ask(
     structure: list[dict],
     structure_requests: list[str],
     extractor: Any,
+    one_subject: bool = False,
 ) -> dict:
     from src.observability.llm_context import llm_context
 
@@ -144,9 +172,10 @@ def _ask(
         lines.append("(none yet)")
     for row in structure:
         planned = f" | planned area: {_intended(row)}" if _intended(row) != row["area"] else ""
+        held = "; ".join(_flat(t, 80) for t in (row.get("item_titles") or [])[:MAX_LISTED_TITLES])
         lines.append(
             f"- area: {row['area']} | topic: {row['topic']} | title: {row.get('topic_title', '')} "
-            f"| items: {row.get('items', 0)}{planned}"
+            f"| items: {row.get('items', 0)}{planned}" + (f" | holds: {held}" if held else "")
         )
     if structure_requests:
         lines.append("")
@@ -172,7 +201,7 @@ def _ask(
             max_tokens=4000,
             json_schema=ASSIGN_SCHEMA,
             schema_name="brain_pages_assign",
-            system=ASSIGN_SYSTEM,
+            system=assign_system(one_subject),
         )
 
 
@@ -301,6 +330,7 @@ def assign_items(
     structure: list[dict],
     structure_requests: list[str],
     extractor: Any = None,
+    one_subject: bool = False,
 ) -> AssignResult:
     fresh = [item for item in items if item["id"] not in existing]
     result = AssignResult()
@@ -315,7 +345,7 @@ def assign_items(
     batches = [fresh[start : start + ASSIGN_BATCH] for start in range(0, len(fresh), ASSIGN_BATCH)] or [[]]
     for batch in batches:
         try:
-            answer = _ask(batch, working, structure_requests, extractor)
+            answer = _ask(batch, working, structure_requests, extractor, one_subject)
         except Exception:
             logger.exception("brain pages: assignment failed; leaving batch unassigned")
             continue

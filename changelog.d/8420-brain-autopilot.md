@@ -9,3 +9,5 @@
 - **With Brain autopilot on, a fact with one guessed detail is no longer lost.** When Agnes says no only because a
   proposal adds something the person did not say, it shortens the fact to their words and decides again; admins
   can judge Agnes's earlier rejections again with `agnes admin memory autopilot run --rejected`.
+- **With Brain autopilot on, each Brain page covers one subject.** Agnes no longer fills a page with unrelated facts
+  to reach three; a fact that is not on a page yet, or not in its latest wording, is given to conversations on its own.

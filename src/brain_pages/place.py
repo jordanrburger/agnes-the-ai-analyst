@@ -16,8 +16,14 @@ def _ref_text(ref: Ref) -> str:
     return f"{ref[0]}/{ref[1]}"
 
 
-def _fold_target(small: Ref, counts: Counter) -> Ref | None:
+def _fold_target(small: Ref, counts: Counter, same_area: bool = False) -> Ref | None:
     others = [r for r in counts if r != small]
+    if same_area:
+        return min(
+            (r for r in others if r[0] == small[0] and counts[r] >= MIN_PAGE_ITEMS),
+            key=lambda r: (-counts[r], r[1], r[0]),
+            default=None,
+        )
     pools = (
         [r for r in others if r[0] == small[0] and counts[r] >= MIN_PAGE_ITEMS],
         [r for r in others if r[0] == GENERAL_AREA and counts[r] >= MIN_PAGE_ITEMS],
@@ -31,7 +37,10 @@ def _fold_target(small: Ref, counts: Counter) -> Ref | None:
 
 
 def fold_small(
-    logical: dict[str, Ref], titles: dict[Ref, str], procedures: frozenset[str] = frozenset()
+    logical: dict[str, Ref],
+    titles: dict[Ref, str],
+    procedures: frozenset[str] = frozenset(),
+    same_area: bool = False,
 ) -> tuple[dict[str, Ref], list[dict]]:
     out = dict(logical)
     rows: list[dict] = []
@@ -46,20 +55,26 @@ def fold_small(
 
     kept = {ref for item_id, ref in out.items() if item_id in procedures}
     areas = Counter(ref[0] for ref in out.values())
-    for area in sorted(a for a, n in areas.items() if n < MIN_PAGE_ITEMS and a != GENERAL_AREA):
+    for area in sorted(a for a, n in areas.items() if n < MIN_PAGE_ITEMS and a != GENERAL_AREA and not same_area):
         for source in sorted({r for r in out.values() if r[0] == area} - kept):
             step("move", source, (GENERAL_AREA, source[1]))
     while True:
         counts = Counter(out.values())
         kept = {ref for item_id, ref in out.items() if item_id in procedures}
-        small = sorted((n, ref) for ref, n in counts.items() if n < MIN_PAGE_ITEMS and ref not in kept)
-        if not small:
-            return out, rows
-        source = small[0][1]
-        target = _fold_target(source, counts)
-        if target is None:
+        small = [
+            ref for n, ref in sorted((n, ref) for ref, n in counts.items() if n < MIN_PAGE_ITEMS and ref not in kept)
+        ]
+        targets = ((ref, _fold_target(ref, counts, same_area)) for ref in small)
+        source, target = next(((ref, t) for ref, t in targets if t is not None), (None, None))
+        if source is None or target is None:
             return out, rows
         step("merge", source, target)
+
+
+def _one_subject() -> bool:
+    from src.corporate_memory.autopilot import autopilot_on
+
+    return autopilot_on()
 
 
 class Bucket:
@@ -96,12 +111,14 @@ class Bucket:
 
     def place(self) -> int:
         logical = self._load()
+        one_subject = _one_subject()
         result = assign_items(
             [self.items[i] for i in self.item_ids],
             existing=dict(logical),
-            structure=self._structure(logical),
+            structure=self._structure(logical, one_subject),
             structure_requests=self.requests,
             extractor=self.extractor,
+            one_subject=one_subject,
         )
         self.asked = result.asked
         for new in result.new_topics:
@@ -119,7 +136,7 @@ class Bucket:
             if done is not None:
                 applied.append(done)
         procedures = frozenset(i for i in logical if i in self.items and is_procedure(self.items[i]))
-        _, folds = fold_small(logical, self.titles, procedures) if self.fold else (logical, [])
+        _, folds = fold_small(logical, self.titles, procedures, one_subject) if self.fold else (logical, [])
         for row in folds:
             done = apply_restructure(row, logical, self.items, self.carry, self.extractor, self.intended)
             if done is not None:
@@ -145,7 +162,7 @@ class Bucket:
                 logical[item_id] = (subject_of(topic["area_slug"]), topic["slug"])
         return logical
 
-    def _structure(self, logical: dict[str, Ref]) -> list[dict]:
+    def _structure(self, logical: dict[str, Ref], with_titles: bool = False) -> list[dict]:
         rows = []
         for key, n in sorted(Counter(logical.values()).items()):
             row = {
@@ -157,6 +174,12 @@ class Bucket:
             }
             if key[0] == GENERAL_AREA and key in self.intended:
                 row["intended_area"] = self.intended[key]
+            if with_titles:
+                row["item_titles"] = sorted(
+                    str(self.items[i].get("title") or "")
+                    for i, ref in logical.items()
+                    if ref == key and i in self.items
+                )
             rows.append(row)
         return rows
 
