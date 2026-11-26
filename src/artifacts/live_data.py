@@ -72,7 +72,7 @@ from src.artifacts import (
     verified_metrics,
 )
 from src.artifacts.audience import COMPUTE
-from src.artifacts.data_reads import read_fresh
+from src.artifacts.data_reads import read_fresh, read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.job_priority import PERSON_STARTED
@@ -139,7 +139,7 @@ def _answered_in_fresh_scope(fn: Callable[..., Callable[[], dict]]) -> Callable[
         with certified_entries.run_scope():
             answer = fn(*args, **kwargs)
         with certified_entries.run_scope():
-            return answer()
+            return read_once_per_request(answer)()
 
     return run
 
@@ -156,6 +156,11 @@ def _aware(value: Any) -> datetime | None:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+def _soonest_due(groups: dict[str, datetime]) -> datetime | None:
+    nxt = min(groups.values()) if groups else None
+    return nxt if nxt is not None and nxt > datetime.now(UTC) else None
 
 
 def _settings_fingerprint(artifact: dict) -> tuple:
@@ -336,8 +341,12 @@ class LiveDataService:
         stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         stored_results = (cached or {}).get("results") or {}
+        entitled = self._entitled(artifact, manifest, viewer, stored_results) if cached is not None and viewer else {}
+        groups = (
+            self._viewer_groups(artifact, manifest, viewer, cached, entitled) if mode == "viewer" and viewer else None
+        )
         if cached is not None and viewer:
-            cached = {**cached, "results": self._entitled(artifact, manifest, viewer, stored_results)}
+            cached = {**cached, "results": entitled}
         if mode == "viewer" and viewer:
             cached = self._with_refused_inputs(manifest, viewer, cached)
         missing = [
@@ -412,13 +421,13 @@ class LiveDataService:
                     if verification["missing_columns"]:
                         entry["missing_columns"] = verification["missing_columns"]
             queries.append(entry)
-        next_at = self.next_allowed_at(artifact, viewer)
+        next_at = _soonest_due(groups) if groups is not None else self.next_allowed_at(artifact, viewer)
         return {
             "mode": mode,
             "queries": queries,
             "generation": self.data_repo.latest_generation(artifact["id"]) if mode == "shared" else 0,
             "refresh_min_interval_s": self._interval(artifact),
-            "can_refresh": self.can_refresh(artifact, viewer),
+            "can_refresh": mode != "none" and next_at is None,
             "next_allowed_at": _iso(next_at),
         }
 
@@ -627,21 +636,25 @@ class LiveDataService:
             # Judged on what the viewer may be SERVED: a cached result that
             # was withheld (access revoked, policy changed, rows expired) is
             # as good as a failed one and must not hold the refresh back.
-            groups = self._viewer_group_due(artifact, viewer)
-            nxt = min(groups.values()) if groups else None
-            return nxt if nxt is not None and nxt > datetime.now(UTC) else None
+            return _soonest_due(self._viewer_group_due(artifact, viewer))
         if last is None:
             return None
         planned = last + timedelta(seconds=interval)
         return planned if planned > datetime.now(UTC) else None
 
     def _viewer_group_due(self, artifact: dict, viewer: dict) -> dict[str, datetime]:
-        now = datetime.now(UTC)
-        interval = timedelta(seconds=self._interval(artifact))
         manifest = self.manifest(artifact)
         cached = self._viewer_cached(artifact, viewer)
         stored = (cached or {}).get("results") or {}
         results = self._entitled(artifact, manifest, viewer, stored) if cached else {}
+        return self._viewer_groups(artifact, manifest, viewer, cached, results)
+
+    def _viewer_groups(
+        self, artifact: dict, manifest: Manifest, viewer: dict, cached: dict | None, results: dict[str, Any]
+    ) -> dict[str, datetime]:
+        now = datetime.now(UTC)
+        interval = timedelta(seconds=self._interval(artifact))
+        stored = (cached or {}).get("results") or {}
         input_names = certified_input_live.names(manifest)
         fetches = [q.name for q in manifest.queries if getattr(q, "over_fetches", False)]
         catalog = [name for name in manifest.names if name not in input_names and name not in fetches]
