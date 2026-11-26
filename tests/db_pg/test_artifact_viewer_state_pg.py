@@ -33,14 +33,19 @@ def _artifacts_env(monkeypatch):
 class FakeLive:
     def __init__(self) -> None:
         self.calls: list[tuple[int | None, str | None]] = []
+        self.read_scopes: list[bool] = []
         self.cached: dict[str, dict] = {
             BOB: {"refreshed_at": BOB_REFRESHED, "last_attempt_at": BOB_REFRESHED, "last_error": RAW_ERROR},
             CAROL: {"refreshed_at": CAROL_REFRESHED, "last_attempt_at": CAROL_REFRESHED},
         }
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
+        from src.request_memo import active
+        from src.table_registry_read_scope import within_read_scope
+
         who = str(viewer["id"]) if viewer else None
         self.calls.append((artifact.get("head_version"), who))
+        self.read_scopes.append(active() and within_read_scope(self) is not self)
         first = {"name": "revenue", "refreshed_at": None, "stale_seconds": None, "last_attempt_at": None}
         first.update({"last_error": None, "truncated": False})
         second = {"name": "tickets", "refreshed_at": None, "over": "fetches", "complete": False}
@@ -236,6 +241,7 @@ def test_two_readers_each_get_only_their_own_state_and_only_a_manager_gets_the_r
     assert CAROL_REFRESHED not in bob.text and BOB_REFRESHED not in carol.text
     assert _status(world, artifact, CAROL, version=2).json()["readers_note"]
     assert _status(world, artifact, BOB, version=2).json()["readers_note"] is None
+    assert world.live.read_scopes and all(world.live.read_scopes)
 
 
 def test_query_errors_and_refusals_come_back_only_as_approved_codes_and_valid_ids(world):

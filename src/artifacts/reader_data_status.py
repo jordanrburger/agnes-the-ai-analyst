@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.missing_columns import qualified
 
 READER_SELF = "self"
@@ -154,6 +155,7 @@ def _contact(artifact: dict) -> dict[str, Any]:
     }
 
 
+@read_once_per_request
 def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view, readers_message

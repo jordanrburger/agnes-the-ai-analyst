@@ -72,7 +72,7 @@ from src.artifacts import (
     verified_metrics,
 )
 from src.artifacts.audience import COMPUTE
-from src.artifacts.data_reads import read_fresh
+from src.artifacts.data_reads import read_fresh, read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.job_priority import PERSON_STARTED
@@ -139,7 +139,7 @@ def _answered_in_fresh_scope(fn: Callable[..., Callable[[], dict]]) -> Callable[
         with certified_entries.run_scope():
             answer = fn(*args, **kwargs)
         with certified_entries.run_scope():
-            return answer()
+            return read_once_per_request(answer)()
 
     return run
 
@@ -156,6 +156,15 @@ def _aware(value: Any) -> datetime | None:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+_READ_CATALOG = object()
+
+
+def _soonest_due(groups: dict[str, datetime]) -> datetime | None:
+    """``next_allowed_at`` of a viewer from its refresh groups: ``None`` when one may run now."""
+    nxt = min(groups.values()) if groups else None
+    return nxt if nxt is not None and nxt > datetime.now(UTC) else None
 
 
 def _settings_fingerprint(artifact: dict) -> tuple:
@@ -336,8 +345,12 @@ class LiveDataService:
         stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         stored_results = (cached or {}).get("results") or {}
+        entitled = self._entitled(artifact, manifest, viewer, stored_results) if cached is not None and viewer else {}
+        groups = (
+            self._viewer_groups(artifact, manifest, viewer, cached, entitled) if mode == "viewer" and viewer else None
+        )
         if cached is not None and viewer:
-            cached = {**cached, "results": self._entitled(artifact, manifest, viewer, stored_results)}
+            cached = {**cached, "results": entitled}
         if mode == "viewer" and viewer:
             cached = self._with_refused_inputs(manifest, viewer, cached)
         missing = [
@@ -412,13 +425,13 @@ class LiveDataService:
                     if verification["missing_columns"]:
                         entry["missing_columns"] = verification["missing_columns"]
             queries.append(entry)
-        next_at = self.next_allowed_at(artifact, viewer)
+        next_at = _soonest_due(groups) if groups is not None else self.next_allowed_at(artifact, viewer)
         return {
             "mode": mode,
             "queries": queries,
             "generation": self.data_repo.latest_generation(artifact["id"]) if mode == "shared" else 0,
             "refresh_min_interval_s": self._interval(artifact),
-            "can_refresh": self.can_refresh(artifact, viewer),
+            "can_refresh": mode != "none" and next_at is None,
             "next_allowed_at": _iso(next_at),
         }
 
@@ -627,21 +640,38 @@ class LiveDataService:
             # Judged on what the viewer may be SERVED: a cached result that
             # was withheld (access revoked, policy changed, rows expired) is
             # as good as a failed one and must not hold the refresh back.
-            groups = self._viewer_group_due(artifact, viewer)
-            nxt = min(groups.values()) if groups else None
-            return nxt if nxt is not None and nxt > datetime.now(UTC) else None
+            return _soonest_due(self._viewer_group_due(artifact, viewer))
         if last is None:
             return None
         planned = last + timedelta(seconds=interval)
         return planned if planned > datetime.now(UTC) else None
 
-    def _viewer_group_due(self, artifact: dict, viewer: dict) -> dict[str, datetime]:
-        now = datetime.now(UTC)
-        interval = timedelta(seconds=self._interval(artifact))
+    def _viewer_group_due(self, artifact: dict, viewer: dict, *, catalog: Any = _READ_CATALOG) -> dict[str, datetime]:
+        """When each refresh group of ``viewer`` is next due.
+
+        ``catalog`` is the raw catalog cache entry when the caller already
+        holds it -- a viewer refresh that just committed it -- so it is not
+        read back from the cache; it then passes the same validity check a
+        read does.
+        """
         manifest = self.manifest(artifact)
-        cached = self._viewer_cached(artifact, viewer)
+        if catalog is _READ_CATALOG:
+            cached = self._viewer_cached(artifact, viewer)
+        else:
+            valid = self._valid_viewer_catalog(artifact, catalog)
+            cached = self._with_inputs(artifact, viewer, self._with_fetched(artifact, viewer, valid))
         stored = (cached or {}).get("results") or {}
         results = self._entitled(artifact, manifest, viewer, stored) if cached else {}
+        return self._viewer_groups(artifact, manifest, viewer, cached, results)
+
+    def _viewer_groups(
+        self, artifact: dict, manifest: Manifest, viewer: dict, cached: dict | None, results: dict[str, Any]
+    ) -> dict[str, datetime]:
+        """The groups of :meth:`_viewer_group_due` from a cache entry and the
+        entitled view of its results the caller already computed."""
+        now = datetime.now(UTC)
+        interval = timedelta(seconds=self._interval(artifact))
+        stored = (cached or {}).get("results") or {}
         input_names = certified_input_live.names(manifest)
         fetches = [q.name for q in manifest.queries if getattr(q, "over_fetches", False)]
         catalog = [name for name in manifest.names if name not in input_names and name not in fetches]
@@ -1127,6 +1157,7 @@ class LiveDataService:
         with _viewer_cache_reachable(), self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
             newer = self._viewer_entry_at(key)
+            committed = newer
             catalog_newer = catalog_due and str((newer or {}).get("refreshed_at") or "") > attempt
             # Cached, never stored: a viewer-mode result belongs to one
             # reader, and an object in the bucket is one bug away from
@@ -1140,7 +1171,9 @@ class LiveDataService:
                 results = retain(conn, results=results)
                 catalog = {name: _catalog_entry(entry) for name, entry in results.items()}
                 payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": catalog}
-                self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
+                encoded = json.dumps(payload, allow_nan=False)
+                self.cache.kv_set(key, encoded, ttl_s=ttl_s)
+                committed = json.loads(encoded)
             fetched = batch.commit(conn, finished) if batch is not None else {}
         current = (self._valid_viewer_catalog(artifact, newer) if catalog_newer else None) or {}
         deferred = bool(current)
@@ -1164,7 +1197,7 @@ class LiveDataService:
                     artifact, manifest, viewer, {**(current.get("results") or {}), **inputs}
                 ),
                 "refreshed_at": current.get("refreshed_at"),
-                "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
+                "next_allowed_at": _iso(_soonest_due(self._viewer_group_due(artifact, viewer, catalog=committed))),
                 "refreshed": False,
             }
         if deferred:
@@ -1192,7 +1225,7 @@ class LiveDataService:
             # ones: a failed refresh is not a way around it.
             "results": self._served_results(artifact, manifest, viewer, results),
             "refreshed_at": current.get("refreshed_at") if deferred else attempt if catalog_due else prior_refreshed_at,
-            "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
+            "next_allowed_at": _iso(_soonest_due(self._viewer_group_due(artifact, viewer, catalog=committed))),
             "refreshed": not catalog_newer,
         }
 
