@@ -1469,6 +1469,38 @@ def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves(
     assert [o for o in outcomes if isinstance(o, dict)] == [{"items": [{"id": 1}], "args": {"page": 1}}] * 3
 
 
+def test_an_answer_too_big_to_keep_still_reaches_the_workers_waiting_for_it(monkeypatch):
+    release = threading.Event()
+    joined = threading.Event()
+    followers: list = []
+    wrap = asyncio.wrap_future
+
+    def attach(future):
+        followers.append(future)
+        if len(followers) == 3:
+            joined.set()
+        return wrap(future)
+
+    monkeypatch.setattr(asyncio, "wrap_future", attach)
+    forward, calls = _client(release)
+    dispatch = SharedDispatch(_signed_in, max_bytes=1)
+    outcomes: list = []
+
+    def worker():
+        outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    assert joined.wait(5)
+    release.set()
+    for thread in threads:
+        thread.join(10)
+    assert len(calls) == 1 and outcomes == [{"items": [{"id": 1}], "args": {"page": 1}}] * 4
+    asyncio.run(_send(dispatch, forward, {"page": 1}))
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     "refused",
     [
@@ -1509,7 +1541,7 @@ def test_cursor_pages_bypass_the_shared_dispatch_and_numbered_pages_do_not():
 
 def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
     forward, calls = _client()
-    dispatch = SharedDispatch(_signed_in, max_bytes=16)
+    dispatch = SharedDispatch(_signed_in, max_bytes=32)
 
     async def scenario():
         for args in ({"page": 1}, {"page": 1}, {"page": 2}, {"page": 2}):

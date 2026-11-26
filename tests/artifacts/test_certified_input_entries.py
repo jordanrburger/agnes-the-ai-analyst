@@ -759,6 +759,7 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
         return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
 
     if run_bytes is not None:
+        monkeypatch.setattr(live, "viewer_query_workers", lambda: 1)
         configured = instance_config.artifacts_limits
         monkeypatch.setattr(
             instance_config, "artifacts_limits", lambda: {**configured(), "max_fetch_run_bytes": run_bytes}

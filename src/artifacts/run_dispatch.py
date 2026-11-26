@@ -17,6 +17,7 @@ _KEYED = ("caller_user_id", "caller_agent_id", "reader_credential_only", "max_te
 _SOURCE_REVISION = ("url", "auth_method", "scope", "enabled", "updated_at")
 _PER_CALLER = frozenset({*_KEYED, "sessions"})
 _UTF8_MAX = 4
+_RETAINED_FACTOR = 4
 _NOT_SHARED = object()
 _ACTIVE: contextvars.ContextVar[SharedDispatch | None] = contextvars.ContextVar("artifact_run_dispatch", default=None)
 _PAUSED: contextvars.ContextVar[bool] = contextvars.ContextVar("artifact_run_dispatch_paused", default=False)
@@ -29,7 +30,7 @@ def _retained_bytes(result: Any) -> int:
     size = getattr(result, "response_bytes", None)
     if not isinstance(size, int) or isinstance(size, bool):
         size = _UTF8_MAX * len(str(getattr(result, "text", "") or ""))
-    return 2 * size
+    return _RETAINED_FACTOR * size
 
 
 def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
@@ -99,20 +100,20 @@ class SharedDispatch:
         except BaseException:
             self._drop(key, pending)
             raise
-        if kept is not _NOT_SHARED and self._reserve(kept[1]):
+        if kept is _NOT_SHARED:
+            self._drop(key, pending)
+        elif self._reserve(kept[1]):
             pending.set_result((kept[0], fetched_at))
         else:
-            self._drop(key, pending)
+            with self._lock:
+                self._calls.pop(key, None)
+            pending.set_result((kept[0], fetched_at))
         return result
 
     def _keep(self, result: Any) -> Any:
         if getattr(result, "is_error", False) or getattr(result, "too_large", False):
             return _NOT_SHARED
-        size = _retained_bytes(result)
-        with self._lock:
-            if self._max_bytes is not None and self._stored + size > self._max_bytes:
-                return _NOT_SHARED
-        return copy.deepcopy(result), size
+        return copy.deepcopy(result), _retained_bytes(result)
 
     def _reserve(self, size: int) -> bool:
         with self._lock:
