@@ -421,7 +421,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.context_json, "
-                    "r.screenshot_path, r.screenshot_expected, r.source_surface, r.created_by, "
+                    "r.screenshot_path, r.source_surface, r.created_by, "
                     f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
                     "r.external_resolved_by, r.external_key, "
@@ -587,7 +587,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT e.event_id, e.issue_id, r.id, e.occurred_at, r.number, r.title, r.body, r.status, "
-                    "r.page_url, r.context_json, r.screenshot_path, r.screenshot_expected, "
+                    "r.page_url, r.context_json, r.screenshot_path, "
                     f"r.source_surface, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT} "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "

@@ -301,13 +301,9 @@ def test_a_thread_request_carries_what_the_new_issue_card_shows(env, monkeypatch
     _admin_page(monkeypatch, True)
     client = env["client"]
     cursor = _head(env)
-    body = {"title": "Charts blank", "page_url": "/catalog", "expect_screenshot": True}
-    filed = client.post("/api/issues", json=body, headers=env["analyst"])
+    filed = client.post("/api/issues", json={"title": "Charts blank", "page_url": "/catalog"}, headers=env["analyst"])
     assert filed.status_code == 201, filed.text
     issue = filed.json()
-    screenshot_url = f"http://testserver/api/issues/{issue['id']}/screenshot"
-    (uploading,) = client.get(f"{API}/links", headers=env["token"]).json()["thread_requests"]
-    assert uploading["data"]["screenshot_url"] == screenshot_url
     with _engine().begin() as conn:
         conn.execute(
             sa.text(
@@ -323,7 +319,7 @@ def test_a_thread_request_carries_what_the_new_issue_card_shows(env, monkeypatch
         "app_commit": "abc123",
         "chat_session_id": "chat_1",
         "admin_url": f"{base}/admin/issues?report={issue['number']}",
-        "screenshot_url": screenshot_url,
+        "screenshot_url": f"{base}/api/issues/{issue['id']}/screenshot",
     }
     (event,), _cursor = _read(env, cursor)
     (request,) = client.get(f"{API}/links", headers=env["token"]).json()["thread_requests"]
