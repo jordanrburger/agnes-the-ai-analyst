@@ -32,6 +32,7 @@ jobs:
   build-and-test:
     name: Build and test the iPhone app
     runs-on: xcode-27
+    timeout-minutes: 20
     env:
       XCODEGEN_VERSION: "2.46.0"
       XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
