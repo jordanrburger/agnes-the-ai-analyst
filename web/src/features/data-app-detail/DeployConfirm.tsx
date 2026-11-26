@@ -41,7 +41,8 @@ export function DeployConfirm({
     liveSha: app.deployed_sha,
     headSha: external ? null : changes.data?.head_sha,
     newCommits: external ? [] : (changes.data?.undeployed_main ?? []),
-    branch: external ? app.repo_branch || 'default' : null,
+    branch: external ? app.repo_branch || 'main' : null,
+    unchecked: !external && changes.isError,
   })
   const checking = open && !external && changes.isPending
   return (

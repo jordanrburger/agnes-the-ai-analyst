@@ -312,6 +312,56 @@ describe('DataAppDetailPage', () => {
     await waitFor(() => expect(body).toEqual({ sha: mainSha }))
   })
 
+  it('still lets the owner deploy, unpinned, when it cannot check what ships', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    let body: unknown = null
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, async (req) => {
+      body = await req.json()
+      return json({ state: 'running', deployed_sha: 'zzz', tables: {} })
+    })
+    mount()
+    await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () => json({ detail: 'boom' }, 500))
+    await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = await within(dialog).findByRole('button', { name: /^Deploy/ })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await user.click(confirm)
+    await waitFor(() => expect(body).toEqual({}))
+  })
+
+  it('asks before redeploying an external-Git app and sends no commit', async () => {
+    const user = userEvent.setup()
+    const external = {
+      ...HOSTED_APP,
+      repo_mode: 'external',
+      repo_branch: 'release',
+      deployed_sha: '',
+    }
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(external))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    let codeRead = false
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () => {
+      codeRead = true
+      return json({ detail: 'external_repo' }, 409)
+    })
+    let body: unknown = null
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, async (req) => {
+      body = await req.json()
+      return json({ state: 'running', deployed_sha: '', tables: {} })
+    })
+    mount()
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(body).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: /^Deploy/ }))
+    await waitFor(() => expect(body).toEqual({}))
+    expect(codeRead).toBe(false)
+  })
+
   it('deploys a draft app in dev mode', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, is_draft: true }))

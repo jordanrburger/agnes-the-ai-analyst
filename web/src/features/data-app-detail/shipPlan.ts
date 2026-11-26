@@ -23,8 +23,17 @@ export function shipPlan(input: {
   headSha: string | null | undefined
   newCommits: ShipCommit[]
   branch?: string | null
+  unchecked?: boolean
 }): ShipPlan {
-  const { name, liveSha, headSha, newCommits, branch } = input
+  const { name, liveSha, headSha, newCommits, branch, unchecked } = input
+  if (unchecked)
+    return {
+      title: `Deploy the latest code to ${name}?`,
+      body: `Couldn't check what this ships. Deploying anyway ships whatever is newest on main and replaces the version that's live. ${RESTART}`,
+      confirmLabel: 'Deploy anyway',
+      sha: null,
+      commits: [],
+    }
   if (!headSha)
     return {
       title: `Deploy the latest code to ${name}?`,
