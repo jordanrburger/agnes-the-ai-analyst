@@ -19,8 +19,9 @@ table, job, model key and access shape. A model change has to be built once per 
 Facts that shape the design (from a read of the code on 26 Nov 2026):
 
 * Only artifact sections use pgvector. Collections and notes search lexical first, then score the
-  cosine in Python over a shortlist of 500 (`rank_chunks`); a hit with no word overlap is invisible
-  by design (ADR 0015).
+  cosine in Python (`rank_chunks`): Collections over a shortlist of 500 candidates, notes over up to
+  2,000 lexical candidates passed on directly; a hit with no word overlap is invisible by design
+  (ADR 0015).
 * The three searched stores fuse differently: Collections and notes blend `0.5 * lexical + 0.5 * cosine`,
   artifacts use reciprocal rank fusion plus a re-ranker.
 * Access is never a column on the vector row; it is a join to the owning object.
@@ -48,7 +49,7 @@ until a source is switched, and then results that are no worse.
 
 `search_vectors(doc_id, model, embedding)`, primary key `(doc_id, model)`.
 
-* `model` is one key for every store: the built-in key for built-in models, the fingerprint for configured ones. The serving model stays in `embedding_serving`.
+* `model` is one key for every store: the model fingerprint (`model|dims|builtin-or-url|revision`, as artifact sections store it today), so a revision change of a model is a new key and the build job sees its vectors as missing. Collections and notes store the bare built-in key today; the copy maps it to the fingerprint of that built-in model. The serving model stays in `embedding_serving`; that table holds the bare built-in key today, so moving it to the fingerprint (or keeping a mapping) is an open point.
 * `embedding` is `halfvec` when pgvector is present. Measured: the table and index are half the size of `vector`, latency did not change, and an exact check on real vectors returned the same top 10 for `halfvec` and `float4` in 30 filtered queries. Without pgvector the column is `real[]` and search stays as today (see On-prem).
 * Several models side by side are rows, not columns. The build of a new model is one paced job over `search_documents` left-joined to `search_vectors`; the four `has_missing_embeddings` implementations of TEAG-2832 collapse into one query.
 
@@ -68,7 +69,7 @@ The isolation test comes first (step 2 of Delivery): for every kind, user A neve
 
 ### Adapters
 
-On `langchain-core` interfaces only, over our own tables: `Embeddings` (the built-in and configured models), `VectorStore` (`add_documents`, `delete`, `similarity_search` with a scope predicate argument), `RecordManager` (content hash as record key, per `kind` namespace), and one `BaseLoader` per source (`lazy_load`). `langchain-postgres` is not used: one table per store with one embeddings object does not fit a model in the key, and a dict filter cannot express the read scope.
+On `langchain-core` interfaces only, over our own tables: `Embeddings` (the built-in and configured models), `VectorStore` (`add_documents`, `delete`, `similarity_search` with a scope predicate argument), `RecordManager` (keyed by `(kind, source_id)`, so two identical chunks of different notes are two records; the content hash is the version it compares, not the key), and one `BaseLoader` per source (`lazy_load`). `langchain-postgres` is not used: one table per store with one embeddings object does not fit a model in the key, and a dict filter cannot express the read scope.
 
 ### One retrieval
 
@@ -83,9 +84,11 @@ The documents table, the word index and the vectors table with `real[]` work wit
 One-off, per source, in batches, with no re-embedding:
 
 1. Create the tables (no HNSW yet).
-2. For each source in order notes, artifacts, Collections (largest last): `INSERT ... SELECT` in keyset batches of a few thousand rows, committing per batch, with a short `lock_timeout` and no table-wide lock; the vector is cast from `real[]` or `vector` to `halfvec`. Old tables stay untouched.
-3. Dual-write for the source (writes go to both) until its read is switched; a verification query compares counts and a sample of vectors.
-4. Switch the reads of one source; keep the old table for one release; then drop the old table and job.
+2. Start the dual-write for the source first: every insert, update and delete of the old store also goes to the new tables, and the old table stays authoritative.
+3. For each source in order notes, artifacts, Collections (largest last): copy with `INSERT ... SELECT ... ON CONFLICT DO NOTHING` in keyset batches of a few thousand rows, committing per batch, with a short `lock_timeout` and no table-wide lock. A row the live path already wrote wins over the copied one. With pgvector the vector is cast from `real[]` or `vector` to `halfvec`; without it the copy keeps `real[]` and no cast is named.
+4. Reconcile: delete from the new tables the documents whose source row no longer exists, and compare content hash and vector presence per batch between old and new. A mismatch is repaired from the old table, not only counted; counts and a sample of vectors do not show a stale row.
+5. Switch the reads of one source. The dual-write stays on until the old table is dropped, so flipping back returns a current index and not the one from the cutover.
+6. After one release, drop the old table, its job and the dual-write.
 
 Rollback before the drop is the switch itself. The migration does not run by default: nothing reads the new tables until a source is switched.
 
