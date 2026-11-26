@@ -30,6 +30,7 @@ export type ChatToolsGrant = components['schemas']['MCPSourceGrantResult']
 export type SemanticCoverage = components['schemas']['SemanticCoverage']
 export type CollectionRow = components['schemas']['CollectionOut']
 export type DriveCell = components['schemas']['SourceDriveCell']
+export type CollectionSyncCell = components['schemas']['SourceConfluenceCell'] | DriveCell
 export interface CreatedCollection {
   id: string
   slug: string

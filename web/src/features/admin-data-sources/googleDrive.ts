@@ -3,7 +3,7 @@ import { humanError } from '../../api/errorMessages'
 import type { StatusTone } from '../../patterns'
 import { relativeAgo } from '../../patterns/moment'
 import type { AdminDataSourcesClient } from './api'
-import type { DriveCell, SourceConnection } from './types'
+import type { CollectionSyncCell, SourceConnection } from './types'
 
 export const GD_SOURCE_TYPE = 'google_drive'
 export const NEW_COLLECTION = '__new__'
@@ -160,7 +160,7 @@ export function scheduleOptions(current: string): { value: string; label: string
   return options
 }
 
-export function resultText(result: NonNullable<DriveCell['last_result']>): string {
+export function resultText(result: NonNullable<CollectionSyncCell['last_result']>): string {
   const parts = [
     `${result.added} added`,
     `${result.updated} updated`,
@@ -171,7 +171,7 @@ export function resultText(result: NonNullable<DriveCell['last_result']>): strin
   return parts.join(' · ')
 }
 
-export function driveStatus(cell: DriveCell | null | undefined): {
+export function driveStatus(cell: CollectionSyncCell | null | undefined): {
   tone: StatusTone
   reason: string
 } | null {
@@ -265,7 +265,7 @@ export async function saveDriveConnection(
   const id = state.connectionId ?? editId
   const saved = id
     ? await client.updateConnection(id, { name: form.name.trim(), config })
-    : await client.createDriveConnection(form.name.trim(), config)
+    : await client.createCollectionSyncConnection('google_drive', form.name.trim(), config)
   remember({ connectionId: saved.id })
   return { connectionId: saved.id, collection }
 }

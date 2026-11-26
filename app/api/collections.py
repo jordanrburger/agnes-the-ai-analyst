@@ -1568,6 +1568,7 @@ def _upsert_corpus_file_serialized(
     with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
+        _refuse_source_managed_upload(collection_id)
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
@@ -1605,6 +1606,7 @@ def _record_storage_rejection(collection_id: str, filename: str, detail: object)
     with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
+        _refuse_source_managed_upload(collection_id)
         files = corpus_files_repo()
         file_id = files.add(
             corpus_id=collection_id,
@@ -1984,6 +1986,10 @@ def _refuse_managed_document_change(collection_id: str) -> None:
 def _require_uploadable_collection(collection_id: str) -> None:
     if not file_corpora_repo().get(collection_id):
         raise HTTPException(status_code=404, detail="collection_not_found")
+    _refuse_source_managed_upload(collection_id)
+
+
+def _refuse_source_managed_upload(collection_id: str) -> None:
     managing = source_managing_connection(collection_id)
     if managing is not None:
         _refuse_source_managed(managing)
@@ -2006,15 +2012,18 @@ def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> No
         if operation == "edit"
         else "Its content arrives through that source's pipeline, not manual upload."
     )
+    message = (
+        f"This collection is fed by the '{name}' source connection. {why} Unselect the "
+        "scope in the connect wizard first if you really need to hand-manage it."
+    )
+    if operation == "move":
+        message = f"Files synchronized by '{name}' stay in this Collection while the connection is active."
     raise HTTPException(
         status_code=409,
         detail={
             "error": "collection_source_managed",
             "connection": name,
-            "message": (
-                f"This collection is fed by the '{name}' source connection. {why} Unselect the "
-                "scope in the connect wizard first if you really need to hand-manage it."
-            ),
+            "message": message,
         },
     )
 
@@ -2616,11 +2625,16 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if not can_user_edit_collection(user, target_id):
         raise collection_edit_refusal(target_id)
 
-    # Moving INTO a source-managed collection is the same pollution as
-    # uploading into it — refused for every interactive caller (a producer
-    # never reaches this route at all; its principal 403s on the path
-    # dependency). Moving OUT of one stays allowed: pulling a file from a
-    # mirror is an admin's judgment call, and the next crawl reconciles.
+    managing_source = source_managing_connection(collection_id)
+    if managing_source is not None and managing_source.get("source_type") == "confluence_service":
+        _refuse_source_managed(managing_source, operation="move")
+    with _collection_write_lease(target_id):
+        return _move_checked_file(collection_id, file_id, target_id, user)
+
+
+def _move_checked_file(collection_id: str, file_id: str, target_id: str, user) -> dict:
+    cf_repo = corpus_files_repo()
+    fc_repo = file_corpora_repo()
     managing = source_managing_connection(target_id)
     if managing is not None:
         _refuse_source_managed(managing)

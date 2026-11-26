@@ -149,9 +149,10 @@ wkClaudeEnterprise -> appState "Connection secrets and table_registry" "SQL"
 wkClaudeEnterprise -> wkExtractContract "Atomic publish and connection resolution" "in-process"
 
 wkDriveSync -> googleDrive "Lists a folder and exports its Google Docs as text" "HTTPS REST"
-wkDriveSync -> apiCollectionsIngest "Ingests each exported document" "in-process"
-wkDriveSync -> apiCollectionsApi "Purges documents that left the folder" "in-process"
-wkDriveSync -> appState "Connection state, service account key and corpus tables" "SQL"
+wkDriveSync -> confluenceCloud "Reads the configured space and its pages through the Atlassian API gateway" "HTTPS REST"
+wkDriveSync -> apiCollectionsIngest "Ingests prepared documents with original source links" "in-process"
+wkDriveSync -> apiCollectionsApi "Purges documents removed from their source scope" "in-process"
+wkDriveSync -> appState "Connection state, service credentials and document mappings" "SQL"
 
 wkOrchestrator -> extracts "Scans and attaches every extract.duckdb read-only; hashes parquet parts" "DuckDB"
 wkOrchestrator -> analytics "Rebuilds master views, or copy-ingests into DuckLake" "DuckDB / DuckLake"

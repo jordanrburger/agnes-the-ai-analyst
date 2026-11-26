@@ -143,13 +143,19 @@ People read the synced files according to their Collection and file grants in Ag
   The needed packages (`google-api-python-client`, `google-auth`) are part of the server extra.
 - A listing that is empty because the folder holds no Google Docs is trusted (`trust_empty_listing`), so removing the
   last Doc removes its copy, subject to the delete guard.
-- `connectors/google_drive/sync.py::run_due` is the `document-source-sync` job, every 5 minutes. It syncs the connections
+- `src/ingest/scheduled_document_sync.py::run_due` is the `document-source-sync` job, every 5 minutes. It syncs the connections
   that are due (`config.sync.last_run_at` against `config.schedule`), oldest run first, at most 10 per sweep, and no new connection starts after 20 minutes (one very large folder can run longer).
   Each connection uses the prefix `gdrive-<connection id>`, so two connections on one Collection never delete each other's
   documents. A payload `connection_id` syncs that connection now; `force: true` bypasses the delete guard.
 - The server writes `config.sync` (`last_run_at`, `last_job_id`, `last_result`, `last_error`); an update of the connection
   keeps it. Deleting a connection, or changing its Collection, leaves the documents already synced where they are; remove them from the old Collection by hand. A Collection with a Google Drive connection is
   managed like a SharePoint one: hand uploads into it are refused.
+
+## Confluence Cloud with a service account
+
+A `confluence_service` connection syncs current pages from one Confluence Cloud Space. It starts with an empty, private Collection dedicated to the connection. The Space is set by numeric ID. The Atlassian Cloud ID identifies the gateway tenant and the site URL supplies the original page links. Sync reads the account's scoped API token from the connection vault on every run.
+
+Each page is identified by its Confluence page ID within the connection. A complete listing and a verified Space are required before the run can remove pages. Pages that fail to download or index prevent removals in that run. The scheduled worker and its deletion confirmation are shared with Google Drive. The service-account setup is available on PostgreSQL and supports page text. Collection grants in Agnes control access to the synced copy.
 
 ## Google Drive with reader access
 

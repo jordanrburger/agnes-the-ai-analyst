@@ -6,6 +6,7 @@ import { AppLink, IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../pat
 import { toast } from '../../patterns/toast'
 import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
 import { ClaudeEnterprisePanel } from '../../features/admin-data-sources/ClaudeEnterprisePanel'
+import { ConfluenceServicePanel } from '../../features/admin-data-sources/ConfluenceServicePanel'
 import { GoogleDrivePanel } from '../../features/admin-data-sources/GoogleDrivePanel'
 import { SharePointPanel } from '../../features/admin-data-sources/SharePointPanel'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
@@ -28,6 +29,7 @@ type DataSourcesSearch = {
   sp?: 'scope' | 'share'
   claude?: 'new'
   drive?: string
+  confluence?: string
 }
 
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
@@ -39,8 +41,12 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const sharepoint = rawAdd === 'sharepoint' ? 'new' : text(raw.sharepoint)
   const claude = rawAdd === 'claude_enterprise' || raw.claude === 'new' ? 'new' : undefined
   const drive = rawAdd === 'google_drive' ? 'new' : text(raw.drive)
+  const confluence = rawAdd === 'confluence_service' ? 'new' : text(raw.confluence)
   const add =
-    rawAdd === 'sharepoint' || rawAdd === 'claude_enterprise' || rawAdd === 'google_drive'
+    rawAdd === 'sharepoint' ||
+    rawAdd === 'claude_enterprise' ||
+    rawAdd === 'google_drive' ||
+    rawAdd === 'confluence_service'
       ? undefined
       : rawAdd
   const sp = raw.sp === 'scope' || raw.sp === 'share' ? raw.sp : undefined
@@ -49,6 +55,7 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
     ...(sharepoint ? { sharepoint } : {}),
     ...(claude ? { claude } : {}),
     ...(drive ? { drive } : {}),
+    ...(confluence ? { confluence } : {}),
     ...(sharepoint && sp ? { sp } : {}),
     ...(from ? { from } : {}),
     ...(q ? { q } : {}),
@@ -83,6 +90,7 @@ function AdminDataSourcesRoute() {
 
   const documentTypes = overview.data?.available_document_source_types ?? []
   const canAdd = overview.data?.can_store_secrets ?? false
+  const confluenceService = overview.data?.confluence_service_available === true
   const fromPackageBuilder = search.from === 'package-builder'
   const selected = search.source
     ? overview.data?.sources.find((s) => s.id === search.source)
@@ -208,6 +216,8 @@ function AdminDataSourcesRoute() {
           claudeEnterprise={claudeEnterprise}
           onGoogleDrive={() => setSearch({ add: undefined, drive: 'new' })}
           googleDrive={overview.data?.google_drive_available === true}
+          onConfluence={() => setSearch({ add: undefined, confluence: 'new' })}
+          confluenceService={confluenceService}
         />
       )}
       {canAdd && (
@@ -225,6 +235,18 @@ function AdminDataSourcesRoute() {
               ? { kind: 'edit', connectionId: search.drive }
               : { kind: 'new' }
           }
+        />
+      )}
+      {canAdd && confluenceService && search.confluence && (
+        <ConfluenceServicePanel
+          key={search.confluence}
+          onClose={() => {
+            setSearch({ confluence: undefined })
+            void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          }}
+          client={client}
+          canCreatePrivate={overview.data?.admin_uploads_shared !== true}
+          connectionId={search.confluence === 'new' ? null : search.confluence}
         />
       )}
       {canAdd && claudeEnterprise && (

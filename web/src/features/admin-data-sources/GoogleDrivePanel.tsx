@@ -241,7 +241,7 @@ export function GoogleDrivePanel({
     let syncError: string | null = null
     if (editId === null) {
       try {
-        jobId = await client.syncDriveFolder(saved.connectionId, false)
+        jobId = await client.syncCollection(saved.connectionId, false)
       } catch (error) {
         syncError = driveErrorText(error)
       }

@@ -101,6 +101,7 @@ class SyncResult:
     deleted: int = 0
     failed: dict[str, str] = field(default_factory=dict)
     cursor: str | None = None
+    unindexable: set[str] = field(default_factory=set)
 
 
 class CollectionSink:
@@ -216,11 +217,12 @@ def sync_documents(
     cursor: str | None = None,
     *,
     sink: CollectionSink | None = None,
+    changes: Iterable[SourceChange] | None = None,
 ) -> SyncResult:
     sink = sink or CollectionSink()
     result = SyncResult(cursor=cursor)
     last_cursor = cursor
-    for change in source.changes(cursor):
+    for change in source.changes(cursor) if changes is None else changes:
         stale = False
         try:
             if change.deleted:
@@ -236,6 +238,8 @@ def sync_documents(
                 else:
                     result.unchanged += 1
         except Exception as exc:
+            if isinstance(exc, UnindexableDocument):
+                result.unindexable.add(change.stable_id)
             logger.warning("document source: %s failed (%s)", change.stable_id, type(exc).__name__)
             result.failed[change.stable_id] = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
             continue

@@ -225,7 +225,8 @@ export function adminDataSourcesApi(api: ApiClient) {
           },
         }),
       ),
-    createDriveConnection: (
+    createCollectionSyncConnection: (
+      sourceType: 'google_drive' | 'confluence_service',
       name: string,
       config: Record<string, unknown>,
     ): Promise<SourceConnection> =>
@@ -233,7 +234,7 @@ export function adminDataSourcesApi(api: ApiClient) {
         api.POST('/api/admin/source-connections', {
           body: {
             name,
-            source_type: 'google_drive',
+            source_type: sourceType,
             config,
             is_default: false,
             seed_from_instance_credentials: false,
@@ -382,7 +383,7 @@ export function adminDataSourcesApi(api: ApiClient) {
       (await unwrap(api.GET('/api/collections'))).items,
     createCollection: async (name: string): Promise<CreatedCollection> =>
       (await unwrap(api.POST('/api/collections', { body: { name } }))) as CreatedCollection,
-    syncDriveFolder: async (connectionId: string, force: boolean): Promise<string | null> => {
+    syncCollection: async (connectionId: string, force: boolean): Promise<string | null> => {
       const raw = (await unwrap(
         api.POST('/api/jobs', {
           body: {

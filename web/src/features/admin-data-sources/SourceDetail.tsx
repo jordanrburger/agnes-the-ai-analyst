@@ -13,7 +13,7 @@ import {
   type Fact,
 } from '../../patterns'
 import { ENFORCEMENT_MODES, connectionMode } from './bigquery'
-import { GoogleDriveDetail } from './GoogleDriveDetail'
+import { CollectionSyncDetail } from './CollectionSyncDetail'
 import { sourcePipeline } from './model'
 import { storedAuth } from './snowflake'
 import { addTablesHref, configOf, type SourceActions } from './SourceActions'
@@ -130,9 +130,9 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
       value: withActions(c.name, <ButtonInline onClick={actions.rename}>Rename</ButtonInline>),
     },
   ]
-  if (s.source_type === 'google_drive') {
+  if (s.source_type === 'google_drive' || s.source_type === 'confluence_service') {
     facts.push({
-      label: 'Service account key',
+      label: s.source_type === 'google_drive' ? 'Service account key' : 'Service account token',
       value: c.has_secret ? 'Stored in the vault' : 'Not stored. Edit the connection to add it.',
       tone: c.has_secret ? undefined : 'warn',
     })
@@ -374,7 +374,9 @@ export function SourceDetail({
         />
       </>
     )
-  const drive = source.source_type === 'google_drive' && !source.derived
+  const collectionSync =
+    (source.source_type === 'google_drive' || source.source_type === 'confluence_service') &&
+    !source.derived
   return (
     <>
       {actions.mismatch && (
@@ -423,18 +425,20 @@ export function SourceDetail({
       {source.source_type === 'sharepoint' && !source.derived && (
         <SharePointLegacy connectionId={source.id} client={client} />
       )}
-      {drive && <GoogleDriveDetail source={source} client={client} />}
-      {!drive && (
+      {collectionSync && (
+        <CollectionSyncDetail source={source} client={client} connection={connection} />
+      )}
+      {!collectionSync && (
         <SidePanelSection title="Pipeline">
           <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />
         </SidePanelSection>
       )}
-      {source.tables && !drive && (
+      {source.tables && !collectionSync && (
         <SidePanelSection title="Tables">
           <FactList facts={tableFacts(source)} layout="properties" label="Tables" />
         </SidePanelSection>
       )}
-      {source.feeds && !drive && (
+      {source.feeds && !collectionSync && (
         <SidePanelSection title="Who it reaches">
           <FactList facts={feedFacts(source)} layout="properties" label="Who it reaches" />
         </SidePanelSection>

@@ -2847,7 +2847,7 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
 
 
 def _run_document_source_sync(payload: dict) -> dict:
-    from connectors.google_drive.sync import run_due
+    from src.ingest.scheduled_document_sync import run_due
 
     return run_due(payload)
 

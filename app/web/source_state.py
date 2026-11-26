@@ -226,7 +226,7 @@ SIMULATE_LENS_HREF = "/admin/users"
 
 
 def source_next_step(source_type: str, tables: dict, feeds: dict) -> dict | None:
-    if source_type in ("sharepoint", "google_drive"):
+    if source_type in ("sharepoint", "google_drive", "confluence_service"):
         return None
     distributable = tables.get("distributable") or 0
     if not distributable:
@@ -402,14 +402,14 @@ def source_inventory(user: dict | None = None) -> dict:
         except Exception:
             return False
 
-    drive_collections: dict[str, dict] = {}
-    if any((c.get("source_type") or "") == "google_drive" for c in connections):
+    sync_collections: dict[str, dict] = {}
+    if any(c.get("source_type") in ("google_drive", "confluence_service") for c in connections):
         try:
             from src.repositories import file_corpora_repo
 
-            drive_collections = {str(row["id"]): row for row in file_corpora_repo().list_all()}
+            sync_collections = {str(row["id"]): row for row in file_corpora_repo().list_all()}
         except Exception as e:
-            logger.warning("data-sources pipelines: could not list Collections for Google Drive: %s", e)
+            logger.warning("data-sources pipelines: could not list synced Collections: %s", e)
 
     sharepoint_conns = [c for c in connections if (c.get("source_type") or "") == "sharepoint"]
     all_sp_scope_ids: set[str] = set()
@@ -559,7 +559,9 @@ def source_inventory(user: dict | None = None) -> dict:
                 }
 
         if stype == "google_drive":
-            cells["drive_sync"] = google_drive_pipeline_cell(conn, drive_collections)
+            cells["drive_sync"] = collection_sync_pipeline_cell(conn, sync_collections)
+        if stype == "confluence_service":
+            cells["confluence_sync"] = collection_sync_pipeline_cell(conn, sync_collections)
 
         if stype == "sharepoint":
             cells["file_source"] = sharepoint_pipeline_cell(
@@ -599,9 +601,9 @@ def source_inventory(user: dict | None = None) -> dict:
     return {"pipelines": out, "derived": derived, "connections": connections}
 
 
-def google_drive_pipeline_cell(conn: dict, collections: dict[str, dict]) -> dict:
-    from connectors.google_drive.sync import DELETION_REFUSED
-    from src.connection_specs import GOOGLE_DRIVE_DEFAULT_SCHEDULE
+def collection_sync_pipeline_cell(conn: dict, collections: dict[str, dict]) -> dict:
+    from src.connection_specs import DOCUMENT_SYNC_DEFAULT_SCHEDULE
+    from src.ingest.scheduled_document_sync import DELETION_REFUSED
 
     raw_config = conn.get("config")
     config: dict = raw_config if isinstance(raw_config, dict) else {}
@@ -613,11 +615,21 @@ def google_drive_pipeline_cell(conn: dict, collections: dict[str, dict]) -> dict
     result = raw_result if isinstance(raw_result, dict) else None
     raw_error = sync.get("last_error")
     error = raw_error if isinstance(raw_error, str) and raw_error else None
+    if conn.get("source_type") == "confluence_service":
+        scope = {
+            "site_url": str(config.get("site_url") or ""),
+            "space_id": str(config.get("space_id") or ""),
+            "service_account_email": str(config.get("service_account_email") or ""),
+        }
+    else:
+        scope = {
+            "folder_id": str(config.get("folder_id") or ""),
+            "folder_name": config.get("folder_name") or None,
+            "recursive": config.get("recursive") is True,
+        }
     return {
-        "folder_id": str(config.get("folder_id") or ""),
-        "folder_name": config.get("folder_name") or None,
-        "recursive": config.get("recursive") is True,
-        "schedule": str(config.get("schedule") or GOOGLE_DRIVE_DEFAULT_SCHEDULE),
+        **scope,
+        "schedule": str(config.get("schedule") or DOCUMENT_SYNC_DEFAULT_SCHEDULE),
         "collection_id": collection_id or None,
         "collection_name": collection.get("name") if collection else None,
         "collection_slug": collection.get("slug") if collection else None,
