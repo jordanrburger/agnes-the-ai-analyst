@@ -374,9 +374,9 @@
     return seconds > 0 ? seconds : 3600;
   }
 
-  function announce() {
+  function announce(reason) {
     for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](Agnes.freshness()); } catch (err) { /* an author's handler is not our problem */ }
+      try { listeners[i](Agnes.freshness(), reason === "sync" ? "sync" : undefined); } catch (err) { continue; }
     }
   }
 
@@ -1422,7 +1422,7 @@
       document.addEventListener("agnes:data-sync", function () {
         if (disconnected || syncing) { return; }
         cache = {};
-        syncing = loadManifest().then(announce, function () { return null; });
+        syncing = loadManifest().then(function () { announce("sync"); }, function () { return null; });
         syncing.then(function () { syncing = null; });
       });
     }

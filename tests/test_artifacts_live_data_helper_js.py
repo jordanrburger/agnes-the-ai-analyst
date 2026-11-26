@@ -28,6 +28,7 @@ const SCENARIO = __SCENARIO__;
 
 const calls = [];
 const events = [];
+const docListeners = {};
 const timers = [];
 let routes = {};          // "METHOD path" -> array of [status, body] (last one repeats)
 
@@ -106,7 +107,8 @@ function loadComponents() {
   window.customElements = {define: (name, cls) => { defined[name] = cls; }};
   window.addEventListener = () => {};
   Object.assign(document, {head: new El('head'), documentElement: new El('html'), readyState: 'complete',
-    createElement: tag => new El(tag), getElementById: () => null, addEventListener() {}});
+    createElement: tag => new El(tag), getElementById: () => null,
+    addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); }});
   class HTMLElement extends El { constructor() { super('custom'); } }
   const context = load({HTMLElement, JSON, Map, Intl, isFinite, isNaN, String, Array, decodeURIComponent, parseInt});
   document.currentScript = null;
@@ -236,20 +238,18 @@ const scenarios = {
     });
     await settle();
     const reads = () => ({a: count('GET /a'), b: count('GET /b')});
+    const sync = async () => { (docListeners['agnes:data-sync'] || []).forEach(fn => fn()); await settle(); };
     const initial = reads();
     routes['GET /'] = [manifest('2026-11-26T17:35:55Z', 95)];
-    await window.Agnes.refresh();
-    await settle();
-    const unchanged = reads();
-    clock += 61000;
+    await sync();
+    const synced = reads();
     routes['GET /'] = [manifest('2026-11-26T17:35:55Z', 156)];
     await window.Agnes.refresh();
     await settle();
-    const aged = reads();
+    const polled = reads();
     routes['GET /'] = [manifest('2026-11-26T17:39:00Z', 1)];
-    await window.Agnes.refresh();
-    await settle();
-    return {initial, unchanged, aged, changed: reads()};
+    await sync();
+    return {initial, synced, polled, changed: reads()};
   },
 
   async proactive_renewal() {
@@ -544,8 +544,8 @@ def test_parallel_cold_panels_share_one_refresh():
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}
-    assert announced["unchanged"] == {"a": 1, "b": 2}
-    assert announced["aged"] == {"a": 2, "b": 3}
+    assert announced["synced"] == {"a": 1, "b": 2}
+    assert announced["polled"] == {"a": 2, "b": 3}
     assert announced["changed"] == {"a": 3, "b": 4}
 
 

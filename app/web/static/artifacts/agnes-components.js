@@ -24,7 +24,6 @@
     filtered_cache_full: true
   };
   var STILL_RUNNING_MS = 15000;
-  var RECENT_READ_MS = 60000;
   var NUMERIC_STRING = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
 
   var registry = [];
@@ -452,14 +451,14 @@
     subscribed = true;
     window.Agnes.components = window.AgnesComponents;
     var initial = true;
-    window.Agnes.onData(function (freshness) {
+    window.Agnes.onData(function (freshness, reason) {
       var next = fingerprint(freshness);
       var changed = next !== dataFingerprint;
       dataFingerprint = next;
       if (initial) { return; }
-      if (!changed) {
+      if (!changed && reason === "sync") {
         registry.slice().forEach(function (el) {
-          if (el._failed || !(Date.now() - el._readAt < RECENT_READ_MS)) { el.update(); }
+          if (el._failed) { el.update(); }
         });
         return;
       }
@@ -631,7 +630,6 @@
           self._rendered = true;
           self._results = results;
           self._failed = results.some(function (result, i) { return !!shown[i] && !result.ok; });
-          self._readAt = Date.now();
           self._waitingKey = null;
           self._shownKey = key;
           self._shownSelection = requested;
