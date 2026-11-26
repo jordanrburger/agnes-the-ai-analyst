@@ -668,6 +668,13 @@ def _staged_wheel_name(download_url: Optional[str], version: Optional[str]) -> s
     return f"agnes_the_ai_analyst-{_sanitize_version(version or 'unknown')}-py3-none-any.whl"
 
 
+def _staging_process_arg() -> str:
+    from cli.commands._win_deferred_update import own_start_time
+
+    started = own_start_time()
+    return f"{os.getpid()}:{started}" if started is not None else str(os.getpid())
+
+
 def _spawn_windows_deferred_update(
     info: UpdateInfo,
     prior_meta: dict,
@@ -716,7 +723,7 @@ def _spawn_windows_deferred_update(
     argv = [
         py,
         str(helper),
-        str(os.getpid()),
+        _staging_process_arg(),
         str(staged),
         info.latest,
         str(_config_dir()),
