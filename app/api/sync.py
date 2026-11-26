@@ -925,11 +925,6 @@ def _run_materialized_pass(
                     max_bytes=sf_max_bytes,
                 )
             elif row_source_type == "claude_enterprise":
-                from app.switches import switch_value
-
-                if not switch_value("claude_enterprise_analytics"):
-                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
-                    continue
                 from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
                 from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
 
@@ -2967,7 +2962,7 @@ def _build_data_packages_section(
     from app.auth.elevation import admin_reach
     from src.table_retirement import retired_table_ids
 
-    retired = frozenset() if admin_reach(user, conn, rolling_out=True) else retired_table_ids()
+    retired = frozenset() if admin_reach(user, conn) else retired_table_ids()
     repo = data_packages_repo()
     packaged_table_ids: set = set()
     non_download_table_names: set = set()

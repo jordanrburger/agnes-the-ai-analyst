@@ -133,6 +133,18 @@ def test_override_without_the_spelling_rule_gets_it_appended(conn):
     assert out.count("Write American English") == 1
 
 
+def test_override_naming_the_retired_style_switches_renders_and_gets_how_to_talk(conn):
+    from src.how_to_talk import HOW_TO_TALK
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n{% if short_answers.enabled %}RETIRED{% endif %}{% if texting_style.enabled %}RETIRED{% endif %}\n",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "RETIRED" not in out
+    assert HOW_TO_TALK in out
+
+
 def test_override_carrying_the_marker_is_left_alone(conn):
     """An admin who started from the shipped template keeps its bullet — and
     the machine-owned marker inside it — so nothing is appended twice."""

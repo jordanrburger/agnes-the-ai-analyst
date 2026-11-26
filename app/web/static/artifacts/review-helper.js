@@ -794,10 +794,9 @@
   var editing = null;
   var readOnly = false;
   var mayUndo = false;
-  var mayListen = false;
 
   function chipWanted() {
-    return mayComment || mayLink || mayListen || !!askLabel || quickKeys.length > 0;
+    return mayComment || mayLink || !!askLabel || quickKeys.length > 0;
   }
 
   function quickList(value) {
@@ -919,7 +918,7 @@
     if (!rect || (!rect.width && !rect.height)) { return; }
     var fragment = mayLink ? passageFragment() : "";
     var editAt = selectedRun(selection);
-    if (!mayComment && !fragment && !mayListen && !askLabel && !quickKeys.length && !editAt) { return; }
+    if (!mayComment && !fragment && !askLabel && !quickKeys.length && !editAt) { return; }
     var bar = document.createElement("span");
     bar.setAttribute("data-pub-chip", "");
     bar.setAttribute("data-agnes-chrome", "");
@@ -949,12 +948,6 @@
       bar.appendChild(chipAction(chipButton("Comment", "Comment on the selected text"), function () {
         hideChip();
         post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
-      }));
-    }
-    if (mayListen) {
-      bar.appendChild(chipAction(chipButton("Read from here", "Read aloud from the selected text"), function () {
-        hideChip();
-        post(onPage({ type: "pub-read-from", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
       }));
     }
     if (fragment) {
@@ -1152,7 +1145,6 @@
       editHint = data.editHint === true;
       readOnly = VIEWER && data.readonly === true;
       mayUndo = VIEWER && data.undo === true;
-      mayListen = VIEWER && data.listen === true;
       setHeld(VIEWER && data.held === true);
       if (!mayEdit && editing && !editing.pending) { revertEdit(""); }
       if (!editable()) { clearHover(); }

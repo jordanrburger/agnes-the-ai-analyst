@@ -7,6 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
 import { whenShort } from '../../features/agents-list/when'
+import { SPLIT_QUERY } from '../../patterns/useNarrow'
 import { createAppRouter } from '../../router'
 
 const toastMock = vi.hoisted(() =>
@@ -66,6 +67,7 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     id: 'a1',
     slug: 'close-checker',
     name: 'Close checker',
+    listed: true,
     role: 'Flags unreconciled ledger lines',
     status: 'ready',
     is_default: false,
@@ -2090,7 +2092,7 @@ describe('AgentsPage landing', () => {
       'matchMedia',
       (query: string) =>
         ({
-          matches: query === '(max-width: 1023px)',
+          matches: query === SPLIT_QUERY,
           media: query,
           addEventListener: () => undefined,
           removeEventListener: () => undefined,

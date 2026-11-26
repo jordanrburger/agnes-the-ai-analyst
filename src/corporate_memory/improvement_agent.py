@@ -11,7 +11,7 @@ from typing import Any
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
-from src.corporate_memory.check_recovery import recovery_on, same_as_item
+from src.corporate_memory.check_recovery import same_as_item
 from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
     STATEMENT_AUTHOR_KEY,
@@ -746,7 +746,7 @@ class _Run:
         return self._last_touched
 
     def _same_as_item(self, decision: Decision) -> bool:
-        return recovery_on() and same_as_item(decision.action, decision.target_id, decision.statement)
+        return same_as_item(decision.action, decision.target_id, decision.statement)
 
     def _joined_conflict(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> bool:
         if (

@@ -161,7 +161,7 @@ A report filed from a conversation transcript or audit log page, and a failure
 report with conversation links, skips triage and goes to the coordinators. It
 can't move to a team, or take a participant, without the right to see it, and
 never goes to the support team while
-[super admin mode](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)
+[super admin mode](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)
 is on.
 
 ## From the command line

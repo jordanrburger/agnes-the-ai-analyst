@@ -153,6 +153,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "views": [],
             "tabs": [],
             "actions": [],
+            "ui_targets": [],
             "allowed_agents": None,
             "_sha": None,
             "_declaration": None,
@@ -199,6 +200,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "views": [v.public() for v in declaration.views] if declaration else [],
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
+        "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
         "_sha": sha,
         "_declaration": declaration,
@@ -294,6 +296,7 @@ def list_views(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[st
         "views": [v.public() for v in declaration.views],
         "tabs": [t.public() for t in declaration.tabs],
         "actions": [a.public() for a in declaration.actions],
+        "ui_targets": [t.public() for t in declaration.ui_targets],
         "untrusted_data": True,
         "notice": UNTRUSTED_NOTICE,
     }
@@ -442,12 +445,15 @@ def run_action(
     caller: Any,
     *,
     declaration: ViewsDeclaration,
+    require_read_only: bool = False,
 ) -> tuple[dict[str, Any], ActingIdentity]:
     from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
     action = declaration.get_action(action_name)
     if action is None:
         raise ViewAccessError("action_not_found", 404, {"action": action_name})
+    if require_read_only and not action.read_only:
+        raise ViewAccessError("action_not_read_only", 409, {"action": action_name})
     path, payload = bind_action(action, parameters)
     if row.get("state") != "running":
         raise ViewAccessError("app_not_running", 409, {"state": row.get("state")})

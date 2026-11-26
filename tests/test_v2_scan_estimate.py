@@ -45,20 +45,10 @@ def _bq(billing="billing-proj", data="data-proj"):
 
 
 class TestFromQueryEstimate:
-    @staticmethod
-    def _switch_on(monkeypatch):
-        from app import switches
-
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "access_policy_remote_surfaces" else real(name)
-        )
-
     def test_switch_on_prices_the_from_query_statement_not_the_whole_table(self, db_at_tmp, monkeypatch):
         from app.api import v2_scan
         from app.api.query import RemoteSelectEstimate
 
-        self._switch_on(monkeypatch)
         monkeypatch.setattr(v2_scan, "_bq_dry_run_bytes", lambda *a, **kw: pytest.fail("whole-table dry run ran"))
         captured = {}
 
@@ -122,29 +112,6 @@ class TestFromQueryEstimate:
         payload = v2_scan._estimate_payload("snap", est, result_rows=None, avg_row_bytes=None)
         assert payload["estimated_scan_bytes"] is None
         assert payload["bq_cost_estimate_usd"] is None
-
-    def test_switch_off_still_prices_the_whole_table(self, db_at_tmp, monkeypatch):
-        from app.api import v2_scan
-
-        captured = {}
-
-        def _dry_run(bq, sql, **kw):
-            captured["sql"] = sql
-            return 4_400_000_000
-
-        monkeypatch.setattr(v2_scan, "_bq_dry_run_bytes", _dry_run)
-        monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: {"event_date": "DATE"})
-
-        conn = db_at_tmp.get_system_db()
-        try:
-            _seed(conn)
-            user = {"id": "admin1", "email": "a@x.com"}
-            req = {"table_id": "bq_view", "from_query": "SELECT * FROM bq_view LIMIT 20"}
-            res = v2_scan.estimate(conn, user, req, bq=_bq())
-        finally:
-            conn.close()
-        assert "LIMIT 20" not in captured["sql"]
-        assert res["estimated_scan_bytes"] == 4_400_000_000
 
 
 class TestScanEstimate:

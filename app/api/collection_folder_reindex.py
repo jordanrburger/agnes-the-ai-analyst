@@ -325,6 +325,7 @@ async def request_folder_reindex(
             "requested_by": requester.user_id,
             "requested_by_agent": requester.agent_id,
             "requested_by_caller": requester.caller_user_id,
+            "requested_in_channel": bool(getattr(user, "channel_answer", False)),
             "notify_user_id": requester.notify_user_id,
             "credential_surface": user.get("credential_surface") if isinstance(user, dict) else None,
         },

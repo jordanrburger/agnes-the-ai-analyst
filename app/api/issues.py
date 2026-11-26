@@ -897,10 +897,12 @@ def _reporter(user: Any) -> tuple[str, str | None]:
             raise _err(403, "reporter_unidentified", "This credential has no user identity to file a report under.")
         return uid, user.get("email")
 
-    from app.auth.session_principal import AgentPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return (user.caller_user_id or user.owner_user_id, user.caller_email or user.owner_email)
+    if isinstance(user, ChannelAnswerPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
     raise _err(
         403,
         "reporter_unidentified",

@@ -5,7 +5,12 @@ import { AppRowMenu } from '../../features/data-apps-index/AppRowMenu'
 import { dataAppsApi } from '../../features/data-apps-index/api'
 import { SHARING_QUERY_KEYS } from '../../features/data-app-detail/keys'
 import { AppDetailsPanel } from '../../features/data-apps-index/AppDetailsPanel'
-import { NewAppDialog, type NewAppKind } from '../../features/data-apps-index/NewAppDialog'
+import {
+  LINK_APP_HINT,
+  NEW_APP_HINT,
+  NewAppDialog,
+  type NewAppKind,
+} from '../../features/data-apps-index/NewAppDialog'
 import { stateLabel } from '../../features/data-apps-index/columns'
 import {
   SORT_IDS,
@@ -207,12 +212,12 @@ function AppsIndexRoute() {
           {
             label: 'New app',
             onClick: () => setCreating('hosted'),
-            hint: 'A tool you use, like a planner, form or explorer.',
+            hint: NEW_APP_HINT,
           },
           {
             label: 'Link an app',
             onClick: () => setCreating('linked'),
-            hint: 'Adds an app hosted somewhere else, so people find it here.',
+            hint: LINK_APP_HINT,
           },
         ],
       }}

@@ -316,8 +316,7 @@ class TestHasExplicitGrant:
 
 
 class TestPausedAdmin:
-    def test_the_pause_narrows_table_visibility_only_with_the_switch_on(self, setup_db, monkeypatch):
-        from app import switches
+    def test_the_pause_narrows_table_visibility(self, setup_db):
         from app.auth import elevation
         from src.db import get_system_db
         from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables
@@ -327,13 +326,6 @@ class TestPausedAdmin:
         paused = elevation.set_paused_for_request(True)
         caller = elevation.set_caller_for_request("admin1")
         try:
-            assert get_accessible_tables(admin, conn) is None
-            assert can_access_table(admin, "salaries", conn) is True
-            assert get_accessible_ids(admin, "recipe", conn) is None
-            real = switches.switch_value
-            monkeypatch.setattr(
-                switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-            )
             assert get_accessible_tables(admin, conn) == []
             assert can_access_table(admin, "salaries", conn) is False
             assert get_accessible_ids(admin, "recipe", conn) == frozenset()

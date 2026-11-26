@@ -45,7 +45,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
-from src.artifacts import embeds
+from src.artifacts import embeds, missing_columns
 from src.artifacts.embeds import EmbedRef
 
 #: The design system, as one inline block. Colours are declared as custom
@@ -730,7 +730,8 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "Nothing to read here",
         (
             "This link doesn’t open anything for you. It may have been deleted or moved "
-            "to the trash, or it isn’t shared with you."
+            "to the trash, or it isn’t shared with you. A link copied from a chat or an "
+            "editor may have lost a trailing _ or -."
         ),
     ),
     403: (
@@ -1998,6 +1999,11 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
         " contact them, requesting certification again does not help.",
         False,
     ),
+    "input_column_missing": (
+        "A column this certified query reads from its inputs is missing in every row of your answer. Ask the query's"
+        " owner to check its inputs.",
+        False,
+    ),
     "feature_disabled": ("Verified numbers are turned off on this instance.", False),
     "approval_revoked": ("The approval this number relied on was withdrawn.", True),
     "definition_changed": ("The definition changed after it was approved.", True),
@@ -2054,6 +2060,9 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
     if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
         return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    missing = verification.get("missing_columns")
+    if reason == "input_column_missing" and missing:
+        text = f"{missing_columns.sentence(missing)} Ask the query's owner to check its inputs."
     if verification.get("locked") and reason == "certification_revoked":
         text, can_request = (
             "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
@@ -2099,6 +2108,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
             ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
+        missing = verification.get("missing_columns")
+        if missing:
+            origin.append(("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing)))))
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"

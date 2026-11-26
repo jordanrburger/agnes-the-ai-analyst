@@ -792,7 +792,7 @@ def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
 
     monkeypatch.setattr(retrieval, "_tokenize", _counting)
 
-    meta = retrieval.search_with_meta(collection_scope([cid]), "network latency budget")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "network routing packet loss")
 
     assert meta["results"]
     assert {t: calls[t] for t in texts} == {t: 1 for t in texts}
@@ -832,7 +832,7 @@ def test_the_default_cosine_floor_follows_the_embedding_model(monkeypatch, model
     assert bool(top) is kept
 
 
-def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatch):
+def test_relevance_floor_drops_weak_chunks():
     from src.ingest import retrieval
 
     q_vec = [1.0] + [0.0] * 383
@@ -843,11 +843,6 @@ def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatc
     ]
     query = "what is the sourdough starter"
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: False)
-    off, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert {ch["id"] for _s, ch in off} == {"match", "weak"}
-
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
     assert [ch["id"] for _s, ch in on] == ["match"]
 

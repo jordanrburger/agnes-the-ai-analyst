@@ -573,6 +573,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/v1/wallet/overview": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "GET /api/me/admin-changes": (
+        "chat_admin_changes_repo() is PG-only (0663_chat_admin_changes, A3 ratchet); admin changes "
+        "from a chat require Postgres, so DuckDB answers the typed 501; see "
+        "src/repositories/chat_admin_changes_pg.py"
+    ),
     "GET /api/v1/help-records": (
         "help_records_repo() is PG-only (0587_people_section, A3 ratchet); the require_people gate answers "
         "the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is off; see "

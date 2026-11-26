@@ -3,8 +3,11 @@ import type { Segment } from './segments'
 import { documentsOf, type FoundDocument } from './foundDocuments'
 import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
+import { splitViews } from './genui/fence'
+import { parseView, type ViewBlock } from './genui/schema'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
+import { restrictedResultOf } from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 export interface AnswerTable {
@@ -116,6 +119,9 @@ export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
   return { value: row[column] as number, column, labels }
 }
 
+const emptyOrZero = (rows: readonly ResultRow[]) =>
+  rows.every((row) => Object.values(row).every((cell) => cell === null || cell === 0))
+
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || readsDocument(part)) return null
   const lookup = isDataLookup(part)
@@ -128,6 +134,7 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
         : null
   if (!shape || shape.rows.length === 0) return null
   if (schemaShaped(shape.columns)) return null
+  if (restrictedResultOf(part) && emptyOrZero(shape.rows)) return null
   return {
     key: part.tool_use_id,
     columns: shape.columns,
@@ -155,11 +162,82 @@ const firstValues = (table: AnswerTable) => {
     : []
 }
 
+const viewRows = (blocks: readonly ViewBlock[]): string[][] =>
+  blocks.flatMap((block): string[][] => {
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => viewRows(tab.blocks))
+    if (block.type === 'section') return viewRows(block.blocks)
+    if (block.type === 'table')
+      return [
+        block.columns.map((column) => column.label ?? column.key),
+        block.columns.map((column) => column.key),
+        ...block.rows.map((row) => block.columns.map((column) => String(row[column.key] ?? ''))),
+      ]
+    if (block.type === 'chart') {
+      const keys = [block.x, ...(block.split ? [block.split] : []), ...block.series]
+      return [keys, ...block.data.map((row) => keys.map((key) => String(row[key] ?? '')))]
+    }
+    return []
+  })
+
+const shownRows = (blocks: readonly ViewBlock[], type: 'table' | 'chart'): number =>
+  blocks.reduce((total, block) => {
+    if (block.type === 'tabs')
+      return total + Math.max(0, ...block.tabs.map((tab) => shownRows(tab.blocks, type)))
+    if (block.type === 'section') return total + shownRows(block.blocks, type)
+    if (block.type === 'table' && type === 'table') return total + block.rows.length
+    if (block.type === 'chart' && type === 'chart') return total + block.data.length
+    return total
+  }, 0)
+
+const answerRows = (answer: string, need: number): string[][] => {
+  const views = splitViews(answer).flatMap((piece) =>
+    piece.kind === 'view' ? [parseView(piece.source)?.view.blocks ?? []] : [],
+  )
+  const shown = views.reduce(
+    (total, blocks) => total + Math.max(shownRows(blocks, 'table'), shownRows(blocks, 'chart')),
+    0,
+  )
+  return [
+    ...[...answer.matchAll(TABLE_ROW)].map((match) => (match[1] ?? '').split('|')),
+    ...(shown >= need ? views.flatMap((blocks) => viewRows(blocks)) : []),
+  ]
+}
+
+const figuresOf = (blocks: readonly ViewBlock[]): number[] =>
+  blocks.flatMap((block): number[] => {
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => figuresOf(tab.blocks))
+    if (block.type === 'section') return figuresOf(block.blocks)
+    if (block.type === 'metrics')
+      return block.items.flatMap((item) => (typeof item.value === 'number' ? [item.value] : []))
+    if (block.type === 'table')
+      return block.rows.flatMap((row) =>
+        block.columns.flatMap((column) => {
+          const value = row[column.key]
+          return typeof value === 'number' ? [value] : []
+        }),
+      )
+    if (block.type === 'chart')
+      return block.data.flatMap((row) =>
+        (block.kind === 'pie' ? block.series.slice(0, 1) : block.series).flatMap((key) => {
+          const value = row[key]
+          return typeof value === 'number' ? [value] : []
+        }),
+      )
+    return []
+  })
+
+const viewShows = (answer: string, value: number) =>
+  splitViews(answer).some(
+    (piece) =>
+      piece.kind === 'view' &&
+      figuresOf(parseView(piece.source)?.view.blocks ?? []).some((figure) => figure === value),
+  )
+
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
   const values = firstValues(table)
-  for (const match of answer.matchAll(TABLE_ROW)) {
-    const cells = (match[1] ?? '').split('|').map(words)
+  for (const row of answerRows(answer, table.rows.length)) {
+    const cells = row.map(words)
     if (heads.every((head) => cells.includes(head))) return true
     const hits = values.filter((value) => cells.some((cell) => cell.includes(value))).length
     if (values.length >= 2 && hits >= Math.min(2, values.length)) return true
@@ -249,6 +327,7 @@ export const answerExtras = (
     })
     for (const { part, table } of found) {
       const number = found.length === 1 && isDataLookup(part) ? keyNumberOf(table) : null
+      if (number && viewShows(answer, number.value)) continue
       if (number)
         shown.push({
           kind: 'number',

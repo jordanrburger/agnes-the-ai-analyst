@@ -447,10 +447,8 @@ person's right to read a SharePoint document is based on. It has two values.
 a list of one relationship type that names no entity, such as the Knowledge
 Map's overview or the `graph_edges` tool, checks each relationship against the
 person's documents. For a person who can read only a few relationships of a
-large type, that list can run past the time limit. **Read one relationship type
-from its own edges** (`graph.type_first_edges`, under Knowledge → Knowledge Graph
-in [Instance settings](/admin/server-config), off by default) starts such a list
-from that type's own relationships instead. The answers are the same, and the
+large type, that list can run past the time limit. Such a list starts from that type's own
+relationships instead. The answers are the same, and the
 list stays within the limit. For a person who can read most of a large type, it
 is a few seconds slower. It has no effect in `collection` mode.
 
@@ -498,13 +496,13 @@ every one of them:
 
 In `collection` mode all of these behave exactly as before.
 
+An answer in a Slack or Teams channel never uses a collection read in `document` mode, because everyone in the channel reads the answer; people ask in a direct message (in Teams, a 1:1 chat) instead.
+
 **Not everything follows the document permissions yet.** Some features,
 mostly those that build something new from many documents, do not yet follow
 each person's SharePoint permissions in every case:
 
-- an agent's triggers and schedules run with the agent owner's access, and a
-  Slack answer uses the access of the person who asked while everyone in the
-  channel can read it;
+- an agent's triggers and schedules run with the agent owner's access;
 - a chat that continues after a person lost access still has its earlier
   answers;
 - memory review shows curators and admins the text of proposals and items

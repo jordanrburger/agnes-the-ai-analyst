@@ -262,15 +262,8 @@ def test_an_update_of_an_existing_item_targets_it(store):
     assert items.get("mem_1", reader=MemoryReader.organisation())["revision"] == 1
 
 
-@pytest.mark.parametrize("recovery", [False, True])
-def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, recovery):
-    from app import switches
-
+def test_an_update_that_repeats_the_item_is_not_proposed(store):
     signals, proposals, items = store
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: recovery if name == "memory_check_recovery" else real(name)
-    )
     items.create_item(
         item_id="mem_1",
         title="definition of bench",
@@ -297,7 +290,7 @@ def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, rec
         )
     )
     filed = proposals.list(reader=MemoryReader.organisation())
-    assert (len(filed), stats["same_as_item"]) == ((0, 1) if recovery else (1, 0))
+    assert (len(filed), stats["same_as_item"]) == (0, 1)
 
 
 def test_a_hallucinated_target_becomes_a_reviewable_create(store):
@@ -859,6 +852,9 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
     from src.corporate_memory.overlay import build_overlay
     from src.corporate_memory.scope import MemoryReader as Reader
 
+    from src.repositories import users_repo
+
+    users_repo().create(id="alpha_user", email="alpha_user@test.com", name="alpha_user")
     scope = f"group:{two_groups['Alpha']}"
     item = {"id": "mem_a", "status": "active", "scope": scope, "domain_ids": ["md_alpha"]}
     audience = check_audience({"scope": scope, "domain_ids": ["md_alpha"]}, domain_ids=frozenset({"md_alpha"}))
@@ -882,14 +878,6 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
     assert wanted <= {row["id"] for row in select_items(audience, overlay=overlay)}
     other = DeliveryAudience(reader=Reader.member((two_groups["Beta"],)), domain_ids=domains)
     assert not wanted & {row["id"] for row in select_items(other, overlay=overlay)}
-
-
-def test_a_group_scoped_proposal_stays_uncheckable_while_the_switch_is_off(store):
-    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, check_audience, not_checkable_reason
-
-    payload = {"scope": "group:g1", "domain_ids": ["md_finance"]}
-    assert check_audience(payload, domain_ids=frozenset({"md_finance"})) is None
-    assert not_checkable_reason(payload) == AUDIENCE_NOT_CHECKABLE
 
 
 def test_a_group_author_cannot_automatically_change_what_everyone_receives(store, two_groups):
@@ -971,9 +959,9 @@ def test_each_group_finds_its_own_open_proposal_of_the_same_statement(store, two
 
 
 def test_a_deleted_group_is_no_longer_checkable(store, two_groups):
-    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, not_checkable_reason
+    from src.corporate_memory.check_sessions import AUDIENCE_GROUP_UNAVAILABLE, not_checkable_reason
 
-    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_NOT_CHECKABLE
+    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_GROUP_UNAVAILABLE
 
 
 def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(store, two_groups):

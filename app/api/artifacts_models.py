@@ -814,50 +814,6 @@ class ArtifactSummarySuggestion(_Out):
     suggestion_token: str
 
 
-class ArtifactReadAloudVoice(_Out):
-    id: str
-    name: str
-    gender: str
-    default: bool
-
-
-class ArtifactReadAloudLanguage(_Out):
-    code: str
-    label: str
-    voices: list[ArtifactReadAloudVoice] = Field(default_factory=list)
-
-
-class ArtifactReadAloudMark(_Out):
-    part: int = Field(description="The audio part this sentence is in.")
-    at: float = Field(description="Where in that part the sentence starts, as a share of its length from 0 to 1.")
-    text: str = Field(description="The sentence as it stands in the document, before it is turned into speech.")
-    block: bool = Field(description="The sentence starts a paragraph, heading, list item or table row.")
-
-
-class ArtifactReadAloudPlan(_Out):
-    version: int
-    language: str = Field(description="The language the document is read in: the voice's language.")
-    detected_language: str
-    voice: str | None = Field(default=None, description="The voice reading it; null until its language is detected.")
-    languages: list[ArtifactReadAloudLanguage]
-    status: Literal["preparing", "ready", "failed"] = Field(
-        description="`preparing` while the background job is still making parts; `ready` when every part is made."
-    )
-    chunks: int = Field(description="How many audio parts the document is read in; fetch them in order from 0.")
-    texts: list[str] = Field(
-        default_factory=list,
-        description="The words each part says, after brackets, symbols and abbreviations are turned into speech.",
-    )
-    ready: list[bool] = Field(default_factory=list, description="For each part, whether its audio is made.")
-    truncated: bool = Field(
-        default=False, description="The document is longer than read aloud reads; the parts stop before its end."
-    )
-    marks: list[ArtifactReadAloudMark] = Field(
-        default_factory=list,
-        description="Where each sentence starts in the audio, in reading order, so a reader can start from any of them.",
-    )
-
-
 class ArtifactEmbedCodesResponse(_Out):
     codes: dict[str, str] = Field(description="version number -> one-time code")
     expires_in: int
@@ -894,6 +850,11 @@ class ArtifactDataRefusal(_Out):
     source: str | None = None
     source_id: str | None = Field(default=None, description="The source to connect, when it is a valid id.")
     refreshed_at: str | None = None
+
+
+class ArtifactDataMissingColumn(_Out):
+    query: str | None = None
+    column: str = Field(description="`<input>.<column>` of a certified query's MCP input, absent from every row.")
 
 
 class ArtifactDataAttempt(_Out):
@@ -945,6 +906,7 @@ class ArtifactDataStatus(_Out):
     stale: bool = False
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
+    missing_columns: list[ArtifactDataMissingColumn] = []
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 
@@ -1193,6 +1155,10 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None,
         description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
@@ -1229,6 +1195,10 @@ class ArtifactVerification(_Out):
     )
     behind: bool | None = Field(
         default=None, description="The locked version is older than the newest certification or definition."
+    )
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
     )
     data_as_of: str | None = None
     expires_at: str | None = None

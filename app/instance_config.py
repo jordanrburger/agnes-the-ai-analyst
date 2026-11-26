@@ -1406,12 +1406,6 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_texting_style_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("texting_style"))
-
-
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1434,12 +1428,6 @@ def get_knowledge_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("knowledge"))
-
-
-def get_agents_inbox_next_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agents_inbox_next"))
 
 
 def graph_enabled() -> bool:
@@ -2638,6 +2626,36 @@ def get_allowed_domains() -> list:
     return []
 
 
+@dataclass(frozen=True)
+class ChatAdminTrust:
+    trusted_connectors: frozenset[str]
+    mail_connectors: frozenset[str]
+    trusted_email_domains: frozenset[str]
+    trusted_web_prefixes: tuple[str, ...]
+
+
+def _trust_list(value: Any, *, lower: bool = True) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    items = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+    return [item.lower() for item in items] if lower else items
+
+
+def chat_admin_trust() -> ChatAdminTrust:
+    section = get_value("chat_admin_trust", default={})
+    if not isinstance(section, dict):
+        section = {}
+    domains = section.get("trusted_email_domains")
+    return ChatAdminTrust(
+        trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"), lower=False)),
+        mail_connectors=frozenset(_trust_list(section.get("mail_connectors"), lower=False)),
+        trusted_email_domains=frozenset(_trust_list(domains) if domains is not None else get_allowed_domains()),
+        trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"), lower=False)),
+    )
+
+
 def get_theme() -> dict:
     return get_value("theme", default={})
 
@@ -2855,6 +2873,7 @@ _DATA_APPS_ENV_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "max_idle_timeout_s": 172800,
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — read-only rootfs off
     # by default (its tmpfs list is unverified against the shipped runtime
     # image), fork-bomb ceiling on.
@@ -4704,8 +4723,6 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
-        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
-        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 

@@ -15,7 +15,6 @@ from fastapi import Request
 
 from app.instance_config import (
     get_agent_profiles_enabled,
-    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
@@ -210,7 +209,6 @@ templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
-templates.env.globals["agents_inbox_next_enabled"] = get_agents_inbox_next_enabled
 
 
 @jinja2.pass_context
@@ -796,7 +794,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
-        "notifications_bell": _notifications_bell(user, _agents_waiting if get_agents_inbox_next_enabled() else None),
+        "notifications_bell": _notifications_bell(user, _agents_waiting),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.

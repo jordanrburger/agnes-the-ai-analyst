@@ -399,6 +399,7 @@ def test_admin_shortcut_needs_every_reader_to_answer_all(repo, super_admin_on):
 
 def test_admin_whose_artifact_reader_is_partial_sees_documents_and_readable_anchors_only(repo):
     corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
     document_node = repo.create_node(type="client", natural_key="client:northwind", corpus_id=corpus_id)
     repo.add_claim(fact_id=document_node, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="doc")
     own = _evidence(repo, "artifact", _artifact(ADMIN, title="Mine"), name="Mine")
@@ -787,7 +788,7 @@ def test_narrowed_admin_credential_gets_no_all_answer_from_the_artifact_reader(r
 def test_paused_admin_gets_no_all_answer_from_the_artifact_reader(repo, monkeypatch):
     from src.source_anchors import read_kind
 
-    monkeypatch.setattr("app.auth.elevation.admin_bypass_paused", lambda _user_id: True)
+    monkeypatch.setattr("app.auth.elevation.elevation_paused", lambda _user_id: True)
     assert read_kind("artifact", _user(ADMIN, is_admin=True)) is not None
 
 

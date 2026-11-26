@@ -558,6 +558,7 @@ POSTURE: dict[str, str] = {
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "DELETE /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.unacknowledge",
     "POST /api/v1/agent-runs/attention/acknowledge": "agent_run.acknowledge_bulk",
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "agent_schedule.run_now",
     "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
@@ -722,6 +723,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
     "PUT /api/v1/agents/{agent_id}/avatar": "agent.avatar.set",
+    "PUT /api/v1/agents/{agent_id}/listing": "agent.listing.update",
     "DELETE /api/v1/agents/{agent_id}/avatar": "agent.avatar.reset",
     "PUT /api/me/home/layout": "home.layout.save",
     "DELETE /api/me/home/layout": "home.layout.reset",
@@ -780,6 +782,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/admin-changes/{change_id}/decision": "chat.admin_change.approve",
+    "POST /api/chat/sessions/{chat_id}/outside-content/clear": "chat.outside_content.clear",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     # Handler-written (the resource is the NEW session, which the middleware
@@ -878,6 +882,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
     "POST /api/data-apps/{slug}/views/{view}/read": "data_app.agent_view_read",
     "POST /api/data-apps/{slug}/actions/{action}/call": "data_app.agent_action_call",
+    "POST /api/data-apps/{slug}/ui-commands": "data_app.agent_ui_command",
+    "POST /api/data-apps/{slug}/ui-commands/{command_id}/result": "exempt:noise",
     "PUT /api/data-apps/{slug}/agent-access": "data_app.agent_access_set",
     "POST /api/data-apps/{slug}/agent-access/sync": "data_app.agent_access_synced",
     "PUT /api/data-apps/{slug}/files/{path:path}": "data_app.file_put",
@@ -2322,6 +2328,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/admin-changes/{change_id}": "chat.admin_change.read",
+    "GET /api/chat/sessions/{chat_id}/admin-changes": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/outside-content": "exempt:self",
+    "GET /api/me/admin-changes": "exempt:self",
     "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
@@ -2404,6 +2414,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/views": "exempt:ui_support",
     "GET /api/data-apps/{slug}/agent-access": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/ui-commands": "exempt:noise",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
     "GET /api/data-apps/{slug}/alerts": "data_app.alerts_read",
@@ -3003,8 +3014,6 @@ READ_POSTURE: dict[str, str] = {
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
-    "GET /api/artifacts/{artifact_id}/read-aloud": "artifact.read",
-    "GET /api/artifacts/{artifact_id}/read-aloud/{index}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
@@ -3117,6 +3126,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
+    "GET /_pub/.well-known/apple-app-site-association": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
     # mints a 12-hour viewer session, so it declares the auth action and the
     # handler writes that row itself (with the host, never the code or the
@@ -3195,6 +3205,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
         "GET /api/data-apps/{slug}/code/file",
         "GET /api/data-apps/{slug}/code/changes",
@@ -3417,7 +3428,6 @@ JOB_POSTURE: dict[str, str] = {
     "artifact-webhook-deliver": "job.run",
     "data-app-alert-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
-    "artifact-read-aloud-render": "job.run",
     "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
     "artifact-watch-deliver": "job.run",
@@ -3509,6 +3519,7 @@ JOB_POSTURE: dict[str, str] = {
     "support-sync": "job.run",
     "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
+    "artifact-read-aloud-render": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
@@ -3616,6 +3627,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "monitoring_snooze": "monitoring.finding_snoozed",
     "monitoring_delivered": "monitoring.findings_delivered",
     "server_info": "exempt:health",  # primary call is GET /api/health
+    "admin_change_wait": "chat.admin_change.read",
     "catalog": "catalog.list",
     "collections_list": "exempt:ui_support",
     "collection_get": "exempt:ui_support",
@@ -3975,6 +3987,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_agent_info": "exempt:ui_support",
     "data_app_view_read": "data_app.agent_view_read",
     "data_app_action_call": "data_app.agent_action_call",
+    "data_app_ui_command": "data_app.agent_ui_command",
+    "data_app_action_read": "data_app.agent_action_call",
+    "data_app_ui_step": "data_app.agent_ui_command",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

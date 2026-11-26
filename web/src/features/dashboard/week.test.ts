@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DigestLine } from '../agent-fixes/digest'
+import type { DigestLine } from './digest'
 import type { ScheduleRow } from '../agent-schedules/types'
 import {
   firstPick,

@@ -2,7 +2,7 @@ import type { WeekTimelineMark } from '../../patterns/WeekTimeline'
 import { keepAcronyms } from '../../patterns'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
-import type { DigestLine } from '../agent-fixes/digest'
+import type { DigestLine } from './digest'
 
 export const WEEK_RUNS_KEY = 'agent-runs-week'
 export const WEEK_LANES = 5

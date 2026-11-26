@@ -525,7 +525,8 @@ export function useArtifactDetailPage(
   return {
     query: page,
     loading: 'Loading artifact',
-    notFound: 'This artifact does not exist, or you cannot open it.',
+    notFound:
+      'This artifact does not exist, or you cannot open it. A link copied from a chat or an editor may have lost a trailing _ or -.',
     failed: (
       <StateView
         state="failed"
@@ -1144,6 +1145,7 @@ export function useArtifactDetailPage(
               inlineSharing={Boolean(inlineSharing)}
               editor={
                 <SharingEditor
+                  api={api}
                   sharing={sharing}
                   ownerLabel={context.owner_label}
                   brand={instanceName}
@@ -1623,6 +1625,7 @@ export function useArtifactDetailPage(
         {page.data.context.quick_share_enabled && (
           <ArtifactShareDialog
             open={shareOpen}
+            api={api}
             client={client}
             artifact={page.data.artifact}
             context={page.data.context}

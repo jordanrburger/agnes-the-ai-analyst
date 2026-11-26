@@ -226,18 +226,15 @@ class MemorySignalsPgRepository:
         prompt_version: int,
         conversation_end: datetime | None,
         same_version: bool = False,
-        earlier_ends: bool = False,
     ) -> list[dict[str, Any]]:
         if conversation_end is None:
             return []
         table = self._table
         below = prompt_version + 1 if same_version else prompt_version
-        replaced = sa.and_(table.c.prompt_version < below, table.c.conversation_end == conversation_end)
-        if earlier_ends:
-            replaced = sa.or_(
-                replaced,
-                sa.and_(table.c.prompt_version <= prompt_version, table.c.conversation_end < conversation_end),
-            )
+        replaced = sa.or_(
+            sa.and_(table.c.prompt_version < below, table.c.conversation_end == conversation_end),
+            sa.and_(table.c.prompt_version <= prompt_version, table.c.conversation_end < conversation_end),
+        )
         stmt = (
             sa.select(table)
             .where(
@@ -263,7 +260,6 @@ class MemorySignalsPgRepository:
         agent_rows: Sequence[dict[str, Any]] = (),
         same_end_recapture: bool = False,
         reconcile_without_superseded: bool = False,
-        earlier_ends: bool = False,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -299,7 +295,6 @@ class MemorySignalsPgRepository:
                 prompt_version=prompt_version,
                 conversation_end=conversation_end,
                 same_version=same_end_recapture,
-                earlier_ends=earlier_ends,
             )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0

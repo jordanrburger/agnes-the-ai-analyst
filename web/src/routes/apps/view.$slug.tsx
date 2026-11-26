@@ -12,6 +12,8 @@ import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-ap
 import { appState } from '../../features/data-app-detail/present'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
+import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
+import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
 import { ShowConversationButton } from '../../features/data-app-view/ShowConversationButton'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
@@ -126,6 +128,12 @@ function DataAppViewRoute() {
     tab: activeAskTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
+  const askWaiting = Object.values(ask.session.state.decisions).some(
+    (card) => card.decision === null,
+  )
+  useEffect(() => {
+    if (askWaiting) setPanel(ASK_PANEL)
+  }, [askWaiting])
   const answered = ask.session.state.items.filter(
     (item) => item.kind === 'message' && item.message.role === 'assistant',
   ).length
@@ -213,6 +221,19 @@ function DataAppViewRoute() {
       window.removeEventListener('message', onMessage)
     }
   }, [canAsk, running, appUrl])
+  const commands = useAppUiCommands({
+    api,
+    slug,
+    enabled:
+      running &&
+      agentAccessOn &&
+      access.data?.status === 'ready' &&
+      (access.data.ui_targets?.length ?? 0) > 0,
+    origin: frameOrigin(appUrl ?? '', window.location.origin),
+    frameWindow: () =>
+      document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ??
+      null,
+  })
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,
@@ -286,6 +307,13 @@ function DataAppViewRoute() {
             }}
           />
         )
+        const confirmBar = commands.confirming ? (
+          <CommandConfirmBar
+            command={commands.confirming}
+            onAllow={commands.allow}
+            onDecline={commands.decline}
+          />
+        ) : null
         const withAsk = (content: ReactNode) =>
           canAsk ? (
             <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
@@ -298,12 +326,14 @@ function DataAppViewRoute() {
                   <ShowConversationButton onClick={() => setPanel(ASK_PANEL)} />
                 )}
               </div>
+              {confirmBar}
               {panel === ASK_PANEL ? (
                 <>
                   <SplitHandle share={share} onChange={setShare} area={() => splitArea.current} />
                   <AskSheet
                     brand={brand}
                     session={ask.session}
+                    client={ask.client}
                     chatId={ask.chatId}
                     chats={chats}
                     onSelect={ask.openChat}
@@ -319,7 +349,10 @@ function DataAppViewRoute() {
               <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
             </div>
           ) : (
-            content
+            <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+              {content}
+              {confirmBar}
+            </div>
           )
         const open = (path: string, title: string) => (
           <AppCanvas

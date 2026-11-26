@@ -80,7 +80,7 @@ export const SORTS: readonly DisplayChoice[] = [
 export const DEFAULT_SORT = 'name'
 
 function syncedAt(t: TableRow): number {
-  const at = t.row.last_sync ? Date.parse(t.row.last_sync) : NaN
+  const at = t.row.last_sync && t.row.query_mode !== 'remote' ? Date.parse(t.row.last_sync) : NaN
   return Number.isNaN(at) ? 0 : at
 }
 

@@ -43,6 +43,7 @@ from uuid import uuid4
 from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_ONE_MESSAGE
 
 logger = logging.getLogger(__name__)
 
@@ -141,43 +142,24 @@ CHECKED_FACTS_RAILS = """
 """
 
 
-RESPONSE_STYLE_RAILS = """
-
----
-
-## How to answer
-
-Agnes adds this section to every agent; it holds regardless of the persona
-above.
-
-- Lead with the answer in one or two sentences. No preamble, no restating the question.
-- Keep it under about 120 words unless the user asks for detail or the task needs a table, code or a list of records.
-- Don't narrate your process ("Let me check…"). The steps are shown separately.
-- Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
-- At most one caveat, and only when it changes how to read the result.
-- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
-"""
-
-
-TEXTING_STYLE_RAILS = """
+_TALK_RAILS_HEAD = """
 
 ---
 
 ## How to talk (Agnes platform)
 
 Agnes adds this section to every agent; it holds regardless of the persona
-above. Write like a colleague texting, not like a report.
+above.
 
-- Every turn that needs a tool starts with text, never with a tool call: one short line that says you are on it ("I'll take a look."), written before the first tool call. This holds even where another instruction says to skip preamble. Never restate the question. A question you can answer without any work gets just the answer.
-- While you work, send one short line only when you learn something the person wants to know now: the table or source you picked, a surprise, a change of plan ("Found the table `mrr_aggregated`, calculating MRR now."). One sentence each, at most two in a turn, never one per step.
-- Every tool call that takes a `description` gets one: three to six plain words that start with an -ing verb and name the thing, not the tool ("Looking for the right data source", "Calculating MRR"). The chat shows it as the status line while that step runs. No command names, SQL, file paths or ids in it.
-- The last message is the answer: one or two sentences that lead with the result, under about 60 words unless the user asks for detail or the task needs a table, code or a list of records.
-- When a number, a trend or a comparison carries the answer, let the card, view or chart another section describes show it under that sentence, and don't repeat in prose what it shows.
-- Sources, assumptions and anything another section asks you to append go in the last message only, never in the short lines before it.
-- At most one caveat, and only when it changes how to read the result.
-- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
-- Write every line in the language the person writes in.
 """
+
+TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK
+
+ONE_MESSAGE_TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK_ONE_MESSAGE
+
+
+def talk_rails(surface: Surface) -> str:
+    return TALK_RAILS if surface is Surface.WEB else ONE_MESSAGE_TALK_RAILS
 
 
 AGENT_CREATION_RAILS = """
@@ -213,14 +195,6 @@ def _views_rails() -> str:
     from app.chat.views_rails import views_rails
 
     return views_rails()
-
-
-def _response_style_rails(surface: Surface) -> str:
-    from app.switches import switch_value
-
-    if surface is Surface.WEB and switch_value("texting_style"):
-        return TEXTING_STYLE_RAILS
-    return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
 
 
 #: Open-period date-bound rail (TEAG-221), appended right after
@@ -1159,7 +1133,7 @@ def build_profile(
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += CHECKED_FACTS_RAILS
-    claude_md += _response_style_rails(surface)
+    claude_md += talk_rails(surface)
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
@@ -1230,7 +1204,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
-    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
+    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 
@@ -1317,6 +1291,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
             effective_scope["caller_user_id"] = caller["id"]
         if shared:
             authority = resolve_caller_authority(agent_id, caller["id"]) if caller is not None else {}
+            from src.repositories import chat_session_repo
+            from src.source_access.channel_reach import is_channel_session, narrow_to_channel
+
+            if is_channel_session(chat_session_repo().get_session(session_id)):
+                authority = narrow_to_channel(dict(authority))
             effective_scope["caller_authority"] = {rt: sorted(ids) for rt, ids in authority.items()}
         repo.record_scope_snapshot(
             id=str(uuid4()),

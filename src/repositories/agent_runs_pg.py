@@ -1049,6 +1049,19 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
+    def unacknowledge(self, id: str, user_id: str) -> bool:
+        """Undo this user's own Dismiss of a finished schedule run."""
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET acknowledged_at = NULL, acknowledged_by = NULL "
+                    "WHERE id = :id AND acknowledged_by = :by AND trigger_kind = 'schedule' "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NOT NULL"
+                ),
+                {"id": id, "by": user_id},
+            )
+        return bool(res.rowcount)
+
     def acknowledge_attention_for_owner(
         self, owner_user_id: str, user_id: str, *, trigger_ref: str | None = None
     ) -> int:

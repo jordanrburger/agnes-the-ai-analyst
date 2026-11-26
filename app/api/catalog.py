@@ -108,7 +108,7 @@ def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
     )
 
 
-def _profile_restriction(table_name: str, user: dict) -> dict | None:
+def _profile_restriction(table_name: str, user: dict, *, admin_bypass: bool = False) -> dict | None:
     """Table access policies (§11's "sharper leak"): a stored profile's
     min/max/sample_values/top_values are row CONTENT, computed from the
     physical table at sync/refresh time — independent of any policy
@@ -142,22 +142,23 @@ def _profile_restriction(table_name: str, user: dict) -> dict | None:
     if not row or not row.get("access_policy_sql"):
         return None
 
-    from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
+    if admin_bypass:
+        from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
 
-    try:
-        relation = policied_relation(row["id"], user)
-    except (PolicyIdentityUnresolvable, PolicyError):
-        relation = None
+        try:
+            relation = policied_relation(row["id"], user)
+        except (PolicyIdentityUnresolvable, PolicyError):
+            relation = None
 
-    if relation is not None and not relation.policied:
-        return None
+        if relation is not None and not relation.policied:
+            return None
 
     return {
         "table_id": row["id"],
         "policy_restricted": True,
         "message": (
             "this table has an access policy attached; per-column profile statistics "
-            "(min/max/sample values/top values) are withheld for non-admin callers"
+            "(min/max/sample values/top values) are withheld for every caller"
         ),
     }
 
@@ -339,7 +340,12 @@ def get_catalog_table_detail(
     columns = table_columns(conn, user, table_id, table)
     last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
     last_sync = last_sync_state.get("last_sync")
-    size_bytes = last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes")
+    is_remote = (table.get("query_mode") or "local") == "remote"
+    size_bytes = (
+        None
+        if is_remote
+        else (last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes"))
+    )
 
     return {
         "id": table["id"],
@@ -350,7 +356,7 @@ def get_catalog_table_detail(
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",
         "source_type": table.get("source_type"),
-        "rows": last_sync_state.get("rows"),
+        "rows": None if is_remote else last_sync_state.get("rows"),
         "size_bytes": size_bytes,
         "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
         "columns": columns,
@@ -430,7 +436,7 @@ def refresh_profile(
 
         registry_row = table_registry_repo().get(table_name) or table_registry_repo().get_by_name(table_name)
         invalidate_for_table(registry_row["id"] if registry_row else table_name)
-        restricted = _profile_restriction(table_name, user)
+        restricted = _profile_restriction(table_name, user, admin_bypass=True)
         if restricted is not None:
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}

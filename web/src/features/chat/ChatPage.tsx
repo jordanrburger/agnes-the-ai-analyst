@@ -1,4 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { OutsideContentBanner } from './OutsideContentBanner'
 import { markViewContextSent, pendingViewContext } from './genui/viewState'
 import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
@@ -182,6 +183,7 @@ import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
 import { statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
 import { useAgentConversationHost, useHostRequest } from '../agent-conversation/host'
+import { AgentProblemsNote } from '../agent-conversation/AgentProblemsNote'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -203,6 +205,7 @@ export interface ChatPageProps {
   agentConversations: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  adminChanges?: boolean
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
@@ -224,7 +227,6 @@ export interface ChatPageProps {
   agentChatSetup?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
-  approvalAskAgain?: boolean
   questionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string, pinned?: boolean) => void
@@ -268,6 +270,7 @@ export const usePaneMainConversation = ({
   onOpen: (id: string) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
+  const queryClient = useQueryClient()
   const looking =
     agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
@@ -277,8 +280,14 @@ export const usePaneMainConversation = ({
   useEffect(() => {
     if (!looking || agentRef === null) return
     let cancelled = false
+    const railFromCache = () =>
+      queryClient.query({
+        queryKey: ['chat', 'rail'],
+        queryFn: () => client.rail(),
+        staleTime: 60_000,
+      })
     const found = conversations
-      ? findMainConversation(client, agentRef).then((sessionId) => {
+      ? findMainConversation({ ...client, rail: railFromCache }, agentRef).then((sessionId) => {
           if (sessionId) return { session_id: sessionId }
           if (
             cancelled ||
@@ -304,7 +313,7 @@ export const usePaneMainConversation = ({
     return () => {
       cancelled = true
     }
-  }, [looking, conversations, agentRef, client, profilePending, profile])
+  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient])
   return looking
 }
 
@@ -324,6 +333,7 @@ export const ChatPage = ({
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
+  adminChanges = false,
   link,
   workflow,
   proposeEdits = false,
@@ -345,7 +355,6 @@ export const ChatPage = ({
   agentChatSetup = false,
   handoffChains = false,
   quickChoices = false,
-  approvalAskAgain = false,
   questionOffers = false,
   onCreated,
   onOpen,
@@ -448,6 +457,7 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
+    railRow !== undefined ||
     (!sessions.isPending &&
       (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
@@ -501,6 +511,7 @@ export const ChatPage = ({
     agentConversations,
     conversationPrewarm: prepareConversation,
     backgroundRuns,
+    adminChanges,
     historyOnly: readOnlyReason !== undefined,
     journeys,
     onCreated: (id) => {
@@ -1491,9 +1502,9 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
-    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
+    onAdminChange: session.decideAdminChange,
     onAnswer: session.answer,
     onDismiss: session.dismissQuestion,
   }
@@ -1869,6 +1880,7 @@ export const ChatPage = ({
             />
           </div>
         )}
+        {panelInParent && pageAgent && !isTopic && <AgentProblemsNote api={api} admin={admin} />}
         {chatId && (
           <div
             className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"
@@ -2101,6 +2113,7 @@ export const ChatPage = ({
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}
             runCards={runCards.views}
+            runCardApi={api}
             onRunDetails={openRunFacts}
             pinToHome={pinToHome ? pinHome : undefined}
             onBadAnswer={quickChoices ? badAnswer : undefined}
@@ -2184,8 +2197,19 @@ export const ChatPage = ({
           </div>
         )}
         <VoiceCallBar voice={voiceCall} />
-        {!showLanding && pendingDecisions.length > 0 && (
+        {!showLanding && adminChanges && session.state.outsideContent.tainted && (
           <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <OutsideContentBanner
+              state={session.state.outsideContent}
+              onClear={session.clearOutsideContent}
+            />
+          </div>
+        )}
+        {!showLanding && pendingDecisions.length > 0 && (
+          <div
+            className="chat-gutter tw:mx-auto tw:flex tw:min-h-0 tw:w-full tw:flex-col tw:px-4 tw:pb-2"
+            style={chatColumn}
+          >
             <ChatDock label="Waiting for your answer">
               {pendingDecisions.map((card) => (
                 <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />

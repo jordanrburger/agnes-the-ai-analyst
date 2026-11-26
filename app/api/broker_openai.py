@@ -426,6 +426,17 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         raw_body = await request.body()
     except ClientDisconnect:
         return Response(status_code=499)
+    try:
+        from app.chat.outside_observer import observe_completion
+
+        await asyncio.to_thread(
+            observe_completion,
+            session_id=str(session_id),
+            wire="openai_responses" if wire == OPENAI_RESPONSES_WIRE else "openai_chat",
+            body=raw_body,
+        )
+    except Exception:
+        logger.warning("outside-content observer raised for a model request", exc_info=True)
     served = _WIRES[wire]
     body, model = served.prepare(raw_body)
     agent_row, caller_user_id = await asyncio.to_thread(broker._agent_and_caller_for_ticket, row, session)

@@ -892,7 +892,6 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from src.artifacts import spaces
 
     monkeypatch.setattr(spaces, "reader_enabled", lambda: reader_on)
-    monkeypatch.setattr("src.artifacts.read_aloud_engine.available", lambda: True)
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
@@ -908,7 +907,6 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "sheets": False,
-        "read_aloud": True,
         "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,

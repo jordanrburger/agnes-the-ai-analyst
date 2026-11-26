@@ -9,6 +9,12 @@ export const DATA_ACCEPT = {
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
 }
 
+export const TABLE_ACCEPT = {
+  'text/csv': ['.csv'],
+  'application/octet-stream': ['.parquet'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+}
+
 export const STORE_ACCEPT = {
   'application/zip': ['.zip'],
   'application/octet-stream': ['.skill'],

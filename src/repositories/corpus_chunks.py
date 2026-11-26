@@ -16,7 +16,7 @@ import duckdb
 from src.search.words import words
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 _COLS = [
     "id",
@@ -67,7 +67,7 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _COLS_NO_EMBED)
 _MAX_ILIKE_TERMS = 16
 
 
-def _collection_clause(scope: ReadScope, column: str) -> tuple[str, list[Any]]:
+def _collection_clause(scope: RetrievalScope, column: str) -> tuple[str, list[Any]]:
     readable = scope.accessible_collection_ids
     if readable is None:
         return "TRUE", []
@@ -268,7 +268,7 @@ class CorpusChunksRepository:
 
     def list_for_corpora(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         *,
         query_terms: list[str] | None = None,
         limit: int | None = None,
@@ -317,7 +317,7 @@ class CorpusChunksRepository:
             out.append(d)
         return out
 
-    def count_for_corpora(self, scope: ReadScope) -> int:
+    def count_for_corpora(self, scope: RetrievalScope) -> int:
         """Cheap ``COUNT(*)`` over the scope's collections — the precheck that
         decides whether ``list_for_corpora`` needs the cap/prefilter path
         (#2151)."""
@@ -341,7 +341,7 @@ class CorpusChunksRepository:
         row = self.conn.execute(query, params).fetchone()
         return int(row[0]) if row else 0
 
-    def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
+    def list_embeddings_for_ids(self, scope: RetrievalScope, ids: list[str]) -> dict[str, list[float]]:
         """``{chunk_id: embedding}`` for the given ids that HAVE a stored
         vector (#2151) — phase 2 of the retrieval layer's two-phase hybrid
         fetch: rank lexically over ``list_for_corpora``'s (embedding-less)
@@ -382,7 +382,7 @@ class CorpusChunksRepository:
         return updated
 
     def search_candidates(
-        self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
+        self, scope: RetrievalScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded, lexically-filtered candidate set for retrieval (P0 OOM
         fix, 2026-09 — see ``CorpusChunksPgRepository.search_candidates``
@@ -483,7 +483,7 @@ class CorpusChunksRepository:
 
     def _ilike_candidates(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         terms: list[str],
         *,
         limit: int,
@@ -510,7 +510,7 @@ class CorpusChunksRepository:
         ).fetchall()
 
     def search_by_filename(
-        self, scope: ReadScope, terms: list[str], *, limit: int, path_prefix: str | None = None
+        self, scope: RetrievalScope, terms: list[str], *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).
@@ -560,7 +560,7 @@ class CorpusChunksRepository:
         return [dict(zip(_COLS_NO_EMBED, r), embedding=None) for r in rows]
 
     @staticmethod
-    def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, list[Any]]:
+    def _path_prefix_clause(scope: RetrievalScope, path_prefix: str | None, *, alias: str) -> tuple[str, list[Any]]:
         """``(extra WHERE fragment, positional params)`` narrowing to files
         under ``path_prefix`` — ``("", [])`` when no prefix is given.
 
