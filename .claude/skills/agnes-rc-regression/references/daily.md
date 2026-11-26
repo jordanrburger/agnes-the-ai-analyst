@@ -13,6 +13,26 @@ they cover, the pages of the console check, the double-Send modes, the
 browser, the waits of the scripted checks and the Linear parent for findings.
 Change them there, not in this text.
 
+## Starting a run
+
+The operator needs an admin account on `<daily-instance>`, a checkout of this
+repository with `uv sync --frozen --extra dev --extra server` done, Google
+Chrome installed, and Claude Code opened in the checkout. The skill is
+explicit-only, so the operator starts it by name, for example:
+
+```text
+/agnes-rc-regression daily on <daily-instance URL>, CLI profile <daily-profile>.
+Base: <head of the previous daily run, or a stable-* tag>. Head: the commit of the build the instance reports.
+Start every charter agent that has rows at once. Do not file findings in Linear; list them in the report as proposals.
+Finish with the cleanup of step 8 and tell me the minutes to the verdict and the row counts from daily_report.py.
+```
+
+During the run the operator approves the CLI sign-in link the setup prints,
+is asked before the run continues past another active run on the instance,
+and reviews the cleanup's list before the lead deletes anything.
+
+## Rules
+
 Three rules carry the mode:
 
 - A row written from a changelog tests what the changelog promises. Every row
