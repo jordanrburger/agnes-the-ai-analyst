@@ -46,6 +46,7 @@ class SharedDispatch:
         self._identity = identity
         self._max_bytes = max_bytes
         self._stored = 0
+        self._waiting: dict[str, int] = {}
 
     def forwarding(self, forward: Forward) -> Forward:
         async def shared(source: dict[str, Any], tool_name: str, arguments: Any = None, **kwargs: Any) -> Any:
@@ -62,6 +63,8 @@ class SharedDispatch:
                     pending = Future()
                     pending.set_running_or_notify_cancel()
                     self._calls[key] = pending
+                elif pending is not None and not pending.done():
+                    self._waiting[key] = self._waiting.get(key, 0) + 1
             if full or pending is None:
                 return await forward(source, tool_name, arguments, **kwargs)
             if leads:
@@ -94,7 +97,7 @@ class SharedDispatch:
             raise
         fetched_at = datetime.now(UTC)
         try:
-            kept = await asyncio.to_thread(self._keep, result)
+            kept = await asyncio.to_thread(self._keep, key, result)
         except Exception:
             kept = _NOT_SHARED
         except BaseException:
@@ -102,18 +105,23 @@ class SharedDispatch:
             raise
         if kept is _NOT_SHARED:
             self._drop(key, pending)
-        elif self._reserve(kept[1]):
-            pending.set_result((kept[0], fetched_at))
-        else:
-            with self._lock:
-                self._calls.pop(key, None)
-            pending.set_result((kept[0], fetched_at))
+            return result
+        with self._lock:
+            self._waiting.pop(key, None)
+        if not self._reserve(kept[1]):
+            self._forget(key, pending)
+        pending.set_result((kept[0], fetched_at))
         return result
 
-    def _keep(self, result: Any) -> Any:
+    def _keep(self, key: str, result: Any) -> Any:
         if getattr(result, "is_error", False) or getattr(result, "too_large", False):
             return _NOT_SHARED
-        return copy.deepcopy(result), _retained_bytes(result)
+        size = _retained_bytes(result)
+        with self._lock:
+            unkept = self._max_bytes is not None and self._stored + size > self._max_bytes
+            if unkept and not self._waiting.get(key):
+                return _NOT_SHARED
+        return copy.deepcopy(result), size
 
     def _reserve(self, size: int) -> bool:
         with self._lock:
@@ -123,9 +131,14 @@ class SharedDispatch:
             return True
 
     def _drop(self, key: str, pending: Future) -> None:
-        with self._lock:
-            self._calls.pop(key, None)
+        self._forget(key, pending)
         pending.set_result(_NOT_SHARED)
+
+    def _forget(self, key: str, pending: Future) -> None:
+        with self._lock:
+            if self._calls.get(key) is pending:
+                del self._calls[key]
+                self._waiting.pop(key, None)
 
     async def _key(self, source: Any, tool_name: str, arguments: Any, kwargs: dict[str, Any]) -> str | None:
         source_id = source.get("id") if isinstance(source, dict) else None

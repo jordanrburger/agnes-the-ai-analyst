@@ -1635,7 +1635,9 @@ An entry may also carry `"reader_filters": ["country"]` and
   admission, gate, budget reservation, redaction and audit row. A call that fails,
   answers with an error or is over the size limit is not shared, nor is any page
   of a cursor-paged fetch. One refresh keeps at most `max_fetch_run_bytes` of
-  shared answers; past that, calls go to the upstream unshared. An input built
+  shared answers, each charged seven times its size; an answer that does not
+  fit still reaches the calls already waiting for it but is not kept, and once
+  the store is full new calls go to the upstream unshared. An input built
   from a shared answer is dated when that answer was fetched. Nothing is shared
   between readers or refreshes. View-as sessions
   and principals that are not a person are refused, and Ask Agnes reads only
