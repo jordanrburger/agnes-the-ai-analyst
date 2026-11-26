@@ -4846,7 +4846,7 @@ def _readiness_cors_headers(request: Request, slug: str) -> dict[str, str]:
 
 
 @router.get("/{slug}/readiness")
-async def get_data_app_readiness(slug: str, request: Request, response: Response):
+async def get_data_app_readiness(slug: str, request: Request, response: Response, serving: bool = False):
     """Runner-backed readiness probe. Doubles as the wake-completion flip:
     when a `deploying` app's runner reports `ready`, this call itself
     transitions the row to `running` — the ingress proxy's holding page
@@ -4892,7 +4892,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     # Subdomain-mode poll: let THIS app's own origin read the answer.
     response.headers.update(_readiness_cors_headers(request, slug))
 
-    state, ready, checked = await run_in_threadpool(settle_readiness_checked, row)
+    state, ready, checked = await run_in_threadpool(settle_readiness_checked, row, serving)
     return {"state": state, "ready": ready, "checked": checked}
 
 
@@ -4901,17 +4901,22 @@ def settle_readiness(row: dict) -> tuple[str, bool]:
     return state, ready
 
 
-def settle_readiness_checked(row: dict) -> tuple[str, bool, bool]:
-    """``settle_readiness`` plus whether the runner actually answered the probe."""
+def settle_readiness_checked(row: dict, serving: bool = False) -> tuple[str, bool, bool]:
+    """``settle_readiness`` plus whether the runner answered a probe. ``serving``
+    asks a running app for an HTTP answer instead of an open port."""
     state = row["state"]
     ready = False
-    checked = True
+    checked = False
     if state in ("running", "deploying"):
         try:
-            ready = bool(_runner().status(row["slug"]).get("ready"))
+            if serving and state == "running":
+                status = _runner().status(row["slug"], serving=True)
+                ready = bool(status.get("ready")) and bool(status.get("serving"))
+            else:
+                ready = bool(_runner().status(row["slug"]).get("ready"))
+            checked = True
         except (RunnerUnavailable, RunnerError):
             ready = False
-            checked = False
     if state == "deploying" and ready:
         data_apps_repo().set_state(row["id"], "running")
         state = "running"

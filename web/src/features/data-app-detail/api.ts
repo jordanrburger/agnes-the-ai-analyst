@@ -209,10 +209,10 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug: parentSlug, draft_slug: draftSlug } },
         }),
       ),
-    readiness: (slug: string): Promise<DataAppReadiness> =>
+    readiness: (slug: string, opts: { serving?: boolean } = {}): Promise<DataAppReadiness> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/readiness', {
-          params: { path: { slug } },
+          params: { path: { slug }, query: opts.serving ? { serving: true } : undefined },
         }) as unknown as Promise<{ data?: DataAppReadiness; error?: unknown; response: Response }>,
       ),
     secrets: (slug: string): Promise<DataAppSecretsList> =>

@@ -296,7 +296,7 @@ function DataAppViewRoute() {
             entity.kind === 'linked' ? (
               linkedBadge(entity)
             ) : entity.state === 'running' && silent.answering === false ? (
-              <StatusMark tone="stuck" label="Not answering" />
+              <StatusMark tone="failed" label="Not answering" />
             ) : (
               <StatusMark tone={state.tone} label={state.label} />
             ),
@@ -357,8 +357,11 @@ function DataAppViewRoute() {
           hasOwnerEmail: Boolean(entity.owner_email),
           answering: silent.answering ?? undefined,
         })
+        const askGuard = canAsk ? (
+          <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+        ) : null
         if (blocked) {
-          return (
+          const unavailable = (
             <UnavailableState
               view={blocked}
               appName={entity.name}
@@ -370,10 +373,16 @@ function DataAppViewRoute() {
               onStart={() => start.mutate()}
               retrying={silent.checking}
               onRetry={() => {
-                silent.recheck()
+                silent.retry()
                 setAttempt((n) => n + 1)
               }}
             />
+          )
+          return (
+            <>
+              {unavailable}
+              {askGuard}
+            </>
           )
         }
         if (waitingForTabs)
@@ -440,7 +449,7 @@ function DataAppViewRoute() {
               ) : (
                 askBar
               )}
-              <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+              {askGuard}
             </div>
           ) : (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">

@@ -971,6 +971,10 @@ _Avoid_: Query (alone), report, endpoint, saved query
 A named step on screen an App declares under `ui` in its deployed `agnes-config/views.json`: go to a page, open a record, fill a field or press a button, with typed parameters. An agent asks for one by name, never by selector, and it runs in the person's open view of the App only; a destructive one waits for the person's Allow. Not a View or an action, which run on the server.
 _Avoid_: Selector, DOM command, UI action, screen script
 
+**Not answering** (an App):
+A hosted app marked running whose address does not send a page back, checked twice a few seconds apart before it is said. Shown as the app's status on its page, with Try again. Not said when Agnes could not reach the service that runs apps.
+_Avoid_: Down, offline, crashed, unresponsive, Running too long
+
 **Agent access** (of an App):
 The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
 _Avoid_: Agent permission, agent sharing, API access

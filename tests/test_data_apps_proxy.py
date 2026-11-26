@@ -644,7 +644,7 @@ def test_readiness_reports_a_failed_wake_as_error(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/wakefail/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "error", "ready": False, "checked": True}
+    assert r.json() == {"state": "error", "ready": False, "checked": False}
 
 
 def test_holding_page_carries_the_servers_reachable_states(client_granted, fake_runner, sleeping_app):

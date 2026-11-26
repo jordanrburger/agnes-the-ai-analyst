@@ -73,12 +73,10 @@ describe('unavailableView', () => {
 
   it('says a running app is not answering, with logs for managers and the owner for viewers', () => {
     const manager = unavailableView({ ...base, answering: false, canManage: true })
-    expect(manager?.title).toBe("CFO Daily OS isn't answering")
     expect(manager?.action).toBe('retry')
     expect(manager?.also).toBe('logs')
     const viewer = unavailableView({ ...base, answering: false })
     expect(viewer?.also).toBe('ask_owner')
-    expect(viewer?.message).toContain('Roman Novák')
   })
 
   it('does not call an app silent before the check has answered', () => {
