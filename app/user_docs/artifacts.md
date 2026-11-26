@@ -1830,9 +1830,9 @@ or not the report shows its document menu:
   the numbers from its last refresh, with their date, until they expire,
   which is at most two refresh periods after that refresh.
 
-Each of these shows once per tool, however many numbers on the report need
-it: one **Connect** link is enough for all of them. When several numbers hit
-the daily limit, the date shown is that of the oldest numbers.
+The **Connect** link shows once per tool, however many numbers on the report
+need it. When several numbers hit the daily limit, the artifact viewer dates
+that notice from the oldest of them.
 
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their

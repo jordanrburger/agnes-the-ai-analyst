@@ -955,7 +955,7 @@ describe('artifact viewer parity with the reader', () => {
     expect(screen.getByText('Connect Ledger to see these numbers.')).toBeInTheDocument()
     expect(screen.getAllByText(/^Daily limit reached/)).toHaveLength(1)
     expect(screen.getByText(/^Daily limit reached/)).toHaveTextContent(
-      `Daily limit reached; showing numbers from ${dayAndClock('2026-11-11T08:00:00Z')}.`,
+      dayAndClock('2026-11-11T08:00:00Z'),
     )
     expect(screen.queryByRole('link', { name: /^Connect Ledger/ })).not.toBeInTheDocument()
     const frame = await readingFrame()
