@@ -799,7 +799,8 @@ def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 60
     for item in items:
         name = item.get("file") or f"{item['id']}.pdf"
         names[name] = item["id"]
-    agnes_cli("collections", "upload", collection, *[str(corpus / n) for n in names])
+    for name in names:
+        agnes_cli("collections", "upload", collection, str(corpus / name))
     deadline = time.time() + wait_s
     files: list[dict] = []
     while time.time() < deadline:
@@ -810,14 +811,20 @@ def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 60
         ):
             break
         time.sleep(10)
-    out: dict[str, str] = {item["id"]: "" for item in items}
+    out: dict[str, str] = {}
     for entry in files:
         name = entry.get("filename") or entry.get("name") or entry.get("original_name")
         item_id = names.get(name)
-        if item_id and entry["processing_status"] == "indexed":
-            out[item_id] = agnes_cli("collections", "cat", collection, entry.get("file_id") or entry["id"])
-    transcribed = sum(bool(text) for text in out.values())
-    print(f"collection {collection}: {transcribed} of {len(names)} transcribed", file=sys.stderr)
+        if not item_id or entry["processing_status"] not in ("indexed", "rejected", "needs_review"):
+            continue
+        indexed = entry["processing_status"] == "indexed"
+        out[item_id] = (
+            agnes_cli("collections", "cat", collection, entry.get("file_id") or entry["id"]) if indexed else ""
+        )
+    unfinished = len(names) - len(out)
+    if unfinished:
+        print(f"collection {collection}: {unfinished} pages not finished, left without output", file=sys.stderr)
+    print(f"collection {collection}: {sum(bool(t) for t in out.values())} of {len(names)} transcribed", file=sys.stderr)
     return out
 
 
