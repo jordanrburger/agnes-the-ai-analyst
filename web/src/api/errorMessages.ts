@@ -215,6 +215,8 @@ const MESSAGES: Record<string, Message> = {
   object_store_error: 'The file storage did not accept the request. Try again in a moment.',
   file_not_found: 'That file no longer exists. Reload the page to see the current files.',
   draft_not_found: 'That draft no longer exists. Reload the page and try again.',
+  draft_changed:
+    'The types changed while the proposal ran, so your changes were kept and the proposal was not applied. Propose again if you still want it.',
   draft_not_empty:
     'The draft already has types. Reload the page, then confirm that you want them replaced.',
   collection_not_found:

@@ -1,29 +1,43 @@
-import { Button, Checkbox, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ConfirmAction, DialogShell, StatusMark } from '../../patterns'
+import {
+  ChoiceList,
+  ConfirmAction,
+  DialogShell,
+  ListSearch,
+  Note,
+  StateView,
+  StatusMark,
+} from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { pluralize } from '../../patterns/pluralize'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import { edgeTypes, nodeTypes, type Draft, type DraftUpdate } from './api'
 import type { StepDeps } from './deps'
 import {
   ACCEPTED_KEY,
   allowedValues,
+  attributeConflicts,
   attributeSummary,
-  attrsToText,
   dropType,
   exampleOf,
+  formOf,
   isAccepted,
   mergeTypes,
   restoreTypes,
   saveType,
+  specOf,
   synonymsOf,
-  textToAttrs,
   typeDescription,
+  type Removed,
+  type Skipped,
+  type TypeForm,
   type TypeKind,
   type Types,
 } from './model'
+import { StepButton } from './StepButton'
 import { TextRows } from './TextRows'
 import { reported } from './useDraftWriter'
 
@@ -42,50 +56,6 @@ function changed(types: Types): DraftUpdate {
 
 function applyChange(deps: StepDeps, change: (types: Types) => Types) {
   return reported(deps.write((draft) => changed(change(typesOf(draft)))))
-}
-
-interface TypeForm {
-  name: string
-  description: string
-  attributes: string
-  synonyms: string
-  src: string
-  dst: string
-  evidence: boolean
-}
-
-function formOf(name: string, spec: Record<string, unknown>): TypeForm {
-  return {
-    name,
-    description: typeDescription(spec),
-    attributes: attrsToText(spec.attrs),
-    synonyms: synonymsOf(spec).join(', '),
-    src: String(spec.src ?? ''),
-    dst: String(spec.dst ?? ''),
-    evidence: spec.evidence_required !== false,
-  }
-}
-
-function specOf(
-  kind: TypeKind,
-  form: TypeForm,
-  previous: Record<string, unknown>,
-): Record<string, unknown> {
-  const spec: Record<string, unknown> = { ...previous, description: form.description.trim() }
-  const attrs = textToAttrs(form.attributes, previous.attrs)
-  if (Object.keys(attrs).length > 0 || previous.attrs !== undefined) spec.attrs = attrs
-  if (kind === 'entity') {
-    const synonyms = form.synonyms
-      .split(',')
-      .map((part) => part.trim())
-      .filter(Boolean)
-    if (synonyms.length > 0 || previous.synonyms !== undefined) spec.synonyms = synonyms
-  } else {
-    spec.src = form.src.trim()
-    spec.dst = form.dst.trim()
-    spec.evidence_required = form.evidence
-  }
-  return spec
 }
 
 function TypeDialog({
@@ -128,7 +98,9 @@ function TypeDialog({
       await deps.write((draft) => {
         const types = typesOf(draft)
         const current = (kind === 'entity' ? types.nodes : types.edges)[name ?? ''] ?? previous
-        return changed(saveType(types, kind, name, next, specOf(kind, form, current)))
+        const opened = name === null ? null : initial
+        const spec = specOf(kind, form, opened, current)
+        return changed(saveType(types, kind, name, next, spec))
       })
       onClose()
     } catch (failure) {
@@ -218,9 +190,9 @@ function MergeDialog({
   others: string[]
   onClose: () => void
 }) {
-  const id = useId()
   const [into, setInto] = useState('')
   const [busy, setBusy] = useState(false)
+  const conflicts = into ? attributeConflicts(typesOf(deps.draft), kind, name, into) : []
   const merge = async () => {
     setBusy(true)
     const done = await applyChange(deps, (types) => mergeTypes(types, kind, name, into))
@@ -243,15 +215,28 @@ function MergeDialog({
       onCancel={onClose}
       onConfirm={() => void merge()}
     >
-      <FormGroup>
-        <Label htmlFor={id}>Merge into</Label>
-        <Select
-          id={id}
-          items={others.map((other) => ({ value: other, label: other }))}
-          value={into}
-          onValueChange={(value) => setInto(String(value ?? ''))}
+      <ChoiceList
+        label="Merge into"
+        items={others.map((other) => ({ value: other, title: other, searchText: other }))}
+        value={into}
+        onChange={setInto}
+      />
+      {conflicts.length > 0 && (
+        <Note tone="warn">
+          Both types define {pluralize(conflicts.length, 'attribute')} differently. Merging keeps
+          the definition of {into} and loses the one of {name}.
+        </Note>
+      )}
+      {conflicts.length > 0 && (
+        <TextRows
+          label="Attributes defined differently"
+          rows={conflicts.map((conflict) => ({
+            key: conflict.name,
+            title: conflict.name,
+            body: `Kept from ${into}: ${conflict.kept}. Lost from ${name}: ${conflict.lost}.`,
+          }))}
         />
-      </FormGroup>
+      )}
     </ConfirmAction>
   )
 }
@@ -282,6 +267,20 @@ function typeRows(kind: TypeKind, spec: Record<string, unknown>) {
   ]
 }
 
+async function undo(deps: StepDeps, removed: Removed) {
+  let skipped: Skipped[] = []
+  const done = await applyChange(deps, (types) => {
+    const restored = restoreTypes(types, removed)
+    skipped = restored.skipped
+    return restored.types
+  })
+  if (!done || skipped.length === 0) return
+  const reasons = skipped.map(
+    ({ name, missing }) => `${name}, because ${missing.join(' and ')} no longer exists`,
+  )
+  toast(`Not restored: ${reasons.join('; ')}.`, 'warning')
+}
+
 function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: string }) {
   const [dialog, setDialog] = useState<'edit' | 'merge' | null>(null)
   const defs = kind === 'entity' ? nodeTypes(deps.draft) : edgeTypes(deps.draft)
@@ -300,7 +299,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
     )
 
   const drop = async () => {
-    let removed: Types = { nodes: {}, edges: {} }
+    let removed: Removed = { nodes: {}, edges: {}, entitiesBefore: [] }
     const done = await applyChange(deps, (types) => {
       const dropped = dropType(types, kind, name)
       removed = dropped.removed
@@ -316,7 +315,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
       {
         action: {
           label: 'Undo',
-          onClick: () => void applyChange(deps, (types) => restoreTypes(types, removed)),
+          onClick: () => void undo(deps, removed),
         },
       },
     )
@@ -411,7 +410,12 @@ export function unreviewedCount(draft: Draft): number {
   ).length
 }
 
-export function reviewSections(deps: StepDeps): FormPageSection[] {
+export interface TypeSearch {
+  term: string
+  setTerm: (term: string) => void
+}
+
+export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
   const card = (kind: TypeKind, name: string, spec: Record<string, unknown>): FormPageSection => ({
     id: `type-${kind}-${name}`,
     title: name,
@@ -421,6 +425,12 @@ export function reviewSections(deps: StepDeps): FormPageSection[] {
   })
   const entities = Object.entries(nodeTypes(deps.draft))
   const relationships = Object.entries(edgeTypes(deps.draft))
+  const total = entities.length + relationships.length
+  const matches = ([name, spec]: [string, Record<string, unknown>]) =>
+    matchesAllTerms([name, typeDescription(spec ?? {}), ...synonymsOf(spec ?? {})], search.term)
+  const shownEntities = entities.filter(matches)
+  const shownRelationships = relationships.filter(matches)
+  const nothingFound = total > 0 && shownEntities.length + shownRelationships.length === 0
   return [
     {
       id: 'review-types',
@@ -435,10 +445,31 @@ export function reviewSections(deps: StepDeps): FormPageSection[] {
             still to review.
           </p>
           <AddTypes deps={deps} />
+          {(total > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
+            <ListSearch
+              count={total}
+              noun={{ one: 'type', other: 'types' }}
+              value={search.term}
+              onChange={search.setTerm}
+            />
+          )}
+          {nothingFound && (
+            <StateView
+              state="nothing_found"
+              message="No type matches. Clear the search to see every type."
+              action={
+                <StepButton
+                  kind="secondary"
+                  label="Clear search"
+                  onClick={() => search.setTerm('')}
+                />
+              }
+            />
+          )}
         </>
       ),
     },
-    ...entities.map(([name, spec]) => card('entity', name, spec ?? {})),
-    ...relationships.map(([name, spec]) => card('relationship', name, spec ?? {})),
+    ...shownEntities.map(([name, spec]) => card('entity', name, spec ?? {})),
+    ...shownRelationships.map(([name, spec]) => card('relationship', name, spec ?? {})),
   ]
 }

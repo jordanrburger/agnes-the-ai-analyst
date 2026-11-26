@@ -8,13 +8,31 @@ import { StepButton } from './StepButton'
 import { TextRows, type TextRow } from './TextRows'
 import { reported } from './useDraftWriter'
 
+export function attributeValues(attrs: Record<string, unknown> | null | undefined): string {
+  const values = Object.entries(attrs ?? {}).map(([name, value]) => {
+    const shown = Array.isArray(value)
+      ? value.map(String).join(', ')
+      : value !== null && typeof value === 'object'
+        ? JSON.stringify(value)
+        : String(value)
+    return `${name}: ${shown}`
+  })
+  return values.length ? `Values read: ${values.join('; ')}` : 'No attribute values read.'
+}
+
 function extractedRows(result: DryRun): TextRow[] {
   const quoted = (quote?: string | null) => (quote ? `“${quote}”` : 'No quote.')
   return [
     ...result.facts.map((fact, index) => ({
       key: `fact-${index}`,
       title: fact.type,
-      body: quoted(fact.quote),
+      body: (
+        <>
+          {attributeValues(fact.attrs)}
+          <br />
+          {quoted(fact.quote)}
+        </>
+      ),
     })),
     ...result.edges.map((edge, index) => ({
       key: `edge-${index}`,

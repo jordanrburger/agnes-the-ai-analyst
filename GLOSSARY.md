@@ -174,7 +174,7 @@ The draft of Entity Types and Relationship Types the model writes into an empty 
 _Avoid_: Suggestion, auto-ontology
 
 **Publish (ontology)**:
-Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change only through a Re-read; the Ontology Map reads it at once.
+Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
 _Avoid_: Save to semantic layer, apply, activate
 
 **Ontology Curation** _(not built yet)_:

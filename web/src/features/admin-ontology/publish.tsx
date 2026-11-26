@@ -98,15 +98,16 @@ function impactRows(impact: Impact): TextRow[] {
       title: 'Documents already read',
       body: (
         <>
-          Do not change by themselves. On a SharePoint source they change when an admin starts a
-          re-read.{' '}
+          A document the model found nothing in is read again by the next normal extraction pass
+          after the ontology changes, while claim extraction is on. Every other one stays as it is;
+          on a SharePoint source it changes when an admin starts a re-read.{' '}
           {!read
             ? 'How many were read could not be counted.'
             : read.documents === 0
               ? 'None has been read from a SharePoint source yet.'
-              : `${pluralize(read.documents, 'document')} read from SharePoint sources. Re-reading them: ${costText(read)}`}{' '}
-          Uploaded Collections cannot be re-read yet: a document there gets the new ontology only
-          after its content changes and an extraction runs, and is not counted here.{' '}
+              : `${pluralize(read.documents, 'document')} read from SharePoint sources, including any it found nothing in. Re-reading them all: ${costText(read)}`}{' '}
+          Uploaded Collections cannot be re-read yet: any other document there gets the new ontology
+          only after its content changes and an extraction runs. Uploads are not counted here.{' '}
           <AppLink href="/admin/data-sources">Open Sources</AppLink>
         </>
       ),

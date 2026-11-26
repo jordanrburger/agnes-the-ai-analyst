@@ -19,6 +19,20 @@ function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabPara
   )
 }
 
+export function onlyParamsChanged(
+  current: GuardedLocation,
+  next: GuardedLocation,
+  params: readonly string[],
+) {
+  const kept = (search: object) =>
+    JSON.stringify(
+      Object.entries(search)
+        .filter(([key]) => !params.includes(key))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    )
+  return current.pathname === next.pathname && kept(current.search) === kept(next.search)
+}
+
 export interface LeaveCopy {
   title: string
   body: string

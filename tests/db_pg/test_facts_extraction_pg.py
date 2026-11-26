@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
+from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_facts_a"
@@ -572,6 +573,8 @@ def test_an_edit_reads_nothing_until_an_admin_starts_a_reread(pg_env, monkeypatc
     assert second["prompt_origin"] == "admin"
     assert facts_document_counts(CONNECTION_ID) == (0, 1)
     assert count_read_documents() == 1
+    assert count_read_documents(collection_scope([])) == 0
+    assert count_read_documents(collection_scope([CORPUS_A])) == 1
 
     reread = _run(StubExtractor([_stream(node)]), reread=True)
     assert reread["docs_extracted"] == 1

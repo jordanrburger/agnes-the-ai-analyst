@@ -214,6 +214,18 @@ class CorpusChunksRepository:
         ).fetchall()
         return [r[0] for r in rows]
 
+    def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
+        if not file_ids:
+            return set()
+        placeholders = ", ".join("?" for _ in file_ids)
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
+        rows = self.conn.execute(
+            f"SELECT DISTINCT file_id FROM corpus_chunks WHERE file_id IN ({placeholders}) "
+            f"AND regexp_matches(text, '[^[:space:]]') AND {collection_sql}",
+            list(file_ids) + collection_params,
+        ).fetchall()
+        return {r[0] for r in rows}
+
     def list_for_corpus(self, corpus_id: str) -> list[dict[str, Any]]:
         """All chunks for an entire corpus, ordered by file_id then ordinal."""
         rows = self.conn.execute(

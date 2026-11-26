@@ -230,6 +230,18 @@ class CorpusChunksPgRepository:
             ).all()
         return [r[0] for r in rows]
 
+    def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
+        if not file_ids:
+            return set()
+        readable = scope.readable_chunks("rc")
+        sql = f"SELECT DISTINCT rc.file_id FROM {readable.text} WHERE rc.file_id IN :ids AND rc.text ~ '[^[:space:]]'"
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(sql).bindparams(sa.bindparam("ids", expanding=True)),
+                {**readable.params, "ids": list(file_ids)},
+            ).all()
+        return {r[0] for r in rows}
+
     def list_for_corpus(self, corpus_id: str) -> list[dict[str, Any]]:
         """All chunks for an entire corpus, ordered by file_id then ordinal."""
         with self._engine.connect() as conn:

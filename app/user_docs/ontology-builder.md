@@ -58,11 +58,13 @@ With no such history it says there is no estimate.
 
 - **New and changed documents** use the published ontology the next time they are
   read, when claim extraction is on.
-- **Documents already read** do not change by themselves. On a SharePoint source
-  they change when an admin starts a re-read; the page shows how many were read
-  there and the estimated cost. Uploaded Collections cannot be re-read yet: a
+- **Documents already read**: a document the model found nothing in is read again
+  by the next normal extraction pass after the ontology changes, while claim
+  extraction is on. Every other one stays as it is. On a SharePoint source it
+  changes when an admin starts a re-read; the page shows how many were read there
+  and the estimated cost. Uploaded Collections cannot be re-read yet: any other
   document there gets the new ontology only after its content changes and an
-  extraction runs, and is not counted.
+  extraction runs, and uploads are not counted.
 - **Search** picks up the new names at once, without a re-read, when the
   [ontology search map](/documentation/ontology-search-map) is on.
 

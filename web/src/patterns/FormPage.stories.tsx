@@ -865,3 +865,23 @@ export const CollapsedSection: Story = {
     await expect(page.getByRole('textbox', { name: /^Table prefix/ })).toBeVisible()
   },
 }
+
+export const FilterWhileEditing: Story = {
+  render: () => (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      viewParams={['q']}
+      sections={() => [
+        {
+          id: 'general',
+          title: 'General',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  ),
+}

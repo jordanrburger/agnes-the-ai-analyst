@@ -299,6 +299,23 @@ def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
     )
     assert again.status_code == 409 and again.json()["detail"]["error"] == "draft_not_empty"
 
+    from src.repositories import ontology_drafts_repo
+
+    class _EditedMeanwhile(_FakeExtractor):
+        def extract_json(self, *args, **kwargs):
+            ontology_drafts_repo().update(draft_id, node_types={"contract": {}}, edge_types={})
+            return super().extract_json(*args, **kwargs)
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _EditedMeanwhile())
+    late = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose",
+        json={"collection_id": corpus_id, "replace": True},
+        headers=headers,
+    )
+    assert late.status_code == 409 and late.json()["detail"]["error"] == "draft_changed"
+    kept = client.get(f"/api/admin/ontology/drafts/{draft_id}", headers=headers).json()
+    assert kept["node_types"] == {"contract": {}}
+
 
 def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch, pg_engine_at_head):
     from datetime import timedelta

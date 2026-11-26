@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from src.sharepoint_access.graph_ingest import has_managed_document_collections
 
@@ -16,6 +16,9 @@ from connectors.sharepoint.facts_exclusions import (
 from connectors.sharepoint.facts_ledger import is_current_version, is_up_to_date
 from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_pass_limits import facts_reread_cost_estimate
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -159,9 +162,11 @@ def count_candidates(
     return pending, older_version
 
 
-def count_read_documents() -> int:
+def count_read_documents(scope: Optional["ReadScope"] = None) -> int:
     from connectors.sharepoint.facts_extraction import load_state
-    from src.repositories import source_connections_repo
+    from src.repositories import corpus_files_repo, source_connections_repo
+
+    restricted = scope is not None and (scope.sp_active or scope.accessible_collection_ids is not None)
 
     read = 0
     for connection in source_connections_repo().list(source_type="sharepoint"):
@@ -172,6 +177,7 @@ def count_read_documents() -> int:
         if not docs_state:
             continue
         since = resolve_extract_since(connection)
+        matched: List[str] = []
         for row in fetch_rows():
             entry = docs_state.get(str(row["file_id"]))
             if (
@@ -180,7 +186,12 @@ def count_read_documents() -> int:
                 and entry.get("extracted_sha") == str(row.get("sha256") or "")
                 and not modified_before(row.get("source_modified_at"), since)
             ):
-                read += 1
+                matched.append(str(row["file_id"]))
+        if restricted and matched:
+            listed = corpus_files_repo().list_for_corpora(collection_ids_for(connection), scope=scope)
+            readable = {str(row["id"]) for rows in listed.values() for row in rows}
+            matched = [file_id for file_id in matched if file_id in readable]
+        read += len(matched)
     return read
 
 
@@ -205,9 +216,9 @@ def reread_notice(*, types_before: Optional[set] = None) -> Optional[Dict[str, A
         "new_types": new_types,
         **cost,
         "message": (
-            f"{were} extracted under an older model, prompt or ontology.{new_types_text} Nothing is "
-            "re-read by itself: new and changed documents use this version, and existing documents change only "
-            "when an admin starts a re-read."
+            f"{were} extracted under an older model, prompt or ontology.{new_types_text} New and changed "
+            "documents use this version. These change only when an admin starts a re-read. A document the model "
+            "found nothing in is not among them: the next normal pass reads it again."
         ),
     }
 

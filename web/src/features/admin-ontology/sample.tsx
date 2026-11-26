@@ -48,6 +48,7 @@ export interface SampleEdits {
   version: number
   onDirtyChange: (dirty: boolean) => void
   onReplaced: () => void
+  search: { term: string; setTerm: (term: string) => void }
 }
 
 function replaceConfirm(deps: StepDeps, collectionId: string, unsaved: boolean) {
@@ -166,6 +167,15 @@ export function sampleSections(
               file_id: '',
               name: 'New document',
             }),
+          }}
+          search={{
+            value: edits.search.term,
+            onChange: edits.search.setTerm,
+            searchText: (row, values) => [
+              collectionName(cell(values, 'collection')),
+              fileName(cell(values, 'collection'), cell(values, 'file')),
+              row.name,
+            ],
           }}
           removable
           empty="No documents picked yet."

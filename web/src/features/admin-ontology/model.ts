@@ -180,6 +180,96 @@ export function textToAttrs(value: string, previous: unknown): TypeDefs {
   return attrs
 }
 
+export interface TypeForm {
+  name: string
+  description: string
+  attributes: string
+  synonyms: string
+  src: string
+  dst: string
+  evidence: boolean
+}
+
+export function formOf(name: string, spec: Record<string, unknown>): TypeForm {
+  return {
+    name,
+    description: typeDescription(spec),
+    attributes: attrsToText(spec.attrs),
+    synonyms: synonymsOf(spec).join(', '),
+    src: String(spec.src ?? ''),
+    dst: String(spec.dst ?? ''),
+    evidence: spec.evidence_required !== false,
+  }
+}
+
+export function specOf(
+  kind: TypeKind,
+  form: TypeForm,
+  opened: TypeForm | null,
+  previous: Record<string, unknown>,
+): Record<string, unknown> {
+  const edited = (key: keyof TypeForm) => opened === null || form[key] !== opened[key]
+  const spec: Record<string, unknown> = { ...previous }
+  if (edited('description')) spec.description = form.description.trim()
+  if (edited('attributes')) {
+    const attrs = textToAttrs(form.attributes, previous.attrs)
+    if (Object.keys(attrs).length > 0 || previous.attrs !== undefined) spec.attrs = attrs
+  }
+  if (kind === 'entity') {
+    const synonyms = form.synonyms
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (edited('synonyms') && (synonyms.length > 0 || previous.synonyms !== undefined))
+      spec.synonyms = synonyms
+    return spec
+  }
+  if (edited('src')) spec.src = form.src.trim()
+  if (edited('dst')) spec.dst = form.dst.trim()
+  if (edited('evidence')) spec.evidence_required = form.evidence
+  return spec
+}
+
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner && typeof inner === 'object' && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a.localeCompare(b)))
+      : inner,
+  )
+}
+
+function definitionText(definition: Record<string, unknown>): string {
+  const parts = Object.entries(definition)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => {
+      if (key === 'enum' && Array.isArray(value))
+        return `allowed values ${value.map(String).join(', ')}`
+      return `${key} ${typeof value === 'string' ? value : JSON.stringify(value)}`
+    })
+  return parts.join('; ') || 'nothing set'
+}
+
+export interface AttributeConflict {
+  name: string
+  kept: string
+  lost: string
+}
+
+export function attributeConflicts(
+  types: Types,
+  kind: TypeKind,
+  from: string,
+  into: string,
+): AttributeConflict[] {
+  const defs = kind === 'entity' ? types.nodes : types.edges
+  const source = Object.fromEntries(attributesOf(defs[from] ?? {}))
+  return attributesOf(defs[into] ?? {}).flatMap(([name, kept]) => {
+    const lost = source[name]
+    if (!lost || stable(lost) === stable(kept)) return []
+    return [{ name, kept: definitionText(kept), lost: definitionText(lost) }]
+  })
+}
+
 export function publishable(defs: TypeDefs): TypeDefs {
   return Object.fromEntries(
     Object.entries(defs).map(([name, spec]) => [
@@ -256,11 +346,15 @@ export function mergeTypes(types: Types, kind: TypeKind, from: string, into: str
   }
 }
 
+export interface Removed extends Types {
+  entitiesBefore: string[]
+}
+
 export function dropType(
   types: Types,
   kind: TypeKind,
   name: string,
-): { types: Types; removed: Types } {
+): { types: Types; removed: Removed } {
   const edgeNames =
     kind === 'relationship'
       ? [name]
@@ -272,13 +366,29 @@ export function dropType(
     Object.fromEntries(Object.entries(defs).filter(([key]) => names.includes(key)))
   return {
     types: { nodes: without(types.nodes, nodeNames), edges: without(types.edges, edgeNames) },
-    removed: { nodes: pick(types.nodes, nodeNames), edges: pick(types.edges, edgeNames) },
+    removed: {
+      nodes: pick(types.nodes, nodeNames),
+      edges: pick(types.edges, edgeNames),
+      entitiesBefore: Object.keys(types.nodes),
+    },
   }
 }
 
-export function restoreTypes(types: Types, removed: Types): Types {
-  return {
-    nodes: { ...removed.nodes, ...types.nodes },
-    edges: { ...removed.edges, ...types.edges },
+export interface Skipped {
+  name: string
+  missing: string[]
+}
+
+export function restoreTypes(types: Types, removed: Removed): { types: Types; skipped: Skipped[] } {
+  const nodes = { ...removed.nodes, ...types.nodes }
+  const edges: TypeDefs = {}
+  const skipped: Skipped[] = []
+  for (const [name, spec] of Object.entries(removed.edges)) {
+    const missing = [...new Set([spec?.src, spec?.dst].map(String))].filter(
+      (end) => removed.entitiesBefore.includes(end) && !Object.hasOwn(nodes, end),
+    )
+    if (missing.length > 0) skipped.push({ name, missing })
+    else edges[name] = spec
   }
+  return { types: { nodes, edges: { ...edges, ...types.edges } }, skipped }
 }

@@ -33,7 +33,7 @@ import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PersonPicker, type PersonOption } from './PersonPicker'
@@ -258,6 +258,7 @@ export interface FormPageProps<T> {
   loading: ReactNode
   failed?: ReactNode
   width?: 'narrow'
+  viewParams?: readonly string[]
   children?: ReactNode
 }
 
@@ -1443,6 +1444,7 @@ export function FormPage<T>({
   loading,
   failed,
   width,
+  viewParams,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -1488,7 +1490,13 @@ export function FormPage<T>({
           form
         )}
       </div>
-      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
+      <LeaveGuard
+        dirty={dirty}
+        tabParam={tabs ? 'tab' : undefined}
+        allows={
+          viewParams ? (current, next) => onlyParamsChanged(current, next, viewParams) : undefined
+        }
+      />
       {children}
     </>
   )

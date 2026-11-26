@@ -79,6 +79,9 @@ export function goalSections(deps: StepDeps): FormPageSection[] {
           kind: 'text',
           name: 'question',
           label: 'Your own question',
+          help: full
+            ? `A draft holds at most ${QUESTION_LIMIT} questions. Remove one to add another.`
+            : undefined,
           maxLength: 300,
           placeholder: 'e.g. Who owns the billing service?',
         },

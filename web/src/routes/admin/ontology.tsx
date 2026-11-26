@@ -28,6 +28,7 @@ import { useDraftWriter } from '../../features/admin-ontology/useDraftWriter'
 import { FactStrip, PanelStepsIndicator, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { FormPage, type FormPageSection } from '../../patterns/FormPage'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE =
   'Build the list of things and connections the Knowledge Graph looks for, from your own documents, in six steps. Your work is saved to the draft as you go; nothing is live until you publish.'
@@ -37,11 +38,21 @@ const IMPACT_STALE_MS = 5 * 60 * 1000
 
 interface OntologySearch {
   step?: StepId
+  type_q?: string
+  sample_q?: string
 }
 
+const FILTER_PARAMS = ['type_q', 'sample_q'] as const
+
 export const Route = createFileRoute('/admin/ontology')({
-  validateSearch: (raw: Record<string, unknown>): OntologySearch =>
-    raw.step === undefined ? {} : { step: stepId(raw.step) },
+  validateSearch: (raw: Record<string, unknown>): OntologySearch => {
+    const search: OntologySearch = {}
+    if (raw.step !== undefined) search.step = stepId(raw.step)
+    for (const param of FILTER_PARAMS) {
+      if (raw[param]) search[param] = String(raw[param])
+    }
+    return search
+  },
   component: AdminOntologyRoute,
 })
 
@@ -68,6 +79,8 @@ function AdminOntologyRoute() {
   const [nameEdit, setNameEdit] = useState<string | null>(null)
   const [sampleDirty, setSampleDirty] = useState(false)
   const [sampleVersion, setSampleVersion] = useState(0)
+  const typeSearch = useUrlSearchTerm('type_q')
+  const sampleSearch = useUrlSearchTerm('sample_q')
   const [seenStep, setSeenStep] = useState(step)
   if (seenStep !== step) {
     setSeenStep(step)
@@ -148,9 +161,10 @@ function AdminOntologyRoute() {
           version: sampleVersion,
           onDirtyChange: setSampleDirty,
           onReplaced: () => setSampleVersion((version) => version + 1),
+          search: sampleSearch,
         }),
       proposal: () => proposalSections(deps),
-      review: () => reviewSections(deps),
+      review: () => reviewSections(deps, typeSearch),
       test: () => testSections(deps),
       publish: () => publishSections(deps, published, setNameEdit),
     }[step]()
@@ -203,6 +217,7 @@ function AdminOntologyRoute() {
         </>
       )}
       sections={stepSections}
+      viewParams={FILTER_PARAMS}
       loading="Loading ontology…"
       failed={
         <StateView

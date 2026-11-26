@@ -227,6 +227,8 @@ def _file_readable(entry: Any, scope: ReadScope, reserved: frozenset[str]) -> bo
     collection_id, file_id = entry.get("collection_id"), entry.get("file_id")
     if not collection_id or not file_id or str(collection_id) in reserved:
         return False
+    if str(collection_id) in scope.text_withheld_collections:
+        return False
     return scope.can_read_corpus(str(collection_id)) and scope.sp_allows_file(str(file_id))
 
 
@@ -250,7 +252,7 @@ def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
     return visible
 
 
-def _draft_impact(row: Dict[str, Any]) -> Dict[str, Any]:
+def _draft_impact(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
     from connectors.sharepoint.facts_counts import count_read_documents
     from connectors.sharepoint.facts_extraction import facts_extraction_enabled
     from connectors.sharepoint.facts_pass_limits import facts_reread_cost_estimate
@@ -263,12 +265,12 @@ def _draft_impact(row: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(entry, dict) and entry.get("collection_id")
     }
     in_scope = sum(
-        corpus_files_repo().count_for_corpus(cid, status="indexed")
+        corpus_files_repo().count_for_corpus(cid, status="indexed", scope=scope)
         for cid in sorted(collections - reserved_collection_ids())
     )
     try:
-        read: Optional[int] = count_read_documents()
-    except Exception:  # noqa: BLE001 - reported as unknown, never guessed
+        read: Optional[int] = count_read_documents(scope)
+    except Exception:  # noqa: BLE001
         logger.warning("ontology builder: could not count the documents already read", exc_info=True)
         read = None
     return {
@@ -302,18 +304,20 @@ def get_draft(
         raise HTTPException(status_code=404, detail="draft_not_found")
     visible = _visible_draft(row, scope)
     if include_impact:
-        visible["impact"] = _draft_impact(row)
+        visible["impact"] = _draft_impact(row, scope)
     return visible
 
 
 def _suggested_sample(collection_id: str, size: int, scope: ReadScope) -> List[Dict[str, str]]:
-    from src.repositories import corpus_files_repo, file_corpora_repo
+    from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     if reserved_connection_id(collection_id) or not file_corpora_repo().get(collection_id):
         raise HTTPException(status_code=404, detail="collection_not_found")
-    candidates = corpus_files_repo().list_for_corpus(
+    indexed = corpus_files_repo().list_for_corpus(
         collection_id, limit=SAMPLE_CANDIDATES, status="indexed", order="newest", scope=scope
     )
+    with_text = corpus_chunks_repo().file_ids_with_text(scope, [str(row["id"]) for row in indexed])
+    candidates = [row for row in indexed if str(row["id"]) in with_text]
     picked = [
         {"collection_id": collection_id, "file_id": row["id"], "name": safe_filename(row.get("filename"))}
         for row in pick_sample(candidates, size)
@@ -321,7 +325,10 @@ def _suggested_sample(collection_id: str, size: int, scope: ReadScope) -> List[D
     if not picked:
         raise HTTPException(
             status_code=422,
-            detail={"error": "no_readable_documents", "message": "This collection has no indexed document to sample."},
+            detail={
+                "error": "no_readable_documents",
+                "message": "This collection has no indexed document with text you can read.",
+            },
         )
     return picked
 
@@ -557,7 +564,19 @@ def propose_ontology(
     except LLMError as exc:
         raise HTTPException(status_code=502, detail={"error": "llm_extraction_failed", "message": str(exc)}) from exc
 
-    ontology = proposal_to_ontology(result or {}, fallback_name=row["name"], sources=sources)
+    latest = ontology_drafts_repo().get(draft_id)
+    if latest is None:
+        raise HTTPException(status_code=404, detail="draft_not_found")
+    if any((latest.get(key) or {}) != (row.get(key) or {}) for key in ("node_types", "edge_types")):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "draft_changed",
+                "message": "The types changed while the proposal ran, so it was not applied.",
+            },
+        )
+
+    ontology = proposal_to_ontology(result or {}, fallback_name=latest["name"], sources=sources)
     if not ontology["node_types"]:
         raise HTTPException(status_code=422, detail={"error": "empty_proposal"})
     try:
@@ -568,7 +587,7 @@ def propose_ontology(
     note = f"Drafted by the model from {len(sources)} sampled documents; review every type before saving.\n\n"
     updated = ontology_drafts_repo().update(
         draft_id,
-        name=row["name"],
+        name=latest["name"],
         node_types=ontology["node_types"],
         edge_types=ontology["edge_types"],
         document_sample=None if body.use_draft_sample else [reference for reference, _ in sources],
@@ -624,7 +643,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     if not user_id or not can_user_access_collection(user, collection_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
-    if not scope.sp_allows_file(file_id):
+    if collection_id in scope.text_withheld_collections or not scope.sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
     parts = [t.strip() for t in corpus_chunks_repo().list_text_for_file(file_id)]
