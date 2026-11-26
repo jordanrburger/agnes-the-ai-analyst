@@ -1455,6 +1455,17 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _artifact_owner_deactivated(webhook: dict) -> bool:
+    from src.artifacts.service import service as artifacts_service
+
+    try:
+        artifacts = artifacts_service()
+        return artifacts.owner_deactivated(artifacts.repo.get(str(webhook.get("artifact_id") or "")))
+    except Exception:
+        logger.warning("artifact-webhook-deliver: owner lookup failed for webhook %s", webhook.get("id"), exc_info=True)
+        return False
+
+
 def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
@@ -1489,10 +1500,7 @@ def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
-    from src.artifacts.service import service as artifacts_service
-
-    artifacts = artifacts_service()
-    if artifacts.owner_deactivated(artifacts.repo.get(str(webhook.get("artifact_id") or ""))):
+    if _artifact_owner_deactivated(webhook):
         logger.info("artifact-webhook-deliver: webhook %s skipped, the artifact's owner is deactivated", webhook_id)
         return
     if "certification" in ((payload.get("body") or {}).get("kinds") or []):
