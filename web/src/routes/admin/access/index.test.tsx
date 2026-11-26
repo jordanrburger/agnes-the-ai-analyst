@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../../bootstrap'
 import { routeLinkClick } from '../../../clientLinks'
 import { createAppRouter } from '../../../router'
 import { stringifySearch } from '../../../searchParams'
+import { SPLIT_QUERY } from '../../../patterns/useNarrow'
 
 const group = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -59,7 +60,7 @@ const MANAGED_GROUP = group('g-import', 'Imported finance', {
   description: 'Imported for "Finance"',
 })
 
-const OWNED_GROUPS_ON = { plugins_destination: false, agents_inbox_next: false, owned_groups: true }
+const OWNED_GROUPS_ON = { plugins_destination: false, owned_groups: true }
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -282,7 +283,7 @@ describe('/admin/access by group', () => {
   it('restores the managed view and a literal quoted search on mobile Back', async () => {
     const user = userEvent.setup()
     vi.stubGlobal('matchMedia', (media: string) => ({
-      matches: media === '(max-width: 1023px)',
+      matches: media === SPLIT_QUERY,
       media,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -379,7 +380,6 @@ describe('/admin/access by group', () => {
     const user = userEvent.setup()
     mount('/admin/access?dialog=new', {
       plugins_destination: false,
-      agents_inbox_next: false,
       unit_groups: true,
     })
     await user.click(await screen.findByRole('radio', { name: /From a unit/ }))

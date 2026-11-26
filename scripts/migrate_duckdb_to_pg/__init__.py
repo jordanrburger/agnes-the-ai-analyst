@@ -120,7 +120,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_card_facts": ["session_id", "request_id"],
     "fast_path_decisions": ["source", "thread_id", "turn_index"],
     "chat_owner": ["chat_id"],
-    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal", "model_fingerprint"],
     "artifact_page_aliases": ["artifact_id", "alias"],
     "artifact_revision_link_scans": ["page_id", "revision"],
     "artifact_revision_links": ["page_id", "revision", "ordinal"],

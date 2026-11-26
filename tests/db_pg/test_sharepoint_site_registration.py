@@ -255,20 +255,17 @@ def test_next_crawl_drops_cursors_a_running_crawl_restored(registration, monkeyp
 
 
 def test_registrar_token_name_from_an_odd_connection_name_is_plain_and_bounded(registration):
-    from src.repositories import access_token_repo
+    from src.repositories import access_token_repo, source_connections_repo
 
     client, admin = registration["client"], registration["admin"]
     odd = client.post(
         "/api/admin/source-connections",
-        json={
-            "name": "sales‮\nteam" + "z" * 300,
-            "source_type": "sharepoint",
-            "config": {"tenant_id": "t", "client_id": "c"},
-        },
+        json={"name": "sales", "source_type": "sharepoint", "config": {"tenant_id": "t", "client_id": "c"}},
         headers=admin,
     )
     assert odd.status_code == 201, odd.text
     cid = odd.json()["id"]
+    source_connections_repo().update(cid, name="sales\u202e\nteam" + "z" * 300)
     named = client.put(
         f"/api/admin/sharepoint/connections/{cid}/site-registration",
         json={"service_account_ids": ["registrar-bot"], "group_ids": [registration["group_id"]]},

@@ -3698,14 +3698,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
         "control": "toggle",
     },
-    "features.agents_inbox_next_enabled": {
-        "label": "Resolve in Inbox",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Approve, retry and fix from the Inbox with Undo.",
-        "control": "toggle",
-    },
     "features.library_knowledge_map": {
         "label": "Knowledge map in Library",
         "area": "knowledge",
@@ -6989,15 +6981,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
         "instead of its owner's.",
-        "control": "toggle",
-    },
-    "features.claude_enterprise_analytics": {
-        "label": "Claude Enterprise usage sync",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Tables from a Claude Enterprise connection refresh on the sync schedule with per-user token usage "
-        "and engagement. Off: they are skipped and keep what they hold.",
         "control": "toggle",
     },
     "features.service_accounts_v2": {

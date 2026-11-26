@@ -584,9 +584,10 @@ a.chat-agent-chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 45vh;
+  max-height: max(45vh, calc(100dvh - 200px));
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 @media (prefers-reduced-motion: reduce) {

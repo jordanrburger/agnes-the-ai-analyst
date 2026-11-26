@@ -132,14 +132,12 @@ function mount(
     admin = false,
     updatesUnread = 2,
     needsYouNew = 0,
-    next = true,
     look = true,
   }: {
     at?: string
     admin?: boolean
     updatesUnread?: number
     needsYouNew?: number
-    next?: boolean
     look?: boolean
   } = {},
 ) {
@@ -181,7 +179,6 @@ function mount(
       { path: '/me/issues', spa: true, stylesheets: ['/static/css/issues.css?v=1'] },
       { path: '/chat', spa: true },
     ],
-    ...(next ? { switches: { plugins_destination: false, agents_inbox_next: true } } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
   lastClient = queryClient
@@ -2171,23 +2168,6 @@ describe('Inbox resolves in place', () => {
     clickToastAction('Confirmed · agents follow this decision now', 'Undo')
     await act(async () => vi.advanceTimersByTime(6000))
     expect(posts()).not.toContain('/api/decisions/dec_1/confirmation')
-  })
-
-  it('keeps the classic notification-only Inbox and count while both switches are off', async () => {
-    serveFailedAgent()
-    mount([access()], [[]], { next: false, look: false })
-    await screen.findByText('Churn drivers')
-    expect(document.querySelector('.list-row')).toBeNull()
-    expect(document.querySelector('[data-kind-tile]')).toHaveStyle({ width: '28px' })
-    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Approve: Churn drivers' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Agents' })).toBeNull()
-    expect(screen.queryByText('Pipeline digest')).toBeNull()
-    expect(calls.some((c) => c.path === '/api/v1/agents/index')).toBe(false)
-    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 1, updates_unread: 2 }))
-    await userEvent.keyboard('{ArrowDown}')
-    await userEvent.keyboard('a')
-    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
   })
 })
 

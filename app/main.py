@@ -4993,7 +4993,11 @@ def create_app() -> FastAPI:
 
     import sqlalchemy.exc as _sa_exc
 
-    from app.middleware.nul_character import NUL_REFUSAL, is_nul_rejection
+    from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused, is_nul_rejection
+
+    @app.exception_handler(NulCharacterRefused)
+    async def _nul_character_refused_handler(request, exc: NulCharacterRefused):
+        return JSONResponse(status_code=422, content=NUL_REFUSAL)
 
     @app.exception_handler(_sa_exc.DataError)
     async def _nul_character_handler(request, exc: _sa_exc.DataError):

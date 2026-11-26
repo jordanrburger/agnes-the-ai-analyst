@@ -354,11 +354,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
-    "agents_inbox_next": SweptFlag(
-        ("features", "agents_inbox_next_enabled"),
-        (MarkerProbe("analyst_a", "/home", '"agents_inbox_next":true'),),
-        surface_needs_on=("agent_profiles",),
-    ),
     "agent_workflows": SweptFlag(
         ("features", "agent_workflows"),
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
@@ -462,7 +457,6 @@ SWEEP: dict[str, SweptFlag] = {
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
-    "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),

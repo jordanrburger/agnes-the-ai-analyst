@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
@@ -237,12 +237,6 @@ def list_notifications(
     return NotificationList(items=[_item(r, user["id"], user, evaluations) for r in rows], next_cursor=next_cursor)
 
 
-def _needs_you_extras_on(request: Request) -> bool:
-    from app.instance_config import get_agents_inbox_next_enabled, get_home_dashboard_enabled
-
-    return get_home_dashboard_enabled(request) or get_agents_inbox_next_enabled()
-
-
 def _cached_admin_signals(user: dict) -> int | None:
     from app.services.admin_dashboard import needs_fixing_if_cached
 
@@ -252,21 +246,20 @@ def _cached_admin_signals(user: dict) -> int | None:
 
 
 @router.get("/unread-count", response_model=UnreadCount, response_model_exclude_none=True)
-def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
+def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
     many things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,
     and ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
     counting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.
-    ``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
+    ``updates_unread`` counts unread items that ask nothing of you. ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
     so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in
     epoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
-    extras = _needs_you_extras_on(request)
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],
@@ -274,8 +267,8 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
         needs_you_badge=counts["needs_you_badge"],
         needs_you_new_as_of=counts["needs_you_new_as_of"],
         updates_unread=counts["updates_unread"],
-        agents_need_you=agent_attention_count(user["id"]) if extras else None,
-        admin_signals=_cached_admin_signals(user) if extras else None,
+        agents_need_you=agent_attention_count(user["id"]),
+        admin_signals=_cached_admin_signals(user),
     )
 
 

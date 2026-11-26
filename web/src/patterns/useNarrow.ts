@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 export const PHONE_QUERY = '(max-width: 640px)'
-export const SPLIT_QUERY = '(max-width: 1023px)'
+export const SPLIT_QUERY = '(max-width: 959px)'
 export const SPLIT_WITH_NAV_QUERY = '(max-width: 1439px)'
 
 export function useNarrow(query: string = PHONE_QUERY): boolean {
