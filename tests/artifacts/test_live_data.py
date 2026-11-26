@@ -850,6 +850,41 @@ def test_a_second_refresh_by_the_same_reader_joins_the_running_one(svc, repos, l
     assert outs["other"]["refreshed"] is True
 
 
+def test_a_refresh_that_does_not_join_runs_its_own_queries_while_another_runs(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    pub = _artifact(svc, repos, mode="viewer")
+    started, proceed = threading.Event(), threading.Event()
+    plain_commit = live._commit_viewer_refresh
+    commits = {"n": 0}
+
+    def commit(*args, **kwargs):
+        commits["n"] += 1
+        if commits["n"] == 1:
+            started.set()
+            assert proceed.wait(30)
+        return plain_commit(*args, **kwargs)
+
+    monkeypatch.setattr(live, "_commit_viewer_refresh", commit)
+    outs: dict[str, dict] = {}
+
+    def browser() -> None:
+        outs["browser"] = live.refresh_viewer(pub, viewer=VIEWER)
+
+    first = threading.Thread(target=browser, daemon=True)
+    try:
+        first.start()
+        assert started.wait(30)
+        outs["monitoring"] = live.refresh_viewer(pub, viewer=VIEWER, join_running=False)
+    finally:
+        proceed.set()
+        first.join(60)
+    assert not first.is_alive()
+    assert outs["monitoring"]["refreshed"] is True
+    assert outs["monitoring"]["results"]["revenue"]["rows"] == [[1]]
+    assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * (2 * len(QUERIES))
+
+
 def test_a_refresh_waiting_on_one_that_fails_runs_the_queries_itself(svc, repos, live, runner, monkeypatch):
     import threading
 

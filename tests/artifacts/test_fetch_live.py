@@ -403,6 +403,31 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream, cache, mo
     assert out["a"]["rows"] == out["b"]["rows"] == [[2, 1800003]]
 
 
+def test_a_refresh_after_a_reconnect_runs_its_own_fetch_instead_of_joining(live, pub, upstream):
+    upstream.hold = threading.Event()
+    out: dict[str, dict] = {}
+
+    def refresh(tag: str) -> None:
+        out[tag] = _refresh(live, pub)["open_issues"]
+
+    first = threading.Thread(target=refresh, args=("old",), daemon=True)
+    second = threading.Thread(target=refresh, args=("new",), daemon=True)
+    try:
+        first.start()
+        assert upstream.entered.wait(10)
+        upstream.binding = "b2"
+        second.start()
+        wait_until(lambda: len(upstream.calls) == 2, timeout=10)
+    finally:
+        upstream.hold.set()
+        first.join(30)
+        if second.ident is not None:
+            second.join(30)
+    assert not first.is_alive() and not second.is_alive()
+    assert out["new"]["rows"] == [[2, 1800003]]
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
+
+
 def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypatch):
     from src.artifacts import fetch_live
 
