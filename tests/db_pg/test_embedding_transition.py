@@ -165,6 +165,21 @@ def test_a_collection_search_ranks_with_the_serving_model_before_and_after_the_f
     assert [r["chunk_id"] for r in after][0] == "ck1"
 
 
+def test_an_unreadable_serving_row_keeps_the_last_known_model_and_falls_back_to_the_target(world, monkeypatch):
+    _chunk(world, "ck1", SMALL)
+    assert emb.serving_model_key() == "bge-small"
+
+    def unreadable(target):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(emb, "_stored_serving", unreadable)
+    monkeypatch.setattr(emb, "SERVING_TTL_S", 0.0)
+    assert emb.serving_model_key() == "bge-small"
+
+    emb.reset_serving_cache()
+    assert emb.serving_model_key() == "bge-m3"
+
+
 def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
     from src.knowledge_packaging import corpus_fingerprint
 
