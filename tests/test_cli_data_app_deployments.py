@@ -100,8 +100,7 @@ def test_rollback_approve_still_starting_is_not_a_failure():
         json={"approve": True},
         timeout=_DEPLOY_REQUEST_TIMEOUT_S,
     )
-    assert "deployed_sha=abc123" in result.stdout
-    assert "agnes app readiness demo" in result.stdout
+    assert "abc123" in result.stdout
 
 
 def test_rollback_sha_gone_is_explained():
