@@ -3,7 +3,7 @@ import type { CollectionRow } from './types'
 export const DOCUMENT_SOURCES = {
   google_drive_documents: {
     name: 'Google Drive with reader access',
-    description: 'Documents and files, with access checked for each reader',
+    description: 'Each reader sees only what Google Drive allows them to access',
   },
   confluence: {
     name: 'Confluence Cloud',
@@ -200,10 +200,17 @@ function driveFolder(value: string): string {
   return ''
 }
 
-export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDraft) {
+export function documentDraftErrors(
+  kind: DocumentSourceType,
+  draft: DocumentDraft,
+  destinations?: readonly { value: string }[],
+) {
   const errors: Record<string, string> = {}
   if (!draft.name.trim()) errors.name = 'Enter a connection name.'
   if (!draft.collection_id) errors.collection_id = 'Choose a destination collection.'
+  else if (destinations && !destinations.some(({ value }) => value === draft.collection_id))
+    errors.collection_id =
+      'The selected collection is no longer available. Choose another collection.'
   const profile = draft.fields.preparation_profile
   if (profile && !configuredPreparationProfile(profile))
     errors.preparation_profile = 'Choose Standard or Docling on CPU.'

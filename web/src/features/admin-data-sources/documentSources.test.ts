@@ -27,6 +27,19 @@ it('offers only collections that are not fed by a connected source for a new dra
   ])
 })
 
+it('marks a saved choice as stale only after the destination list has loaded', () => {
+  const draft = {
+    name: 'Manuals',
+    collection_id: 'documents',
+    fields: { client_id: 'client1', root_id: 'folder1' },
+  }
+  expect(documentDraftErrors('google_drive_documents', draft)).toEqual({})
+  expect(documentDraftErrors('google_drive_documents', draft, [{ value: 'documents' }])).toEqual({})
+  expect(documentDraftErrors('google_drive_documents', draft, [{ value: 'new' }])).toEqual({
+    collection_id: 'The selected collection is no longer available. Choose another collection.',
+  })
+})
+
 it.each([
   { input: 'docling-cuda', saved: 'docling-cpu', valid: true },
   { input: 'docling-cpu', saved: 'docling-cpu', valid: true },

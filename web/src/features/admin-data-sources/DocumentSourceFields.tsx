@@ -319,6 +319,7 @@ export function DocumentSourceFields({
   const destinations = collections.filter(
     (collection) => collection.value !== currentFolder?.collectionId,
   )
+  const fallbackDestinationError = !sharePoint || value.collection_id ? errors.collection_id : null
   return (
     <>
       <FormGroup state={errors.name ? 'error' : 'default'}>
@@ -369,7 +370,7 @@ export function DocumentSourceFields({
           onChange={(option) => onChange({ ...value, collection_id: option.value })}
         />
       ) : (
-        <FormGroup state={!sharePoint && errors.collection_id ? 'error' : 'default'}>
+        <FormGroup state={fallbackDestinationError ? 'error' : 'default'}>
           {!sharePoint && (
             <>
               <Label htmlFor="document-source-collection">Destination collection</Label>
@@ -378,10 +379,19 @@ export function DocumentSourceFields({
                 placeholder="Choose a collection"
                 items={destinations}
                 value={value.collection_id}
+                state={fallbackDestinationError ? 'error' : 'default'}
+                aria-invalid={fallbackDestinationError ? true : undefined}
+                aria-describedby={
+                  fallbackDestinationError ? 'document-source-collection-error' : undefined
+                }
                 onValueChange={(collection_id: string) => onChange({ ...value, collection_id })}
               />
-              {errors.collection_id && <FormGroup.Error>{errors.collection_id}</FormGroup.Error>}
             </>
+          )}
+          {fallbackDestinationError && (
+            <FormGroup.Error id="document-source-collection-error">
+              {fallbackDestinationError}
+            </FormGroup.Error>
           )}
           {loading ? (
             <StateView state="loading" message="Loading collections…" />

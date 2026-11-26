@@ -151,6 +151,9 @@ const FAMILIES: readonly Family[] = [
   'jira',
 ]
 
+const WAIT_FOR_DOCUMENT_DESTINATIONS = 'Wait for the destination collections to load.'
+const RELOAD_DOCUMENT_DESTINATIONS = 'Reload the destination collections before saving.'
+
 export function initialChoice(add: string | undefined): Choice {
   if (add?.startsWith('project:') && add.length > 'project:'.length) return add as Choice
   return FAMILIES.find((f) => f === add) ?? (add === 'local' ? 'csv' : 'keboola')
@@ -1197,13 +1200,12 @@ export function AddSourcePanel({
           {
             value: 'google_drive' as Choice,
             title: 'Google Drive',
-            description: 'Sync Google Docs with a service account',
+            description: 'Service account sync with Collection permissions',
             leading: <LogoOrMonogram name="Google Drive" seed="google_drive" size={24} />,
             detail: (
               <p>
-                The Google Docs in one Drive folder are read as text on a schedule and kept in a
-                Collection people and agents can search. Continue to connect the folder with a
-                service account key and pick the Collection.
+                Syncs Google Docs from one folder using a service account. People and agents who can
+                read the Collection can read its synced documents.
               </p>
             ),
           },
@@ -1232,6 +1234,7 @@ export function AddSourcePanel({
         <ChoiceList
           label="Source"
           items={sourceItems}
+          describe="always"
           value={choice}
           onChange={(next) => {
             if (next !== choice) {
@@ -1572,12 +1575,21 @@ export function AddSourcePanel({
     choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
+  const draftErrors = documentKind
+    ? documentDraftErrors(
+        documentKind,
+        documentDraft,
+        destinations.isSuccess ? destinations.data : undefined,
+      )
+    : {}
+  const hasDraftErrors = Object.keys(draftErrors).length > 0
   const documentStep: PanelStep | undefined = documentKind
     ? {
         label: 'Scope and destination',
         clearsError: (message) =>
-          message === 'Check the highlighted fields.' &&
-          Object.keys(documentDraftErrors(documentKind, documentDraft)).length === 0,
+          (message === 'Check the highlighted fields.' && !hasDraftErrors) ||
+          (message === WAIT_FOR_DOCUMENT_DESTINATIONS && !destinations.isPending) ||
+          (message === RELOAD_DOCUMENT_DESTINATIONS && !destinations.isError),
         body: (
           <DocumentSourceFields
             catalog={sharePointFolders}
@@ -1587,7 +1599,7 @@ export function AddSourcePanel({
             collections={destinations.data ?? []}
             loading={destinations.isPending}
             failed={destinations.isError}
-            errors={validateDraft ? documentDraftErrors(documentKind, documentDraft) : {}}
+            errors={validateDraft ? draftErrors : {}}
             retry={() => void destinations.refetch()}
           />
         ),
@@ -1630,11 +1642,10 @@ export function AddSourcePanel({
 
   const onFinish = (): Promise<string | null> | null => {
     if (documentKind) {
+      if (destinations.isError) return Promise.resolve(RELOAD_DOCUMENT_DESTINATIONS)
+      if (destinations.isPending) return Promise.resolve(WAIT_FOR_DOCUMENT_DESTINATIONS)
       setValidateDraft(true)
-      if (Object.keys(documentDraftErrors(documentKind, documentDraft)).length)
-        return Promise.resolve('Check the highlighted fields.')
-      if (!destinations.data?.some((option) => option.value === documentDraft.collection_id))
-        return Promise.resolve('Choose an available destination collection.')
+      if (hasDraftErrors) return Promise.resolve('Check the highlighted fields.')
       if (documentKind === 'sharepoint_documents') {
         const { connections, scopes, folders } = sharePointFolders
         if (connections.isError)
