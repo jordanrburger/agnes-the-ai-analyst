@@ -564,19 +564,7 @@ def propose_ontology(
     except LLMError as exc:
         raise HTTPException(status_code=502, detail={"error": "llm_extraction_failed", "message": str(exc)}) from exc
 
-    latest = ontology_drafts_repo().get(draft_id)
-    if latest is None:
-        raise HTTPException(status_code=404, detail="draft_not_found")
-    if any((latest.get(key) or {}) != (row.get(key) or {}) for key in ("node_types", "edge_types")):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "draft_changed",
-                "message": "The types changed while the proposal ran, so it was not applied.",
-            },
-        )
-
-    ontology = proposal_to_ontology(result or {}, fallback_name=latest["name"], sources=sources)
+    ontology = proposal_to_ontology(result or {}, fallback_name=row["name"], sources=sources)
     if not ontology["node_types"]:
         raise HTTPException(status_code=422, detail={"error": "empty_proposal"})
     try:
@@ -587,13 +575,23 @@ def propose_ontology(
     note = f"Drafted by the model from {len(sources)} sampled documents; review every type before saving.\n\n"
     updated = ontology_drafts_repo().update(
         draft_id,
-        name=latest["name"],
         node_types=ontology["node_types"],
         edge_types=ontology["edge_types"],
         document_sample=None if body.use_draft_sample else [reference for reference, _ in sources],
         leftover_report=note + report.render(),
         dry_run_results={},
+        expected_types=(row.get("node_types") or {}, row.get("edge_types") or {}),
     )
+    if updated is None:
+        if ontology_drafts_repo().get(draft_id) is None:
+            raise HTTPException(status_code=404, detail="draft_not_found")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "draft_changed",
+                "message": "The types changed while the proposal ran, so it was not applied.",
+            },
+        )
     return _visible_draft(updated, scope)
 
 

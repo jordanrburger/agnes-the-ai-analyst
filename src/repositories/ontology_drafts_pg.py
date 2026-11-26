@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -84,6 +84,7 @@ class OntologyDraftsPgRepository:
         leftover_report: Optional[str] = None,
         dry_run_results: Optional[dict] = None,
         questions: Optional[list] = None,
+        expected_types: Optional[Tuple[dict, dict]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Patch the provided (non-``None``) fields. A pure draft mutation —
         never touches ``semantic_models``. Returns the updated row, or
@@ -116,9 +117,13 @@ class OntologyDraftsPgRepository:
         if name is not None or node_types is not None or edge_types is not None:
             sets.append("saved_model_slug = NULL")
         sets.append("updated_at = now()")
+        where = "id = :id"
+        if expected_types is not None:
+            where += " AND node_types = CAST(:expected_nodes AS jsonb) AND edge_types = CAST(:expected_edges AS jsonb)"
+            params["expected_nodes"], params["expected_edges"] = (json.dumps(types) for types in expected_types)
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(f"UPDATE ontology_drafts SET {', '.join(sets)} WHERE id = :id"),
+                sa.text(f"UPDATE ontology_drafts SET {', '.join(sets)} WHERE {where}"),
                 params,
             )
             if result.rowcount == 0:
