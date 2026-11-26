@@ -2020,15 +2020,19 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Brain autopilot: company memory runs on its own. Capture keeps every correction and taught fact (a quote is "
-            "matched loosely against all user turns or falls back to the person's own turn, and an empty statement "
-            "gets one stricter retry). A conversation that yields company memory signals is "
-            "proposed at once; proposals carry no memory domains and reach everyone unless personal; no memory "
-            "checks run; one model call approves or rejects each create, update or retire proposal, and an "
-            "approved one is stored by Agnes with no person asked. A conflict with stored memory, an agreed "
-            "metric or glossary term, or widening an item still goes to people. Domains stay stored, so turning "
-            "it off restores them. Needs `corporate_memory_v2` on. Off: proposals, checks and review work as "
-            "before. Read on every call."
+            "Brain autopilot: company memory runs on its own, with no person asked before a fact is stored. "
+            "Capture keeps every correction and taught fact (a quote is matched loosely against all user turns or "
+            "falls back to the person's own turn; an empty statement gets one stricter retry). A conversation with "
+            "company signals is proposed at once, without memory domains; no memory checks or rechecks run; one "
+            "model call approves or rejects each create, update or retire proposal, shown as Approved or Rejected "
+            "by Agnes with its reason. A conflict with stored memory goes to the people behind each version and "
+            "the owner of a metric it names, as decision cards and an Agnes comment on the Brain page; an agreed "
+            "metric or glossary term, or widening an item, also stays with people. Conversations get company "
+            "memory as Brain pages (an index, the best-matching page, the brain_page tool) in one company Brain "
+            "Space, and company facts reach everyone whatever their memory domain; group, person and agent scopes "
+            "and the restricted-source guard still apply. Domains stay stored, so turning it off restores the old "
+            "reach. Needs `corporate_memory_v2` on. Off: capture, proposals, checks, review, conflicts and "
+            "delivery work as before. Read on every call."
         ),
     ),
     Switch(

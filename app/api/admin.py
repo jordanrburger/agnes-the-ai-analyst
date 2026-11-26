@@ -13005,9 +13005,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "brain_autopilot", False),
             "hint": (
-                "Company memory runs on its own: proposals carry no domains, no memory checks run, and Agnes "
-                "approves or rejects each proposal with one model call; conflicts still go to people. OFF by "
-                "default. Takes effect on the next proposal."
+                "Company memory runs on its own: capture keeps every correction, Agnes approves or rejects each "
+                "proposal with one model call (no checks, no domains), conflicts go to the people behind them as "
+                "decision cards, and conversations get company memory as Brain pages. OFF by default. Takes "
+                "effect on the next call."
             ),
         },
         "agent_instruction_proposals": {
