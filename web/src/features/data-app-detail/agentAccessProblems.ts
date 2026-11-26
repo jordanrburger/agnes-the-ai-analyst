@@ -50,7 +50,7 @@ const MESSAGES: Record<string, Message> = {
   manifest_external_repo: () =>
     'This app is hosted from an external repository, and Agnes reads a description only from the repository it hosts itself. Agents cannot read this app.',
   views_file_unreadable: () =>
-    "agnes-config/views.json could not be read from the app's deployed version. Deploy the app again, then sync.",
+    "agnes-config/views.json could not be read from the app's deployed version. Check that the file is saved as UTF-8 JSON, then deploy and sync again.",
   app_not_running: () =>
     'The app is not running, so its description could not be read. Start the app, then sync again.',
   app_unreachable: () => 'The app could not be reached. Check that it is running, then sync again.',
@@ -82,7 +82,7 @@ const MESSAGES: Record<string, Message> = {
   view_sql_not_a_select: (f) =>
     `${named('view', f)} must be one read-only SELECT statement. ${FIX}`,
   view_sql_placeholder_unsupported: (f) =>
-    `The SQL of ${named('view', f)} uses a placeholder Agnes cannot fill${f.sql_placeholder ? ` (${f.sql_placeholder})` : ''}. Name parameters as :name, using lowercase letters, digits and "_". ${FIX}`,
+    `The SQL of ${named('view', f)} uses a placeholder Agnes cannot fill${f.sql_placeholder ? ` (${f.sql_placeholder})` : ''}. Use :name with 1–64 lowercase letters, digits or underscores, starting with a letter. ${FIX}`,
   view_sql_undeclared_parameter: (f) =>
     `${named('view', f)} uses ${f.parameters ?? 'a parameter'} in its SQL but does not declare it under "parameters". ${FIX}`,
   view_parameter_unused: (f) =>
