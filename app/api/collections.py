@@ -1138,6 +1138,13 @@ def delete_collection(
 # ---------------------------------------------------------------------------
 
 
+def _delete_file_grants(file_id: str) -> None:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().delete_by_resource(ResourceType.CORPUS_FILE.value, file_id)
+
+
 def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None = None) -> None:
     """Remove a file (and any bundle children) plus their blobs, derived
     tables, chunks, and ``corpus_files`` rows.
@@ -1175,6 +1182,7 @@ def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None
         _schedule_derived_purge(collection_id, r["id"])
         chunks_repo.delete_for_file(r["id"])
         cf_repo.delete(r["id"])
+        _delete_file_grants(r["id"])
 
     # Rows are gone now, so count reflects only survivors. Skip the just-stored
     # replacement blob and any blob another (unrelated) row still references.
@@ -1366,6 +1374,7 @@ def _purge_children_and_content(
         _schedule_derived_purge(collection_id, child["id"])
         chunks_repo.delete_for_file(child["id"])
         cf_repo.delete(child["id"])
+        _delete_file_grants(child["id"])
     for blob in child_blob_paths:
         if cf_repo.count_by_storage_path(collection_id, blob) == 0:
             delete_corpus_file(blob)
