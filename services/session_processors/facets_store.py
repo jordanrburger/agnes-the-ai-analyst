@@ -236,12 +236,16 @@ def run_facets_tick(
     used = store_stats["processed"] + store_stats["errors"]
     file_cap = None if max_sessions_per_run is None else max(max_sessions_per_run - used, 0)
     file_budget = None if time_budget_seconds is None else max(time_budget_seconds - (time.monotonic() - started), 0.0)
+    from app.instance_config import get_session_analysis_config
+
+    cfg = get_session_analysis_config()
     file_stats = run_processor(
         conn,
         processor,
         session_data_dir=session_data_dir,
         max_sessions_per_run=file_cap,
         time_budget_seconds=file_budget,
+        max_concurrent=cfg["max_concurrent"] if cfg and use_pg() else None,
     )
     combined = dict(file_stats)
     for counter in _COUNTERS:
