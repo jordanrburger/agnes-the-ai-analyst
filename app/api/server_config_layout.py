@@ -3617,6 +3617,14 @@ FIELDS: dict[str, _Field] = {
         "data, and the week's agent work as a timeline. Off: the classic Home.",
         "control": "toggle",
     },
+    "features.home_focus_layout_groups": {
+        "label": "Home in one column for these groups",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "While Home in one column is on, only members of these groups get it; everyone else keeps "
+        "the classic Home. Empty means everyone.",
+    },
     "features.home_numbers_guided_add": {
         "label": "Guided number adding on Home",
         "area": "look",

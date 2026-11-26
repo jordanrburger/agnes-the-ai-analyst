@@ -1093,7 +1093,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Home in one reading column where Agnes speaks first: one Up next list of what needs "
             "you today (findings, decisions, approvals, agents, meetings and due tasks), then your "
             "numbers and your recent work. Off: Home keeps its rows of half and full width "
-            "sections. Needs home_dashboard on. Hides UI only."
+            "sections. On, features.home_focus_layout_groups narrows it to members of those groups "
+            "(empty means everyone). Needs home_dashboard on. Hides UI only."
         ),
     ),
     Switch(

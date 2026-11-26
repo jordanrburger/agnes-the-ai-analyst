@@ -12981,6 +12981,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a chat grant). Hides UI only."
             ),
         },
+        "home_focus_layout_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members get Home in one column while home_focus_layout is on. "
+                "Empty means everyone. Names are case-insensitive; a name with no matching group is "
+                "ignored. Read on every page load."
+            ),
+        },
         "home_numbers_guided_add": {
             "kind": "bool",
             "default": _flag_default("features", "home_numbers_guided_add", False),

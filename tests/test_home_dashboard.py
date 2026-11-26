@@ -61,6 +61,27 @@ def test_one_column_home_follows_its_switch(home_env, monkeypatch):
     )
     assert _get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()["focus"] is True
 
+    from app import instance_config
+    from src import repositories
+
+    class _Members:
+        def list_group_names_for_user(self, user_id):
+            return ["Home Pilots"]
+
+    monkeypatch.setattr(repositories, "user_group_members_repo", lambda: _Members())
+    real_value = instance_config.get_value
+
+    def groups(names):
+        monkeypatch.setattr(
+            instance_config,
+            "get_value",
+            lambda *keys, **kw: names if keys == ("features", "home_focus_layout_groups") else real_value(*keys, **kw),
+        )
+        return _get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()["focus"]
+
+    assert groups(["home pilots"]) is True
+    assert groups(["Finance"]) is False
+
 
 def test_dashboard_still_requires_sign_in_when_switched_on(home_env, monkeypatch):
     _switch_home_on(monkeypatch)
