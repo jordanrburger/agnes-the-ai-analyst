@@ -317,6 +317,7 @@ class ApprovalRequestFrame(_TurnStamped):
     tool_use_id: str | None = None
     attended: bool | None = None
     allow_session: bool | None = None
+    always_asks: bool | None = None
     preview: dict[str, JsonValue] | None = None
 
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HomePinList } from './api'
-import { inOrder } from './Tiles'
+import { inOrder, pinOrderToRestore } from './Tiles'
 
 describe('pin order while moving', () => {
   it('puts the pins in the new order at once', () => {
@@ -12,5 +12,11 @@ describe('pin order while moving', () => {
       ['a', 1],
       ['b', 2],
     ])
+  })
+
+  it('puts back the order from before Customize, keeping numbers added since at the end', () => {
+    expect(pinOrderToRestore(['a', 'b', 'c'], ['c', 'a', 'b'])).toEqual(['a', 'b', 'c'])
+    expect(pinOrderToRestore(['a', 'b', 'c'], ['b', 'd', 'a'])).toEqual(['a', 'b', 'd'])
+    expect(pinOrderToRestore(['a', 'b'], ['a', 'b'])).toBeNull()
   })
 })

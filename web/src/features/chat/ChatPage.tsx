@@ -160,6 +160,8 @@ import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
 import { useModelChoice, type ModelChoice } from './useModelChoice'
 import { ModelPicker } from './ModelPicker'
+import { ApprovalLevelPicker } from './ApprovalLevelPicker'
+import { StopAskingContext, useChatApprovalLevel } from './useChatApprovalLevel'
 import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
@@ -1070,6 +1072,11 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const approvalLevel = useChatApprovalLevel({
+    api,
+    agentId: agentId ?? landingAgent?.id ?? null,
+    isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
+  })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
     if (!inFlight) return
@@ -1614,7 +1621,12 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
+      model={
+        <>
+          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
+          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
+        </>
+      }
       call={
         target ? (
           <CallButton
@@ -1651,7 +1663,7 @@ export const ChatPage = ({
       }
     : null
 
-  return (
+  const page = (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
       style={host ? undefined : { height: viewport.height }}
@@ -2276,5 +2288,8 @@ export const ChatPage = ({
         )}
       </ChatLayout>
     </div>
+  )
+  return (
+    <StopAskingContext.Provider value={approvalLevel.stopAsking}>{page}</StopAskingContext.Provider>
   )
 }

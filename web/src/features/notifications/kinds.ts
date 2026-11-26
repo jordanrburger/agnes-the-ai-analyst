@@ -126,6 +126,7 @@ const KINDS: Record<string, KindStyle> = {
   },
   semantic_sync_prune_skipped: { label: 'Semantic layer sync', glyph: 'metric', tone: 'neutral' },
   knowledge_report: { label: 'Reported in Brain', glyph: 'flag', tone: 'neutral' },
+  monitoring_finding: { label: 'Number needs attention', glyph: 'metrics', tone: 'neutral' },
   knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
   help_record: { label: 'Did it help?', glyph: 'agent', tone: 'agent' },
   directory_correction_decided: { label: 'Directory correction', glyph: 'flag', tone: 'neutral' },

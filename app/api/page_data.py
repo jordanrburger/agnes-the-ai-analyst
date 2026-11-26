@@ -109,6 +109,7 @@ class HomePageData(BaseModel):
     agents: bool
     guided_add: bool
     monitored_indicators: bool = False
+    focus: bool = False
 
 
 class NotSharedReason(BaseModel):
@@ -244,11 +245,11 @@ def personal_agent_page_data(_user: dict = Depends(get_current_user)):
 
 
 @router.get("/home", response_model=HomePageData)
-def home_page_data(_user: dict = Depends(get_current_user)):
+def home_page_data(user: dict = Depends(get_current_user)):
     """Which Home blocks have a feature behind them."""
     from app.web.spa import _home_features
 
-    return _home_features()
+    return _home_features(user.get("id"))
 
 
 @router.get("/refusal", response_model=RefusalPageData)

@@ -965,11 +965,13 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
+    monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: False)
     assert page_data.home_page_data(PLAIN_USER) == {
         "artifacts": False,
         "agents": True,
         "guided_add": False,
         "monitored_indicators": False,
+        "focus": False,
     }
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
@@ -1699,3 +1701,17 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
     assert r.status_code == 302
     assert r.headers["location"] == "/chat"
     assert get("named-agent").status_code == 200
+
+
+@pytest.mark.parametrize(("focus", "expected"), [(True, "home"), (False, "page")])
+def test_page_skeleton_uses_the_home_outline_only_with_the_one_column_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, focus: bool, expected: str
+) -> None:
+    skeletons = tmp_path / "page-skeleton.json"
+    skeletons.write_text(
+        json.dumps({"routes": {"/dashboard": "home"}, "kinds": {"page": "page", "home": "home"}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)
+    monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: focus)
+    assert str(spa.page_skeleton("/dashboard")) == expected

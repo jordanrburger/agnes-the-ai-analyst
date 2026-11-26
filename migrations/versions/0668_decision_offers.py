@@ -3,8 +3,8 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0667_decision_offers"
-down_revision = "0666_settings_change_withdrawn"
+revision = "0668_decision_offers"
+down_revision = "0667_facet_embeddings_per_model"
 branch_labels = None
 depends_on = None
 
