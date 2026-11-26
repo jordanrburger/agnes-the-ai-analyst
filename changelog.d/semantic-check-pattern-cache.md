@@ -1,2 +1,2 @@
 ### Fixed
-- **Queries and live-data artifacts are faster on instances with large semantic models.** The semantic-layer check that runs after every query no longer rebuilds its name patterns on each call: with about 1,900 model names it took 174 ms per query and blocked other queries running at the same time; it now takes about 4 ms. A per-reader artifact with many live queries loads several times faster.
+- **Queries spend less time on the semantic-layer check on instances with large semantic models.** The check that runs after every query no longer rebuilds its name patterns on each call: with about 1,900 model names it took about 174 ms per query and held up other queries running at the same time; once a name has been seen, it now takes about 4 ms.
