@@ -190,13 +190,6 @@ final class VocabularyTests: XCTestCase {
       ["desktop_only:desktop.menu_settings", "menu.profile"],
       ["agents.ready", "agents.status_ready"],
       ["agents.status_draft", "desktop_only:artifacts.status_draft"],
-      // The native artifact reader and its comments inspector reuse plain
-      // words other surfaces already carry: an untitled artifact and an
-      // untitled agent, the reader's Pages menu and the search group of
-      // Pages, the Owner filter and the Library's Owner column, an
-      // artifact's Details and an agent's Details, dismissing a comment and
-      // a question, the Open comment status and the Open action, reopening
-      // a comment and a topic. Same word, different referents.
       ["agents.untitled", "desktop_only:artifacts.untitled"],
       ["desktop_only:reader.pages", "search.group_pages"],
       ["desktop_only:artifacts.filter_owner", "desktop_only:library.column_owner"],
