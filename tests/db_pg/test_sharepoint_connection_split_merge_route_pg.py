@@ -156,14 +156,24 @@ class TestSplitMergeRoute:
         client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
         owner = _create_connection(client, token, name="resume-owner")
         sibling = _create_connection(client, token, name="resume-sibling")
+        duplicate = _create_connection(client, token, name="resume-duplicate")
+        outsider = _create_connection(client, token, name="resume-outsider")
+        outsider_sibling = _create_connection(client, token, name="resume-outsider-sibling")
         _seed_collection(pg_engine, "col_original", "Original")
         _seed_collection(pg_engine, "col_sibling", "Sibling")
+        _seed_collection(pg_engine, "col_duplicate", "Duplicate")
         _seed_collection(pg_engine, "col_destination", "Original Destination")
         _seed_collection(pg_engine, "col_wrong", "Wrong Destination")
         _seed_file(pg_engine, file_id="original-file", corpus_id="col_original", path="plan.md")
         _seed_file(pg_engine, file_id="sibling-file", corpus_id="col_sibling", path="notes.md")
         _set_scopes(owner, [_scope(source_scope_id="owner", collection_id="col_original", display_path="Original")])
         _set_scopes(sibling, [_scope(source_scope_id="sibling", collection_id="col_sibling", display_path="Sibling")])
+        _set_scopes(
+            duplicate, [_scope(source_scope_id="sibling", collection_id="col_duplicate", display_path="Duplicate")]
+        )
+        _set_scopes(
+            outsider, [_scope(source_scope_id="outsider", collection_id="col_destination", display_path="Outsider")]
+        )
         repo = source_connections_repo()
         repo.update(
             owner,
@@ -171,7 +181,7 @@ class TestSplitMergeRoute:
                 **repo.get(owner)["config"],
                 "split_merge": {
                     "status": "in_progress",
-                    "sibling_ids": [sibling],
+                    "sibling_ids": [sibling, duplicate],
                     "target_collection_id": "col_destination",
                     "target_name": "Original Destination",
                 },
@@ -189,8 +199,20 @@ class TestSplitMergeRoute:
         assert blocked.status_code == 409, blocked.text
         assert blocked.json()["detail"]["error"] == "sharepoint_merge_in_progress"
 
+        for endpoint, body in (
+            ("collections/consolidate", {"target_collection_id": "col_wrong"}),
+            ("splits/merge", {"sibling_ids": [outsider_sibling], "target": {"collection_id": "col_wrong"}}),
+        ):
+            consumed = client.post(
+                f"{BASE}/{outsider}/{endpoint}",
+                json={**body, "dry_run": False},
+                headers=_auth(token),
+            )
+            assert consumed.status_code == 409, consumed.text
+            assert consumed.json()["detail"] == {"error": "sharepoint_merge_in_progress", "connection_id": owner}
+
         route = f"{BASE}/{owner}/splits/merge"
-        payload = {"sibling_ids": [sibling], "dry_run": False}
+        payload = {"sibling_ids": [duplicate, sibling], "dry_run": False}
         changed = client.post(route, json={**payload, "target": {"collection_id": "col_wrong"}}, headers=_auth(token))
         assert changed.status_code == 409, changed.text
         assert changed.json()["detail"]["error"] == "sharepoint_merge_target_changed"
@@ -198,8 +220,12 @@ class TestSplitMergeRoute:
         resumed = client.post(route, json={**payload, "target": {"name": "Original Destination"}}, headers=_auth(token))
         assert resumed.status_code == 200, resumed.text
         assert resumed.json()["target"]["id"] == "col_destination"
+        assert [row["connection_id"] for row in resumed.json()["siblings"]] == [sibling, duplicate]
         assert repo.get(owner)["config"]["split_merge"]["status"] == "done"
-        assert {scope["collection_id"] for scope in repo.get(owner)["config"]["scopes"]} == {"col_destination"}
+        assert repo.get(owner)["config"]["scopes"] == [
+            _scope(source_scope_id="owner", collection_id="col_destination", display_path="Original"),
+            _scope(source_scope_id="sibling", collection_id="col_destination", display_path="Sibling"),
+        ]
         assert repo.get(sibling)["config"]["merged_into"]["connection_id"] == owner
         with pg_engine.connect() as conn:
             assert conn.scalars(sa.text("SELECT corpus_id FROM corpus_files ORDER BY id")).all() == [

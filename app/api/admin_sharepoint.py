@@ -174,7 +174,7 @@ import hashlib
 import logging
 import re
 import secrets
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
@@ -2631,14 +2631,16 @@ def _sharepoint_fold_lease(*, dry_run: bool) -> Iterator[None]:
         yield
 
 
-def _pending_split_merge(connection_ids: set[str], *, owner_id: str | None = None) -> dict[str, Any]:
+def _pending_split_merge(
+    connection_ids: set[str], *, owner_id: str | None = None, source_collection_ids: Collection[str] = ()
+) -> dict[str, Any]:
     pending: dict[str, Any] = {}
     for row in source_connections_repo().list(source_type="sharepoint"):
         state = (row.get("config") or {}).get("split_merge") or {}
         if state.get("status") != "in_progress":
             continue
         group = {row["id"], *(state.get("sibling_ids") or [])}
-        if group.isdisjoint(connection_ids):
+        if group.isdisjoint(connection_ids) and state.get("target_collection_id") not in source_collection_ids:
             continue
         if row["id"] != owner_id or group != connection_ids:
             raise HTTPException(
@@ -2755,8 +2757,9 @@ def consolidate_collections(
     :class:`~src.repositories.sharepoint_collection_consolidation_pg.
     ConsolidationConflict`) when the merge would collide on
     ``corpus_files.path`` or ``corpus_file_sources.source_stable_id``.
-    ``409 sharepoint_merge_in_progress`` means a SharePoint merge is running
-    or one of the selected connections belongs to an unfinished split merge.
+    ``409 sharepoint_merge_in_progress`` means a SharePoint merge is running,
+    a selected connection belongs to an unfinished split merge, or a source
+    collection is needed as the destination of an unfinished split merge.
 
     Not included: ACL-mirroring permission ZONES (``config.acl_zones``) can
     carry their own, separate per-zone collection id
@@ -2819,8 +2822,6 @@ def _consolidate_collections(connection_id: str, body: ConsolidateCollectionsBod
     else:
         family_rows = [row]
     family_connection_ids = [r["id"] for r in family_rows]
-    if not body.dry_run:
-        _pending_split_merge(set(family_connection_ids))
 
     corpora = file_corpora_repo()
     scope_collection_ids = sorted(
@@ -2843,6 +2844,9 @@ def _consolidate_collections(connection_id: str, body: ConsolidateCollectionsBod
         assert body.target is not None  # mutual-exclusivity check above
         prospective_sources = scope_collection_ids
         target_ref = {"id": None, "name": body.target.name, "slug": None}
+
+    if not body.dry_run:
+        _pending_split_merge(set(family_connection_ids), source_collection_ids=prospective_sources)
 
     if not prospective_sources:
         raise HTTPException(
@@ -3677,8 +3681,9 @@ def merge_split_connections(
     * ``409 target_already_merged`` / ``409 sibling_already_merged`` — the
       target (or a sibling) already carries a ``config.merged_into`` marker
       from an EARLIER split-merge.
-    * ``409 sharepoint_merge_in_progress`` — another fold is running or
-      an unfinished split merge owns one of the selected connections.
+    * ``409 sharepoint_merge_in_progress`` — another fold is running, or
+      an unfinished split merge owns a selected connection or needs a
+      selected source collection as its destination.
     * ``409 sharepoint_merge_target_changed`` — retry the unfinished
       split merge with its original destination.
     * ``409 sharepoint_merge_destination_unknown`` — a legacy unfinished
@@ -3777,6 +3782,10 @@ def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dic
     if (row.get("config") or {}).get("merged_into"):
         raise HTTPException(status_code=409, detail={"error": "target_already_merged"})
     pending = _pending_split_merge(group_ids, owner_id=connection_id)
+    if pending:
+        siblings_by_id = {sibling["id"]: sibling for sibling in sibling_rows}
+        sibling_ids = pending["sibling_ids"]
+        sibling_rows = [siblings_by_id[sibling_id] for sibling_id in sibling_ids]
     already_merged = [
         sibling["id"]
         for sibling in sibling_rows
@@ -3860,6 +3869,9 @@ def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dic
         }
         - ({target_collection_id} if target_collection_id else set())
     )
+    if not body.dry_run:
+        _pending_split_merge(group_ids, owner_id=connection_id, source_collection_ids=prospective_source_collection_ids)
+
     corpora = file_corpora_repo()
     if (
         pending
