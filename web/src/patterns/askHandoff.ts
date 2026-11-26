@@ -43,7 +43,11 @@ export type ChatAbout =
       brief?: string[]
     }
 
-function stashFiles(files: File[]): Promise<void> {
+const DEFAULT_SLOT = 'home'
+
+const newSlot = () => `home-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
+function stashFiles(files: File[], slot: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(HANDOFF_DB, 1)
     open.onupgradeneeded = () => open.result.createObjectStore('files')
@@ -51,7 +55,7 @@ function stashFiles(files: File[]): Promise<void> {
     open.onsuccess = () => {
       const db = open.result
       const tx = db.transaction('files', 'readwrite')
-      tx.objectStore('files').put({ files, at: Date.now() }, 'home')
+      tx.objectStore('files').put({ files, at: Date.now() }, slot)
       tx.oncomplete = () => {
         db.close()
         resolve()
@@ -61,14 +65,14 @@ function stashFiles(files: File[]): Promise<void> {
   })
 }
 
-function clearFiles() {
+function clearFiles(slot: string) {
   try {
     const open = indexedDB.open(HANDOFF_DB, 1)
     open.onupgradeneeded = () => open.result.createObjectStore('files')
     open.onsuccess = () => {
       const db = open.result
       const tx = db.transaction('files', 'readwrite')
-      tx.objectStore('files').delete('home')
+      tx.objectStore('files').delete(slot)
       tx.oncomplete = () => db.close()
     }
   } catch {
@@ -85,6 +89,7 @@ export function askInChat(
 ): Promise<boolean> {
   const text = question.trim()
   if (!text && files.length === 0) return Promise.resolve(false)
+  const slot = newSlot()
   const go = (count: number) => {
     try {
       sessionStorage.setItem(
@@ -92,6 +97,7 @@ export function askInChat(
         JSON.stringify({
           text,
           files: count,
+          slot,
           at: Date.now(),
           ...(about && text ? { about } : {}),
           ...(send ? { send: true } : {}),
@@ -101,13 +107,13 @@ export function askInChat(
       const href = session ? `/chat?session=${encodeURIComponent(session)}` : '/chat'
       if (window.location.pathname === '/chat' || !navigateInApp(href)) window.location.assign(href)
     } catch {
-      if (count > 0) clearFiles()
+      if (count > 0) clearFiles(slot)
       window.location.assign(`/chat?q=${encodeURIComponent(text)}`)
     }
     return true
   }
   if (files.length === 0) return Promise.resolve(go(0))
-  return stashFiles(files).then(
+  return stashFiles(files, slot).then(
     () => go(files.length),
     () => {
       toast.error('Your browser could not hold the files for the chat. Attach them again there.')
@@ -121,26 +127,21 @@ export const CHAT_TOOL_KEY = 'agnes.home.tool'
 export type ChatTool = 'data' | 'media' | 'artifact' | 'store' | 'existing'
 
 export function openChatTool(tool: ChatTool, draft = '', files: File[] = []) {
-  const go = (count: number) => {
+  const slot = newSlot()
+  const go = () => {
     try {
       sessionStorage.setItem(
         CHAT_TOOL_KEY,
-        JSON.stringify({ tool, draft: draft.trim(), files: count, at: Date.now() }),
+        JSON.stringify({ tool, draft: draft.trim(), files: files.length, slot, at: Date.now() }),
       )
     } catch {
-      if (count > 0) clearFiles()
+      if (files.length > 0) clearFiles(slot)
       return window.location.assign('/chat')
     }
     window.location.assign('/chat')
   }
-  if (files.length === 0) return go(0)
-  void stashFiles(files).then(
-    () => go(files.length),
-    () => {
-      toast.error('Your browser could not hold the files for the chat. Attach them again there.')
-      go(0)
-    },
-  )
+  if (files.length === 0) return go()
+  void stashFiles(files, slot).then(go, go)
 }
 
 export const HANDOFF_MAX_AGE_MS = 60_000
@@ -148,6 +149,7 @@ export const HANDOFF_MAX_AGE_MS = 60_000
 export interface HomeAsk {
   text: string
   files: number
+  slot: string
   about: ChatAbout | null
   send: boolean
   session: string | null
@@ -157,6 +159,7 @@ export interface HomeTool {
   tool: ChatTool
   draft: string
   files: number
+  slot: string
 }
 
 const CHAT_TOOLS: ReadonlySet<string> = new Set(['data', 'media', 'artifact', 'store', 'existing'])
@@ -184,6 +187,9 @@ const readRecord = (key: string, remove: boolean): Record<string, unknown> | nul
   }
 }
 
+const slotOf = (data: Record<string, unknown>) =>
+  typeof data.slot === 'string' && data.slot.startsWith(DEFAULT_SLOT) ? data.slot : DEFAULT_SLOT
+
 const isFresh = (at: unknown, now: number) =>
   typeof at === 'number' && now - at <= HANDOFF_MAX_AGE_MS
 
@@ -196,6 +202,7 @@ const homeAsk = (data: Record<string, unknown> | null, now: number): HomeAsk | n
   return {
     text,
     files: Math.max(files, 0),
+    slot: slotOf(data),
     about: text && isChatAbout(data.about) ? data.about : null,
     send: data.send === true,
     session: typeof data.session === 'string' && data.session ? data.session : null,
@@ -216,10 +223,11 @@ export const takeHomeTool = (now = Date.now()): HomeTool | null => {
     draft: typeof data.draft === 'string' ? data.draft.trim() : '',
     files:
       typeof data.files === 'number' && Number.isInteger(data.files) ? Math.max(data.files, 0) : 0,
+    slot: slotOf(data),
   }
 }
 
-export const takeHomeFiles = (now = Date.now()): Promise<File[]> =>
+export const takeHomeFiles = (now = Date.now(), slot = DEFAULT_SLOT): Promise<File[]> =>
   new Promise((resolve) => {
     try {
       const open = indexedDB.open(HANDOFF_DB, 1)
@@ -231,10 +239,10 @@ export const takeHomeFiles = (now = Date.now()): Promise<File[]> =>
           const db = open.result
           const tx = db.transaction('files', 'readwrite')
           const store = tx.objectStore('files')
-          const read = store.get('home')
+          const read = store.get(slot)
           read.onsuccess = () => {
             const record: unknown = read.result
-            store.delete('home')
+            store.delete(slot)
             const files =
               isRecord(record) && Array.isArray(record.files) && isFresh(record.at, now)
                 ? record.files.filter((file): file is File => file instanceof File)
