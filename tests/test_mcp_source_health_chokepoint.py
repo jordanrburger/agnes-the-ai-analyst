@@ -321,7 +321,7 @@ def test_a_failing_store_is_swallowed_with_a_warning(monkeypatch, tmp_path, capl
     assert any("could not record the last check" in r.getMessage() for r in caplog.records)
 
 
-def test_a_401_after_the_session_refreshed_the_personal_token_marks_the_sign_in_rejected(status, monkeypatch):
+def test_a_401_after_the_session_refreshed_the_personal_token_leaves_the_sign_in_alone(status, monkeypatch):
     from datetime import datetime, timezone
 
     rows: dict[str, dict] = {"row": {"refresh_token": "r0", "updated_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}}
@@ -348,5 +348,15 @@ def test_a_401_after_the_session_refreshed_the_personal_token_marks_the_sign_in_
     monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
     monkeypatch.setattr(mcp_client, "_resolve_http_headers_async", refreshing_headers)
     with stub_server() as base:
-        _fails(_source(f"{base}/status401", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
-    assert marked == ["rejected"]
+        exc = _fails(_source(f"{base}/status401", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
+    assert marked == []
+    from app.api.mcp_policy import connection_error_text
+
+    from app.services.passthrough_call import UNAVAILABLE, _failure
+    from src.artifacts.fetch_live import AUTHORIZATION_KINDS
+
+    assert exc.mcp_diagnosis.fresh_credential_refused is True
+    assert _failure(exc)[0] == UNAVAILABLE
+    assert UNAVAILABLE in AUTHORIZATION_KINDS
+    text = connection_error_text({"id": "s1", "name": "gmail"}, exc.mcp_diagnosis, (False, None), is_admin=False)
+    assert "/settings/connections" not in text

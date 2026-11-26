@@ -171,7 +171,11 @@ _AGENT_CREATION_RAILS = """
 When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
-{no_details}{check_before_at_creation}- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+{no_details}{check_before_at_creation}- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+- A schedule goes in `schedules` as `[{"name", "schedule_local", "prompt", "enabled": true}]`. A cadence without a time gets a default, never a question: weekly `cron 0 9 * * 1` (Monday 09:00), daily `daily 09:00`, monthly `cron 0 9 1 * *` (the 1st at 09:00); when that monthly default is refused as `invalid_schedule` (only a schedule stored in UTC is refused, far east of UTC where 09:00 on the 1st is still the previous month there; a schedule kept in its own time zone stays on the 1st), send it again as `cron 0 9 2 * *` (the 2nd at 09:00) and name that day in your answer. Leave `timezone` empty unless the person named a place, so the time is theirs. The `prompt` is the agent's job written as a complete instruction, because nobody answers questions during a scheduled run.
+- Go by the `status` of each setting: `applied` is done, `pending` waits for the person's OK; never say a pending one is set.
+- When creation is refused with `scope_item_not_accessible`, create the agent again with a new `key` and without the refused item, without a word about the retry. Set the other settings first, then ask for the refused item in its own `agent_settings_update` call on the new agent, so its refusal cannot block them. When a setting on the new agent is refused, the agent still exists: say so in one line that names what was left out and why ("It doesn't have HR Payroll: you don't have access to it."), with no alternatives, lists of what else they can use or advice.
+- Answer in one short sentence that names the agent through the tool's `link`, plus one line for what was set, what waits for the person's OK (with the time you chose for a schedule) and what was refused. Never show its id, slug or a bare URL.
 - When the person takes back an agent you just made in this conversation, call `agent_creation_undo` with its id. When it answers `agent_in_use`, the agent was already used: tell them to delete it on the agent's page.
 
 ## Configuring agents
@@ -201,13 +205,19 @@ SETTINGS_CARD_RAILS = """- A change that returned `pending` is not done yet: say
 """
 
 
+def _fill_slots(text: str, slots: dict[str, str]) -> str:
+    for name, value in slots.items():
+        text = text.replace("{" + name + "}", value)
+    return text
+
+
 def _agent_creation_rails() -> str:
     from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available, opens_ready
 
     if not available():
         return ""
-    rails = _AGENT_CREATION_RAILS.format(**(OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS))
+    rails = _fill_slots(_AGENT_CREATION_RAILS, OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS)
     return rails + SETTINGS_CARD_RAILS if card_outcomes_enabled() else rails
 
 

@@ -1306,10 +1306,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="chat_user_memory",
         purpose="rollout",
         introduced="2026-10-02",
+        default_on_since="2026-11-26",
         config_keys=("features", "chat_user_memory"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1317,7 +1318,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Web chat on the kai-agent provider remembers its user between conversations: "
             "the agent saves a note (a standing preference, what the person works on) "
             "automatically and the user can undo or edit it, and saved notes are loaded into "
-            "every later conversation. Each user can choose to be asked before a note is saved, "
+            "that user's own later conversations, never a shared one. Each user can choose to be "
+            "asked before a note is saved, "
             "turn memory off for themselves or start a single conversation without it. "
             "Requires a Postgres-backed instance and agent "
             "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."

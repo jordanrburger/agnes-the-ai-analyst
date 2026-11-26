@@ -2,7 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { forgetAgentDetail } from '../agents-list/agentQueries'
-import { isWithinLimit } from '../me-profile/approvalLevelOptions'
+import { APPROVAL_LEVEL_QUERY_KEY, isWithinLimit } from '../me-profile/approvalLevelOptions'
 import type { AgentSettings, CompactPanelApi, SettingField } from './api'
 
 export const settingsKey = (agentId: string) => ['agent-panel-settings', agentId]
@@ -44,6 +44,8 @@ export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestore
       current ? withField(current, field, saved) : saved,
     )
     void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
+    if (field === 'asksBefore')
+      void queryClient.invalidateQueries({ queryKey: APPROVAL_LEVEL_QUERY_KEY })
     if (field === 'name' || field === 'role')
       void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
   }
