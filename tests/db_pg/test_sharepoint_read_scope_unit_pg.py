@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
+from app.api.ontology import _visible_draft
 from src.sharepoint_access import read_model
 from src.sharepoint_access.scope import (
     ReadScope,
@@ -184,6 +185,12 @@ def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkey
     assert got["claims"] == {"up", "b"}
     assert got["aliases"] == {"b"}
     assert not internal_scope.unrestricted
+    quotes = {
+        name: {"builder_example": {"quote": "q", "collection_id": COL_A, "file_id": name}} for name in ("f_sp", "f_up")
+    }
+    draft = _visible_draft({"node_types": quotes, "dry_run_results": quotes["f_sp"]["builder_example"]}, internal_scope)
+    assert draft["node_types"] == {"f_sp": {}, "f_up": quotes["f_up"]}
+    assert draft["dry_run_results"] is None
 
     stack_scope = read_scope_for_request({**admin, "credential_surface": "stack"})
     assert not stack_scope.bypass

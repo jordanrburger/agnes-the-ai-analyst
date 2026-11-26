@@ -334,10 +334,19 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     quoted = {
         "service": {"builder_example": {"quote": "protected text", "collection_id": collection, "file_id": file_id}}
     }
-    stored = client.put(f"{base}/drafts/{draft}", json={"node_types": quoted}, headers=headers).json()
-    assert stored["node_types"] == {"service": {}}
+    reference = {"collection_id": collection, "file_id": file_id}
+    hidden = {"node_types": quoted, "dry_run_results": {**reference, "facts": []}, "document_sample": [reference]}
+    stored = client.put(f"{base}/drafts/{draft}", json=hidden, headers=headers).json()
     current = client.get(f"{base}/drafts/{draft}", headers=headers).json()
-    assert not current["document_sample"]
+    listed = next(row for row in client.get(f"{base}/drafts", headers=headers).json() if row["id"] == draft)
+    for shown in (stored, current, listed):
+        assert shown["node_types"] == {"service": {}}
+        assert shown["dry_run_results"] is None
+    from_sample = client.post(
+        f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
+    )
+    assert from_sample.status_code == 422
+    assert from_sample.json()["detail"]["error"] == "no_readable_documents"
 
 
 def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_document_quote(
