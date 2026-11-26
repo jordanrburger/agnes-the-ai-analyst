@@ -71,6 +71,31 @@ class TestRowScopePayload:
         assert payload["restricted_tables"] == restricted
         assert "restricts 'orders' for you" in payload["note"]
         assert "/catalog/p/sales" in payload["note"]
+        assert "Request access card by itself for 'orders'" in payload["note"]
+        assert "No Request access card" not in payload["note"]
+
+    def test_note_claims_no_card_for_a_table_without_a_package(self):
+        restricted = [
+            {"table": "orders", "restricted_by": "policy", "state": "no_access", "request_access_packages": []}
+        ]
+        note = row_scope_payload(["orders"], restricted=restricted)["note"]
+        assert "shows a Request access card" not in note
+        assert "No Request access card is shown for 'orders'" in note
+        assert "ask the people who manage the data" in note
+
+    def test_mixed_result_names_each_table_in_its_own_clause(self):
+        restricted = [
+            {
+                "table": "orders",
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "/catalog/p/sales"}],
+            },
+            {"table": "invoices", "restricted_by": "policy", "state": "no_access", "request_access_packages": []},
+        ]
+        note = row_scope_payload(["orders", "invoices"], restricted=restricted)["note"]
+        assert "Request access card by itself for 'orders'" in note
+        assert "No Request access card is shown for 'invoices'" in note
 
 
 class TestIdentityOnlyRowVerdict:
@@ -127,8 +152,8 @@ class TestReaderMaskedColumns:
         from src.access_policy_schema import reader_masked_columns
 
         policy = (
-            "SELECT CASE WHEN \"card\" IS NULL THEN NULL WHEN LENGTH(\"card\") <= 4 THEN '****' "
-            "ELSE CONCAT('****', SUBSTRING(\"card\", -4)) END AS \"card\" FROM orders"
+            'SELECT CASE WHEN "card" IS NULL THEN NULL WHEN LENGTH("card") <= 4 THEN \'****\' '
+            'ELSE CONCAT(\'****\', SUBSTRING("card", -4)) END AS "card" FROM orders'
         )
         assert reader_masked_columns(policy, {}) == {"card"}
 

@@ -1305,17 +1305,25 @@ def row_scope_payload(
         hidden = ", ".join(f"'{r['table']}'" for r in restricted)
         payload["note"] += (
             f". An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
-            "Do not state, bold or otherwise present an empty, zero or masked result from it as a figure, and never "
-            "answer no data"
+            "Do not state any count or figure from this result, not even qualified, and never answer no data"
         )
-        urls = [p["url"] for r in restricted for p in r.get("request_access_packages", [])[:1]]
-        if urls:
-            payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
-        payload["note"] += (
-            ". In a web chat the `query` tool shows a Request access card by itself: say in one sentence that it "
-            "is shown, do not call package_access_offer and do not repeat its link. If you ran this through "
-            "`agnes query` in Bash, call package_access_offer in a web chat; elsewhere give the package page link"
-        )
+        offered = [r for r in restricted if r.get("request_access_packages")]
+        bare = [r for r in restricted if not r.get("request_access_packages")]
+        if offered:
+            names = ", ".join(f"'{r['table']}'" for r in offered)
+            urls = dict.fromkeys(p["url"] for r in offered for p in r["request_access_packages"][:1])
+            payload["note"] += (
+                f". In a web chat the `query` tool shows a Request access card by itself for {names}: say in one "
+                "sentence that it is shown, do not call package_access_offer and do not repeat its link. If you ran "
+                "this through `agnes query` in Bash, call package_access_offer in a web chat; elsewhere they can ask "
+                f"for access on the package page: {', '.join(urls)}"
+            )
+        if bare:
+            names = ", ".join(f"'{r['table']}'" for r in bare)
+            payload["note"] += (
+                f". No Request access card is shown for {names}: it is not shared with them through any data "
+                "package they can see, so tell them to ask the people who manage the data"
+            )
     return payload
 
 
