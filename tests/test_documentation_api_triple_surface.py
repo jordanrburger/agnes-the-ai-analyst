@@ -455,6 +455,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Chat workspace file upload — any authenticated user can upload data/image/document
     # files into their per-user workspace so Claude sees them in the next session.
     "/api/chat/uploads": ("chat upload", "chat_upload_file"),
+    "/api/chat/admin-changes/{change_id}": ("chat admin-change wait", "admin_change_wait"),
     # Maintained digests (K4, #799) — admin CRUD, triple-surface. Surfaces
     # (CLI `agnes admin digest …` + MCP tools) land in Task 7 — these two
     # entries are RED until then by design (see the K4 plan's Task 3).
@@ -5480,6 +5481,21 @@ _EXEMPT: dict[str, str] = {
         "/api/v1/agents, with what each one is doing; no new agent-reachable data, "
         "so no separate CLI/MCP surface"
     ),
+    "/api/chat/admin-changes/{change_id}/decision": (
+        "browser-only by design: the person decides on the card in their own web session; "
+        "no CLI or MCP surface may decide"
+    ),
+    "/api/chat/sessions/{chat_id}/outside-content/clear": (
+        "browser-only by design: only the person clears the outside-content warning, so no CLI or MCP surface may do it"
+    ),
+    "/api/chat/sessions/{chat_id}/admin-changes": (
+        "the web card loader; the chat reads its own requests through admin_change_wait "
+        "and agnes chat admin-change wait"
+    ),
+    "/api/chat/sessions/{chat_id}/outside-content": (
+        "the web banner's loader; the state is the person's to read in the chat"
+    ),
+    "/api/me/admin-changes": ("the person's web list; the audit log is the CLI and MCP surface of the same events"),
     "/api/chat/overview": (
         "read model for the /chats web page — the caller's own conversations "
         "the rail and `agnes chat sessions` already read through /api/chat/sessions, "

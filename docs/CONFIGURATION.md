@@ -1404,6 +1404,31 @@ window by the daily `service-account-token-expiry` job), editable in
 `/admin/server-config` under Sign-in & access, with no environment
 override. See [`RBAC.md`](RBAC.md#token-scopes).
 
+### Admin changes from a chat: `chat_admin_policy` and `chat_admin_trust`
+
+Both sections apply only while the `chat_admin_writes` switch is on. They are
+read on every call and editable in `/admin/server-config` under Chat, with no
+environment override and no restart. A chat can never write them, nor
+`features.chat_admin_writes`, `features.chat_admin_reads`,
+`chat.broker_admin_reads`, `data_apps.allow_same_origin` or
+`auth.allowed_domain`: the server-config and configure routes refuse a patch
+that touches one of them when it comes from a chat credential.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| What a chat does for one category of admin change: `allow`, `ask` or `deny` | `chat_admin_policy.<category>` | `allow` for `data_apps`, `tables`, `jobs_routine`, `knowledge`, `semantic`; `ask` for the other nine | `src.chat_admin_policy.policy_for()` |
+| MCP sources whose results a chat may read without the conversation becoming untrusted | `chat_admin_trust.trusted_connectors` | `[]` | `app.instance_config.chat_admin_trust()` |
+| MCP sources that read mail | `chat_admin_trust.mail_connectors` | `[]` | same |
+| Sender domains whose mail is trusted | `chat_admin_trust.trusted_email_domains` | the sign-in domains (`auth.allowed_domain`) | same |
+| Web address prefixes whose pages are trusted | `chat_admin_trust.trusted_web_prefixes` | `[]` | same |
+
+The categories are `data_apps`, `tables`, `jobs_routine`, `knowledge`,
+`semantic`, `other_peoples_content`, `ownership_transfers`, `authority_graph`,
+`accounts`, `secrets_and_sign_in`, `instance_config`, `audit_trail`,
+`deletes_and_purges` and `other_admin`. An invalid policy value falls back to
+the category's default. Turning `chat_admin_writes` on is refused while
+`data_apps.allow_same_origin` is on. List values are lower-cased.
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See

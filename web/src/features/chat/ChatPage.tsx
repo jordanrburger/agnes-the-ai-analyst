@@ -1,4 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { OutsideContentBanner } from './OutsideContentBanner'
 import { markViewContextSent, pendingViewContext } from './genui/viewState'
 import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
@@ -204,6 +205,7 @@ export interface ChatPageProps {
   agentConversations: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  adminChanges?: boolean
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
@@ -331,6 +333,7 @@ export const ChatPage = ({
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
+  adminChanges = false,
   link,
   workflow,
   proposeEdits = false,
@@ -508,6 +511,7 @@ export const ChatPage = ({
     agentConversations,
     conversationPrewarm: prepareConversation,
     backgroundRuns,
+    adminChanges,
     historyOnly: readOnlyReason !== undefined,
     journeys,
     onCreated: (id) => {
@@ -1500,6 +1504,7 @@ export const ChatPage = ({
     quickChoices,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
+    onAdminChange: session.decideAdminChange,
     onAnswer: session.answer,
     onDismiss: session.dismissQuestion,
   }
@@ -2192,6 +2197,14 @@ export const ChatPage = ({
           </div>
         )}
         <VoiceCallBar voice={voiceCall} />
+        {!showLanding && adminChanges && session.state.outsideContent.tainted && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <OutsideContentBanner
+              state={session.state.outsideContent}
+              onClear={session.clearOutsideContent}
+            />
+          </div>
+        )}
         {!showLanding && pendingDecisions.length > 0 && (
           <div
             className="chat-gutter tw:mx-auto tw:flex tw:min-h-0 tw:w-full tw:flex-col tw:px-4 tw:pb-2"

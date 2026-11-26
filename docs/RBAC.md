@@ -802,13 +802,136 @@ step, its user is the token's subject, and no agent or the person's own
 unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
 this one function, so the CLI's replays and the tools' calls agree, and the
 `agnes-foundation` listing shows the admin tools marked read-only. The data
-surface stays `stack`. Any other method keeps the closure, so changes that need
-admin rights, including a grant check that only admin god-mode satisfies, are
-refused from a chat in every case: the chat's approval card is decided inside
-the sandbox, and a process the agent starts can reach the broker without it,
-so the card is not a server-side guarantee for an admin write. Each tool call
-writes `mcp.tool_call` with `params.chat_session_id`; a brokered CLI read
-writes its rows with `client_kind` `broker` and `params.broker_session_id`.
+surface stays `stack`. Each tool call writes `mcp.tool_call` with
+`params.chat_session_id`; a brokered CLI read writes its rows with
+`client_kind` `broker` and `params.broker_session_id`.
+
+Any other method keeps the closure unless the `chat_admin_writes` rollout
+switch is on. The runner's approval card inside the sandbox is not a
+server-side guarantee, because a process the agent starts can reach the broker
+without it. So a write is decided on the server, as described next (ADR
+[0019](adr/0019-chat-admin-delegation.md)). Kai engine chats are not handled:
+their tool token carries no closure, so they keep making admin writes with no
+category and no card.
+
+#### Categories and defaults
+
+With `chat_admin_writes` on (it needs `chat_admin_reads` and
+`chat_broker_admin_reads`, and cannot be turned on while
+`data_apps.allow_same_origin` is on), every admin write from an eligible chat
+falls into one category. Each category has a policy read live from
+`chat_admin_policy.<category>` in `instance.yaml` (one switch each,
+`chat_admin_policy_<category>`, see [`feature-flags.md`](feature-flags.md)):
+`allow` runs it at once, `ask` holds it for the person, `deny` refuses it. The
+classification is the exact route table in `src/chat_admin_categories.py`
+(`ROUTE_CATEGORIES`), with `POST /api/jobs` classified by the job kind, so a
+new admin route fails `tests/test_chat_admin_categories.py` until it has a
+category.
+
+| Category | Default | Covers |
+|---|---|---|
+| `data_apps` | allow | create, change, deploy, restart and configure data apps, including creating one when Build apps comes only from the Admin role |
+| `tables` | allow | register, edit and sync tables and their metadata |
+| `jobs_routine` | allow | job kinds that only add or refresh |
+| `knowledge` | allow | corporate memory items, reviews, triage |
+| `semantic` | allow | semantic sources, links, metrics, certified queries |
+| `other_peoples_content` | ask | admin authority over other people's content (a setting only; no route maps here yet) |
+| `ownership_transfers` | ask | moving an agent, artifact or data app to another person |
+| `authority_graph` | ask | grants, group membership, Admin designation, data packages |
+| `accounts` | ask | people, service accounts, token revocation |
+| `secrets_and_sign_in` | ask | vault, connection and source secrets, sign-in configuration |
+| `instance_config` | ask | server configuration and switches |
+| `audit_trail` | ask | audit retention and export settings |
+| `deletes_and_purges` | ask | deletes, purges, garbage collection |
+| `other_admin` | ask | every other admin write, including running and deploying scripts |
+
+#### The fixed core
+
+No policy opens these; the middleware answers 403 with "This cannot be done
+from a chat. Make the change yourself in the web app." A category set to
+`deny` answers "Your administrator does not let a chat make `<category>`
+changes. Make the change yourself in the web app."
+
+1. Break-glass super-admin authority: routes behind `require_transcript_access`
+   or `require_audit_log_access`, and `require_super_admin` routes while
+   super-admin mode is on (read live, so the answer follows the mode).
+2. Durable credentials: routes behind `require_session_token`, plus
+   `reset-password`, `set-password` and an invite through `POST /api/users`.
+3. Person-only actions: routes behind `require_human_credential` or
+   `require_own_person_credential`, or that call `_refuse_sandbox(` or
+   `person_agent_credential(` inline, which includes this feature's own
+   decision and clearing routes.
+4. Routes behind `require_admin_all_surface`, which answer 403 on a chat's
+   `stack` surface anyway.
+5. No self-escalation: a write to `chat_admin_policy`, `chat_admin_trust`,
+   `features.chat_admin_writes`, `features.chat_admin_reads`,
+   `features.approval_levels`, `chat.broker_admin_reads`,
+   `data_apps.allow_same_origin` or `auth.allowed_domain` through
+   `POST /api/admin/server-config` or `POST /api/admin/configure`. A patch
+   that touches one of them is refused whole.
+
+#### Evaluation
+
+Deny, then ask, then allow; the most restrictive answer wins. A change is
+`ask` even when its category is `allow` while any of these holds:
+
+- the conversation is tainted (below);
+- the request uses an outside value (below);
+- it widens the calling chat's own reach: a grant to a group the person is in,
+  adding the person to a group, an ownership transfer naming the person, any
+  `authority_graph` route without a specific rule, or a write to an MCP source
+  listed in `trusted_connectors`;
+- the body cannot be parsed, or one of the checks fails (it fails to `ask`).
+
+Eligibility is the person's own single-person web chat (the same session
+`chat_admin_reads` accepts), a live session, an admin person, a Postgres
+backend and a vault key; anything else gets today's refusal and no record.
+
+#### Trusted sources, taint and the value check
+
+Everything the model reads is classified where it passes the broker's model
+leg (`app/chat/outside_observer.py`, `app/chat/outside_content.py`). Trusted:
+Agnes's own data and tools, the person's own messages and uploads, connectors
+in `chat_admin_trust.trusted_connectors`, mail whose senders are all in
+`chat_admin_trust.trusted_email_domains` (default: the sign-in domains) from a
+connector in `mail_connectors`, and web pages and repositories under
+`chat_admin_trust.trusted_web_prefixes`. Everything else is untrusted,
+including a tool nobody classified. Reading untrusted content taints the
+conversation for the rest of it, and every `allow` becomes `ask`. Only the
+person can lift that, with **I have checked the content** (`POST
+/api/chat/sessions/{id}/outside-content/clear`, browser-only); clearing the
+chat's context also clears it.
+
+The value check (`app/chat/outside_values.py`) records, per conversation, the
+emails, hosts, identifiers and UUIDs that first appeared in untrusted results,
+as 8-byte truncated SHA-256 hashes of the first 256 KiB, at most 20,000 per
+conversation (reaching the cap fails closed). A request that carries one of
+them in a path, query or non-free-text body field goes to the card, unless the
+person typed it. Clearing the taint does not clear the values. It does not stop
+a paraphrased or re-encoded value, or a value the model assembled; see the ADR
+for the residual risks.
+
+#### The card, the trace and the routes
+
+An `ask` answers the chat `202` with `X-Agnes-Admin-Change: <id>` and holds the
+exact request, encrypted, for `chat.approval_timeout_seconds` (default 300). The
+card is rendered on the server and decided only by the person's browser session
+(`POST /api/chat/admin-changes/{id}/decision` with the shown digest: **Run it**
+or **Don't run**). A decision on a stale digest is 409, a second **Run it** is
+409 and nothing runs twice. Limits: three pending per conversation, ten per
+person, 20 holds per conversation per hour, a declined digest refused for ten
+minutes, three declines pause `ask` in that conversation for 30 minutes, bodies
+up to 64 KiB of JSON or empty.
+
+Every `allow` writes an admin change record, `chat.admin_change.run` with
+`policy=allow` and the category, a row in the conversation, one notification
+per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in
+`app/api/chat_admin_changes.py`: the decision, `GET /api/chat/admin-changes/{id}`
+(the chat's long poll for the result), the per-conversation and per-person
+lists, and the outside-content state and clear routes. While `chat_admin_writes`
+is off or cannot run, every one of them answers `404 chat_admin_writes_disabled`,
+and so do `agnes chat admin-change wait` and the `admin_change_wait` tool that
+read through them.
 
 ---
 

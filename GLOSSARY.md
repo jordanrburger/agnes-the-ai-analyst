@@ -2353,6 +2353,30 @@ _Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure p
 The zip file an admin uploads to their organization's Teams app catalog so people can find and add the Teams bot in Teams: a manifest naming the bot and the 1:1 scope, and two icons. It is built and uploaded by the admin in their own tenant; Agnes does not ship one.
 _Avoid_: Teams app (on its own), manifest (it is one file of the package), bot package
 
+**Admin change**:
+A write a chat makes with its person's admin rights, from the person's own web chat while the rollout is on. Depending on its Admin change category it is run at once and shown to the person, or held until the person runs it with **Run it**, declines it with **Don't run**, or it expires, or it is refused. The person sees them in the conversation and in **Admin changes by your chats**. Not an Admin's own change in the web app, and not an Approval card of the agent's own tools.
+_Avoid_: Admin action, delegated write, pending approval
+
+**Admin change category**:
+The kind of admin work a chat's write belongs to, such as data apps or the authority graph (grants and group membership). Each category has one Chat admin policy, and a few things belong to no category and are always refused from a chat.
+_Avoid_: Admin scope, permission group, risk class
+
+**Chat admin policy**:
+What the instance lets a chat do for one Admin change category: allow (run it at once), ask (hold it for the person's OK) or deny (refuse it). An admin sets it in the server settings with the Trusted sources list; a chat can never change either. A conversation that read Untrusted content, or a change that uses an Outside value, asks even where the policy is allow.
+_Avoid_: Chat permissions, admin mode
+
+**Trusted source**:
+A source whose content does not make a conversation untrusted when a chat reads it: Agnes's own data and tools and the person's own messages always count, and an admin adds connectors, email domains and web address prefixes in the server settings. A trusted source can still carry text an outsider wrote.
+_Avoid_: Allowlist, safe source, verified source
+
+**Untrusted content**:
+Content a chat read from any source that is not a Trusted source, such as a public web page, mail from another domain, or anything Agnes could not classify. Reading it marks the conversation, shown as a banner, and until the person clicks **I have checked the content** every change that the Chat admin policy would allow waits for their OK instead.
+_Avoid_: Tainted content, external content
+
+**Outside value**:
+An email address, host or identifier that first appeared in Untrusted content a conversation read. A change that uses one goes to the person's card even after they checked the content, unless the person typed it themselves.
+_Avoid_: Tainted value, external value
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.

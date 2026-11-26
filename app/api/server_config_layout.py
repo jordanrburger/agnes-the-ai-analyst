@@ -8828,6 +8828,82 @@ FIELDS: dict[str, _Field] = {
     },
 }
 
+_CHAT_ADMIN_GROUP = "Chat admin rights"
+_CHAT_ADMIN_POLICY_LABELS: dict[str, list[str]] = {
+    "allow": ["Run at once", "The chat makes the change, shows it, and tells the person"],
+    "ask": ["Ask the person", "The change waits for the person to approve it on a card in their browser"],
+    "deny": ["Refuse", "The chat is told to make the change in the web app instead"],
+}
+_CHAT_ADMIN_CATEGORY_LABELS: dict[str, str] = {
+    "data_apps": "Data apps",
+    "tables": "Tables",
+    "jobs_routine": "Routine jobs",
+    "knowledge": "Knowledge",
+    "semantic": "Semantic layer",
+    "other_peoples_content": "Other people's content",
+    "ownership_transfers": "Ownership transfers",
+    "authority_graph": "Groups, grants and access",
+    "accounts": "Accounts",
+    "secrets_and_sign_in": "Secrets and sign-in",
+    "instance_config": "Instance settings",
+    "audit_trail": "Audit trail",
+    "deletes_and_purges": "Deletes and purges",
+    "other_admin": "Other admin changes",
+}
+
+FIELDS["features.chat_admin_writes"] = {
+    "label": "Admin writes in an admin's own chat",
+    "area": "chat",
+    "group": _CHAT_ADMIN_GROUP,
+    "tier": "advanced",
+    "help": "Lets an admin's own web chat make admin changes with a share of that admin's rights. Each change "
+    "falls into a category below, and the category decides whether it runs at once, waits for the person's "
+    "approval or is refused. A fixed core stays closed whatever you choose. Needs Admin reads in an admin's "
+    "own chat and Admin reads inside chat sandbox on, and cannot be turned on while data apps run on the "
+    "main origin. Off by default.",
+    "control": "toggle",
+}
+for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
+    FIELDS[f"chat_admin_policy.{_category}"] = {
+        "label": _label,
+        "area": "chat",
+        "group": _CHAT_ADMIN_GROUP,
+        "tier": "advanced",
+        "help": "What the chat does when it wants to make this kind of change. Content the chat read from an "
+        "untrusted source turns Run at once into Ask the person.",
+        "control": "radio",
+        "option_labels": _CHAT_ADMIN_POLICY_LABELS,
+    }
+_CHAT_ADMIN_TRUST_FIELDS: dict[str, tuple[str, str]] = {
+    "trusted_connectors": (
+        "Trusted connectors",
+        "Connected tools whose results the chat may read without the conversation becoming untrusted. "
+        "Use the source's name as it is registered.",
+    ),
+    "mail_connectors": (
+        "Mail connectors",
+        "Connected tools that read mail. Mail from a trusted email domain is trusted; any other mail makes "
+        "the conversation untrusted.",
+    ),
+    "trusted_email_domains": (
+        "Trusted email domains",
+        "Sender domains whose mail the chat trusts. Left unset, it is the sign-in domains.",
+    ),
+    "trusted_web_prefixes": (
+        "Trusted web addresses",
+        "Address prefixes, such as https://docs.example.com/, whose pages the chat trusts.",
+    ),
+}
+for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
+    FIELDS[f"chat_admin_trust.{_key}"] = {
+        "label": _label,
+        "area": "chat",
+        "group": _CHAT_ADMIN_GROUP,
+        "tier": "advanced",
+        "help": _help,
+        "control": "chips",
+    }
+
 
 class _OnlyWhen(TypedDict):
     key: str
@@ -8853,6 +8929,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("chat_admin_policy.", "chat_admin_trust."), {"key": "features.chat_admin_writes", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),

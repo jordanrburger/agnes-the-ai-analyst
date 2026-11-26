@@ -2609,6 +2609,57 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
             )
 
 
+def _chat_admin_writes_flag(config: dict) -> bool:
+    from app.instance_config import coerce_flag_value
+
+    features = config.get("features")
+    return isinstance(features, dict) and coerce_flag_value(features.get("chat_admin_writes"), False)
+
+
+def _same_origin_apps_flag(config: dict) -> bool:
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch
+
+    switch = get_switch("data_apps_allow_same_origin")
+    raw = os.environ.get(switch.env_var) if switch.env_var else None
+    if raw is None:
+        section = config.get("data_apps")
+        raw = section.get("allow_same_origin") if isinstance(section, dict) else None
+    return switch.default if raw is None else coerce_flag_value(raw, switch.default)
+
+
+def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
+    if not (_chat_admin_writes_flag(prospective) and _same_origin_apps_flag(prospective)):
+        return
+    if _chat_admin_writes_flag(before) and _same_origin_apps_flag(before):
+        return
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "chat_admin_writes_same_origin_apps",
+            "message": (
+                "Admin changes from a chat cannot be turned on while data apps run on the main origin "
+                "(data_apps.allow_same_origin). Turn that off first."
+            ),
+        },
+    )
+
+
+_CHAT_PROTECTED_REFUSAL = "This cannot be done from a chat. Make the change yourself in the web app."
+
+
+def _refuse_protected_for_chat(http_request: Request, sections: dict) -> None:
+    from app.auth.dependencies import is_chat_admin_principal_credential
+    from src.chat_admin_policy import patch_touches_protected
+
+    if (
+        http_request is not None
+        and is_chat_admin_principal_credential(http_request)
+        and patch_touches_protected(sections)
+    ):
+        raise HTTPException(status_code=403, detail=_CHAT_PROTECTED_REFUSAL)
+
+
 def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     from app.instance_config import MEMORY_AUTO_AUDIENCE_HINTS
 
@@ -5392,6 +5443,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "jira",
     "group_sources",
     "mcp_edge_identity",
+    "chat_admin_trust",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -5816,6 +5868,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "mcp_edge_identity": "live",
+    "chat_admin_policy": "live",
+    "chat_admin_trust": "live",
     "query": "live",
     "upload": "live",
     "disk_guard": "live",
@@ -7087,6 +7141,187 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": "Email of the Workspace group whose members get the Admin role.",
                 },
             },
+        },
+    },
+    "chat_admin_policy": {
+        "data_apps": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "allow",
+            "hint": (
+                "What an admin's own web chat does for creating, changing, starting and stopping hosted data apps. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "tables": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "allow",
+            "hint": (
+                "What an admin's own web chat does for editing table descriptions and metadata, and syncing tables. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "jobs_routine": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "allow",
+            "hint": (
+                "What an admin's own web chat does for starting and re-running routine background jobs. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "knowledge": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "allow",
+            "hint": (
+                "What an admin's own web chat does for corporate memory items, reviews and standing instructions. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "semantic": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "allow",
+            "hint": (
+                "What an admin's own web chat does for semantic models, certified queries and semantic checks. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "other_peoples_content": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for changing content that belongs to other people. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "ownership_transfers": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for handing the ownership of a resource to another person. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "authority_graph": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for groups, memberships, grants and access policies. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "accounts": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for creating, changing, deactivating and merging people and accounts. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "secrets_and_sign_in": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for vault secrets, tokens and sign-in configuration. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "instance_config": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for instance settings, connectors, sources and schedules. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "audit_trail": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for retention and handling of the audit trail. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "deletes_and_purges": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for deleting or purging data, and destructive maintenance. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+        "other_admin": {
+            "kind": "select",
+            "options": ["allow", "ask", "deny"],
+            "default": "ask",
+            "hint": (
+                "What an admin's own web chat does for every other admin write that has no category of its own. allow: runs the change at "
+                "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
+                "Applies only while features.chat_admin_writes is on. Read on every request."
+            ),
+        },
+    },
+    "chat_admin_trust": {
+        "trusted_connectors": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Registered MCP sources whose tool results a chat may read without becoming untrusted. A source "
+                "left out makes the conversation untrusted once the chat reads from it. Empty or absent means none. "
+                "Read on every call."
+            ),
+        },
+        "mail_connectors": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Registered MCP sources that read mail. Mail from a sender in a trusted email domain is trusted; "
+                "any other mail makes the conversation untrusted. Empty or absent means none. Read on every call."
+            ),
+        },
+        "trusted_email_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Sender domains whose mail the chat trusts. Absent means the sign-in domains (auth.allowed_domain); "
+                "an empty list trusts none. Read on every call."
+            ),
+        },
+        "trusted_web_prefixes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Web address prefixes (for example https://docs.example.com/) whose pages the chat trusts. "
+                "Empty or absent means none. Read on every call."
+            ),
         },
     },
     "mcp_edge_identity": {
@@ -15338,6 +15573,11 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 # the boolean chat flags use below.
                 value_raw, source = _chat_flag_runtime_view(flag)
                 value = str(value_raw)
+            elif flag.name.startswith("chat_admin_policy_"):
+                from src.chat_admin_policy import policy_for
+
+                value = policy_for(flag.name[len("chat_admin_policy_") :])
+                source = _flag_source(flag) or "default"
             else:
                 from app.switches import switch_value
 
@@ -15498,7 +15738,7 @@ async def get_server_config(
         # flag registered in app.instance_config.FEATURE_FLAGS, its effective
         # value, and where it resolved from. Toggling still happens through
         # the per-section editors above (or an env var); this is display-only.
-        "feature_flags": _feature_flags_inventory(),
+        "feature_flags": await run_in_threadpool(_feature_flags_inventory),
     }
 
 
@@ -16091,6 +16331,7 @@ def update_server_config(
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection | None = Depends(_get_db),
+    http_request: Request = None,
 ):
     """Patch instance.yaml from the /admin/server-config editor.
 
@@ -16109,6 +16350,7 @@ def update_server_config(
     from app.instance_config import normalize_renamed_feature_keys
 
     request.sections = normalize_renamed_feature_keys(request.sections)
+    _refuse_protected_for_chat(http_request, request.sections)
 
     # Reject unknown sections loudly. Without this, a typo like "thmee"
     # would silently land in the YAML root and the operator wouldn't see
@@ -16312,6 +16554,7 @@ def update_server_config(
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
+        _validate_chat_admin_writes(before, prospective)
         _validate_chat_llm_route(before, prospective)
         _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
@@ -24359,6 +24602,7 @@ def unregister_table(
 @router.post("/configure", response_model=ConfigureResponse)
 def configure_instance(
     request: ConfigureRequest,
+    http_request: Request,
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
 ):
@@ -24368,6 +24612,9 @@ def configure_instance(
     AI agents and the /setup wizard use this instead of manual file editing.
     """
     import yaml
+
+    if request.allowed_domain:
+        _refuse_protected_for_chat(http_request, {"auth": {"allowed_domain": request.allowed_domain}})
 
     if request.data_source not in ("keboola", "bigquery", "local"):
         raise HTTPException(status_code=400, detail="data_source must be 'keboola', 'bigquery', or 'local'")

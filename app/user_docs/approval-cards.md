@@ -43,3 +43,7 @@ with the agent's own description of it: the card reads "Run a shell script in yo
 for the rest of the chat. Allowing it runs all of it, including the part you cannot see. When you
 cannot tell what the rest does, choose **Deny** and ask the agent to do the work in shorter
 steps.
+
+## When your chat wants to change something as an admin
+
+If you are an admin and your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).
