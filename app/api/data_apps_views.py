@@ -830,7 +830,7 @@ async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_per
             detail={
                 "error": "agent_access_manifest_invalid",
                 "status": state["status"],
-                "next_step": state.get("next_step", ""),
+                "next_step": views_service.next_step(state["app"], "needs_description"),
                 "problems": state["problems"],
             },
         )

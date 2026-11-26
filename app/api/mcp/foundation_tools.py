@@ -15958,7 +15958,7 @@ def register_foundation_tools(
         Args:
             slug:           The app's slug (the published app, not a draft).
             enabled:        True turns agent access on, False off; omit to leave it as it is.
-            allowed_agents: Agent slugs that may use the app; omit to leave the list as it is.
+            allowed_agents: Agents that may use the app: ids, or slugs of agents you own; omit to leave the list as it is.
             all_agents:     True lets every agent use the app again (clears the list).
 
         Returns the app's agent access state, as ``data_app_agent_info``. Mirrors
