@@ -16,7 +16,7 @@ export const AREA_GROUPING = 'area'
 export const NEEDS_MY_ACTION = 'Needs you'
 export const CONFLICTS = 'Conflicts'
 export const NOT_CHECKED = 'Not reviewed'
-export const NO_AREA = 'No subject'
+export const NO_AREA = 'No domain'
 
 export const CONFLICT = 'Conflict'
 export const OUT_OF_DATE = 'Out of date'
@@ -143,7 +143,7 @@ export const memoryGroupings = (
   },
   {
     id: AREA_GROUPING,
-    label: 'Subject',
+    label: 'Domain',
     groupOf: areaOf,
     head: (label) => ({ end: areaEnd(label) }),
   },
@@ -184,7 +184,7 @@ const MEMORY_FACETS: readonly Facet<KnowledgeMemoryRow>[] = [
   { key: 'status', label: 'Status', values: (row) => [row.state], order: [IN_USE, HISTORY] },
   {
     key: 'area',
-    label: 'Subject',
+    label: 'Domain',
     values: (row) => (row.areas.length > 0 ? row.areas : [NO_AREA]),
   },
   {

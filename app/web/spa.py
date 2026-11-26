@@ -1494,6 +1494,20 @@ def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
+def _decision_offer_readable(offer_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, decision_offers_repo
+
+    try:
+        row = decision_offers_repo().get(offer_id)
+    except RequiresPostgresBackend:
+        return False
+    return row is not None and row["user_id"] == str(user.get("id"))
+
+
+def _decision_item_shaped(item_id: str, _user: dict[str, Any]) -> bool:
+    return re.fullmatch(r"oi_[0-9a-f]{16}", item_id) is not None
+
+
 def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
     from app.api.agent_schedule_proposals import owned_proposal
     from src.repositories import RequiresPostgresBackend
@@ -1654,6 +1668,8 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_company_decision_readable,
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
+    "decision_offer": EntityLookup(exists=_decision_offer_readable, not_found="offer_not_found"),
+    "decision_item": EntityLookup(exists=_decision_item_shaped, not_found="item_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
@@ -1868,7 +1884,7 @@ def page_skeleton(path: str, user_id: str | None = None) -> Markup:
         skeletons = json.loads(PAGE_SKELETON_PATH.read_text(encoding="utf-8"))
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
         if kind == "home" and not _home_focus_enabled(user_id):
-            kind = "page"
+            kind = "home-classic"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")
@@ -2261,14 +2277,12 @@ def build_bootstrap(
         "flags": client_flags(request, raw_user),
         "version": APP_VERSION,
     }
-    from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
     from src.artifacts.spaces import reader_enabled
-    from src.computers.config import site_link_enabled as computer_site_link_enabled
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2286,7 +2300,7 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
-        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_prewarm": copilot and early_admission_enabled(chat_config),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "learned_check_results": get_learned_check_results_enabled(),
@@ -2296,6 +2310,7 @@ def build_bootstrap(
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
         "agent_chat_setup": agent_chat_setup_available(),
+        "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
@@ -2312,7 +2327,6 @@ def build_bootstrap(
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
-        "computer_site_link": computer_site_link_enabled(),
         "better_search": bool(switch_value("better_search")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):

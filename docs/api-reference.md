@@ -669,7 +669,7 @@ The `quality-report/v1` document (unknown fields are ignored; numbers must be fi
 | `measured_at` | yes | ISO time with a time zone; the newest one wins |
 | `published_at`, `version`, `provisional`, `summary` | no | shown as given |
 | `notices[]` | no | `{severity: info\|warning\|critical, label, text, link}`; the most severe is shown |
-| `components[]` | no | `{label, share, value, max, note, items[]}`, each item `{label, value, max, weight, tag, measured}` |
+| `components[]` | no | `{label, share, value, max, note, items[]}`; `share` is a percentage from 0 to 100 (`60` is 60%, not `0.6`) and a value outside that range answers 422 naming `components.N.share`; each item `{label, value, max, weight, tag, measured}` |
 | `recommendations[]` | no | ranked `{text, impact, where, link, tables}` |
 | `tables[]` | no | `{table_id, score, grade, provisional}`; `table_id` is the registry id of a table in the package |
 | `facts[]`, `findings[]` | no | `{label, value}`; `{text, link}` |
@@ -1604,9 +1604,10 @@ intentionally not exposed through MCP.
 
 ### `/api/admin/users` — User management
 
-With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
+With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` and changing `…/daily-budget` need a super admin when the target is a protected account. `…/daily-budget` reads one person's daily AI budget for today (UTC) and sets or removes an admin's top-up for today (`PUT {amount_usd, reason}`, `DELETE`); the top-up ends at midnight UTC and applies without a restart, `409 daily_budget_off` when the instance sets no daily budget, `409 day_changed` when the optional `day` (body for `PUT`, query for `DELETE`) is not today. Changes need a person's own credential (the web UI or their own CLI token): a scheduler, service account, connector or sandbox credential is refused. CLI: `agnes admin user daily-budget`; no MCP tool.
 
 - /api/admin/users/{user_id}/activity
+- /api/admin/users/{user_id}/daily-budget
 - /api/admin/users/{user_id}/effective-access
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
@@ -7295,7 +7296,8 @@ these natural keys, and the first write wins: a replay with a different body
 still answers the original.
 
 - `POST /api/issue-connector/v1/reports` — body `{thread_ref, message_id,
-  poster, body, title?, context?}`; `body` up to 8,000 characters, `title` up
+  poster, body, title?, context?, thread_url?}`; `thread_url` is the thread's
+  absolute `https` address, up to 2,048 characters; `body` up to 8,000 characters, `title` up
   to 200 (left out, the first line of the body, cut to 120), `context` capped
   as `POST /api/issues` caps it, with `connector` set to the connector's name.
   There is no `page_url`. Files the report and answers `201 {report: {id,
@@ -7318,8 +7320,10 @@ still answers the original.
   first comment's id; the id of a message the connector posted from this
   instance answers `200` with `echo: true` and stores nothing. `404
   unknown_thread`, `409 message_id_taken` (the id is on another report, or is
-  a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
-  rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`,
+  a report's first message), `409 replies_closed`, `409 marked_duplicate` (its
+  `detail` adds `original: {number, title, url}` when this connector has a
+  thread on the original), `429 rate_limited` with `Retry-After`. Audited as
+  `issue.connector_comment_added`,
   with `verdict` and `verdict_applied` when a verdict was sent.
 - `POST /api/issue-connector/v1/resolve`: body `{thread_ref, actor, note?}`;
   `actor` is a `poster`, `note` (up to 4,000 characters) is the resolution
@@ -7345,11 +7349,11 @@ still answers the original.
   `issue.connector_answered` with `verdict` and `has_body`.
 - `POST /api/issue-connector/v1/followups`: body `{thread_ref | report_id,
   message_id, body}`, from the answer-first connector, for a report it
-  answered with a body. The body is stored as the answer is, and a hold in
+  answered, with or without a body. The body is stored as the answer is, and a hold in
   `solved` waits seven working days from now; nothing else changes. Answers
   `201 {comment_id, replayed: false}`; the same `message_id` and body answers
   `200` with `replayed: true`. `404 unknown_thread`, `409 not_answered`, `409
-  marked_duplicate`, `409 replies_closed` (also once the support tracker closed
+  marked_duplicate` (with `original` as on `POST /comments`), `409 replies_closed` (also once the support tracker closed
   the ticket for good), `409 message_id_taken`, `429 rate_limited` (counted
   against `comment_cap_per_min`). Audited as
   `issue.connector_followup_added`.
@@ -7360,7 +7364,7 @@ minute or more after the first time, within ten minutes, pauses filing
 (`filing_paused_at`) and tells every admin; `PATCH ... {resume_filing: true}`
 clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
 /api/admin/issues` and `GET /api/issues/assigned` carry `via: {connector_id,
-name}` for a report linked to a connector's thread and, for staff and admins,
+name, thread_url}` for a report linked to a connector's thread and, for staff and admins,
 `external_reporter: {name}` when the poster matched no user; each comment a
 connector posted carries `via: {name}`, and each comment carries `automated`,
 true for an automated answer.
@@ -7377,11 +7381,12 @@ true for an automated answer.
   cursor. Delivery is at least once: a retry carries the same `event_id`.
   Audited as `issue.connector_feed_read`.
 - `POST /api/issue-connector/v1/acks` — body `{acks: [{event_id | comment_id,
-  message_id, thread_ref?}]}`, up to 100: what the connector posted, each with
+  message_id, thread_ref?, thread_url?}]}`, up to 100: what the connector posted, each with
   the id of the message it posted. `comment_id` acks a pending comment. An
   acked comment counts as delivered, and a later `POST /comments` with that
   message id is answered as an echo. A `thread.requested` ack carries the
-  `thread_ref` of the thread it opened and links the report to it. Answers
+  `thread_ref` of the thread it opened, and optionally its `thread_url`, and
+  links the report to it. Answers
   `{acked, rejected: [{index, error}], links: [{event_id, report_id, link_id,
   status, responder, answer, pending_comments, pending_more}]}`; `links` gives, for
   each `thread.requested` ack, the report's status and responder and the
@@ -7423,7 +7428,7 @@ thread_ref, data}`. A connector ignores a type it does not know.
 | `type` | `data` |
 |---|---|
 | `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated or follow-up answer |
-| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened |
+| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened. A duplicate's resolve adds `duplicate_of: {number, title, url}` when this connector has a thread on the original |
 | `responder.changed` | `{responder: {id, name, kind}, move}`; `move` is the move's kind in the responder history, for example `triage`, `reassign`, `decline`, `withdraw` or `answer_routed` |
 | `thread.requested` | `{title, body, reporter: {name, email?}, page_url?, app_version?, app_commit?, chat_session_id?, admin_url?, screenshot_url?}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads`. Each optional field is left out when the report has none; `admin_url` opens the report on the admin issues page and is sent while that page is on, and `screenshot_url` is sent once the report has a screenshot. A report whose screenshot is still uploading is sent once it lands or 20 seconds after filing, so it can follow reports filed after it, and this connector's `answer.requested` for it waits until it is sent |
 | `answer.requested` | `{title, body, reporter: {name, email?}, responder: {id, name, kind}, answer_by}`, with `thread_ref` this connector's thread or null: answer with `POST /answer` by `answer_by`; sent only to the answer-first connector, served while the report waits for that answer, and needs no ack |
@@ -8233,6 +8238,7 @@ apply to the model (see *Semantic annotations* below).
 - /api/admin/semantic-sources/{source_id}
 - /api/admin/semantic-sources/{source_id}/secret
 - /api/admin/semantic-sources/{source_id}/sync
+- /api/admin/semantic-sources/preview
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
 - /api/semantic-models/{slug}/objects/{object_id}
@@ -8254,6 +8260,23 @@ would otherwise silently revert the change. `POST
 .../semantic-sources/{id}/sync` fetches and imports one source now; a
 failed fetch imports nothing and is recorded on the source, never mistaken
 for "upstream went empty".
+
+`POST`/`PUT /api/admin/semantic-sources` take four optional fields that choose
+what a source imports and how often: `include_models` (only these model
+names; `null` syncs every model), `exclude_models`, `exclude_objects`
+(`{"<model>": {"datasets": [...], "fields": ["dataset.field"], "metrics":
+[...], "relationships": [...], "glossary": [...]}}`) and `sync_interval_hours`
+(1, 6, 12, 24 or 168; 0 is manual sync only). They are stored in the source's
+`config`, merged into it on `PUT`, and refused with `400
+invalid_model_settings` when malformed. A model or object a source leaves out
+is pruned on its next sync and stays out; the sync report lists
+`models_skipped` and counts detached models in `models_detached`. `POST
+/api/admin/semantic-sources/preview` (`{"source_id": ...}`, or `kind`,
+`adapter` and `config` for a source not saved yet, plus any of the four
+fields) fetches the source's upstream documents without importing them and
+returns each model with its datasets, fields, metrics (with the datasets and
+fields each reads), relationships and glossary terms, whether it is
+`selected`, what is `excluded` and everything that removes (`removed`).
 
 `PUT /api/admin/semantic-sources/{id}/secret` (`{"value": "<token>"}`, `204`)
 stores the git access token of a private-repository `git` source in the
@@ -12468,6 +12491,66 @@ answered meanwhile.
 - /api/question-offers/{ask_id}/answer
 - /api/question-offers/{ask_id}/not-me
 
+### `/api/chat/{chat_id}/decision-offer` and `/api/decision-offers` — decision cards
+
+Behind `memory_decision_offers` (needs `corporate_memory_v2` and
+`company_decisions`); `404 decision_offers_disabled` while off. A card asks the
+caller to settle an open item the company knowledge has not settled: two
+statements that contradict each other (`two_answers`), a memory item that
+counts a defined term differently from its definition (`rule_vs_definition`),
+or a fact that never passed its check (`not_confirmed`). See
+[corporate-memory-v2.md](corporate-memory-v2.md) → *Decision cards*.
+
+`POST /api/chat/{chat_id}/decision-offer` with `{"turn_id": "…"}` after a
+finished turn in the caller's own web conversation offers one item the
+conversation is about, if any; `GET` returns the conversation's card. A
+conversation gets one card, counting a question offer; three a week per
+person, counting question asks. Envelope: `{"offer": {offer_id, item_id, kind,
+subject, question, readings: [{label, statement, source}], turn_id, asked_by,
+note, outcome, reading, waits_for_review, binding} | null, "sent_to": {name,
+channel} | null}`. `binding` is true when the caller's answer becomes the
+company answer. An open card stays the conversation's card; when its item comes
+up in a newer conversation, the card moves there.
+
+`POST /api/decision-offers/{offer_id}/answer` with `{"reading": "A", "note"?}`
+answers it. With decision rights for the item's domain the first answer records
+a company decision in the caller's name (`settled`); without them it is
+`answered` and opens or votes on a decision request routed to the domain's
+decision owners. For an unconfirmed fact a curator of the domain (or an admin)
+settles it (Yes confirms, No retires; with `review` approval the waiting
+proposal is approved or rejected); anyone else's answer is `answered` and goes
+to the curators. A later different answer is `disagreed` and opens a review
+request for the decision (a fact: a note to the curators). `/not-sure` and `/not-me` record
+the caller's answer. `GET /api/decision-offers/{offer_id}/people` suggests up to
+three colleagues with a reason; `POST /api/decision-offers/{offer_id}/ask` with
+`{"user_id", "note"?}` forwards the card: the colleague gets it under their next
+finished web chat answer and in the chat app they linked; `sent_to.channel` is
+`chat` or `conversation`. `GET /api/decision-offers/{offer_id}`
+reads one of the caller's cards; `POST /api/decision-offers/items/{item_id}`
+opens the card for an item from a link. `POST /api/decision-offers/stop` with
+`{"enabled": false|true}` turns cards off or on. Errors: `404 offer_not_found`,
+`404 item_not_found`, `404 person_not_found`, `409 offer_settled`,
+`409 item_gone`, `409 item_not_for_person`, `422 unknown_reading`.
+
+`GET /api/decision-offers[?topic=…][&surface=claude_code]` lists the open
+items the caller may settle with `settle_path` and `terms`, and `weekly_left`.
+With `surface=claude_code` it needs `memory_decision_offers_claude_code`
+(`404 decision_offers_claude_code_disabled`); the Claude Code Stop hook caches
+it. `POST /api/decision-offers/claude-code/shown` with `{"item_id",
+"session_id"}` records that the hook showed an item, so the limits count it.
+
+- /api/chat/{chat_id}/decision-offer
+- /api/decision-offers
+- /api/decision-offers/{offer_id}
+- /api/decision-offers/items/{item_id}
+- /api/decision-offers/{offer_id}/answer
+- /api/decision-offers/{offer_id}/not-sure
+- /api/decision-offers/{offer_id}/not-me
+- /api/decision-offers/{offer_id}/people
+- /api/decision-offers/{offer_id}/ask
+- /api/decision-offers/stop
+- /api/decision-offers/claude-code/shown
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions
@@ -14284,7 +14367,7 @@ agent API, schedules, triggers, delegation) execute: `sandbox` starts a chat
 sandbox per run, `tools` runs inside the Agnes process with only the agent's
 Agnes MCP tools (see [`agents.md`](agents.md#agent-runtime-sandbox-or-tools)). Changing it to
 `tools` is `409 tools_runtime_unavailable` while the `inprocess_llm_runtime`
-switch or `chat.foundation_mcp_enabled` is off; sending the value an agent
+switch is off; sending the value an agent
 already has is accepted either way, and an explicit `null` is `400 invalid_mode`.
 Every agent row carries `runtime` and `effective_runtime`, the runtime its runs
 use right now (`sandbox` whenever `tools` is set but cannot apply). On the
@@ -15076,7 +15159,7 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 ### `/api/v1/conversational-agents` — an agent creates an agent for the person in chat
 
-`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, greeting?, check_before?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. `greeting` is the sentence the new agent opens its conversation with: when its `instructions` end with the check line, its conversation asks no setup questions and shows the greeting first; when only the check is open, the greeting leads that one question. `check_before` (`writes`, `outside`, `deletes`, `every_step`, as on `POST /api/v1/agent-settings-changes`) sets that check line, replacing any check line in `instructions`; any other value answers `422 invalid_check_before`. The `create_agent_from_conversation` tool adds `undo_available: true` to its result when the agent was just created, for the created-agent card's Undo.
+`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, greeting?, check_before?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. `greeting` is the sentence the new agent opens its conversation with: when its `instructions` end with the check line, its conversation asks no setup questions and shows the greeting first; when only the check is open, the greeting leads that one question. With `agent_opens_ready` on, every new agent's conversation (also one made with `POST /api/v1/agents`) opens with its greeting alone, a default one when it has none, and asks no setup questions. `check_before` (`writes`, `outside`, `deletes`, `every_step`, as on `POST /api/v1/agent-settings-changes`) sets that check line, replacing any check line in `instructions`; any other value answers `422 invalid_check_before`. The `create_agent_from_conversation` tool adds `undo_available: true` to its result when the agent was just created, for the created-agent card's Undo.
 
 `POST /api/v1/conversational-agents/{agent_id}/undo` (the owner's browser session, where the created-agent card offers it) and `POST /api/v1/conversational-agents/{agent_id}/undo-in-chat` (the `agent_creation_undo` tool, the owner's verified live turn in a chat with their own agent; `403 human_turn_required` / `not_your_agent` otherwise) → `200 {agent_id, undone: true}`: the agent is deleted exactly as `DELETE /api/v1/agents/{agent_id}` deletes it, and the Chief of Staff and the default agent are refused as there. Only for a creation made in chat in the last 24 hours, by the agent of the calling chat for `/undo-in-chat` and by any of the owner's agents for `/undo`, otherwise `409 creation_not_undoable`. Only while the agent is untouched: no message from anyone in any conversation with it (the seeded opening does not count), no channel assignment, no computer of its own and no run, otherwise `409 agent_in_use`. The check and the delete hold the agent's lock (`409 change_in_progress`) and its use fence, so a message or run arriving while the undo runs is refused at once (`agent_deleting`; a retry then finds the agent deleted, `agent_deleted`), and one already being written makes the undo answer `409 agent_in_use`. `404 agent_not_found` for an agent the caller does not own. Behind `agent_chat_setup`. No CLI command. Audited as `agent.delete` with `undo_of: agent.create` and `undone_via` (`card` or `chat`); the in-chat undo also records `session_id` and `via_agent_id`.
 
@@ -15216,11 +15299,11 @@ A Computer is a person's own persistent machine that their agents work in. Behin
 
 **Take control, Hand back and the hand request** (also behind `computer_browser`). A Computer carries `held` (the owner holds the screen), `held_at` and `hand_request: {reason, session_id, requested_at} | null`. `POST /api/v1/computers/{computer_id}/take-control` — Take control → `200` the Computer: while held, every `browser_*` tool call of its agents is refused with a message to end the turn and wait (the runner reads `GET .../hold` before each one). Audited as `computer.hold`. `POST .../hand-back` — `{note?}` → `200` the Computer: the hold and the hand request are cleared, the *Needs you* item resolved, and the conversation that asked gets a message from the owner that the computer is back (with the note), which starts its next turn. Audited as `computer.hand_back`. Both need an interactive session of the owner. `POST .../hand-request` — `{reason, session_id?}` → `200 {held, held_at, hand_request}`: an agent asks its owner to take over; the conversation comes from the caller's credential (else `session_id`); the owner gets the *Needs you* item `computer_hand_request` (`target_type` `computer`) and an iPhone notification "Needs you to take over its computer" that opens the conversation. Audited as `computer.hand_request`. `GET .../hold` → `{held, held_at, hand_request}`, readable from the agent's own conversation. Owner only throughout (`404 computer_not_found`); `404 computer_browser_disabled` while the switch is off. CLI `agnes computer take-control|hand-back [--note]|hand-request`; MCP `computer_request_person` (the agent's own, in the chat sandbox and not approval-gated).
 
-`GET /api/v1/computers/{computer_id}/logins` — `200 [{id, computer_id, origin, label, username, created_by, created_at, last_used_at}]`: the logins saved for the Computer's browser, never a password. `POST /api/v1/computers/{computer_id}/logins` — `{origin, label?, username, password}` → `201` the saved login without the password; `origin` is an https site (`example.com` becomes `https://example.com`), the password goes to the vault and is never returned again. `409 login_exists`, `409 too_many_logins` (50 per Computer), `422 invalid_origin|invalid_username|invalid_password`. Audited as `computer.login_add`. `DELETE /api/v1/computers/{computer_id}/logins/{login_id}` → `204`; removes the login and its vault entry; `404 login_not_found`; audited as `computer.login_remove`. `GET /api/v1/computers/{computer_id}/logins/check` — `200 {connected, seen_seconds_ago, logins}`: whether the filler in the Computer's browser asked Agnes for work in the last minute. All of these: only the owner, writes in an interactive session only, `404 computer_logins_disabled` while the `computer_logins` switch is off. CLI `agnes computer logins <id> [--check]`, `agnes computer login add|remove`; no MCP tool, since a secret write is never MCP-exposed.
+`GET /api/v1/computers/{computer_id}/logins` — `200 [{id, computer_id, origin, label, username, created_by, created_at, last_used_at}]`: the logins saved for the Computer's browser, never a password. `POST /api/v1/computers/{computer_id}/logins` — `{origin, label?, username, password}` → `201` the saved login without the password; `origin` is an https site (`example.com` becomes `https://example.com`), the password goes to the vault and is never returned again. `409 login_exists`, `409 too_many_logins` (50 per Computer), `422 invalid_origin|invalid_username|invalid_password`. Audited as `computer.login_add`. `DELETE /api/v1/computers/{computer_id}/logins/{login_id}` → `204`; removes the login and its vault entry; `404 login_not_found`; audited as `computer.login_remove`. `GET /api/v1/computers/{computer_id}/logins/check` — `200 {connected, seen_seconds_ago, logins}`: whether the filler in the Computer's browser asked Agnes for work in the last minute. All of these: only the owner, writes in an interactive session only, `404 computer_browser_disabled` while the `computer_browser` switch is off. CLI `agnes computer logins <id> [--check]`, `agnes computer login add|remove`; no MCP tool, since a secret write is never MCP-exposed.
 
-**Teach a task** (behind the `computer_teach` switch, needs `computers` and `computer_browser`; `404 computer_teach_disabled` while off). `POST /api/v1/computers/{computer_id}/teach/start` → `201` a recording `{id, computer_id, status, stop_reason, step_count, max_steps, max_minutes, started_at, stopped_at, skill_name, skill_entity_id, test_status, test_report, extension_connected}`: the browser in the Computer reports the owner's navigations, clicks and typed text as steps with the page's accessibility snapshot (never a screenshot, never a password); `409 screen_not_held` unless the owner holds the screen (Take control), `409 recording_in_progress`. A recording stops after 15 minutes or 200 steps, or on hand back (`stop_reason` `time_cap|step_cap|hand_back|owner`). `POST .../teach/stop` — `{name, description?, recording_id?}` → `201 {recording, skill_id, skill_name, visibility_status, boundaries, needs_logins: [{origin, saved}], hint}`: saves the open recording, or the stopped one `recording_id` names (`409 recording_required` when none is open and no id is given), as a private draft skill in the owner's Library (`SKILL.md` with `boundaries:` and `needs_logins:` plus `steps.json`); publish it with `agnes store update <skill_id> --access everyone`. `409 nothing_recorded`, `409` for a skill name the owner already uses, `422` when the store's checks refuse the skill (a `description` shorter than 60 characters). `GET .../teach` lists recordings; `GET .../teach/{recording_id}` shows one with its steps in words and the test report. `POST .../teach/{recording_id}/test` → `202`: replays the steps through the recorder in the browser, one at a time; read the report from the show route (`passed`, `failed` or `skipped` per step, stopping at the first failure; a sign-in step uses the saved login). `409 extension_not_connected|test_in_progress|computer_not_running`. Owner only, `start|stop|test` in an interactive session only; audited as `computer.teach_start|teach_stop|teach_test`. CLI `agnes computer teach start|stop|test|list`; no MCP tool, since it records the owner's hands. `GET|POST .../teach/extension/{poll,steps,result}` are called only by the recorder in the browser with the Computer's own credential. `steps` also needs the recording's one-time key (`X-Agnes-Recording-Key`, delivered in the first poll's `recording_key`). A Computer's `teach` is `{recording_id, started_at, unsaved_recording_id}`.
+**Teach a task** (behind the `computer_browser` switch, needs `computers`; `404 computer_browser_disabled` while off). `POST /api/v1/computers/{computer_id}/teach/start` → `201` a recording `{id, computer_id, status, stop_reason, step_count, max_steps, max_minutes, started_at, stopped_at, skill_name, skill_entity_id, test_status, test_report, extension_connected}`: the browser in the Computer reports the owner's navigations, clicks and typed text as steps with the page's accessibility snapshot (never a screenshot, never a password); `409 screen_not_held` unless the owner holds the screen (Take control), `409 recording_in_progress`. A recording stops after 15 minutes or 200 steps, or on hand back (`stop_reason` `time_cap|step_cap|hand_back|owner`). `POST .../teach/stop` — `{name, description?, recording_id?}` → `201 {recording, skill_id, skill_name, visibility_status, boundaries, needs_logins: [{origin, saved}], hint}`: saves the open recording, or the stopped one `recording_id` names (`409 recording_required` when none is open and no id is given), as a private draft skill in the owner's Library (`SKILL.md` with `boundaries:` and `needs_logins:` plus `steps.json`); publish it with `agnes store update <skill_id> --access everyone`. `409 nothing_recorded`, `409` for a skill name the owner already uses, `422` when the store's checks refuse the skill (a `description` shorter than 60 characters). `GET .../teach` lists recordings; `GET .../teach/{recording_id}` shows one with its steps in words and the test report. `POST .../teach/{recording_id}/test` → `202`: replays the steps through the recorder in the browser, one at a time; read the report from the show route (`passed`, `failed` or `skipped` per step, stopping at the first failure; a sign-in step uses the saved login). `409 extension_not_connected|test_in_progress|computer_not_running`. Owner only, `start|stop|test` in an interactive session only; audited as `computer.teach_start|teach_stop|teach_test`. CLI `agnes computer teach start|stop|test|list`; no MCP tool, since it records the owner's hands. `GET|POST .../teach/extension/{poll,steps,result}` are called only by the recorder in the browser with the Computer's own credential. `steps` also needs the recording's one-time key (`X-Agnes-Recording-Key`, delivered in the first poll's `recording_key`). A Computer's `teach` is `{recording_id, started_at, unsaved_recording_id}`.
 
-**Screens and the login store** (behind the `computer_screens` switch, needs `computers` and `computer_browser`; `404 computer_screens_disabled` while off). With the switch on, `GET /api/v1/computers/{computer_id}` also answers `screens: [{agent_id, agent_name, session_id, display, view_path}]`, one per agent browser open on a running Computer besides the owner's own screen at `view_path`; the screen of agent `n` is served by the same relay at `/computers/{computer_id}/view/screen-{n}/...`. `GET /api/v1/computers/{computer_id}/login-store` → `200 {sites: [{origin, cookies, local_items, captured_at}], captured_at}`: the sites whose cookies and local storage were captured when the owner last handed the Computer back, with counts, never a value; `DELETE` of the same path → `204` clears it (audited as `computer.login_store_clear`), signed in as a person. Only the owner. The three `.../login-store/capture` (POST), `.../login-store/extension/poll` and `.../login-store/extension/values` (GET) routes are called only by the helper in the Computer's browsers with the Computer's own credential (`X-Agnes-Computer-Token`, `403 extension_token_invalid`): `capture` takes `{sites: [{origin, cookies, local}]}` right after a hand back asked for it (`409 capture_not_requested` otherwise), keeps only the Computer's allowed sites, caps the store at 512 KB and answers `{sites, dropped}`; `values?since=<captured_at>` gives an agent's browser profile the store (or `unchanged: true`); every capture and every release is audited as `computer.login_store_capture` and `computer.login_store_inject` with counts only.
+**Screens and the login store** (behind the `computer_browser` switch, needs `computers`; `404 computer_browser_disabled` while off). With the switch on, `GET /api/v1/computers/{computer_id}` also answers `screens: [{agent_id, agent_name, session_id, display, view_path}]`, one per agent browser open on a running Computer besides the owner's own screen at `view_path`; the screen of agent `n` is served by the same relay at `/computers/{computer_id}/view/screen-{n}/...`. `GET /api/v1/computers/{computer_id}/login-store` → `200 {sites: [{origin, cookies, local_items, captured_at}], captured_at}`: the sites whose cookies and local storage were captured when the owner last handed the Computer back, with counts, never a value; `DELETE` of the same path → `204` clears it (audited as `computer.login_store_clear`), signed in as a person. Only the owner. The three `.../login-store/capture` (POST), `.../login-store/extension/poll` and `.../login-store/extension/values` (GET) routes are called only by the helper in the Computer's browsers with the Computer's own credential (`X-Agnes-Computer-Token`, `403 extension_token_invalid`): `capture` takes `{sites: [{origin, cookies, local}]}` right after a hand back asked for it (`409 capture_not_requested` otherwise), keeps only the Computer's allowed sites, caps the store at 512 KB and answers `{sites, dropped}`; `values?since=<captured_at>` gives an agent's browser profile the store (or `unchanged: true`); every capture and every release is audited as `computer.login_store_capture` and `computer.login_store_inject` with counts only.
 
 `POST /api/v1/computers/{computer_id}/logins/fill` — `{site?, login_id?}` → `200 {filled, login_id, origin, fields}`: the Computer's browser types the saved login into the page it shows; the answer never carries a value. Give the `site` or a `login_id`. From an agent's session of the Computer's owner, or the agent's own credential acting for them (`403 post_requires_agent_session` otherwise). `404 login_not_found`, `409 login_ambiguous|origin_mismatch|site_not_allowed|tab_mismatch|no_login_fields|form_posts_elsewhere|extension_not_connected|computer_not_running|fill_in_progress`, `504 fill_timed_out`. Audited as `computer.login_fill`. CLI `agnes computer login fill`; MCP `computer_fill_login` (hidden while the switch is off, asks the owner for approval). `GET .../logins/extension/poll`, `POST .../logins/extension/redeem` and `POST .../logins/extension/result` belong to the filler inside the Computer's browser alone: they authenticate with the Computer's own credential (`X-Agnes-Computer-Token`), `redeem` answers a login's values only for a valid, unexpired, single-use signed grant whose tab origin is the login's site and inside the Computer's allowed sites, and each release or refusal is audited as `computer.login_use`. No CLI command or MCP tool reaches them.
 

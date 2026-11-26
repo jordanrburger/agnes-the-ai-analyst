@@ -94,6 +94,33 @@ class IssueConnectorsPgRepository:
             ).first()
         return found is not None
 
+    def duplicate_originals(self, connector_id: str, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not issue_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT d.issue_id, d.marked_at, o.id, o.number, o.title, o.page_url, o.source_surface "
+                        "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
+                        "WHERE d.issue_id = ANY(:ids) AND EXISTS (SELECT 1 FROM issue_connector_links l "
+                        "WHERE l.issue_id = o.id AND l.connector_id = :c)"
+                    ),
+                    {"ids": issue_ids, "c": connector_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {row["issue_id"]: dict(row) for row in rows}
+
+    def thread_opener_names(self) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(f"SELECT c.name FROM issue_connectors c WHERE {_OPENS_THREADS} ORDER BY lower(c.name)")
+                ).scalars()
+            )
+
     def list_all(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(f"{_SELECT} ORDER BY lower(c.name)")).mappings().all()
@@ -305,11 +332,12 @@ class IssueConnectorsPgRepository:
         role: str,
         thread_ref: str,
         reporter_external_user_id: str | None,
+        thread_url: str | None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
-                "reporter_external_user_id) VALUES (:id, :i, :c, :r, :t, :u)"
+                "reporter_external_user_id, thread_url) VALUES (:id, :i, :c, :r, :t, :u, :url)"
             ),
             {
                 "id": link_id,
@@ -318,6 +346,7 @@ class IssueConnectorsPgRepository:
                 "r": role,
                 "t": thread_ref,
                 "u": reporter_external_user_id,
+                "url": thread_url,
             },
         )
 
@@ -512,6 +541,7 @@ class IssueConnectorsPgRepository:
         thread_ref: str | None,
         new_link_id: str,
         pending_limit: int,
+        thread_url: str | None,
     ) -> dict[str, Any]:
         issue_id, event_id, comment_id = target["issue_id"], target["event_id"], target["comment_id"]
         with self._engine.begin() as conn:
@@ -534,10 +564,10 @@ class IssueConnectorsPgRepository:
                     link_id = new_link_id
                     conn.execute(
                         sa.text(
-                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, created_at) "
-                            "VALUES (:id, :i, :c, 'mirror', :t, clock_timestamp())"
+                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
+                            "thread_url, created_at) VALUES (:id, :i, :c, 'mirror', :t, :url, clock_timestamp())"
                         ),
-                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref},
+                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref, "url": thread_url},
                     )
                 conn.execute(
                     sa.text(
@@ -675,12 +705,12 @@ def _via_links(conn: Connection, issue_ids: list[str]) -> dict[str, dict[str, An
         conn.execute(
             sa.text(
                 "SELECT DISTINCT ON (l.issue_id) l.issue_id, l.connector_id, c.name, c.service_account_id, "
-                "p.display_name AS reporter_name FROM issue_connector_links l "
+                "l.thread_url, p.display_name AS reporter_name FROM issue_connector_links l "
                 "JOIN issue_connectors c ON c.id = l.connector_id "
                 "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
                 "AND p.external_user_id = l.reporter_external_user_id "
                 "WHERE l.issue_id = ANY(:ids) AND l.role IN ('origin', 'mirror') "
-                "ORDER BY l.issue_id, (l.role = 'origin') DESC, l.created_at"
+                "ORDER BY l.issue_id, (l.role = 'origin') DESC, (l.thread_url IS NOT NULL) DESC, l.created_at"
             ),
             {"ids": list(issue_ids)},
         )
@@ -716,6 +746,7 @@ _LIVE_REQUEST = (
     "OR q.resolved_at > now() - make_interval(days => :days)))"
 )
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+_OPENS_THREADS = "c.enabled AND c.opens_threads"
 
 
 def request_threads(conn: Connection, issue_id: str) -> int:
@@ -723,7 +754,7 @@ def request_threads(conn: Connection, issue_id: str) -> int:
         sa.text(
             "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
             f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
-            "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
+            f"WHERE {_OPENS_THREADS} ORDER BY c.id"
         ),
         {"i": issue_id},
     ).rowcount

@@ -144,6 +144,7 @@ function DashboardRoute() {
         )
       }
       variant={column ? 'column' : undefined}
+      still
       eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
       lead={column ? undefined : <DayLead client={client} home={home} layout={layout} />}
       hero={

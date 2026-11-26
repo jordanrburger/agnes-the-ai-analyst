@@ -231,6 +231,10 @@ _Avoid_: Rejected fact
 
 The business meaning of an organization's data, held as semantic models that describe datasets, fields, metrics, relationships and glossary terms. A semantic model a source owns is changed at that source; Agnes adds only reviewed Semantic Annotations on top.
 
+**Semantic Layer**:
+The one place in Brain where people read an organization's semantic models, metrics and glossary terms; certified queries sit beside it. Its admin pages are named for what they are for: Semantic layer health and Semantic sources.
+_Avoid_: Definitions (as a page name), metric registry, metric catalog (as a separate place)
+
 **Semantic Finding**:
 An admin's verified statement that one attribute of one object in a semantic model a source owns is wrong or missing something. It opens an Improvement Proposal; only an approved finding changes what readers see, as a Semantic Annotation.
 _Avoid_: Finding (alone), semantic signal, semantic feedback (an answer flagged as wrong is a different thing)
@@ -1020,24 +1024,12 @@ The rail destination that gathers what Agnes knows about the business, grouped i
 _Avoid_: Knowledge (as the page name), knowledge base, Library (for the whole place)
 
 **Topic**:
-One business concept in Brain, such as ARR or Churn, with the definitions, Company Decisions, Memory Items, Ready Answers and data packages that belong to it. Topics are built once from everything in Brain, and each viewer gets only the items they may see.
+One business concept in Brain, such as ARR or Churn, with the definitions, Company Decisions, Memory Items, Certified Queries and data packages that belong to it. Topics are built once from everything in Brain, and each viewer gets only the items they may see.
 _Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different things)
-
-**Subject**:
-How Brain names a Memory Domain when it groups Topics, for example Finance or Sales. It is a label for browsing, not a separate store.
-_Avoid_: Area, category, subject (as in a graph Entity)
-
-**Learned**:
-The Brain list of organizational Memory Items: what Agnes picked up and people reviewed. Each item says who it applies to: the company or one group. A person's own Memory Notes stay in Settings › Memory.
-_Avoid_: Memory (as the Brain list name), facts
 
 **Brain definitions used and accepted**:
 The share of analyzed conversations with a Brain definition that applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found, was cited or was given) where the answer used one without a problem shown, the task succeeded and the user did not react negatively. Shown on Admin › Session analysis behind the `brain_use_metric` switch.
 _Avoid_: Fact use rate, memory hit rate, Brain accuracy
-
-**Ready Answer**:
-How Brain shows a certified query: a reviewed SQL answer an agent can reuse as is.
-_Avoid_: Saved query, snippet
 
 **Needs Review**:
 The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
@@ -1045,14 +1037,15 @@ _Avoid_: Inbox (a different place), to-do
 
 ## Memory
 
-What Agnes keeps between conversations, in one store. Every memory item has a Memory Scope: the organization's reviewed knowledge reaches everyone or a group; a person's notes reach only them; an agent's notes reach its runs. Nothing crosses scopes on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review. Where they disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
+What Agnes keeps between conversations, in one store. Every memory item has a Memory Scope: the organization's reviewed knowledge reaches everyone or a group; a person's notes reach only them; an agent's notes reach its runs. Nothing crosses scopes on its own: a Memory Note never becomes organizational knowledge without going through Company Memory's review. Where they disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
 
-**Corporate Memory**:
+**Company Memory**:
 The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
-_Avoid_: Knowledge base (alone), shared memory, memory (alone)
+Brain lists it as Company memory, and Settings › My memory shows each person the part they get.
+_Avoid_: Corporate memory, Learned, knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose, and so is the general version of an active Memory Note its owner suggests for everyone; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose, and so is the general version of an active Memory Note its owner suggests for everyone; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Company Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
 **Fast Path**:
@@ -1087,20 +1080,20 @@ _Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged p
 The one line a waiting Improvement Proposal shows on the Review list: the next step for the person looking at it, worked out from whether they may decide it (**Ready to approve**, **Wait for the checks**, **Needs a Finance curator**), with its check result as a second line. It groups the Waiting list: Ready to approve, Needs your input, Needs a fix, Waiting for checks, Someone else decides. It is not the proposal's decision state (Waiting, Applied, Rejected) and not its check state alone.
 _Avoid_: Next step column, Check column (as two columns for one status)
 
-**Memory Curator**:
-Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. While business-owner routing is on, a curator may pass a question or a proposal they may decide to the domain's Decision Owners, with a reason, instead of deciding it. Curating a domain is not holding its decision rights.
-_Avoid_: Moderator, knowledge admin
+**Domain Owner**:
+Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A Domain Owner approves only proposals whose every domain they own; on a proposal that also names a domain they do not own, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. While business-owner routing is on, a Domain Owner may pass a question or a proposal they may decide to the domain's Decision Owners, with a reason, instead of deciding it. Owning a domain this way is not holding its decision rights.
+_Avoid_: Memory Curator, curator, moderator, knowledge admin
 
 **Memory Domain**:
-A named label an admin creates (Finance, Engineering) that a memory item or improvement proposal carries to say what it is about, and that also limits who receives the item: an item in a domain reaches only the groups the domain is shared with, through a `memory_domain` grant, and admins. An item in no domain reaches everyone its scope names. A domain shared with nobody keeps its items from everyone but admins, which the admin pages say in plain words ("Reaches: Admins only"). The admin pages show the domain as **Domain** and the computed result as **Reaches**, never as one combined label.
-_Avoid_: Conversation Topic (what a conversation is about), Topic, category, bucket, collection, memory collection
+A named label an admin creates (Finance, Engineering) that a memory item or improvement proposal carries to say what it is about, and that also limits who receives the item: an item in a domain reaches only the groups the domain is shared with, through a `memory_domain` grant, and admins. An item in no domain reaches everyone its scope names. A domain shared with nobody keeps its items from everyone but admins, which the admin pages say in plain words ("Reaches: Admins only"). The admin pages show the domain as **Domain** and the computed result as **Reaches**, never as one combined label; Brain groups its topics by Domain too.
+_Avoid_: Subject, Area, Conversation Topic (what a conversation is about), Topic, category, bucket, collection, memory collection
 
 **Improvement Agent**:
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
 _Avoid_: Curator (a person), memory bot, extractor
 
 **Improvement Loop**:
-How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
+How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Company memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
 **Waiting Count**:
@@ -1124,7 +1117,7 @@ A request, gathered from Can't-Answer Reports, for data that is not in Agnes at 
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
-Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. While business-owner routing is on, a Memory Curator of its domain who was asked it may also request a decision from the domain's Decision Owners, with a reason. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
+Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. Where deciding in place is on, an admin can also decide it in one step: an answer drafted with Agnes and edited is approved as a Company Decision in their name, as an answer that goes to review, or as a proposed note on an existing metric. The people who asked it are then told it was answered, in their own wording, once the result reaches them: at once for a Company Decision or a metric note, and when the proposal is applied for an answer that went to review. While business-owner routing is on, a Domain Owner of its domain who was asked it may also request a decision from the domain's Decision Owners, with a reason. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Improvement Summary**:
@@ -1221,7 +1214,7 @@ _Avoid_: Scout session (a session is one chat's runtime), Scout job (a job is on
 
 ## Decisions
 
-What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Corporate Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
+What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Company Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
 
 **Company Decision**:
 A choice the organization has made that every agent must follow, such as a policy, a definition or a standard, with who decided it, when, why, and which Memory Domain it governs. It stays in force until a later Company Decision supersedes it or a Decision Owner retires it, and only a Decision Owner, never an agent, records one. One recorded on someone else's behalf binds nothing until that person confirms it.
@@ -1235,9 +1228,17 @@ _Avoid_: Decision register, policy library, ADR (a design record in this reposit
 A question the organization has not decided, routed to the Decision Owners who may decide it. People who ask the same question again join it rather than opening another, and an agent may only draft one, which reaches the Decision Owners once the person it works for confirms it; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
+**Open Item**:
+Something the company knowledge has not settled that one person may settle in a conversation: two statements that contradict each other (a Disputed Memory Item and its proposal), a Memory Item that counts a defined term differently from its glossary or metric definition, or a fact that never passed its Memory Check (an unverified or failing Memory Item, or under review approval a waiting Improvement Proposal). An Open Knowledge Question is not one; it has its own offer.
+_Avoid_: Conflict (alone), open decision, unresolved fact
+
+**Decision Card**:
+The card under a finished web chat answer, or the note after Claude's answer in a Claude Code Agnes workspace, that asks a person to settle an Open Item the conversation is about: one button per reading, Not sure, Ask someone and Not me. The server writes it, never the model. Under automatic approval the first answer records a Company Decision in the person's name and a different later answer goes to the area's Memory Curators; under review approval the answer approves or rejects the waiting proposal. Ask someone forwards it to a colleague the person picks.
+_Avoid_: Decision offer (the API's word), conflict prompt, nudge
+
 **Decision Owner**:
-A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it, and, while business-owner routing is on, approve or reject an Improvement Proposal a Memory Curator passed to them when they hold Decision Rights on every one of its domains. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
-_Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
+A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it, and, while business-owner routing is on, approve or reject an Improvement Proposal a Domain Owner passed to them when they hold Decision Rights on every one of its domains. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
+_Avoid_: Approver, steward, decider, Domain Owner (reviews company memory, does not decide)
 
 **Decision Rights**:
 The grant that makes a group's members Decision Owners for one Memory Domain.
@@ -1526,7 +1527,7 @@ _Avoid_: Inbox (that is a person's list of Notifications), queue, backlog, buffe
 Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.
 
 **Session Analysis**:
-The scheduled reading of an instance's conversations into Conversation Facets, grouped into Conversation Topics, and fed to Corporate Memory as Memory Signals.
+The scheduled reading of an instance's conversations into Conversation Facets, grouped into Conversation Topics, and fed to Company Memory as Memory Signals.
 _Avoid_: Conversation analytics, observability (alone), session telemetry (that is how sessions arrive)
 
 **Conversation Facet**:
@@ -1701,8 +1702,8 @@ An iPhone registered to receive its owner's Push notifications. It is tied to th
 _Avoid_: Registration, device token (alone), endpoint
 
 **Server**:
-In the iPhone app, one Agnes deployment the app is signed in to, named by its address. The app can be signed in to several Servers at once, shows one of them at a time, receives Push notifications from all of them and signs out of each separately. It is the same thing the web and the admin pages call the instance; in the iPhone app and its guide the word is Server.
-_Avoid_: Instance (in the iPhone app), account, workspace, tenant
+In the iPhone app and the Mac app, one Agnes deployment the app is signed in to, named by its address. The app can be signed in to several Servers at once, shows one of them at a time and signs out of each separately; the iPhone app also receives Push notifications from all of them. The Mac app's sidebar shows which Server you are on and switches between them. It is the same thing the web and the admin pages call the instance; in the iPhone app, the Mac app and their guides the word is Server.
+_Avoid_: Instance (in the iPhone app and the Mac app), account, workspace, tenant
 
 **Google Chat app**:
 The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
@@ -1713,7 +1714,7 @@ The pairing of one Agnes account with one Google Workspace user and the direct m
 _Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
 
 **Owner digest**:
-The one Notification a Memory Curator, a Decision Owner or a person asked an open question gets once per period (weekly by default) while something waits on them: each open question asked of them, each Improvement Proposal they may decide and each open Decision Request for their domains, with how many people asked, since when and a link, the ones a curator passed to the Decision Owners first. It is a summary; each item keeps its own notification. Not the Personal agent's Digest.
+The one Notification a Domain Owner, a Decision Owner or a person asked an open question gets once per period (weekly by default) while something waits on them: each open question asked of them, each Improvement Proposal they may decide and each open Decision Request for their domains, with how many people asked, since when and a link, the ones a curator passed to the Decision Owners first. It is a summary; each item keeps its own notification. Not the Personal agent's Digest.
 _Avoid_: Weekly report, reminder, owner alert
 
 **Metric owner notification**:
@@ -2010,7 +2011,7 @@ _Avoid_: Metric spec, approval scope
 
 **Certified Query**:
 A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
-_Avoid_: Verified query, approved query, saved query
+_Avoid_: Ready answer, verified query, approved query, saved query
 
 **Certified Query Run**:
 Running a certified query on request, by a person or an agent, as that caller: their own table grants, tool grants and own sign-in to each source its inputs read. Only the parameters are chosen; the SQL is never changed. It works in any state, and the answer says whether the query is certified and whether its last daily check passed; every run reads its inputs again.
@@ -2621,6 +2622,14 @@ _Avoid_: Spend, bill, charge
 **Unknown Cost**:
 The cost of usage Agnes cannot price or has not yet measured. It is shown as unknown or unavailable, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
+
+**Daily AI Budget**:
+What one person may spend on AI in a UTC day, in US dollars, across chat and the agent runs they start; once it is spent, their next message is refused until midnight UTC. It is one amount for everyone on the instance.
+_Avoid_: Daily spend cap, quota, credit limit
+
+**Extra Budget**:
+An amount an admin adds to one person's Daily AI Budget for the rest of the current UTC day. It ends at midnight UTC, and giving it again the same day replaces the earlier amount. The API and audit log call it a top-up (`topup`).
+_Avoid_: Grant, override, extra quota
 
 **Connector Activity**:
 The tool calls a person makes through a Claude connector, counted on the Adoption page. A call counts when it arrives from a public address or from a Claude web or desktop client; the in-product chat's own tool calls are not counted.

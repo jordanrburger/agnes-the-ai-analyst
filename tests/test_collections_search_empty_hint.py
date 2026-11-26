@@ -598,6 +598,8 @@ class TestSearchSaysWhereItLooked:
         body = _search(seeded_app, tok, "riveronium", corpus_id=col["id"])
         assert body["results"]
         assert all("path" in hit for hit in body["results"])
+        assert {hit["collection_slug"] for hit in body["results"]} == {col["slug"]}
+        assert {hit["collection_name"] for hit in body["results"]} == {"Deals"}
         assert body["searched_in"]["count"] == 1
         assert body["searched_in"]["names"] == ["Deals"]
         assert body["searched_in"]["path_prefix"] is None

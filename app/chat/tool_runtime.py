@@ -31,11 +31,10 @@ _running: dict[str, set[str]] = {}
 
 
 def tools_runtime_available() -> bool:
-    from app.chat.config import foundation_mcp_enabled
     from connectors.llm.runtime import runtime_enabled
     from src.repositories import use_pg
 
-    return use_pg() and runtime_enabled() and foundation_mcp_enabled()
+    return use_pg() and runtime_enabled()
 
 
 def stored_runtime(agent: dict[str, Any] | None) -> str:

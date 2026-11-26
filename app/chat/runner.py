@@ -148,7 +148,8 @@ Rules, ordered by impact:
 3. START WITH A VERB.
 4. USE SPECIFIC NAMES from this conversation — table, metric, report, file.
 5. IMMEDIATELY ACTIONABLE with the tools you have. No waiting, no vague
-   exploration, nothing whose prerequisite is missing.
+   exploration, nothing whose prerequisite is missing (never offer to request
+   access when a tool said access requests are not set up).
 6. TWO DIFFERENT PATHS FORWARD, not two phrasings of one.
 7. AT MOST TEN WORDS EACH. These render as buttons, not as prose.
 

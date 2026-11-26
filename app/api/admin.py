@@ -6486,17 +6486,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read live per request by the broker; no restart needed."
             ),
         },
-        "foundation_mcp_enabled": {
-            "kind": "bool",
-            "default": _flag_default("chat", "foundation_mcp_enabled", True),
-            "hint": (
-                "ON by default: the docker chat sandbox reaches the HTTP foundation "
-                "MCP tools as server `agnes-foundation`. Turning it OFF stops new "
-                "sessions from getting the server or its ticket and makes the "
-                "broker route answer 404 for running ones. Read live; no restart "
-                "needed."
-            ),
-        },
         "tool_search_always_load": {
             "kind": "array",
             "item_kind": "string",
@@ -10756,7 +10745,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.75,
             "hint": (
                 "How much of a domain's wording an open question must cover before a suggested domain reaches the "
-                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+                "domain owners without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
             ),
         },
         "question_domain_margin": {
@@ -10779,8 +10768,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": False,
             "hint": (
-                "Route open questions and memory proposals to their domain's curators and Decision Owners, let "
-                "curators ask the Decision Owners to decide, and send each owner a digest of what waits on them."
+                "Route open questions and memory proposals to their domain owners and Decision Owners, let "
+                "domain owners ask the Decision Owners to decide, and send each owner a digest of what waits on them."
             ),
         },
         "owner_digest_days": {
@@ -10801,8 +10790,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-                "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on."
+                "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on."
             ),
+        },
+        "decision_offers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask a person in web chat to settle what the company knowledge has not settled, under a finished "
+                "answer on its topic. Someone with decision rights settles it; anyone else's answer goes to them."
+            ),
+        },
+        "decision_offers_claude_code": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Show the same decision cards in Claude Code in Agnes workspaces, as a note to the person.",
         },
         "question_offers": {
             "kind": "bool",
@@ -12854,6 +12856,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "agent_opens_ready": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_opens_ready", False),
+            "hint": (
+                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
+                "before acting. OFF by default. Takes effect on the next request."
+            ),
+        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
@@ -13473,14 +13483,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_user_memory": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_user_memory", False),
+            "default": _flag_default("features", "chat_user_memory", True),
             "hint": (
                 "Web chat on the kai-agent provider remembers its user between "
-                "conversations: the agent proposes a note, nothing is saved until "
-                "the user approves it, and approved notes load into every later "
-                "conversation. OFF by default. Requires a Postgres-backed instance "
-                "and agent profiles. Turning it off keeps saved notes and stops "
-                "using them."
+                "conversations: the agent saves a note automatically, the user can "
+                "undo or edit it, and saved notes load into that user's own later "
+                "conversations, never a shared one or one started without memory. "
+                "Each user can choose to be asked before a note is saved or turn "
+                "memory off for themselves. ON by default. Requires a Postgres-backed "
+                "instance and agent profiles. Turning it off keeps saved notes and "
+                "stops using them."
             ),
         },
         "graph_merge_tools": {
@@ -13589,18 +13601,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "https://vertexaisearch.cloud.google.com/oauth-redirect."
             ),
         },
-        "allow_query_param_token": {
-            "kind": "bool",
-            "default": _flag_default("mcp", "allow_query_param_token", False),
-            "hint": (
-                "Accept an MCP access token in the `?token=` query string as "
-                "well as the Authorization header. OFF by default (audit "
-                "follow-up) — a URL travels through proxy logs, browser history "
-                "and Referer headers (CWE-598). Turn it on only for a client "
-                "that genuinely cannot set the Authorization header; every "
-                "connection snippet Agnes hands out is header-based already."
-            ),
-        },
         "refresh_reuse_ends_grant": {
             "kind": "bool",
             "default": _flag_default("mcp", "refresh_reuse_ends_grant", False),
@@ -13699,18 +13699,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "so users are not shown a setup path that cannot work for them. UI "
                 "only — the MCP protocol endpoints keep serving in-network clients "
                 "regardless."
-            ),
-        },
-        "source_url_runtime_enforce": {
-            "kind": "bool",
-            "default": _flag_default("mcp", "source_url_runtime_enforce", True),
-            "hint": (
-                "Enforce the scheme/literal-IP half of the url policy every time an "
-                "http/sse MCP source is dialed with a credential, not only when it is "
-                "configured. On by default. A source listed as would_refuse in "
-                "the url_policy_verdict column of the MCP source list fails at call "
-                "time; fix its url. Private, loopback and hostname urls are not "
-                "affected. Turning this off restores the unenforced behaviour."
             ),
         },
     },
@@ -14699,19 +14687,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "absence of a marker. Organization and Verified are unaffected."
             ),
         },
-        "auto_share_admin_uploads": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Share a collection an admin creates in the Library with the "
-                "Everyone group at creation, so admin uploads are visible to "
-                "the whole workspace with no manual share step. The grant is "
-                "an ordinary Everyone grant — revocable per collection in the "
-                "Share dialog. Off by default: turning it on changes only "
-                "collections created afterwards. Non-admin uploads and chat "
-                "file drops stay private."
-            ),
-        },
         "rail_bands": {
             "kind": "bool",
             "default": False,
@@ -14785,15 +14760,14 @@ def _declared_boolean_fields() -> frozenset[str]:
     returns ``"***"``, the UI's bool renderer coerces with ``!!value``, and
     ``!!"***"`` is ``true``: an operator who turned a switch OFF sees it ON and
     the next "Save section" posts ``true``, silently undoing what they did.
-    That is exactly what happened to ``mcp.allow_query_param_token``, whose
-    name contains the substring "token" (Devin Review on #1183).
+    That is exactly what happened to a boolean whose name contained the
+    substring "token" (Devin Review on #1183).
 
     Derived from the registry rather than an allowlist so a future boolean is
     covered without anyone remembering this failure mode. Both registries feed
     it: the ``_KNOWN_FIELDS`` panel declarations AND the ``SWITCHES`` registry
     — a bool switch whose leaf name carries a redactor substring (e.g.
-    ``auth.keboola.allow_token_header`` / ``mcp.allow_query_param_token``, both
-    matching "token") would otherwise render as ``***`` on the settings screen,
+    ``auth.keboola.allow_token_header``, matching "token") would otherwise render as ``***`` on the settings screen,
     the same failure mode this guards against.
     """
     from_known = {
@@ -27302,7 +27276,6 @@ class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
-    admin_uploads_shared: bool = False
     sources: list[DataSourceCard]
 
 
@@ -27450,7 +27423,6 @@ def get_data_sources_overview(
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
-    from app.switches import switch_value
     from app.web.source_state import source_inventory
 
     inventory = source_inventory(user=user)
@@ -27458,7 +27430,6 @@ def get_data_sources_overview(
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
-        admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

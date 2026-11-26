@@ -30,7 +30,7 @@ export const seededDraft = (question: string, draft: string) =>
   startsWithQuestion(draft, question) ? null : withLinkedQuestion(question, draft)
 
 export const handoffSends = (ask: HomeAsk | null, chatId: string | null, draft: string) => {
-  if (!ask) return false
+  if (!ask || ask.draft) return false
   const handedOff = ask.session != null && ask.session === chatId
   return (chatId === null || handedOff) && (draft === '' || ask.send)
 }
@@ -84,7 +84,8 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
     latest.current.settled(autoSend && !!ask?.text)
     if (ask) {
       if (ask.about) setAbout({ about: ask.about, text: ask.text })
-      if (ask.text && !autoSend) setValue(withLinkedQuestion(ask.text, value))
+      if (ask.text && !autoSend)
+        setValue(withLinkedQuestion(ask.draft ? `${ask.text} ` : ask.text, value))
       if (ask.files > 0) {
         void takeHomeFiles(mountedAt, ask.slot).then((files) => {
           const { addFiles, submit } = latest.current

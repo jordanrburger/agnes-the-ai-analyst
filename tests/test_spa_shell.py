@@ -1703,13 +1703,18 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
     assert get("named-agent").status_code == 200
 
 
-@pytest.mark.parametrize(("focus", "expected"), [(True, "home"), (False, "page")])
-def test_page_skeleton_uses_the_home_outline_only_with_the_one_column_layout(
+@pytest.mark.parametrize(("focus", "expected"), [(True, "home"), (False, "home-classic")])
+def test_page_skeleton_matches_the_home_layout_in_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, focus: bool, expected: str
 ) -> None:
     skeletons = tmp_path / "page-skeleton.json"
     skeletons.write_text(
-        json.dumps({"routes": {"/dashboard": "home"}, "kinds": {"page": "page", "home": "home"}}),
+        json.dumps(
+            {
+                "routes": {"/dashboard": "home"},
+                "kinds": {"page": "page", "home": "home", "home-classic": "home-classic"},
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)

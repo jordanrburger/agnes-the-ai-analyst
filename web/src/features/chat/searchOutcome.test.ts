@@ -240,11 +240,15 @@ describe('ask about chosen files', () => {
     const doc = (name: string) => ({
       key: name,
       fileId: `cf_${name}`,
+      collectionId: 'col_1',
+      passage: '',
       name,
       url: null,
       snippet: '',
       nameOnly: false,
       folder: '',
+      collectionSlug: '',
+      collection: '',
     })
     expect(chosenFilesContext([doc('a.docx'), doc('b.pdf')])).toEqual({
       title: '2 chosen files',
@@ -279,5 +283,18 @@ describe('ask about chosen files', () => {
         .slice(0, -1)
         .every((name) => name.endsWith('.pdf')),
     ).toBe(true)
+  })
+})
+
+describe('chosen files in the message box', () => {
+  it('stay attached however the person rewrites the question', async () => {
+    const { aboutFor } = await import('./composerContext')
+    const about = {
+      text: 'About these files:',
+      about: { kind: 'documents' as const, title: '2 chosen files', files: ['a.docx', 'b.pdf'] },
+    }
+    expect(aboutFor({ run: null, about }, 'Compare the fees')).toBe(about)
+    const meeting = { text: 'Brief me', about: { kind: 'meeting' as const, title: 'Standup' } }
+    expect(aboutFor({ run: null, about: meeting }, 'Something else')).toBeNull()
   })
 })

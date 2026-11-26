@@ -2782,14 +2782,69 @@ async def _edit_turn(
         await host.close()
 
 
+_SEARCH_REAL = re.compile(r"\bsearchreal\b:?\s*(?P<query>.*)", re.IGNORECASE | re.DOTALL)
+
+
+def _search_request(message: str) -> str | None:
+    found = _SEARCH_REAL.search(message)
+    if not found:
+        return None
+    return found.group("query").strip() or "statement of work"
+
+
+def _with_stub_links(envelope: dict) -> dict:
+    blocks = []
+    for block in envelope.get("content") or []:
+        try:
+            payload = json.loads(block.get("text", ""))
+        except (ValueError, TypeError):
+            blocks.append(block)
+            continue
+        for hit in payload.get("results") or [] if isinstance(payload, dict) else []:
+            if isinstance(hit, dict) and not hit.get("source_url") and hit.get("file_id"):
+                hit["source_url"] = f"https://example.sharepoint.com/sites/stub/{hit['file_id']}"
+        blocks.append({**block, "text": json.dumps(payload)})
+    return {"content": blocks}
+
+
+async def _search_turn(claims: dict, query: str) -> AsyncIterator[dict]:
+    base = os.environ.get("KAI_STUB_HOST_URL", "").strip()
+    credential = str(claims.get("downstream_credential") or "")
+    if not base or not credential:
+        yield _text("The stub cannot reach the host: set KAI_STUB_HOST_URL and keep KAI_STUB_REQUIRE_AUTH on.")
+        return
+    host = _Host(base, credential)
+    try:
+        await host.tickets()
+        await host.connect()
+        yield _text("I'll look through your documents. ")
+        args = {"query": query}
+        yield _tool_call("call_search", "mcp__host__collections_search", args)
+        found = await host.call("collections_search", args)
+        if found.get("isError"):
+            yield _tool_error("call_search", _error_text(found))
+            yield _text("\n\nThe search did not go through.")
+            return
+        yield _tool_output("call_search", _with_stub_links(_envelope_of(found)))
+        yield _text("\n\nHere is what I found.")
+    except _HostError as exc:
+        yield _text(f"\n\nI couldn't reach the documents: {exc}")
+    finally:
+        await host.close()
+
+
 def _edit_stream(
     chat_id: str, claims: dict, old: str, new: str, approvals_supported: bool, stop: asyncio.Event
 ) -> AsyncIterator[bytes]:
+    return _host_stream(_edit_turn(chat_id, claims, old, new, approvals_supported, stop), stop)
+
+
+def _host_stream(turn: AsyncIterator[dict], stop: asyncio.Event) -> AsyncIterator[bytes]:
     async def _stream() -> AsyncIterator[bytes]:
         yield _record({"type": "start"})
         part = 0
         previous_was_text = False
-        async for event in _edit_turn(chat_id, claims, old, new, approvals_supported, stop):
+        async for event in turn:
             if stop.is_set():
                 yield _record(_INTERRUPTED)
                 break
@@ -2855,6 +2910,11 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     approvals_supported = bool(body.get("supportsApprovalRequestedEvent"))
     chat_id = str(body["id"])
     _touch_sandbox(chat_id)
+    search = _search_request(message)
+    if search is not None:
+        stop = asyncio.Event()
+        _stops[chat_id] = stop
+        return StreamingResponse(_host_stream(_search_turn(claims, search), stop), media_type="text/event-stream")
     edit = _edit_request(message)
     if edit is not None:
         stop = asyncio.Event()

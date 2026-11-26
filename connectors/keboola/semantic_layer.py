@@ -692,8 +692,21 @@ def _enumerate_master_sources() -> list[dict]:
     return sources
 
 
+def _stored_source_config(source_ref: str | None) -> dict:
+    from src.repositories import semantic_source_repo
+
+    source_id = semantic_source_id(source_ref) if source_ref else LEGACY_CREDENTIALS_SOURCE_ID
+    return (semantic_source_repo().get(source_id) or {}).get("config") or {}
+
+
+def _source_model_filter(source_ref: str | None):
+    from src.semantic.model_filter import model_filter
+
+    return model_filter(_stored_source_config(source_ref))
+
+
 def _store_ossie_documents(
-    documents: list[str], *, source: str, source_ref: str | None
+    documents: list[str], *, source: str, source_ref: str | None, filtered: bool = False
 ) -> tuple[list[tuple[str, dict]], str | None]:
     import hashlib
     from datetime import datetime
@@ -707,6 +720,8 @@ def _store_ossie_documents(
         stored_upstream_ids,
         upstream_ids,
     )
+    from src.semantic.projection import prune_dropped_tables
+    from src.semantic.projection import prune_model as prune_projected_model
     from src.semantic.prune_notice import notify_prune_skipped
 
     repo = semantic_model_repo()
@@ -716,6 +731,7 @@ def _store_ossie_documents(
     existing_by_slug = {m["slug"]: m for m in existing_rows}
     keep_slugs: list[str] = []
     parsed_documents: list[tuple[str, dict]] = []
+    replaced: list[tuple[dict, dict]] = []
     any_invalid = False
     valid: list[tuple[str, Any, str, str]] = []
 
@@ -757,6 +773,8 @@ def _store_ossie_documents(
         if existing is not None and existing.get("content_hash") == content_hash:
             continue
 
+        if existing is not None and isinstance(existing.get("document_json"), dict) and result.parsed is not None:
+            replaced.append((existing["document_json"], result.parsed))
         release_repurposed_access(existing, result.parsed, model_id, stored_upstreams, incoming_upstreams)
         repo.upsert(
             id=model_id,
@@ -782,7 +800,7 @@ def _store_ossie_documents(
             "skipping the prune so the stored models keep their rows, package links and grants.",
             source_ref,
         )
-    elif not documents and existing_by_slug:
+    elif not documents and existing_by_slug and not filtered:
         skipped_reason = "The Metastore returned no documents."
         logger.warning(
             "Keboola semantic layer: the Metastore returned no documents for source %s while %d stored "
@@ -791,9 +809,21 @@ def _store_ossie_documents(
             len(existing_by_slug),
         )
     else:
+        dropped = [
+            m["document_json"]
+            for m in existing_rows
+            if m.get("sync_mode") != "detached"
+            and m["slug"] not in keep_slugs
+            and isinstance(m.get("document_json"), dict)
+        ]
         repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
         if documents:
             prune_orphan_model_grants(source, source_ref)
+        if filtered:
+            for document in dropped:
+                prune_projected_model(document, source=source, source_ref=source_ref)
+            for previous, current in replaced:
+                prune_dropped_tables(previous, current, source=source, source_ref=source_ref)
     if skipped_reason:
         notify_prune_skipped(
             source,
@@ -813,6 +843,7 @@ def _sync_one_source(
     prune_scope_refs: set | None = None,
     seen_project_keys: set[tuple[str, Any]] | None = None,
     expected_project: tuple[Any, str] | None = None,
+    skip_manual_only: bool = False,
 ) -> dict:
     """Fetch ONE Keboola project's semantic layer (Metastore) and upsert it
     into Agnes's metric_definitions / glossary_terms tables, pruning stale
@@ -852,6 +883,17 @@ def _sync_one_source(
     from src.repositories import table_registry_repo
 
     scope_refs: set = set(prune_scope_refs) if prune_scope_refs is not None else {source_ref}
+
+    if skip_manual_only:
+        from src.semantic.model_filter import sync_interval_hours
+
+        if sync_interval_hours(_stored_source_config(source_ref)) == 0:
+            return {
+                "status": "ok",
+                **_empty_counters(),
+                "source_ref": source_ref,
+                "skipped_reason": "Manual sync only.",
+            }
 
     storage_client = KeboolaStorageClient(url=url, token=token)
     # A Storage API outage during the master-token preflight must abort with a
@@ -976,8 +1018,12 @@ def _sync_one_source(
             "source_ref": source_ref,
         }
 
+    from src.semantic.model_filter import split_documents
+
+    split = split_documents(ossie_documents, _source_model_filter(source_ref))
+    ossie_documents = split.kept
     parsed_documents, prune_skipped = _store_ossie_documents(
-        ossie_documents, source="keboola_metastore", source_ref=source_ref
+        ossie_documents, source="keboola_metastore", source_ref=source_ref, filtered=split.changed
     )
 
     # `_store_ossie_documents` logs-and-drops any single composed document
@@ -1017,7 +1063,11 @@ def _sync_one_source(
     for doc in projected:
         merged["semantic_model"].extend(doc.get("semantic_model") or [])
     report = project_document(
-        merged, source="keboola_metastore", source_ref=source_ref, safe_prune=True, partial=partial_composition
+        merged,
+        source="keboola_metastore",
+        source_ref=source_ref,
+        safe_prune=not split.definitions_removed,
+        partial=partial_composition,
     )
 
     # `unresolved_tables` is a plain fact for the admin Semantic layer page: the
@@ -1145,6 +1195,8 @@ def _aggregate_sources(sources: list[dict]) -> dict:
 def sync_semantic_layer(
     keboola_url: str | None = None,
     keboola_token: str | None = None,
+    *,
+    skip_manual_only: bool = False,
 ) -> dict:
     """Sync every configured Keboola project's semantic layer (Metastore) into
     Agnes's metric_definitions / glossary_terms tables.
@@ -1172,7 +1224,7 @@ def sync_semantic_layer(
     whole run.
     """
     if keboola_url and keboola_token:
-        result = _sync_one_source(keboola_url, keboola_token, None, adopt_null=True)
+        result = _sync_one_source(keboola_url, keboola_token, None, adopt_null=True, skip_manual_only=skip_manual_only)
         return _aggregate_sources([_as_source_entry(None, None, result)])
 
     master_sources = _enumerate_master_sources()
@@ -1193,6 +1245,7 @@ def sync_semantic_layer(
                     # connection may claim them.
                     adopt_null=connection_id == default_id,
                     seen_project_keys=seen_project_keys,
+                    skip_manual_only=skip_manual_only,
                     expected_project=(
                         (source["project_id"], source["project_name"]) if source.get("project_id") is not None else None
                     ),
@@ -1255,6 +1308,7 @@ def sync_semantic_layer(
         adopt_null=True,
         prune_scope_refs={None, default_id},
         expected_project=expected_project,
+        skip_manual_only=skip_manual_only,
     )
     return _aggregate_sources([_as_source_entry(default_id, default_conn["name"] if default_conn else None, result)])
 

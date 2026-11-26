@@ -356,19 +356,6 @@ auth:
 #   # clients regardless. See docs/DEPLOYMENT.md. Env override:
 #   # AGNES_MCP_CONNECTOR_UI_ENABLED.
 #   connector_ui_enabled: true
-#
-#   # Accept the MCP bearer token as a `?token=` query parameter on the SSE
-#   # transport (/api/mcp/sse), for a legacy client that cannot set the
-#   # Authorization header on a GET. OFF by default (#1656 audit follow-up):
-#   # a token in the query string is captured by every request-logging
-#   # intermediary — reverse proxy, uvicorn access log, SIEM — and by browser
-#   # history (CWE-598). Prefer the Authorization header; every connection
-#   # snippet Agnes hands out (/mcp-connect) is header-based already. Turn
-#   # this on only for a documented client that genuinely cannot send a
-#   # header — Agnes still logs a one-time warning naming the exposure the
-#   # first time the fallback is actually used. Env override:
-#   # AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN.
-#   allow_query_param_token: false
 
 # --- Access control (optional) ---
 # access:
@@ -511,8 +498,10 @@ auth:
 #                          # analyst corpus the platform-wide
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
 #                          # applies and the tighter of the two wins.
-#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
-#                          # analyst corpus is walked one session at a time
+#   max_concurrent: 8      # in-flight LLM calls per corpus. On Postgres the
+#                          # analyst corpus runs at most a third of the API
+#                          # process's connection pool in workers (each may
+#                          # hold two connections); DuckDB walks it serially
 #   sensitivity:
 #     enabled: false
 #     provider: builtin
@@ -731,13 +720,6 @@ auth:
 # yaml/admin-overlay only.
 # library:
 #   show_unverified_trust: true      # 'Community' marker on unverified Store items
-#   auto_share_admin_uploads: true   # collections an ADMIN creates in the Library are
-#                                    # granted to Everyone at creation (workspace-visible
-#                                    # with no manual share step; still revocable per
-#                                    # collection in the share dialog). Default false —
-#                                    # an upgrade never changes who sees data. Analyst
-#                                    # uploads and chat file drops stay private. Env:
-#                                    # AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS
 #   rail_bands: true                 # Draw Marketplace, Data Packages and Memory as their
 #                                    # own rail rows beside Library. Default false — the
 #                                    # three sections stay reachable at /library?scope=

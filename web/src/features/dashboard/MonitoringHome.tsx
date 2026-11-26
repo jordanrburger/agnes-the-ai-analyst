@@ -1105,7 +1105,6 @@ export function MonitoringHome({
     ),
     status: (
       <>
-        {brief.isPending && <StateView state="loading" message="Loading monitoring assessments" />}
         {brief.isError && (
           <SectionFailed
             title="Monitoring assessments couldn’t be loaded"

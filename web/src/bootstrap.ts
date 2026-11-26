@@ -296,6 +296,7 @@ export const BootstrapSchema = z.object({
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
+      agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
@@ -311,7 +312,6 @@ export const BootstrapSchema = z.object({
       sharepoint_site_registration: z.boolean().optional(),
       connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
-      computer_site_link: z.boolean().optional(),
       better_search: z.boolean().optional(),
     })
     .optional(),
@@ -321,6 +321,7 @@ export const BootstrapSchema = z.object({
   chat_merge_follow_ups: z.boolean().optional(),
   chat_quick_choices: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
+  chat_decision_offers: z.boolean().optional(),
   chat_message_max_chars: z.number().int().positive().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z

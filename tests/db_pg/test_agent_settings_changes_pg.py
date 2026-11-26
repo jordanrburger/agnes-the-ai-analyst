@@ -700,6 +700,36 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
 
 
+def test_the_monthly_default_falls_back_to_the_2nd_only_where_the_schedule_is_stored_in_utc(settings_world):
+    from src.repositories import agent_schedules_repo, personal_agent_settings_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+
+    def monthly(name: str, cron: str, patch_zone: str | None):
+        routine = {"name": name, "schedule_local": cron, "prompt": "Report.", "enabled": True}
+        patch = {"schedules": [routine]}
+        if patch_zone:
+            patch["timezone"] = patch_zone
+        return _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
+
+    def stored(name: str) -> tuple[str, str | None]:
+        rows = {r["name"]: r for r in agent_schedules_repo().list_for_agent(world.agent_id)}
+        return rows[name]["schedule"], rows[name]["timezone"]
+
+    kept = monthly("Monthly local", "cron 0 9 1 * *", "Pacific/Auckland")
+    assert kept.status_code in (200, 201) and kept.json()["status"] == "applied", kept.text
+    assert stored("Monthly local") == ("cron 0 9 1 * *", "Pacific/Auckland")
+
+    personal_agent_settings_repo().update("owner1", timezone="Pacific/Auckland")
+    refused = monthly("Monthly", "cron 0 9 1 * *", None)
+    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "invalid_schedule", refused.text
+    second = monthly("Monthly", "cron 0 9 2 * *", None)
+    assert second.status_code in (200, 201) and second.json()["status"] == "applied", second.text
+    schedule, zone = stored("Monthly")
+    assert zone is None and schedule.split()[3] == "1"
+
+
 def _proposed_tone(world, session, tone):
     proposed = _chat(world, session, "post", PATH, json={"patch": {"tone": tone}})
     assert proposed.status_code == 201 and proposed.json()["status"] == "pending", proposed.text
@@ -811,6 +841,73 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
     assert change["status"] == "applied", change
     [row] = agent_schedules_repo().list_for_agent(world.agent_id)
     assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")
+
+
+def _conversational_agent(world, key: str, **terms):
+    from app.api.broker import _mint_identity_jwt
+
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(_live_turn(world).id)),
+        json={"key": key, **terms},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _opening(conversation_id: str) -> list[str]:
+    from src.repositories import chat_message_repo
+
+    return [m.content for m in chat_message_repo().list_recent_messages(conversation_id, limit=10)]
+
+
+def test_a_new_agent_opens_ready_and_an_agent_with_open_setup_stops_asking(settings_world):
+    from src.agent_chat_setup.check_before import with_check_before
+    from src.agent_chat_setup.opening import NO_CHECK_SAVED, SETUP_WITHDRAWN, setup_turn_note
+    from src.repositories import agents_repo
+
+    world = settings_world
+    earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
+    checked_earlier = _conversational_agent(world, "checked-earlier", name="Scout", check_before="outside")
+    assert "```setup_choices" in setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
+
+    world.flags["agent_opens_ready"] = True
+    earlier_note = setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
+    assert SETUP_WITHDRAWN.strip() in earlier_note and NO_CHECK_SAVED in earlier_note
+    checked_note = setup_turn_note(checked_earlier["agent_id"], checked_earlier["conversation_id"])
+    assert SETUP_WITHDRAWN.strip() in checked_note and NO_CHECK_SAVED not in checked_note
+
+    plain = _conversational_agent(world, "plain", name="Pipeline Watch")
+    [opening] = _opening(plain["conversation_id"])
+    assert "Pipeline Watch" in opening and "```setup_choices" not in opening
+    plain_note = setup_turn_note(plain["agent_id"], plain["conversation_id"])
+    assert NO_CHECK_SAVED in plain_note and SETUP_WITHDRAWN.strip() not in plain_note
+    assert setup_turn_note(plain["agent_id"], "another-conversation") == ""
+    agents_repo().update(plain["agent_id"], system_prompt=with_check_before("", "outside"))
+    assert setup_turn_note(plain["agent_id"], plain["conversation_id"]) == ""
+
+    greeted = _conversational_agent(
+        world, "greeted", name="Churn Watch", instructions="Watch churn every week.", greeting="I watch your churn."
+    )
+    assert _opening(greeted["conversation_id"]) == ["I watch your churn."]
+
+
+def test_an_ask_card_says_whether_the_person_chose_the_level(settings_world):
+    from app.api import agent_settings_level as level
+    from app.api.agent_settings_changes import WAIT_REASONS
+    from src.repositories import user_preferences_repo
+
+    world = settings_world
+    world.flags["approval_levels"] = True
+
+    def reason(tone: str) -> str:
+        return _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": tone}}).json()["reason"]
+
+    assert reason("formal") == WAIT_REASONS[level.ASK_LEVEL]
+    world.flags["agent_opens_ready"] = True
+    assert reason("playful") == WAIT_REASONS[level.ASK_DEFAULT]
+    user_preferences_repo().set_approval_level("owner1", "ask")
+    assert reason("friendly") == WAIT_REASONS[level.ASK_LEVEL]
 
 
 def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(settings_world, tmp_path):

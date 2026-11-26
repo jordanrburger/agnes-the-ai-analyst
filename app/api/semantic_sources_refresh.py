@@ -94,6 +94,7 @@ from src.audit_helpers import log_safe
 from src.corporate_memory.external_kb import kai_connection_id, sync_kai_memory
 from src.repositories import semantic_source_repo
 from src.semantic.adapters import unconfigured_reason
+from src.semantic.model_filter import not_due_reason
 from src.semantic.legacy_migration import (
     claim_source_for_import,
     duplicate_upstream_reason,
@@ -265,6 +266,7 @@ def _run_sweep() -> dict[str, Any]:
     skipped_not_configured = 0
     skipped_running = 0
     skipped_duplicate_project = 0
+    skipped_not_due = 0
     results: list[dict[str, Any]] = []
 
     for source in sources:
@@ -276,6 +278,11 @@ def _run_sweep() -> dict[str, Any]:
         if source.get("enabled") is False:
             skipped_disabled += 1
             results.append({"id": source_id, "name": name, "status": "skipped_disabled"})
+            continue
+        not_due = not_due_reason(source)
+        if not_due:
+            skipped_not_due += 1
+            results.append({"id": source_id, "name": name, "status": "skipped_not_due", "hint": not_due})
             continue
 
         # Single-flight against the OTHER writer of this source's rows (the
@@ -393,6 +400,7 @@ def _run_sweep() -> dict[str, Any]:
         "skipped_not_configured": skipped_not_configured,
         "skipped_running": skipped_running,
         "skipped_duplicate_project": skipped_duplicate_project,
+        "skipped_not_due": skipped_not_due,
         "migrated": migrated,
         "sources": results,
     }
@@ -408,6 +416,7 @@ class SemanticSourcesRefreshResult(BaseModel):
     skipped_not_configured: int = 0
     skipped_running: int = 0
     skipped_duplicate_project: int = 0
+    skipped_not_due: int = 0
     migrated: list[str] = Field(default_factory=list)
     sources: list[dict[str, Any]] = Field(default_factory=list)
 

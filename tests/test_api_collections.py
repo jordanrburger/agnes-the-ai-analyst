@@ -2734,6 +2734,93 @@ class TestFilePreview:
         assert body["next_offset"] == _PREVIEW_MAX_CHARS
         assert body["total_chars"] == _PREVIEW_MAX_CHARS + 5000
 
+    def test_find_moves_the_page_to_the_passage_and_marks_it(self, seeded_app):
+        from app.api.collections import _PREVIEW_MAX_CHARS
+
+        cid = self._collection(seeded_app, "Preview Find")
+        body_text = ("filler line\n" * 3000) + "The renewal fee is\n  40 000 EUR per year.\n" + ("tail\n" * 50)
+        fid = self._upload(seeded_app, cid, "sow.md", body_text.encode(), "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "the RENEWAL fee is 40 000 eur"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["offset"] > 0
+        assert len(body["text"]) <= _PREVIEW_MAX_CHARS
+        match = body["match"]
+        assert body["text"][match["start"] : match["end"]].startswith("The renewal fee is")
+        assert body["text"][match["start"] : match["end"]].endswith("40 000 EUR")
+        assert match["start"] > 0
+
+    def test_find_counts_the_match_in_utf16_and_respects_a_small_limit(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Emoji")
+        body_text = "Intro 😀😀 line\n" + ("pad\n" * 200) + "The renewal fee is 40 000 EUR.\n"
+        fid = self._upload(seeded_app, cid, "emoji.md", body_text.encode(), "text/markdown")
+
+        def preview(**params):
+            return (
+                seeded_app["client"]
+                .get(
+                    f"/api/collections/{cid}/files/{fid}/preview",
+                    params={"find": "renewal fee is 40 000 EUR", **params},
+                    headers=_auth(seeded_app["admin_token"]),
+                )
+                .json()
+            )
+
+        whole = preview(limit=50_000)
+        units = whole["text"].encode("utf-16-le")
+        match = whole["match"]
+        assert units[match["start"] * 2 : match["end"] * 2].decode("utf-16-le") == "renewal fee is 40 000 EUR"
+
+        small = preview(limit=40)
+        assert small["match"]["start"] <= small["match"]["end"] <= len(small["text"])
+
+    def test_find_highlights_a_passage_whose_spacing_crosses_a_search_window(self, seeded_app):
+        from app.api.collections import _LOCATE_WINDOW_CHARS
+
+        cid = self._collection(seeded_app, "Preview Find Window Edge")
+        lead = "x" * (_LOCATE_WINDOW_CHARS - 20)
+        body_text = lead + "Renewal fee" + " " * 1660 + "applies.\nRenewal fee applies again.\n" + "tail\n" * 50
+        fid = self._upload(seeded_app, cid, "report.txt", body_text.encode(), "text/plain")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "renewal fee applies"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        match = body["match"]
+        marked = body["text"][match["start"] : match["end"]]
+        assert marked.startswith("Renewal fee")
+        assert marked.endswith("applies")
+        assert body["offset"] + match["start"] == len(lead)
+
+    def test_find_that_is_not_there_changes_nothing(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Miss")
+        fid = self._upload(seeded_app, cid, "notes.md", b"short body", "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "nowhere in this file"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["text"] == "short body"
+        assert body["offset"] == 0
+        assert "match" not in body
+
     def test_preview_without_params_is_the_modal_contract(self, seeded_app):
         """The modal sends no query string and must see exactly what it
         always saw — plus the paging fields, which it ignores."""
@@ -3385,132 +3472,6 @@ class TestListingPastTheRepoCap:
         items = resp.json()["items"]
         assert len(items) == self._FILLER + 1
         assert target in {item["id"] for item in items}
-
-
-class TestAutoShareAdminUploads:
-    """`library.auto_share_admin_uploads` — admin Library uploads land already
-    shared to Everyone (opt-in per instance, default off).
-
-    Scope is deliberately narrow: only the `POST /api/collections` path and
-    only admin creators. Analyst uploads stay private-by-default, and an
-    admin's casual chat drop (`create_single_file_artefact`) must never
-    auto-publish.
-    """
-
-    def _everyone_grant_exists(self, corpus_id: str) -> bool:
-        from src.repositories.resource_grants import ResourceGrantsRepository
-        from src.repositories.user_groups import UserGroupsRepository
-
-        conn = get_system_db()
-        try:
-            grp = UserGroupsRepository(conn).get_by_name("Everyone")
-            assert grp, "Everyone group must be seeded"
-            return ResourceGrantsRepository(conn).has_grant([grp["id"]], "collection", corpus_id)
-        finally:
-            conn.close()
-
-    def test_flag_on_admin_upload_is_shared_to_everyone(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Company Docs"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "workspace"
-        assert self._everyone_grant_exists(body["id"])
-        # The point of the flag: an analyst in Everyone sees the upload with
-        # no manual share step.
-        _seed_everyone_membership("analyst1")
-        listed = c.get("/api/collections", headers=_auth(seeded_app["analyst_token"]))
-        assert listed.status_code == 200, listed.text
-        assert body["id"] in {r["id"] for r in listed.json()["items"]}
-
-    def test_flag_on_non_admin_upload_stays_private(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Analyst Notes"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "private"
-        assert not self._everyone_grant_exists(body["id"])
-
-    def test_flag_off_admin_upload_stays_private(self, seeded_app):
-        # Default off: a routine upgrade must not change what admin uploads
-        # are visible to anyone.
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Still Private"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "private"
-        assert not self._everyone_grant_exists(body["id"])
-
-    def test_flag_on_chat_drop_by_admin_stays_private(self, seeded_app, monkeypatch):
-        # Guard: the chat-upload path creates artifacts through
-        # create_single_file_artefact, which the auto-share hook must not
-        # touch — an admin's ad-hoc chat file is not an artifact.
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        from app.corpus_ingest import create_single_file_artefact
-
-        created = create_single_file_artefact(owner_id="admin1", filename="note.txt", data=b"hello")
-        assert created is not None
-        assert not self._everyone_grant_exists(created["collection"]["id"])
-
-    def test_flag_on_restricted_principal_stays_private(self, seeded_app, monkeypatch):
-        # A restricted principal (co-session / agent-session) is never an
-        # admin — the helper must refuse via the explicit PRINCIPAL_TYPES
-        # seam (app/auth/session_principal.py), not via an accidental
-        # TypeError on `user["id"]`.
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        from app.api.collections import _maybe_auto_share_admin_upload
-        from app.auth.session_principal import AgentPrincipal
-
-        principals = [
-            AgentPrincipal(
-                session_id="s2",
-                agent_id="agent1",
-                owner_user_id="admin1",
-                owner_email="admin@test.com",
-                intersection={},
-            ),
-        ]
-        for principal in principals:
-            assert _maybe_auto_share_admin_upload("col_whatever", principal) == "private"
-
-    def test_flag_on_grant_write_failure_leaves_create_ok_and_private(self, seeded_app, monkeypatch):
-        # Fail-closed branch must actually execute: a broken grant write may
-        # not fail the create — the collection lands private and the
-        # response says so.
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-
-        def _boom():
-            raise RuntimeError("grants backend down")
-
-        import src.repositories as repos
-
-        monkeypatch.setattr(repos, "resource_grants_repo", _boom)
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Grant Write Down"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "private"
-        # _everyone_grant_exists reads through the repository classes
-        # directly, so the factory monkeypatch does not blind this assert.
-        assert not self._everyone_grant_exists(body["id"])
 
 
 class TestSourceManagedCollections:

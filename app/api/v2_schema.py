@@ -10,6 +10,7 @@ from app.auth.dependencies import get_current_user, _get_db
 from src.db import _open_duckdb
 from src.audit_helpers import identity_for_audit, client_kind_from_user
 from src.rbac import can_access_table
+from src.data_package_quality import table_quality
 from src.access_policy import PolicyError, PolicyIdentityUnresolvable, effective_schema, policy_cache_identity
 from app.api.v2_cache import TTLCache
 from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
@@ -495,6 +496,9 @@ def schema(
     resource = f"table:{table_id}"[:256]
     try:
         result = build_schema(conn, user, table_id, bq=bq)
+        quality = table_quality(table_id, user, conn)
+        if quality:
+            result = {**result, "quality": quality}
         try:
             audit_repo().log(
                 user_id=identity_for_audit(user)[0],

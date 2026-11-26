@@ -124,7 +124,7 @@ from src.models.client_sessions import (
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
-from src.models.company_decisions import CompanyDecision
+from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
@@ -387,6 +387,7 @@ from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -606,6 +607,7 @@ __all__ = [
     "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
+    "DecisionOffer",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -877,6 +879,7 @@ __all__ = [
     "UserAgentApprovalLevel",
     "UserAgentListing",
     "UserPreference",
+    "DailyBudgetTopup",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
     "AgentVoiceExtension",

@@ -1,7 +1,7 @@
 """data apps stop paused after
 
-Revision ID: 0668_data_apps_stop_paused_after
-Revises: 0667_facet_embeddings_per_model
+Revision ID: 0671_data_apps_stop_paused_after
+Revises: 0670_decision_offers
 Create Date: 2026-11-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0668_data_apps_stop_paused_after"
-down_revision: str | Sequence[str] | None = "0667_facet_embeddings_per_model"
+revision: str = "0671_data_apps_stop_paused_after"
+down_revision: str | Sequence[str] | None = "0670_decision_offers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

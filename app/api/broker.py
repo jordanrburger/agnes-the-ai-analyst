@@ -70,7 +70,6 @@ from app.auth.admin_routes import route_requires_session_token as _route_require
 from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.net import ssrf_safe_client
@@ -1067,8 +1066,6 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
-    if not foundation_mcp_enabled():
-        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
     outside_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
     outside_refused = await asyncio.to_thread(
         outside_text.refused_tool_calls, request.app, outside_session, await request.body()

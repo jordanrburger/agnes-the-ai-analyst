@@ -82,6 +82,13 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       }),
     searchKeys: ['v'],
   },
+  decision_offer: {
+    get: (api, p) =>
+      api.GET('/api/decision-offers/{offer_id}', path({ offer_id: p.offer_id ?? '' })),
+  },
+  decision_item: {
+    get: (api) => api.GET('/api/decision-offers'),
+  },
   directory_person: {
     get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
   },
@@ -440,6 +447,11 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
     return off ? { state: 'off', off } : { state: 'forbidden' }
   }
   return OPEN
+}
+
+export function pageOpens(bootstrap: Bootstrap, path: string): boolean {
+  const entry = routeEntryFor(bootstrap, path)
+  return !entry || featureGate(bootstrap, entry, path).state === 'open'
 }
 
 export function gateForStatus(
