@@ -3597,7 +3597,9 @@ def deployments_rollback(
     if not yes and not typer.confirm(f"Redeploy {slug} at the sha of deployment {deployment_id}? The app restarts."):
         raise typer.Abort()
     resp = api_post(
-        f"/api/data-apps/{slug}/deployments/{deployment_id}/rollback", json={"approve": True} if approve else {}
+        f"/api/data-apps/{slug}/deployments/{deployment_id}/rollback",
+        json={"approve": True} if approve else {},
+        timeout=_DEPLOY_REQUEST_TIMEOUT_S,
     )
     if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
         _not_found(slug)
@@ -3611,7 +3613,7 @@ def deployments_rollback(
     _print_deploy_check(body.get("deploy_check"))
     _print_tables_result(body.get("tables"))
     if resp.status_code == 202:
-        typer.echo("The app is still starting. Check `agnes app show` to see when it serves.")
+        typer.echo(f"The app is still starting. Run `agnes app readiness {slug}` to see when it answers.")
 
 
 class _AlertsGroup(TyperGroup):
