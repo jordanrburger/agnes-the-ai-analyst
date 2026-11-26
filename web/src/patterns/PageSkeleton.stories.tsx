@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { HOME_SHAPE_KEY, HOME_SIZES_KEY } from './homeShape'
 import { PageSkeleton, SkeletonBlock, SkeletonCards, SkeletonRows } from './PageSkeleton'
 
 const meta = {
@@ -32,6 +33,29 @@ export const DetailSingle: Story = {
 export const Home: Story = { args: { kind: 'home', label: 'Loading Home…' } }
 
 export const HomeClassic: Story = { args: { kind: 'home', classic: true, label: 'Loading Home…' } }
+
+export const HomeClassicStartHere: Story = {
+  args: { kind: 'home', classic: true, label: 'Loading Home…' },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'The classic Home skeleton when the last visit ended on Start here (remembered in `agnes.home.last`): the Start here column with its tiles, and the section that sat above it. The shell sets the same attributes with an inline script before first paint, so the first frame matches the page the person gets. Its sizes mirror `StartHere`, so a change there changes this too.',
+      },
+    },
+  },
+  beforeEach: () => {
+    window.localStorage.setItem(
+      HOME_SHAPE_KEY,
+      JSON.stringify({ kind: 'start', lead: ['numbers'], steps: ['ask', 'agent', 'pin'] }),
+    )
+    window.localStorage.setItem(HOME_SIZES_KEY, JSON.stringify({ 'numbers:cells': 2 }))
+    return () => {
+      window.localStorage.removeItem(HOME_SHAPE_KEY)
+      window.localStorage.removeItem(HOME_SIZES_KEY)
+    }
+  },
+}
 
 export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }
 

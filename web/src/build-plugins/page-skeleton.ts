@@ -142,7 +142,17 @@ async function render(server: ViteDevServer, kind: Kind): Promise<string> {
   const source = KIND_SOURCES[kind]
   const module = await server.ssrLoadModule(source.module)
   const component = module[source.component] as ComponentType
-  return renderToStaticMarkup(createElement(component, source.props))
+  const html = renderToStaticMarkup(createElement(component, source.props))
+  const script =
+    kind === 'home-classic'
+      ? ((await server.ssrLoadModule('/src/patterns/homeShape.ts')).HOME_SHAPE_SCRIPT as string)
+      : undefined
+  return script
+    ? html.replace(
+        /<div class="[^"]*page-skeleton__home--classic[^"]*"[^>]*>/,
+        (open) => `${open}<script>${script}</script>`,
+      )
+    : html
 }
 
 export function pageSkeletonHtml(): Plugin {
