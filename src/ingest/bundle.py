@@ -287,12 +287,17 @@ def _ingest_bundle_members(
     chunks_repo = corpus_chunks_repo()
     removed = [row for bucket in prior_by_key.values() for row in bucket]
     if removed:
-        from app.api.collections import _schedule_derived_purge, _sweep_facts_orphans_after_delete
+        from app.api.collections import (
+            _delete_file_grants,
+            _schedule_derived_purge,
+            _sweep_facts_orphans_after_delete,
+        )
 
         for row in removed:
             _schedule_derived_purge(corpus_id, row["id"])
             chunks_repo.delete_for_file(row["id"])
             cf_repo.delete(row["id"])
+            _delete_file_grants(row["id"])
         _sweep_facts_orphans_after_delete(trigger=f"bundle_member_removed:{file_id}")
 
     # Anchors are written LAST, now that any old row holding the same
