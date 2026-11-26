@@ -2158,6 +2158,33 @@ storing. Off, every step below behaves as described in the rest of this document
 
 Delivery without domains and conflict cards are separate parts of the same rollout.
 
+## Capture under Brain autopilot
+
+With `features.brain_autopilot` on, the signal pass (`src/corporate_memory/signal_pass.py`)
+keeps every `user_corrected` and `user_taught` signal it can ground in something the user
+said. Other kinds, and every kind with the switch off, are checked exactly as before.
+
+- **Quote matching.** A quote that fails the word-for-word check against the excerpt is
+  matched against every user turn of the whole conversation, the excerpt's first. Words are
+  compared case-folded with punctuation and quote marks removed, and a window of the turn
+  counts when its text is at least 90% similar to the quote (`FUZZY_QUOTE_RATIO`). The
+  stored `evidence_quote` is then the matching words of the user turn, not the model's
+  wording, so the re-read check in *Evidence a new prompt version no longer supports* finds
+  it, and that turn joins `evidence_turn_ids`.
+- **Fallback quote.** A quote that matches no user turn, or is under three words, is replaced
+  by the text of the signal's own user turn, whitespace collapsed and cut at a word boundary
+  to 400 characters (`MAX_FALLBACK_QUOTE_CHARS`). A short correction such as "No, is_bench."
+  is kept with its whole turn as the quote. The signal is dropped for its quote only when none
+  of its cited turns is a user turn.
+- **Empty statement.** An empty statement gets one more call (`memory_signal_repair`) with
+  the same excerpt and a stricter instruction appended to the system prompt
+  (`repair_instruction` in `signal_prompt.py`): what a user corrects or teaches is knowledge
+  even when short. It may still return an empty statement for a one-off detail of the task
+  or deal, a formatting preference, or table availability and access; only then is the
+  signal recorded as `dropped:empty_statement`.
+
+The number check (`unsupported_number`) and the 600-character limit still drop.
+
 ## Loop health and Impact (M6)
 
 `GET /api/memory/pipeline?days=7` (`agnes admin memory pipeline [--days N]
