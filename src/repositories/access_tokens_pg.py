@@ -113,12 +113,13 @@ class AccessTokenPgRepository:
             rows = conn.execute(sa.text(sql), {"agent_id": agent_id}).mappings().all()
         return [dict(r) for r in rows]
 
-    def revoke(self, token_id: str) -> None:
+    def revoke(self, token_id: str) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE personal_access_tokens SET revoked_at = :now WHERE id = :id"),
+            result = conn.execute(
+                sa.text("UPDATE personal_access_tokens SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL"),
                 {"now": datetime.now(UTC), "id": token_id},
             )
+        return bool(result.rowcount)
 
     def revoke_for_agent(self, agent_id: str) -> None:
         with self._engine.begin() as conn:
