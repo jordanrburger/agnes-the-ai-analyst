@@ -73,3 +73,16 @@ def test_judge_returns_the_verdict_and_none_on_a_model_error():
     assert SIGNAL["evidence_quote"] in fake.calls[0]["prompt"] and "ARR is annual" in fake.calls[0]["prompt"]
     assert judge(Fake(LLMFormatError("bad")), PROPOSAL) is None
     assert judge(Fake({"approve": "yes", "reason": "x"}), PROPOSAL) is None
+
+
+def test_an_organization_note_needs_no_card_only_under_autopilot(monkeypatch):
+    from app.chat import approval_policy
+    from src.corporate_memory import autopilot
+
+    org = {"scope": "organization", "content": "ARR excludes one-off fees."}
+    monkeypatch.setattr(autopilot, "autopilot_on", lambda: True)
+    assert approval_policy.autopilot_remember("remember", org)
+    assert not approval_policy.autopilot_remember("remember", {**org, "scope": "personal"})
+    assert not approval_policy.autopilot_remember("artifact_create", org)
+    monkeypatch.setattr(autopilot, "autopilot_on", lambda: False)
+    assert not approval_policy.autopilot_remember("remember", org)

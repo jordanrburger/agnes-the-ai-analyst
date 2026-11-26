@@ -12748,6 +12748,7 @@ class ChatManager:
         if grant_key is None:
             grant_key = (
                 (None if api else await self._private_artifact_grant(live, frame, engine))
+                or (None if api else await self._autopilot_remember_grant(frame, engine))
                 or (None if api else await self._app_agent_handoff_grant(live, frame, engine))
                 or (await self._live_level_grant(live, frame, engine))
             )
@@ -12862,6 +12863,19 @@ class ChatManager:
             logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
             return None
         return "private_artifact" if allowed else None
+
+    async def _autopilot_remember_grant(self, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool != approval_policy.REMEMBER_TOOL:
+            return None
+        try:
+            allowed = await asyncio.to_thread(
+                approval_policy.autopilot_remember, tool, approval_preview.arguments_of(frame)
+            )
+        except Exception:
+            logger.warning("brain autopilot remember check failed", exc_info=True)
+            return None
+        return "brain_autopilot_remember" if allowed else None
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)

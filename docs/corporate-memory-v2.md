@@ -2158,7 +2158,11 @@ storing. Off, every step below behaves as described in the rest of this document
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
-6. **Clearing a backlog.** `POST /api/memory/autopilot/runs` (admin, `{"limit"}` up to 200) and
+6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
+   without an approval card (`approval_policy.autopilot_remember`, grant `brain_autopilot_remember`): the note is
+   queued as a suggestion the judge decides, and the turn ends at once instead of waiting up to 5 minutes for a
+   click, which held back analysis of the correction.
+7. **Clearing a backlog.** `POST /api/memory/autopilot/runs` (admin, `{"limit"}` up to 200) and
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
    is left.
 
