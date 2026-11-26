@@ -59,7 +59,7 @@ import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
 import { SuggestedNumbers } from './SuggestedNumbers'
 import { candidateKey, candidateTileQuery, metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
-import { useSettledHeight } from './lastShape'
+import { lastShape, rememberShape, useSettledHeight } from './lastShape'
 import { keepAcronyms } from '../../patterns/titleText'
 import {
   calm,
@@ -1297,6 +1297,14 @@ export function Tiles({
   const numbersSettled =
     !pins.isPending && tiles.every((tile) => !tile.isPending) && (!monitoring || monitoring.settled)
   const stable = useSettledHeight<HTMLDivElement>('numbers', numbersSettled)
+  const [loadingCells] = useState(() =>
+    Math.min(Math.max(lastShape('numbers:cells') ?? ROW, 1), ROW),
+  )
+  useEffect(() => {
+    if (!numbersSettled || numberSearch) return
+    const grid = filled > 0 ? stable.ref.current?.querySelector('.metric-tile-grid') : null
+    rememberShape('numbers:cells', grid ? Math.min(Math.max(grid.children.length, 1), ROW) : ROW)
+  }, [numbersSettled, numberSearch, filled, addTile, stable.ref])
   return (
     <div ref={stable.ref} style={stable.style}>
       <LandingSection
@@ -1353,7 +1361,7 @@ export function Tiles({
             (numberSearch &&
               shownCells.length + shownExtras.length + shownSuggested.length === 0))) ? (
           <MetricTileGrid label="Your numbers">
-            {[0, 1, 2, 3].map((i) => (
+            {Array.from({ length: loadingCells }, (_, i) => (
               <MetricTile key={i} label="Loading" state={{ kind: 'loading' }} />
             ))}
           </MetricTileGrid>

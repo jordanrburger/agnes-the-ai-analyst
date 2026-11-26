@@ -189,7 +189,7 @@ def _mark_shown(workspace: Path, report_key: str, session_id: str) -> None:
 
 _VERSION_ARROW_RE = re.compile(r"^(\S+)\s*->\s*(\S+)")
 _PLUGIN_COUNT_RE = re.compile(r"re-enabled (\d+)")
-_DAYS_LEFT_RE = re.compile(r"\((\d+) days?\)")
+_TIME_LEFT_RE = re.compile(r"\((\d+ (?:day|hour|minute)s?|less than a minute)\)")
 _AUTH_FAILURE_RE = re.compile(r"\b401\b|unauthori[sz]ed", re.IGNORECASE)
 _CLI_FAILED = "CLI update failed"
 
@@ -273,10 +273,9 @@ def _token_phrase(step: dict) -> Optional[str]:
     if step.get("status") != "renew-soon":
         return None
     detail = step.get("detail")
-    match = _DAYS_LEFT_RE.search(detail) if isinstance(detail, str) else None
+    match = _TIME_LEFT_RE.search(detail) if isinstance(detail, str) else None
     if match:
-        n = int(match.group(1))
-        return f"token expires in {n} day{'s' if n != 1 else ''}"
+        return f"token expires in {match.group(1)}"
     return "token expires soon"
 
 
@@ -590,7 +589,8 @@ def _session_start_context(workspace: Path) -> Optional[str]:
     ]
     for step in problems:
         rejected = " (the server rejected the sign-in)" if _is_auth_failure(step) else ""
-        lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}")
+        now = " (checked now)" if step.get("live") else ""
+        lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}{now}")
     if auth:
         if sa_hint:
             lines.append(f"Fix: this is a service account, so {sa_hint}, then run `agnes update`.")
@@ -619,17 +619,26 @@ def _with_live_token_state(problems: list[dict]) -> list[dict]:
     The stored token decides; without one the report stands."""
     try:
         from cli.config import base_token, get_token
-        from cli.token_status import days_remaining, format_status_line
+        from cli.token_status import days_remaining, format_status_line, get_renew_days
 
         token = base_token(get_token())
         if not token:
             return problems
         left = days_remaining(token)
+        renew_days = get_renew_days()
     except Exception:
         return problems
-    if left is None or left > 0:
+    if left is None or left > renew_days:
         return problems
-    live = {"stage": "token", "status": "expired", "detail": format_status_line(token)}
+    if left > 0:
+        current = format_status_line(token)
+        return [
+            {**s, "detail": current, "live": True}
+            if s.get("stage") == "token" and s.get("status") == "renew-soon"
+            else s
+            for s in problems
+        ]
+    live = {"stage": "token", "status": "expired", "detail": format_status_line(token), "live": True}
     return [live, *(s for s in problems if s.get("stage") != "token")]
 
 

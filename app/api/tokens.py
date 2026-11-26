@@ -25,6 +25,7 @@ from app.auth.super_admin import guard_protected_account
 from app.api._plain_name import PLAIN_NAME_MAX_LENGTH, plain_name, server_plain_name
 from app.cursor import MAX_OFFSET
 
+from src.audit_context import mark_audit_written
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
@@ -139,6 +140,10 @@ def _audit(conn, actor: str, action: str, target: str, params=None):
         audit_repo().log(user_id=actor, action=action, resource=f"token:{target}", params=params)
     except Exception:
         pass
+
+
+def _repeat_revoke_needs_no_audit_row() -> None:
+    mark_audit_written()
 
 
 def _row_to_item(row: dict) -> TokenListItem:
@@ -397,9 +402,12 @@ async def revoke_token(
     row = repo.get_by_id(token_id)
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked")
-    _audit(conn, user["id"], "token.revoke", token_id)
+    if revoked:
+        _audit(conn, user["id"], "token.revoke", token_id)
+    else:
+        _repeat_revoke_needs_no_audit_row()
 
 
 # Admin — list & revoke tokens across users (for incident response)
@@ -437,6 +445,9 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     guard_protected_account(row["user_id"], user, conn)
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked_by_admin")
-    _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    if revoked:
+        _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    else:
+        _repeat_revoke_needs_no_audit_row()
