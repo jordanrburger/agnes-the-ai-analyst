@@ -162,7 +162,8 @@ function publishedHas(doc: PmNode, exact: string): boolean {
 
 function atListItemEnd(editor: ScratchEditor): boolean {
   const { selection } = editor.state
-  if (!selection.empty || !editor.isActive('listItem')) return false
+  if (!selection.empty || (!editor.isActive('listItem') && !editor.isActive('taskItem')))
+    return false
   const { $from } = selection
   return $from.parentOffset === $from.parent.content.size
 }
@@ -1615,7 +1616,18 @@ export function LiveEditor({
           value: 'comments',
           label: 'Comments',
           title: 'Comments',
-          body: <EditorComments ctx={comments.ctx} state={comments.state} version={baseVersion} />,
+          body: (
+            <EditorComments
+              ctx={comments.ctx}
+              state={comments.state}
+              version={baseVersion}
+              page={
+                pageId
+                  ? { id: pageId, title: commentPages[pageId] ?? title, version: baseVersion }
+                  : null
+              }
+            />
+          ),
         }
       : null
   const assistantTab = useAssistantTab(slotContext, agnes)
@@ -2610,6 +2622,7 @@ export function LiveEditor({
             }
             const action = receiptForOpenCopy(copy, result)
             void saverRef.current?.flush()
+            if (editor && !editor.isDestroyed) openedDoc.current = JSON.stringify(editor.getJSON())
             carryPanel(panelKey, result.artifact_id)
             if (action.kind === 'apply') {
               setPublishedRevision(saverRef.current?.revision ?? revision)
@@ -2635,7 +2648,8 @@ export function LiveEditor({
             void queryClient.invalidateQueries({
               queryKey: workingCopyKey(result.artifact_id),
             })
-            if (embedded) hostRef.current?.onPublished?.()
+            if (embedded)
+              hostRef.current?.onPublished?.(action.kind === 'apply' ? action.version : null)
           }}
           onKeepEditing={() => {
             setDialog(null)

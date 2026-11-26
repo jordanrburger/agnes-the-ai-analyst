@@ -37,7 +37,6 @@ __all__ = [
 BLOCK_TAGS = frozenset(
     {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "td", "th", "pre", "blockquote", "figcaption", "dt", "dd"}
 )
-#: Boxes compared as a block when no block or box sits inside them. MUST match ``LEAVES`` in embed-diff.js.
 LEAF_TAGS = frozenset({"div", "section", "article", "aside", "header", "footer"})
 #: Elements whose content is never text a reader sees.
 _SKIP_TAGS = frozenset({"script", "style", "template"})
@@ -73,8 +72,8 @@ class _BlockCollector(HTMLParser):
         self.blocks: list[str] = []
         self._stack: list[list[str]] = []  # one text buffer per open block
         self._tags: list[str] = []  # tag name per open block
-        self._nested: list[bool] = []  # per open block: a block or box opened inside it
-        self._inner: list[list[str]] = []  # per open block: texts of the blocks finished inside it
+        self._nested: list[bool] = []
+        self._inner: list[list[str]] = []
         self._skip_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:

@@ -184,9 +184,15 @@ it('shows the server’s own words when the conversation is closed, without a re
   const t = setup({ bound: false })
   await waitFor(() => expect(t.hook.result.current.resuming).toBe(false))
   void act(() => void t.hook.result.current.ask('Fix the typo'))
-  await t.asked()
+  await waitFor(() => expect(t.sockets.at(-1)?.sent.some((f) => f.type === 'user_msg')).toBe(true))
+  const msg = t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')!
   const closed = 'Ask Agnes is turned off for this artifact, so this conversation is closed.'
-  t.frame({ type: 'error', kind: 'companion_access', message: closed, turn_id: 't1' })
+  t.frame({ type: 'error', kind: 'companion_access', message: closed })
+  t.frame({
+    type: 'user_message_nack',
+    client_msg_id: msg.client_msg_id,
+    reason: 'companion_access',
+  })
   expect(t.hook.result.current.answer).toMatchObject({
     status: 'failed',
     error: closed,

@@ -14,7 +14,7 @@
  * bottom-right counts them and steps between them.
  *
  * normalize() MUST stay identical to src/artifacts/visual_diff.py::normalize,
- * and the block and box tag lists to BLOCK_TAGS and LEAF_TAGS there: the server computes the keys,
+ * and the block tag list to BLOCK_TAGS there: the server computes the keys,
  * this matches them against the DOM text.
  *
  * It runs twice -- on DOMContentLoaded and again after 1200 ms -- because

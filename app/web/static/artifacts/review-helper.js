@@ -2290,7 +2290,7 @@
     var now = Date.now();
     if (now - beginAt < BEGIN_GAP_MS) { return false; }
     var quote = readQuote();
-    if (!quote || quote.exact.length > 200) { return false; }
+    if (!quote || quote.exact.length >= MAX_EXACT) { return false; }
     var selection = window.getSelection();
     var node = selection && selection.rangeCount ? selection.getRangeAt(0).startContainer : null;
     if (!node || node.nodeType !== 3 || !eligible(node)) { return false; }

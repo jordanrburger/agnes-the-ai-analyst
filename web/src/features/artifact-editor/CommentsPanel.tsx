@@ -126,10 +126,12 @@ export function EditorComments({
   ctx,
   state,
   version,
+  page = null,
 }: {
   ctx: CommentsContext
   state: CommentsState
   version?: number | null
+  page?: { id: string; title: string; version?: number | null } | null
 }) {
   return (
     <CommentsBody
@@ -142,6 +144,7 @@ export function EditorComments({
             head={version}
             showing={version}
             trashed={false}
+            page={page}
             artifactId={ctx.id}
             imagesEnabled={ctx.imagesEnabled}
           />

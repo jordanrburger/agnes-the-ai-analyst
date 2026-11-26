@@ -206,7 +206,7 @@ export const EDIT_OLD_MAX = 4000
 export const EDIT_NEW_MAX = 4000
 const EDIT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const EDIT_CONTEXT_MAX = 200
-const BEGIN_EXACT_MAX = 200
+const BEGIN_EXACT_MAX = 2000
 
 export interface PubEdit {
   id: string

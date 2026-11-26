@@ -59,6 +59,7 @@ type EditOp = { op: 'replace_text'; new: string } & ({ old: string } | { span: s
 interface OutlineSpan {
   id: string
   text: string
+  chars?: number
   truncated: boolean
 }
 
@@ -150,7 +151,12 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
             },
           }),
         )
-        for (const span of outline.data) if (!span.truncated && span.text === old) ids.push(span.id)
+        for (const span of outline.data) {
+          const same = span.truncated
+            ? span.chars === old.length && old.startsWith(span.text)
+            : span.text === old
+          if (same) ids.push(span.id)
+        }
         if (!outline.has_more) return { kind: outline.kind, ids }
         if (!outline.next_cursor) break
         cursor = outline.next_cursor

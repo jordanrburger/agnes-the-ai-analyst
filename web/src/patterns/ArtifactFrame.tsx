@@ -124,10 +124,14 @@ export function ArtifactFrame({
       loadRef
         .current()
         .then((url) => {
-          if (!cancelled) setNext(url)
+          if (cancelled) return
+          setNext(url)
+          if (!url) setState('failed')
         })
         .catch(() => {
-          if (!cancelled) setNext(null)
+          if (cancelled) return
+          setNext(null)
+          setState('failed')
         })
       return () => {
         cancelled = true

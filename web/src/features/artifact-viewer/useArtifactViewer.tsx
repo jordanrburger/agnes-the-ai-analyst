@@ -1023,6 +1023,7 @@ export function useArtifactViewer(
   }, [])
   const agnesOnRef = useRef(agnes.on)
   const copyShownRef = useRef(false)
+  const diffShownRef = useRef(true)
   agnesOnRef.current = agnes.on
   const openAgnes = () => {
     if (narrow) setPhoneContents(false)
@@ -1392,7 +1393,7 @@ export function useArtifactViewer(
     postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
     postToFrame({
       type: 'pub-config',
-      comment: mayComment.current === true,
+      comment: mayComment.current === true && (!copyShownRef.current || diffShownRef.current),
       commentChanged: !copyShownRef.current,
       link: passageRef.current !== null && !copyShownRef.current,
       ask: askLabelRef.current,
@@ -1937,6 +1938,7 @@ export function useArtifactViewer(
     !embedTarget &&
     !(typed.editing && framed.current === null)
   copyShownRef.current = copyShown
+  diffShownRef.current = diffShown
   if (!wc.copy || !copyShown) framed.current = null
   else if (
     framed.current?.id !== wc.copy.id ||
@@ -2097,7 +2099,11 @@ export function useArtifactViewer(
                 onHandle: setHandle,
                 onAgnes: askAgnes,
                 onComments: () => setPanel('comments'),
-                onPublished: () => {
+                onPublished: (version) => {
+                  if (version != null && wc.kept) {
+                    agnesOutcomes.recordFates(turnFates(wc.kept, { published: version }))
+                    noteOutcome(`Published as v${version}`)
+                  }
                   setPicked(null)
                   void refresh().then(() => setShownHead(null))
                 },

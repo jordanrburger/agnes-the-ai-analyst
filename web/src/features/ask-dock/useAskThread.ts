@@ -355,6 +355,7 @@ export function useAskThread(
     const earlier = new Set(turns.current)
     let own: string | null = null
     let acked = false
+    let refusal = ''
     const onFrame = (frame: ServerFrame) => {
       if (round.current !== mine) return
       if (frame.type === 'user_message_ack') {
@@ -371,7 +372,7 @@ export function useAskThread(
           void run(withQuote(question, exact), undefined, true, { question, quote: exact })
           return
         }
-        patch({ status: 'failed', ...failureOf(frame.message ?? '', frame.reason ?? '') })
+        patch({ status: 'failed', ...failureOf(frame.message || refusal, frame.reason ?? '') })
         return
       }
       const turn = 'turn_id' in frame && typeof frame.turn_id === 'string' ? frame.turn_id : null
@@ -410,7 +411,8 @@ export function useAskThread(
           if (frame.type === 'done') opts.current.onDone?.({ chatId: chatNow, turnId: own })
           break
         case 'error':
-          patch({ status: 'failed', ...failureOf(frame.message ?? '', frame.kind ?? '') })
+          refusal = frame.message ?? ''
+          patch({ status: 'failed', ...failureOf(refusal, frame.kind ?? '') })
           break
         default:
           break
