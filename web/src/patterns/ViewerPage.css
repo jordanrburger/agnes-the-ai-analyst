@@ -29,7 +29,7 @@ body:has(.view-as-banner) .viewer-page {
 .viewer-page__stage {
   position: relative;
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   min-width: 360px;
   min-height: 0;
@@ -77,9 +77,10 @@ body:has(.view-as-banner) .viewer-page {
 .viewer-page__panel {
   position: relative;
   display: flex;
-  flex: 0 1 var(--viewer-panel-width, 400px);
+  flex: 0 0 var(--viewer-panel-width, 400px);
   flex-direction: column;
   min-width: 0;
+  max-width: calc(100% - 360px);
   min-height: 0;
   padding: var(--space-3) var(--space-4) 0;
   border-left: 1px solid var(--ds-border);
