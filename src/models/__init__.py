@@ -387,6 +387,7 @@ from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -877,6 +878,7 @@ __all__ = [
     "UserAgentApprovalLevel",
     "UserAgentListing",
     "UserPreference",
+    "DailyBudgetTopup",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
     "AgentVoiceExtension",

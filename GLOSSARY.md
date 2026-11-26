@@ -2622,6 +2622,14 @@ _Avoid_: Spend, bill, charge
 The cost of usage Agnes cannot price or has not yet measured. It is shown as unknown or unavailable, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
+**Daily AI Budget**:
+What one person may spend on AI in a UTC day, in US dollars, across chat and the agent runs they start; once it is spent, their next message is refused until midnight UTC. It is one amount for everyone on the instance.
+_Avoid_: Daily spend cap, quota, credit limit
+
+**Extra Budget**:
+An amount an admin adds to one person's Daily AI Budget for the rest of the current UTC day. It ends at midnight UTC, and giving it again the same day replaces the earlier amount. The API and audit log call it a top-up (`topup`).
+_Avoid_: Grant, override, extra quota
+
 **Connector Activity**:
 The tool calls a person makes through a Claude connector, counted on the Adoption page. A call counts when it arrives from a public address or from a Claude web or desktop client; the in-product chat's own tool calls are not counted.
 _Avoid_: Connector usage, MCP traffic

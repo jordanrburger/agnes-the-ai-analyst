@@ -40,6 +40,7 @@ work — that is worse than not having the flag.
 |---|---|
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin user daily-budget show` | One person's daily AI budget, today's extra budget and today's spend are server app-state and in-memory counters, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes app code ls\|show\|diff` | An app's code lives in its repository on the server and is never pulled locally; text output ends with `source: server`. |

@@ -1015,6 +1015,27 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+### Daily AI budget per person
+
+**Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
+caps what one person may spend on AI in a UTC day, in US dollars. Their chat
+messages and the agent runs they start count toward the same budget; once it is
+spent, their next message is refused until midnight UTC. It is one amount for
+everyone, and a change applies after a restart.
+
+When one person needs more for a day, open their page from [People](/admin/users)
+and choose **Add extra budget** in **AI budget today**. The amount you give is
+added to the daily budget for the rest of the current UTC day, applies to their
+next message without a restart and ends at midnight UTC on its own. Giving an
+amount again the same day replaces the earlier one, and **Remove extra budget**
+(in the same dialog) takes it back. The section shows what they have spent today, the extra amount,
+who gave it and why. With super admin mode on, only a super admin changes the
+budget of a protected account. Every change is in the [Audit log](/admin/activity).
+
+From the command line (technical): `agnes admin user daily-budget show <email>`,
+`agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
+`agnes admin user daily-budget clear <email>`.
+
 ### AI providers in one list
 
 Turn on **Show AI providers as one list** (the `ai_settings_redesign` switch,
