@@ -207,7 +207,7 @@ extension AgnesRESTClient {
     return found
   }
 
-  public func resolveArtifactID(_ ref: ArtifactLinkRef) async throws -> String {
+  public func resolveArtifactID(_ ref: RemoteArtifactLinkRef) async throws -> String {
     switch ref {
     case .id(let id): id
     case .share(let share): try await artifactByShare(share).id

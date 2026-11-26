@@ -3,7 +3,7 @@ import Foundation
 
 public enum ReaderTarget: Equatable, Sendable {
   case artifact(id: String, pageID: String?, fragment: String?, version: Int?)
-  case link(ArtifactLink)
+  case link(RemoteArtifactLink)
 }
 
 public struct ReaderEntry: Identifiable, Equatable, Sendable {
@@ -94,7 +94,7 @@ private struct LoadedArtifact: Sendable {
 }
 
 private enum LoadOutcome: Sendable {
-  case document(URL, ReaderPolicy, Int, String?)
+  case document(URL, RemoteReaderPolicy, Int, String?)
   case spaceIndex(RemoteSpaceIndex)
   case failure(ReaderFailure)
 }
@@ -109,7 +109,7 @@ public final class ArtifactReaderModel: ObservableObject {
   @Published public private(set) var info: RemoteArtifact?
   @Published public private(set) var pages: [RemoteArtifactPage] = []
   @Published public private(set) var documentURL: URL?
-  @Published public private(set) var policy: ReaderPolicy?
+  @Published public private(set) var policy: RemoteReaderPolicy?
   @Published public private(set) var shownVersion: Int?
   @Published public private(set) var headVersion: Int?
   @Published public private(set) var attempt = 0
@@ -155,7 +155,7 @@ public final class ArtifactReaderModel: ObservableObject {
   public var readerLink: URL? {
     let raw = currentPage?.readerURL ?? info?.readerURL
     guard let raw, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
-    return ArtifactReading.pinned(url, version: current?.pinnedVersion)
+    return RemoteArtifactReading.pinned(url, version: current?.pinnedVersion)
   }
 
   public func client() -> AgnesRESTClient? { clientProvider?() }
@@ -235,7 +235,7 @@ public final class ArtifactReaderModel: ObservableObject {
     Task { await load() }
   }
 
-  public func handle(_ navigation: ReaderNavigation) {
+  public func handle(_ navigation: RemoteReaderNavigation) {
     guard let client = client() else { return }
     switch navigation {
     case .allow, .cancel:
@@ -411,7 +411,7 @@ public final class ArtifactReaderModel: ObservableObject {
   }
 
   private func noteReaderHost(_ readerURL: String?, profile: String) {
-    guard readerHosts[profile] == nil, let host = ArtifactReading.readerHost(readerURL) else { return }
+    guard readerHosts[profile] == nil, let host = RemoteArtifactReading.readerHost(readerURL) else { return }
     readerHosts[profile] = host
   }
 
@@ -468,7 +468,7 @@ public final class ArtifactReaderModel: ObservableObject {
         }
       }
     }
-    guard let readerURL = info.readerURL, ArtifactReading.readerHost(readerURL) != nil else {
+    guard let readerURL = info.readerURL, RemoteArtifactReading.readerHost(readerURL) != nil else {
       return .failure(.noReader)
     }
     guard let version = target.version ?? (page == nil ? info.headVersion : page?.headVersion) else {
@@ -476,10 +476,10 @@ public final class ArtifactReaderModel: ObservableObject {
     }
     let code = try await client.embedCode(artifactID: info.id, version: version, pageID: page?.id)
     guard
-      let url = ArtifactReading.embedURL(
+      let url = RemoteArtifactReading.embedURL(
         readerURL: readerURL, version: version, pageID: page?.id, code: code, fragment: target.fragment)
     else { return .failure(.other) }
-    let policy = ReaderPolicy(readerURL: readerURL, initial: url, origin: client.account.originURL)
+    let policy = RemoteReaderPolicy(readerURL: readerURL, initial: url, origin: client.account.originURL)
     return .document(url, policy, version, page?.id)
   }
 }

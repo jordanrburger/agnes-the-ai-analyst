@@ -4,9 +4,9 @@ import WebKit
 
 struct ReaderWebView: NSViewRepresentable {
   let url: URL
-  let policy: ReaderPolicy
+  let policy: RemoteReaderPolicy
   let attempt: Int
-  let onNavigate: @MainActor (ReaderNavigation) -> Void
+  let onNavigate: @MainActor (RemoteReaderNavigation) -> Void
   let onAnswer: @MainActor (Int, Int) -> Bool
   let onFail: @MainActor (Int) -> Void
   let onFinish: @MainActor (Int) -> Void
@@ -49,8 +49,8 @@ struct ReaderWebView: NSViewRepresentable {
 
   @MainActor
   final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-    var policy: ReaderPolicy
-    var onNavigate: @MainActor (ReaderNavigation) -> Void
+    var policy: RemoteReaderPolicy
+    var onNavigate: @MainActor (RemoteReaderNavigation) -> Void
     var onAnswer: @MainActor (Int, Int) -> Bool
     var onFail: @MainActor (Int) -> Void
     var onFinish: @MainActor (Int) -> Void
@@ -59,7 +59,7 @@ struct ReaderWebView: NSViewRepresentable {
     var refusing = false
 
     init(
-      policy: ReaderPolicy, onNavigate: @escaping @MainActor (ReaderNavigation) -> Void,
+      policy: RemoteReaderPolicy, onNavigate: @escaping @MainActor (RemoteReaderNavigation) -> Void,
       onAnswer: @escaping @MainActor (Int, Int) -> Bool, onFail: @escaping @MainActor (Int) -> Void,
       onFinish: @escaping @MainActor (Int) -> Void
     ) {
@@ -75,7 +75,7 @@ struct ReaderWebView: NSViewRepresentable {
     ) async -> WKNavigationActionPolicy {
       guard let url = navigationAction.request.url else { return .cancel }
       let verdict = policy.decide(
-        ReaderNavigationRequest(
+        RemoteReaderNavigationRequest(
           url: url, mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
           userActivated: navigationAction.navigationType == .linkActivated))
       switch verdict {
@@ -107,7 +107,7 @@ struct ReaderWebView: NSViewRepresentable {
       guard let url = navigationAction.request.url, navigationAction.navigationType == .linkActivated else {
         return nil
       }
-      let verdict = policy.decide(ReaderNavigationRequest(url: url, mainFrame: true, userActivated: true))
+      let verdict = policy.decide(RemoteReaderNavigationRequest(url: url, mainFrame: true, userActivated: true))
       switch verdict {
       case .showPage, .openArtifact, .openOutside:
         onNavigate(verdict)

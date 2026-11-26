@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ArtifactLinkRef: Equatable, Hashable, Sendable {
+public enum RemoteArtifactLinkRef: Equatable, Hashable, Sendable {
   case id(String)
   case share(String)
   case words(String)
@@ -16,21 +16,21 @@ public enum ArtifactCommentLink: Equatable, Hashable, Sendable {
     for (prefix, make) in [("rv-thread-", ArtifactCommentLink.thread), ("rv-reply-", ArtifactCommentLink.reply)]
     where fragment.hasPrefix(prefix) {
       let id = String(fragment.dropFirst(prefix.count))
-      return ArtifactLink.isToken(id) ? make(id) : nil
+      return RemoteArtifactLink.isToken(id) ? make(id) : nil
     }
     return nil
   }
 }
 
-public struct ArtifactLink: Equatable, Hashable, Sendable {
-  public let ref: ArtifactLinkRef
+public struct RemoteArtifactLink: Equatable, Hashable, Sendable {
+  public let ref: RemoteArtifactLinkRef
   public var pageID: String?
   public var fragment: String?
   public var version: Int?
   public var comment: ArtifactCommentLink?
 
   public init(
-    ref: ArtifactLinkRef, pageID: String? = nil, fragment: String? = nil, version: Int? = nil,
+    ref: RemoteArtifactLinkRef, pageID: String? = nil, fragment: String? = nil, version: Int? = nil,
     comment: ArtifactCommentLink? = nil
   ) {
     self.ref = ref
@@ -42,7 +42,7 @@ public struct ArtifactLink: Equatable, Hashable, Sendable {
 
   private static let notIDs: Set<String> = ["handoff", "design-systems", "open"]
 
-  public static func classify(_ url: URL, origin: URL?) -> ArtifactLink? {
+  public static func classify(_ url: URL, origin: URL?) -> RemoteArtifactLink? {
     guard url.scheme?.lowercased() == "https",
       let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
       let host = components.host, !host.isEmpty,
@@ -59,7 +59,7 @@ public struct ArtifactLink: Equatable, Hashable, Sendable {
     }
     guard let origin, AgnesRedirectGuard.sameOrigin(url, origin) else { return nil }
     if parts.count == 2, parts[0] == "a", isWords(parts[1]) {
-      return ArtifactLink(ref: .words(parts[1].lowercased()), fragment: section, comment: linked)
+      return RemoteArtifactLink(ref: .words(parts[1].lowercased()), fragment: section, comment: linked)
     }
     let query = components.queryItems ?? []
     func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
@@ -67,17 +67,17 @@ public struct ArtifactLink: Equatable, Hashable, Sendable {
     let version = versionNumber(value(page == nil ? "version" : "page_version"))
     let comment = linked ?? (value("comments") == "1" ? .list : nil)
     if parts.count == 2, parts[0] == "artifacts", parts[1] == "open", let share = value("share"), isToken(share) {
-      return ArtifactLink(ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
+      return RemoteArtifactLink(ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
     }
     if parts.count == 2, parts[0] == "artifacts", !notIDs.contains(parts[1]), isToken(parts[1]) {
-      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: section, version: version, comment: comment)
+      return RemoteArtifactLink(ref: .id(parts[1]), pageID: page, fragment: section, version: version, comment: comment)
     }
     return nil
   }
 
   private static func readerLink(
     share: String, rest: [String], section: String?, comment: ArtifactCommentLink?, reviewed: Int?
-  ) -> ArtifactLink? {
+  ) -> RemoteArtifactLink? {
     var rest = rest
     var page: String?
     if rest.count >= 2, rest[0] == "pages", isToken(rest[1]) {
@@ -91,12 +91,12 @@ public struct ArtifactLink: Equatable, Hashable, Sendable {
       rest.removeFirst(2)
     }
     if rest == ["review"] {
-      return ArtifactLink(
+      return RemoteArtifactLink(
         ref: .share(share), pageID: page, version: version ?? (page == nil ? reviewed : nil),
         comment: comment ?? .list)
     }
     guard rest.isEmpty else { return nil }
-    return ArtifactLink(ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
+    return RemoteArtifactLink(ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
   }
 
   static func versionNumber(_ raw: String?) -> Int? {
@@ -117,7 +117,7 @@ public struct ArtifactLink: Equatable, Hashable, Sendable {
   }
 }
 
-public enum ArtifactReading {
+public enum RemoteArtifactReading {
   public static func embedURL(
     readerURL: String, version: Int, pageID: String?, code: RemoteEmbedCode, fragment: String? = nil
   ) -> URL? {
@@ -173,15 +173,15 @@ public enum ArtifactReading {
   }
 }
 
-public enum ReaderNavigation: Equatable, Sendable {
+public enum RemoteReaderNavigation: Equatable, Sendable {
   case allow
   case cancel
   case showPage(String?, fragment: String?, version: Int?)
-  case openArtifact(ArtifactLink)
+  case openArtifact(RemoteArtifactLink)
   case openOutside(URL)
 }
 
-public struct ReaderNavigationRequest: Sendable {
+public struct RemoteReaderNavigationRequest: Sendable {
   public let url: URL
   public let mainFrame: Bool
   public let userActivated: Bool
@@ -193,14 +193,14 @@ public struct ReaderNavigationRequest: Sendable {
   }
 }
 
-public struct ReaderPolicy: Equatable, Sendable {
+public struct RemoteReaderPolicy: Equatable, Sendable {
   public let readerHost: String
   public let shareID: String?
   public let initial: URL?
   public let origin: URL?
 
   public init(readerURL: String?, initial: URL?, origin: URL?) {
-    readerHost = ArtifactReading.readerHost(readerURL) ?? ""
+    readerHost = RemoteArtifactReading.readerHost(readerURL) ?? ""
     shareID = readerURL.flatMap(Self.shareID(in:))
     self.initial = initial
     self.origin = origin
@@ -213,7 +213,7 @@ public struct ReaderPolicy: Equatable, Sendable {
     return parts[1]
   }
 
-  public func decide(_ request: ReaderNavigationRequest) -> ReaderNavigation {
+  public func decide(_ request: RemoteReaderNavigationRequest) -> RemoteReaderNavigation {
     let url = request.url
     switch url.scheme?.lowercased() {
     case "about", "data", "blob":
@@ -221,11 +221,11 @@ public struct ReaderPolicy: Equatable, Sendable {
     default:
       break
     }
-    let onHost = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
+    let onHost = !readerHost.isEmpty && RemoteArtifactReading.stays(url, onReaderHost: readerHost)
     if !request.mainFrame {
       if request.userActivated, let artifact = otherArtifact(url) { return artifact }
       if request.userActivated && !onHost {
-        return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
+        return RemoteArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
       }
       return ["https", "http"].contains(url.scheme?.lowercased()) ? .allow : .cancel
     }
@@ -233,17 +233,17 @@ public struct ReaderPolicy: Equatable, Sendable {
       return .allow
     }
     guard request.userActivated else { return .cancel }
-    if onHost, let shareID, let link = ArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
+    if onHost, let shareID, let link = RemoteArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
       if link.comment != nil { return .openArtifact(link) }
       return .showPage(link.pageID, fragment: link.fragment, version: link.version)
     }
-    return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
+    return otherArtifact(url) ?? (RemoteArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
   }
 
-  private func otherArtifact(_ url: URL) -> ReaderNavigation? {
-    guard let link = ArtifactLink.classify(url, origin: origin) else { return nil }
+  private func otherArtifact(_ url: URL) -> RemoteReaderNavigation? {
+    guard let link = RemoteArtifactLink.classify(url, origin: origin) else { return nil }
     if case .share(let share) = link.ref {
-      let fromReader = !readerHost.isEmpty && ArtifactReading.stays(url, onReaderHost: readerHost)
+      let fromReader = !readerHost.isEmpty && RemoteArtifactReading.stays(url, onReaderHost: readerHost)
       let fromOrigin = origin.map { AgnesRedirectGuard.sameOrigin(url, $0) } ?? false
       guard fromReader || fromOrigin, share != shareID else { return nil }
     }
@@ -258,11 +258,11 @@ public struct ReaderPolicy: Equatable, Sendable {
 }
 
 public enum ArtifactLinkScope {
-  public static func belongs(_ url: URL, origin: URL?, readerHost: String?) -> ArtifactLink? {
-    guard let link = ArtifactLink.classify(url, origin: origin) else { return nil }
+  public static func belongs(_ url: URL, origin: URL?, readerHost: String?) -> RemoteArtifactLink? {
+    guard let link = RemoteArtifactLink.classify(url, origin: origin) else { return nil }
     guard case .share = link.ref else { return link }
     let fromOrigin = origin.map { AgnesRedirectGuard.sameOrigin(url, $0) } ?? false
-    let fromReader = readerHost.map { ArtifactReading.stays(url, onReaderHost: $0) } ?? false
+    let fromReader = readerHost.map { RemoteArtifactReading.stays(url, onReaderHost: $0) } ?? false
     return fromOrigin || fromReader ? link : nil
   }
 }

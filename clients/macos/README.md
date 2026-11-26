@@ -558,7 +558,7 @@ a success shows the failure with Try again. The open is reported with
 reads the head again; when it moved past the shown version (and the version
 is not pinned) a banner says a newer version exists and offers Reload.
 
-Navigation follows the iPhone's `ReaderPolicy` (`Sources/AgnesCore/Remote/ArtifactLinks.swift`):
+Navigation follows the iPhone's `ReaderPolicy`, ported as `RemoteReaderPolicy` (`Sources/AgnesCore/Remote/ArtifactLinks.swift`):
 a link to another Page of the same artifact shows that Page in the reader; a
 link to another artifact in any of its shapes (`/artifacts/<id>`,
 `/artifacts/open?share=`, `/a/<words>`, `/p/<share>` on this server's reader

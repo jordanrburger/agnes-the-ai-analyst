@@ -11,19 +11,19 @@ final class ArtifactReadingTests: XCTestCase {
 
   func testArtifactLinksAreClassifiedByShapeAndOnlyOnTheirOwnServer() {
     XCTAssertEqual(
-      ArtifactLink.classify(url("https://agnes.example.com/artifacts/abc?page=p1&page_version=3"), origin: origin),
-      ArtifactLink(ref: .id("abc"), pageID: "p1", version: 3))
+      RemoteArtifactLink.classify(url("https://agnes.example.com/artifacts/abc?page=p1&page_version=3"), origin: origin),
+      RemoteArtifactLink(ref: .id("abc"), pageID: "p1", version: 3))
     XCTAssertEqual(
-      ArtifactLink.classify(url("https://agnes.example.com/a/blue-fox"), origin: origin)?.ref, .words("blue-fox"))
+      RemoteArtifactLink.classify(url("https://agnes.example.com/a/blue-fox"), origin: origin)?.ref, .words("blue-fox"))
     XCTAssertEqual(
-      ArtifactLink.classify(url("https://read.example.com/p/s2/pages/x/v/4#intro"), origin: origin),
-      ArtifactLink(ref: .share("s2"), pageID: "x", fragment: "intro", version: 4))
+      RemoteArtifactLink.classify(url("https://read.example.com/p/s2/pages/x/v/4#intro"), origin: origin),
+      RemoteArtifactLink(ref: .share("s2"), pageID: "x", fragment: "intro", version: 4))
     XCTAssertEqual(
-      ArtifactLink.classify(url("https://agnes.example.com/artifacts/abc#rv-thread-t1"), origin: origin)?.comment,
+      RemoteArtifactLink.classify(url("https://agnes.example.com/artifacts/abc#rv-thread-t1"), origin: origin)?.comment,
       .thread("t1"))
-    XCTAssertNil(ArtifactLink.classify(url("https://other.example.com/artifacts/abc"), origin: origin))
-    XCTAssertNil(ArtifactLink.classify(url("https://agnes.example.com/artifacts/open"), origin: origin))
-    XCTAssertNil(ArtifactLink.classify(url("http://agnes.example.com/artifacts/abc"), origin: origin))
+    XCTAssertNil(RemoteArtifactLink.classify(url("https://other.example.com/artifacts/abc"), origin: origin))
+    XCTAssertNil(RemoteArtifactLink.classify(url("https://agnes.example.com/artifacts/open"), origin: origin))
+    XCTAssertNil(RemoteArtifactLink.classify(url("http://agnes.example.com/artifacts/abc"), origin: origin))
   }
 
   func testAShareLinkBelongsToTheActiveServerOnlyOnItsReaderHostOrOrigin() {
@@ -35,27 +35,27 @@ final class ArtifactReadingTests: XCTestCase {
 
   func testTheEmbedURLPinsTheVersionCarriesTheCodeAndAsksForTheViewer() {
     let code = RemoteEmbedCode(code: "a b+c", purpose: .view)
-    let built = ArtifactReading.embedURL(readerURL: reader + "/", version: 7, pageID: "pg", code: code, fragment: "h2")
+    let built = RemoteArtifactReading.embedURL(readerURL: reader + "/", version: 7, pageID: "pg", code: code, fragment: "h2")
     XCTAssertEqual(built?.absoluteString, "https://read.example.com/p/share1/pages/pg/v/7/embed?c=a%20b%2Bc&view=1#h2")
     let embed = RemoteEmbedCode(code: "k", purpose: .embed)
     XCTAssertEqual(
-      ArtifactReading.embedURL(readerURL: reader, version: 2, pageID: nil, code: embed)?.absoluteString,
+      RemoteArtifactReading.embedURL(readerURL: reader, version: 2, pageID: nil, code: embed)?.absoluteString,
       "https://read.example.com/p/share1/v/2/embed?c=k")
-    XCTAssertNil(ArtifactReading.embedURL(readerURL: "http://read.example.com/p/x", version: 1, pageID: nil, code: embed))
-    XCTAssertNil(ArtifactReading.embedURL(readerURL: reader, version: 0, pageID: nil, code: embed))
+    XCTAssertNil(RemoteArtifactReading.embedURL(readerURL: "http://read.example.com/p/x", version: 1, pageID: nil, code: embed))
+    XCTAssertNil(RemoteArtifactReading.embedURL(readerURL: reader, version: 0, pageID: nil, code: embed))
   }
 
   func testTheReaderShowsOwnPagesNativelyOpensOtherArtifactsAndSendsTheRestOut() {
     let initial = url("https://read.example.com/p/share1/v/7/embed?c=k")
-    let policy = ReaderPolicy(readerURL: reader, initial: initial, origin: origin)
-    func decide(_ text: String, main: Bool = true, user: Bool = true) -> ReaderNavigation {
-      policy.decide(ReaderNavigationRequest(url: url(text), mainFrame: main, userActivated: user))
+    let policy = RemoteReaderPolicy(readerURL: reader, initial: initial, origin: origin)
+    func decide(_ text: String, main: Bool = true, user: Bool = true) -> RemoteReaderNavigation {
+      policy.decide(RemoteReaderNavigationRequest(url: url(text), mainFrame: main, userActivated: user))
     }
     XCTAssertEqual(decide(initial.absoluteString, user: false), .allow)
     XCTAssertEqual(
       decide("https://read.example.com/p/share1/pages/two"), .showPage("two", fragment: nil, version: nil))
-    XCTAssertEqual(decide("https://read.example.com/p/other"), .openArtifact(ArtifactLink(ref: .share("other"))))
-    XCTAssertEqual(decide("https://agnes.example.com/artifacts/zz"), .openArtifact(ArtifactLink(ref: .id("zz"))))
+    XCTAssertEqual(decide("https://read.example.com/p/other"), .openArtifact(RemoteArtifactLink(ref: .share("other"))))
+    XCTAssertEqual(decide("https://agnes.example.com/artifacts/zz"), .openArtifact(RemoteArtifactLink(ref: .id("zz"))))
     XCTAssertEqual(decide("https://news.example.org/x"), .openOutside(url("https://news.example.org/x")))
     XCTAssertEqual(decide("mailto:a@example.com"), .openOutside(url("mailto:a@example.com")))
     XCTAssertEqual(decide("file:///etc/passwd"), .cancel)
