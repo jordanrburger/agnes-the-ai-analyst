@@ -1,7 +1,7 @@
 """issue_connector_links.thread_url: the web address of a connector's thread
 
-Revision ID: 0666_issue_connector_thread_url
-Revises: 0665_table_profile_owner
+Revision ID: 0667_issue_connector_thread_url
+Revises: 0666_settings_change_withdrawn
 Create Date: 2026-11-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0666_issue_connector_thread_url"
-down_revision: str | Sequence[str] | None = "0665_table_profile_owner"
+revision: str = "0667_issue_connector_thread_url"
+down_revision: str | Sequence[str] | None = "0666_settings_change_withdrawn"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
