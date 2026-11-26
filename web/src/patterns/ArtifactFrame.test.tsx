@@ -57,6 +57,49 @@ describe('ArtifactFrame', () => {
     expect(container.querySelector('iframe')?.hasAttribute('data-shown')).toBe(true)
   })
 
+  it('reloads the plain way when a swap fails, and says so only if that fails too', async () => {
+    const answers: Array<() => Promise<string | null>> = [
+      () => Promise.resolve('https://reader.example/p/x/w/1'),
+      () => Promise.reject(new Error('offline')),
+      () => Promise.resolve('https://reader.example/p/x/w/2'),
+      () => Promise.resolve(null),
+      () => Promise.resolve(null),
+    ]
+    const view = (key: string) => (
+      <ArtifactFrame
+        title="Q3 review"
+        seed="a"
+        swap
+        loadKey={key}
+        load={() => answers.shift()!()}
+      />
+    )
+    const { container, rerender } = render(view('1'))
+    await waitFor(() => expect(container.querySelector('iframe')).toBeTruthy())
+    act(() => {
+      container.querySelector('iframe')!.dispatchEvent(new Event('load'))
+    })
+    await waitFor(() =>
+      expect(container.querySelector('iframe')?.hasAttribute('data-shown')).toBe(true),
+    )
+    rerender(view('2'))
+    await waitFor(() =>
+      expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+        'https://reader.example/p/x/w/2',
+      ),
+    )
+    expect(container.querySelectorAll('iframe')).toHaveLength(1)
+    act(() => {
+      container.querySelector('iframe')!.dispatchEvent(new Event('load'))
+    })
+    await waitFor(() =>
+      expect(container.querySelector('iframe')?.hasAttribute('data-shown')).toBe(true),
+    )
+    rerender(view('3'))
+    expect(await screen.findByText('The preview couldn’t load here.')).toBeTruthy()
+    expect(container.querySelector('iframe')).toBeNull()
+  })
+
   it('says so and offers Open when nothing can be framed', async () => {
     render(
       <ArtifactFrame
