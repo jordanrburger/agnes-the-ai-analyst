@@ -120,7 +120,7 @@ function useRows() {
       out.push({
         sel,
         kind: 'Learned',
-        kindLabel: 'Learned',
+        kindLabel: 'Company memory',
         glyph: { kind: 'memory', tone: 'memory' },
         title: m.title,
         summary: m.statement,
@@ -199,8 +199,8 @@ const facetsFor = (checks: boolean): Facet<AllRow>[] => [
   { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
   {
     key: 'area',
-    label: 'Subject',
-    values: (row) => (row.href ? [] : [row.area ?? 'No subject yet']),
+    label: 'Domain',
+    values: (row) => (row.href ? [] : [row.area ?? 'No domain yet']),
   },
   {
     key: 'applies',
@@ -287,7 +287,7 @@ function AllRoute() {
           empty: {
             title: 'Nothing here yet',
             message:
-              'Definitions, decisions, memory, data and documents show up here as your company adds them.',
+              'Semantic layer, decisions, company memory, data and documents show up here as your company adds them.',
           },
           failed: 'Brain could not load. Reload the page to try again.',
         },

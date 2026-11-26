@@ -21,7 +21,7 @@ The chat learns what you did with your next message, so it does not tell you lat
 
 A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
 
-If you would rather decide on each note, choose **Ask before saving** on [Settings › Memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
+If you would rather decide on each note, choose **Ask before saving** on [Settings › My memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
 
 If you used memory before automatic saving became the default and never changed the setting, it was switched to **Save automatically** once, and an item in your Inbox tells you so. A setting you had chosen yourself stays as it was.
 
@@ -83,7 +83,7 @@ You see what was saved for you in three places:
 
 - **When you start your next chat**, the new chat lists each note as **Remembered:** followed by the note, with **Undo** to take it out of use and **Edit** to change the wording. The notes stay there until you send a message in a chat; starting a chat without memory hides them.
 - **In your [Inbox](/inbox)**, one item says how many notes {{ brand }} remembered about you in the last week and how many notes are waiting for you, and opens your notes.
-- **On [Settings › Memory](/settings/memory)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
+- **On [Settings › My memory](/settings/memory)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
 
 ## Looking up an earlier conversation
 

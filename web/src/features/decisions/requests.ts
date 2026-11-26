@@ -156,7 +156,7 @@ const ERROR_TEXT: Record<string, string> = {
   memory_conflict_target_not_active:
     'The memory item is no longer active, so the change cannot be applied. Reload the request.',
   memory_conflict_not_a_curator:
-    'The change touches a memory area you do not decide for, so an admin has to decide it.',
+    'The change touches a domain you do not decide for, so an admin has to decide it.',
   request_not_found: 'This request does not exist or you cannot see it.',
   not_open: 'This request is no longer open.',
   not_a_draft: 'This request is not a draft any more.',

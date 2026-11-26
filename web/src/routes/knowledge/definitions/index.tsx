@@ -56,7 +56,9 @@ export const Route = createFileRoute('/knowledge/definitions/')({
   validateSearch: (raw: Record<string, unknown>): DefinitionsSearch => ({
     ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
     ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
-    ...(typeof raw.kind === 'string' && raw.kind !== '' ? { kind: raw.kind } : {}),
+    ...(typeof raw.kind === 'string' && raw.kind !== ''
+      ? { kind: raw.kind === 'Ready answer' ? 'Certified query' : raw.kind }
+      : {}),
   }),
   component: KnowledgeDefinitionsRoute,
 })
@@ -103,7 +105,7 @@ function KnowledgeDefinitionsRoute() {
   const navigate = Route.useNavigate()
   const kindParam = search.kind
   const definitionsPage =
-    kindParam === 'Ready answer' ? 'answers' : kindParam === 'Model' ? 'models' : 'definitions'
+    kindParam === 'Certified query' ? 'answers' : kindParam === 'Model' ? 'models' : 'definitions'
   const [selection, setSelection] = useState<FacetSelection>({})
   useEffect(() => {
     setSelection({})
@@ -257,7 +259,7 @@ function KnowledgeDefinitionsRoute() {
               'Metrics, glossary terms, ready answers and semantic models show up here once someone adds them.',
           },
           nothingFound: <NothingFoundIn tab="definitions" term={search.q ?? ''} />,
-          failed: 'Definitions could not load. Reload the page to try again.',
+          failed: 'The semantic layer could not load. Reload the page to try again.',
         },
       }}
     >

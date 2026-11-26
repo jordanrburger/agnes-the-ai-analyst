@@ -828,7 +828,7 @@ carrying it into every future run.
 
 Your default agent is the exception: its notebook holds what the chat
 remembers about you, and it saves automatically unless you choose otherwise
-on [Settings › Memory](/settings/memory). See
+on [Settings › My memory](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
 
 An agent you own also reads those notes about you, in conversations that are
@@ -896,7 +896,7 @@ goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 
-Other agents have no memory page yet (your default agent's notes are on Settings › Memory): you review them, and see the current mode
+Other agents have no memory page yet (your default agent's notes are on Settings › My memory): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).

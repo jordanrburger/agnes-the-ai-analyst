@@ -26,7 +26,7 @@ const LABELS: Record<SettingsArea, string> = {
   profile: 'Profile',
   notifications: 'Notifications',
   connections: 'Connections',
-  memory: 'Memory',
+  memory: 'My memory',
   computers: 'Computers',
   access: 'Access',
   api: 'API & CLI',

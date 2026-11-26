@@ -53,7 +53,7 @@ function conflictFields(request: DecisionRequest): FormSection['fields'] {
     {
       kind: 'select',
       name: 'memory_conflict_choice',
-      label: 'Corporate memory keeps',
+      label: 'Company memory keeps',
       required: true,
       options: [
         { value: 'new', label: 'The newer statement' },

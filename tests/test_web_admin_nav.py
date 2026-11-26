@@ -617,7 +617,7 @@ def test_there_is_no_standalone_requests_page_or_menu_row():
 
 IMPROVEMENT_TABS = [
     ("Review", "/admin/improvement"),
-    ("Corporate memory", "/admin/improvement/items"),
+    ("Company memory", "/admin/improvement/items"),
     ("Conflicts", "/admin/improvement/conflicts"),
     ("Source gaps", "/admin/improvement/source-gaps"),
     ("Data requests", "/admin/improvement/data-requests"),

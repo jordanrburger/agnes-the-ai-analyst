@@ -231,13 +231,13 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
-          may quote conversations about data a domain's curators cannot read.
+          may quote conversations about data a domain's owners cannot read.
         </Note>
       )}
       {proposal.promoted_from_source_gap && (
         <Note tone="neutral">
           Promoted from Source gaps. Only admins see this proposal, because its evidence may quote
-          conversations about data a domain's curators cannot read.
+          conversations about data a domain's owners cannot read.
         </Note>
       )}
       {proposal.status === 'merged' && proposal.merged_into && (

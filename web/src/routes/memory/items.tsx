@@ -89,7 +89,11 @@ function ReceivedItemsRoute() {
 
   return (
     <IndexPage<ReceivedItem>
-      header={{ eyebrow: 'Memory', title: 'Items you receive', count: counts.used }}
+      header={{
+        title: 'Company memory I get',
+        count: counts.used,
+        back: { href: '/settings/memory', label: 'My memory' },
+      }}
       intro="These are the facts about your organisation that Agnes uses when it answers you."
       views={
         <ViewTabs

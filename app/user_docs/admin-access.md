@@ -481,8 +481,8 @@ template and their hooks and tools); marketplace plugins and the workspace
 prompt that are delivered into chats run on the server; whoever has shell or
 database access to the server; the administrators of your identity provider;
 the memory review, which still shows the short quote behind a proposal to a
-curator of its domain (a Content admin who is not a curator sees only how much
-evidence there is, and only a super admin names curators), while the link to
+owner of its domain (a Content admin who is not a domain owner sees only how much
+evidence there is, and only a super admin names domain owners), while the link to
 the full conversation needs Transcript access; destructive actions such as
 stopping someone's run, which return nothing of it; and scripts or command-line MCP sources that were
 registered before the mode was turned on, which keep running. Your operator

@@ -8,7 +8,7 @@ requires: company_decisions
 
 A **company decision** is a choice your organization has made and every agent must follow, such as a policy, a definition or a standard: "economy class for flights under six hours", "revenue is counted when the invoice is paid". Each one records what was decided, why, who decided it and when, and which memory domain it governs.
 
-A company decision is authority, not knowledge. Notes in [corporate memory](/documentation/corporate-memory), documents and conversations never change or outrank it. Only people record decisions; an agent never records one, and a memory note is never a decision.
+A company decision is authority, not knowledge. Notes in [company memory](/documentation/corporate-memory), documents and conversations never change or outrank it. Only people record decisions; an agent never records one, and a memory note is never a decision.
 
 ## The Decisions page
 
@@ -26,7 +26,7 @@ Agents receive only **binding** decisions: the active ones in the memory domains
 
 Binding decisions reach an agent in two ways, and both show only the active decisions in the memory domains you receive.
 
-**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the corporate memory rules. Web chat sessions and the Kai engine get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict, and when a question needs a decision nobody has made, it says so instead of deciding. Do not edit the file; the next pull rewrites it.
+**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the company memory rules. Web chat sessions and the Kai engine get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict, and when a question needs a decision nobody has made, it says so instead of deciding. Do not edit the file; the next pull rewrites it.
 
 **A size budget.** The file stays within a token budget, 4000 tokens by default, which an admin changes with `company_decisions.bundle_token_budget` on [Instance settings](/admin/server-config) (between 500 and 50000; it applies to the next pull or chat session, no restart). Decisions recorded in the last 30 days come first, then the ones agents have looked up most often, then the newest. Each full entry gives the title, the statement, who decided it and when, the memory domain (or "Organization-wide"), the id, and a mark when its review is overdue. The rationale is not included; an agent that needs it fetches the decision with `decision_get`. Decisions that no longer fit in full are listed by title and id under "More decisions: fetch with decision_get", and the file ends with a count of any decisions it could not list.
 
@@ -40,7 +40,7 @@ Memory-check sessions get no rules files, so they do not receive the decisions f
 
 To record, supersede, retire or reaffirm a decision you need **decision rights** on its memory domain: membership in a group that an admin has given decision rights on that domain on [Access](/admin/access). Admins have decision rights everywhere, and only admins record an organization-wide decision, one with no domain.
 
-Curating a domain's knowledge is not the same as deciding for it: a curator grant does not give decision rights. If `agnes decision record` says you lack decision rights for a domain, ask an admin to grant them or ask someone who has them to record the decision. For an organization-wide decision, ask an admin to record it.
+Owning a domain's company memory is not the same as deciding for it: a domain owner grant does not give decision rights. If `agnes decision record` says you lack decision rights for a domain, ask an admin to grant them or ask someone who has them to record the decision. For an organization-wide decision, ask an admin to record it.
 
 Recording, confirming and every other change need your own sign-in or your own personal access token. A chat sandbox, an agent or a connector cannot do it for you.
 
@@ -76,7 +76,7 @@ When something needs a decision nobody has made, ask for one with a decision req
 - **Who gets it.** The people with decision rights on the domain get an Inbox notice. When the domain has none, or the request has no domain, the admins get it and the request is marked as having no decision owner.
 - **Asking again.** If an open request already asks the same question, ignoring case and spacing, your request adds your vote to it instead of opening another.
 - **Agents.** An agent that hits an unsettled question can only draft a request. A draft reaches no one: only you see it, in your Inbox, until you confirm it. Confirming opens it, or adds your vote to an open request for the same question.
-- **From a contradiction in corporate memory.** When a newer statement contradicts a memory item and its author does not own that knowledge, {{ brand }} opens a request for the item's decision owners, or the admins when it has none, with both statements as the competing answers. Deciding it needs one more choice, which statement memory keeps (`--keep new` or `--keep current` from the command line), and that statement becomes the decision, and the decision owner records a new decision themselves, never on someone else's behalf and never by linking one that exists. See [Knowledge and memory](/documentation/corporate-memory).
+- **From a contradiction in company memory.** When a newer statement contradicts a memory item and its author does not own that knowledge, {{ brand }} opens a request for the item's decision owners, or the admins when it has none, with both statements as the competing answers. Deciding it needs one more choice, which statement memory keeps (`--keep new` or `--keep current` from the command line), and that statement becomes the decision, and the decision owner records a new decision themselves, never on someone else's behalf and never by linking one that exists. See [Knowledge and memory](/documentation/corporate-memory).
 - **From an open knowledge question.** On the [Improvement](/admin/improvement/questions) page's Open questions list, admins choose **Request a decision** on a question (or run `agnes decision-request file --open-question <question id>`). The request takes the question's wording and the domain set on the question, if any. Once it is decided, the question and every wording grouped with it move to the Decided view and link to its decision.
 
 A decision owner answers a request in one of three ways:
@@ -89,7 +89,7 @@ The person who asked can also withdraw it. Everyone who asked or voted is told h
 
 On [Decision requests](/decisions/requests), **To decide** lists the open requests in the domains you decide for, **Asked by me** what you asked for or voted on, and **Drafts** the requests your agents drafted for you; admins also see **All**. Open a request to vote for it (**I need this too**), confirm or discard a draft, or, as a decision owner, **Decide** it or decline it from its menu. In web chat, an agent that drafts a request shows you a card first; the draft then waits in Drafts and your Inbox until you confirm it.
 
-When you record a decision, you can list memory notes it contradicts. Each one gets a proposal to retire it in memory review, which the curator of the note's domain approves. A decision never removes a note by itself.
+When you record a decision, you can list memory notes it contradicts. Each one gets a proposal to retire it in memory review, which the owner of the note's domain approves. A decision never removes a note by itself.
 
 ## From the command line
 

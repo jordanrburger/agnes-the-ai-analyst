@@ -142,13 +142,13 @@ describe('Knowledge', () => {
   it('shows the Brain sidebar without Home or Semantic models', async () => {
     mount('/knowledge/definitions')
     const nav = await screen.findByRole('navigation', { name: 'Brain' })
-    expect(within(nav).getByRole('link', { name: 'Definitions' })).toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: 'Semantic layer' })).toHaveAttribute(
       'aria-current',
       'page',
     )
-    expect(within(nav).getByRole('link', { name: 'Ready answers' })).toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: 'Certified queries' })).toHaveAttribute(
       'href',
-      '/knowledge/definitions?kind=Ready%20answer',
+      '/knowledge/definitions?kind=Certified%20query',
     )
     expect(within(nav).queryByRole('link', { name: 'Semantic models' })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: 'Home' })).not.toBeInTheDocument()
@@ -181,7 +181,7 @@ describe('Knowledge', () => {
     mount('/knowledge/definitions', { company_decisions: false })
     const nav = await screen.findByRole('navigation', { name: 'Brain' })
     expect(within(nav).queryByRole('link', { name: 'Decisions' })).not.toBeInTheDocument()
-    expect(within(nav).getByRole('link', { name: 'Learned' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Company memory' })).toBeInTheDocument()
   })
 
   it('titles the page after the type the sidebar opened', async () => {
@@ -194,6 +194,6 @@ describe('Knowledge', () => {
     mount('/knowledge/decisions')
     expect(await screen.findByText('No decisions yet')).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Brain' })
-    expect(within(nav).getByRole('link', { name: 'Definitions' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Semantic layer' })).toBeInTheDocument()
   })
 })

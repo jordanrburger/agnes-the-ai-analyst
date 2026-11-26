@@ -85,7 +85,7 @@ export function objectHeader(
     facts: facts(detail),
     secondaryAction: detail.registry_href ? (
       <Button asChild variant="secondary">
-        <AppLink href={detail.registry_href}>Open in the metric registry</AppLink>
+        <AppLink href={detail.registry_href}>Open in Metrics</AppLink>
       </Button>
     ) : undefined,
     menu: isAdmin ? [{ label: 'Semantic layer health', href: '/admin/semantic-layer' }] : undefined,
