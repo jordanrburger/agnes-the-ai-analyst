@@ -122,6 +122,9 @@ The rules that matter most:
   refused while a run is still open, and a scheduled run waits for it. Test
   runs are not held back. A run with an action marked "Not sure it was sent"
   stays open, and so holds the schedule, until someone settles that action.
+- A schedule starts no run while the workflow's owner is deactivated or the
+  workflow has no owner. It starts again once the account is active or the
+  workflow is handed to someone else.
 - A saved workflow that still uses one of the forms refused above fails when its
   run starts, before any step runs, and its readiness shows the definition as
   invalid until you fix it in the workflow designer.

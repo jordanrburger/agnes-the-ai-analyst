@@ -2130,6 +2130,8 @@ own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
+While the artifact's owner is deactivated its webhooks send nothing; they send
+again once the account is active or the artifact has a new owner.
 
 To reuse a channel you already set up on your watches page, your agent or a URL,
 select **Use a saved watch channel** in the same section instead of pasting the URL

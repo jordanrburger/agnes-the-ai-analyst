@@ -4901,6 +4901,16 @@ class ArtifactsService:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
+    @staticmethod
+    def owner_deactivated(artifact: dict | None) -> bool:
+        owner_id = str((artifact or {}).get("owner_user_id") or "")
+        if not owner_id:
+            return False
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_id(owner_id)
+        return owner is not None and owner.get("active") is False
+
     def notify_changed(
         self, artifact_id: str, kind: str, *, comment_author: str | None = None, version_number: int | None = None
     ) -> None:
@@ -4939,6 +4949,11 @@ class ArtifactsService:
         if not webhooks:
             return
         artifact = self.repo.get(artifact_id)
+        try:
+            if self.owner_deactivated(artifact):
+                return
+        except Exception:
+            log.exception("notify_changed: owner lookup failed for artifact=%s", artifact_id)
         url = self.reader_urls(artifact).get("url") if artifact else None
         ts = datetime.now(UTC).isoformat()
         from src.repositories import jobs_repo

@@ -128,6 +128,11 @@ you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it,
 except that a draft never runs as a service account: while its app does, the draft reads as the app's owner.
 
+An **Owner** or **Viewer** app reads data only while its owner's account is active. If the
+owner is deactivated, the app's data requests are refused ("The app's owner is deactivated")
+for everyone who opens it, until an admin reactivates the account or hands the app to a new
+owner. An app that runs as a service account is not affected.
+
 ### Running an app as a service account
 
 An app that keeps something in step for everyone, such as a nightly sync,

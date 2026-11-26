@@ -45,6 +45,7 @@ ResolutionReason = Literal[
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
+    "data_app_owner_deactivated",
     "agent_paused",
     "task_yielded",
     "pat_scope_forbidden",

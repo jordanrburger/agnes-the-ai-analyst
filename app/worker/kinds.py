@@ -1489,6 +1489,12 @@ def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    from src.artifacts.service import service as artifacts_service
+
+    artifacts = artifacts_service()
+    if artifacts.owner_deactivated(artifacts.repo.get(str(webhook.get("artifact_id") or ""))):
+        logger.info("artifact-webhook-deliver: webhook %s skipped, the artifact's owner is deactivated", webhook_id)
+        return
     if "certification" in ((payload.get("body") or {}).get("kinds") or []):
         from app.worker.kinds_certified_query_notices import delivery_held
 
