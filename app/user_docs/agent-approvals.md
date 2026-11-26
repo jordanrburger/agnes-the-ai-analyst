@@ -9,7 +9,7 @@ requires: approval_levels
 Before an agent changes something, sends a message or runs a command, it normally asks for
 your OK with an approval card. You choose how often that happens.
 
-Open **Settings → Notifications** and find **Agent approvals**. There are three choices:
+Open **Settings → Access** and find **Agent approvals**. There are three choices:
 
 - **Always ask.** Every action shows an approval card. This is the default.
 - **Everything except critical.** When you ask for something in a chat,

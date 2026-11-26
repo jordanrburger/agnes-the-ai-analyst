@@ -12339,7 +12339,7 @@ a person's own full-surface PAT; never a service account's): a stack-surface
 PAT, an agent PAT, a connector or a chat sandbox credential gets `403`, so an
 agent can never raise its own level.
 Any other value → `422`. Audit action `user.approval_level.update`. The page is
-`/settings/notifications`. With `agent_surface_parity` on, `GET` also accepts the
+`/settings/access`. With `agent_surface_parity` on, `GET` also accepts the
 person's CLI login token and Claude connector (never a chat sandbox), and `PUT`
 also accepts the person's own full-surface personal token (never a stack-surface
 token, a connector or an agent run) to keep or lower a level, the default one or
