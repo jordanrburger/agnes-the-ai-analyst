@@ -10,3 +10,5 @@
   list` for the kinds and open signals.
   Until an app lists kinds, the Signals section explains what signals are and how to add them; it also shows when
   the app last reported, and a scheduled app job can report while the app sleeps.
+  The data-app-builder skill teaches the builder agent how to add them (`references/signals.md`), and an
+  Inbox signal opens in its own panel with the app, kind, severity and a way to stop that kind.
