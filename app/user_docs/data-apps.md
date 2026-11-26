@@ -381,10 +381,14 @@ instance is set up to serve apps at its own address.
 An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
 the page, when you can use chat. Type a question about what the app shows and
 send it. The answer is written in a panel under the app, which stays visible above it,
-and you can keep asking in the bar at the foot of the panel. The conversation
-has a row of small chat icons for your earlier conversations about this app
-(hover one for its title and a trash icon that deletes it), a button for a
-new one and a close button. In the bar, a
+and you can keep asking in the bar at the foot of the panel. The panel has a
+row of tabs for your conversations about this app, each named after its
+question, a button for a new one and a close button. Your conversations are
+saved with your account, so they are there on another device too. Hover a tab,
+or open it, for an **Archive** button; the confirmation names the conversation
+and offers **Undo** for ten seconds, which brings you back into it. The address
+carries the open conversation (`?chat=<id>`), so a reload or a link you saved opens
+it again; a link to an archived or deleted conversation says so. In the bar, a
 small chip names the agent that responded, and an icon after the send arrow
 opens the conversation in the full chat; **Show
 conversation** opens it again. Drag the edge between the app and the

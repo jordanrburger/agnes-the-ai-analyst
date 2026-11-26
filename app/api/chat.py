@@ -1788,6 +1788,14 @@ def list_sessions(
             "as the web sidebar does. Off by default, so every conversation is listed"
         ),
     ),
+    chat: str | None = Query(
+        None,
+        max_length=128,
+        description=(
+            "With profile=data-app-ask: answer only this conversation, when it is the caller's live "
+            "conversation about that app, so a link resolves even when it is not among the newest"
+        ),
+    ),
     user: dict = Depends(require_chat_access),
 ):
     """The caller's conversations, pinned first then by last message.
@@ -1843,11 +1851,20 @@ def list_sessions(
 
             if not _can_view(user, _get_row_or_404(subject, user=user)):
                 raise HTTPException(status_code=404, detail="data_app_not_found")
-            asked = [
-                s
-                for s in repo.list_profile_conversations(user["email"], profile, subject)
-                if not session_audience.hidden_under_view_as(s, user)
-            ]
+            if chat is not None:
+                linked = repo.get_session(chat)
+                candidates = (
+                    [linked]
+                    if linked is not None
+                    and linked.user_email == user["email"]
+                    and linked.profile == profile
+                    and linked.profile_subject_id == subject
+                    and not linked.archived
+                    else []
+                )
+            else:
+                candidates = repo.list_profile_conversations(user["email"], profile, subject)
+            asked = [s for s in candidates if not session_audience.hidden_under_view_as(s, user)]
             return _project_sessions(user["id"], asked, {}, _subject_resolver(_resolve_session_subjects(asked, user)))
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision

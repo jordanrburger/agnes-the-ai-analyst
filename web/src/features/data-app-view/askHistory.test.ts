@@ -36,4 +36,19 @@ describe('askChatList', () => {
     )
     expect(list[0]?.title).toBe('Question about Financials')
   })
+
+  it('drops the page context when the app name has quotes of its own', () => {
+    const list = askChatList(
+      [
+        {
+          id: 'q1',
+          title: 'About the app “Cashflow “Actuals”” (data_app id: cf) Why did cash drop?',
+        },
+        { id: 'q2', title: 'About the app “A “B” C” (data_app id: a)' },
+      ],
+      [],
+      new Set(),
+    )
+    expect(list.map((chat) => chat.title)).toEqual(['Why did cash drop?', 'Question about A “B” C'])
+  })
 })

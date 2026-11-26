@@ -12,7 +12,7 @@ interface SavedRow {
   agent_id?: string | null
 }
 
-const CONTEXT_PREFIX = /^About the [a-z]+ “([^”]*)”(?: \([^)]*\)?|…)?\s*/
+const CONTEXT_PREFIX = /^About the [a-z]+ “(.*?)”(?: \([a-z_]*(?: id:?[^)]*)?\)?|…|$)\s*/
 
 function titleOf(text: string | null | undefined): string {
   const squeezed = (text ?? '').trim().replace(/\s+/g, ' ')

@@ -129,7 +129,7 @@ _REQUEST_SUFFIX = "\n</first_message>\n\nTitle:"
 _DELIMITER_TAG = re.compile(r"<\s*/?\s*first_message\s*>", re.IGNORECASE)
 
 
-_ASK_CONTEXT_LINE = re.compile(r"^About the [a-z]+ “[^”\n]*” \([a-z_]+ id: [^)\n]*\)[ \t]*(?:\n+|$)")
+_ASK_CONTEXT_LINE = re.compile(r"^About the [a-z]+ “[^\n]*” \([a-z_]+ id: [^)\n]*\)[ \t]*(?:\n+|$)")
 
 
 def without_ask_context(user_message: str) -> str:

@@ -5,4 +5,4 @@
 - **Chat titles no longer start with "About the app … (data_app id: …)".** When a title is cut from the first message, the page context Agnes adds in front of a question is skipped.
 
 ### Internal
-- `GET /api/chat/sessions?profile=data-app-ask&subject=<slug>` lists every live conversation with messages about that app, newest first, for callers who can open the app. Postgres only, like Ask itself; DuckDB answers an empty list.
+- `GET /api/chat/sessions?profile=data-app-ask&subject=<slug>` lists your newest 20 live conversations with messages about that app, for callers who can open the app; adding `&chat=<id>` answers just that conversation when it is a live one of yours about the app, so a link resolves even outside the newest 20. Postgres only, like Ask itself; DuckDB answers an empty list.

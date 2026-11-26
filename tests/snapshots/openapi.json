@@ -255568,6 +255568,25 @@
             }
           },
           {
+            "description": "With profile=data-app-ask: answer only this conversation, when it is the caller's live conversation about that app, so a link resolves even when it is not among the newest",
+            "in": "query",
+            "name": "chat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With profile=data-app-ask: answer only this conversation, when it is the caller's live conversation about that app, so a link resolves even when it is not among the newest",
+              "title": "Chat"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

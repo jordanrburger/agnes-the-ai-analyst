@@ -1039,6 +1039,10 @@ _Avoid_: Empty app, created app, not deployed
 How an App's access chip names whose data access the App uses: reads as you or as the owner for an App that reads as its owner, reads as the Service account for a Service app, and reads with each person's access when every viewer sees their own data. The owner, Collaborators and Admins see which; everyone else sees only whether they get their own data, the owner's or shared read-only data. Not a Data identity, which is an Artifact's setting.
 _Avoid_: Runs as, run-as user, data owner
 
+**App conversation** (an App):
+A conversation a person started in the Ask bar of an App opened inside Agnes. It is saved with their account and is private to them; the panel under the App shows their newest ones as tabs named after the question, and the address carries the open one as `?chat=<id>`. Archive takes one off the tabs, with Undo for ten seconds; it stays in the chat page's archived list. It also appears on the chat page with Asked in and the App's name.
+_Avoid_: Ask chat, app chat history, delete (for archiving)
+
 ## Brain
 
 The one place, behind the `knowledge` switch, where people see what Agnes knows about the business: definitions, Company Decisions and organizational Memory Items, grouped into Topics.

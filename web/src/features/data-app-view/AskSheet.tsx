@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { Archive, Plus, X } from 'lucide-react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
@@ -13,6 +13,8 @@ export interface AskSheetProps {
   client: ChatApi
   chatId: string | null
   chats: AskChat[]
+  historyFailed?: boolean
+  onRetryHistory?: () => void
   onSelect: (id: string | null, agentId?: string | null) => void
   onForget: (id: string) => void
   onClose: () => void
@@ -26,6 +28,8 @@ export function AskSheet({
   client,
   chatId,
   chats,
+  historyFailed = false,
+  onRetryHistory,
   onSelect,
   onForget,
   onClose,
@@ -72,7 +76,7 @@ export function AskSheet({
                 size="small"
                 onClick={() => onSelect(chat.id, chat.agentId)}
               >
-                <span className="tw:block tw:truncate" style={{ maxWidth: 180 }}>
+                <span className="tw:block tw:truncate" title={chat.title} style={{ maxWidth: 180 }}>
                   {chat.title}
                 </span>
               </Button>
@@ -89,6 +93,15 @@ export function AskSheet({
               )}
             </span>
           ))}
+          {historyFailed && (
+            <span
+              role="status"
+              className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground"
+            >
+              Earlier conversations couldn’t be loaded.
+              {onRetryHistory && <ButtonInline onClick={onRetryHistory}>Try again</ButtonInline>}
+            </span>
+          )}
         </div>
         <IconButton
           label="New conversation"

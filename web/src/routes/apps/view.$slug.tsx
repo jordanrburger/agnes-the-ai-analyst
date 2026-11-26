@@ -200,6 +200,7 @@ function DataAppViewRoute() {
       void queryClient.invalidateQueries({ queryKey: askSessionsKey })
     },
     onError: (error: unknown) => toast.error(humanError(error)),
+    meta: { success: { inPlace: true } },
   })
   const forget = useMutation({
     mutationFn: async (id: string) => {
@@ -245,10 +246,22 @@ function DataAppViewRoute() {
   const chats = askChatList(askSessions.data, seen, archived)
   const [openedFromLink, setOpenedFromLink] = useState(false)
   const linkedChat = search.chat ?? null
+  const linked = useQuery({
+    queryKey: ['app-ask-linked', slug, linkedChat],
+    queryFn: () => chatApi(api).appAskSession(slug, linkedChat ?? ''),
+    enabled: canAsk && Boolean(linkedChat) && !openedFromLink,
+    retry: false,
+  })
   useEffect(() => {
-    if (!linkedChat || openedFromLink || !askSessions.data) return
+    if (!linkedChat || openedFromLink) return
+    if (linked.isError) {
+      setOpenedFromLink(true)
+      toast.error(humanError(linked.error))
+      return
+    }
+    if (!linked.isSuccess) return
     setOpenedFromLink(true)
-    const row = askSessions.data.find((session) => session.id === linkedChat)
+    const row = linked.data
     if (!row) {
       toast.info('That conversation is archived or no longer exists.')
       void navigate({
@@ -257,9 +270,23 @@ function DataAppViewRoute() {
       })
       return
     }
-    ask.openChat(linkedChat, row.agent_id ?? null)
+    setSeen((known) =>
+      known.some((chat) => chat.id === row.id)
+        ? known
+        : [{ id: row.id, title: row.title ?? '', agentId: row.agent_id ?? null }, ...known],
+    )
+    ask.openChat(row.id, row.agent_id ?? null)
     setPanel(ASK_PANEL)
-  }, [linkedChat, openedFromLink, askSessions.data, ask, navigate])
+  }, [
+    linkedChat,
+    openedFromLink,
+    linked.isError,
+    linked.error,
+    linked.isSuccess,
+    linked.data,
+    ask,
+    navigate,
+  ])
   useEffect(() => {
     if (!openedFromLink && linkedChat) return
     if ((askChatId ?? undefined) === (linkedChat ?? undefined)) return
@@ -426,7 +453,7 @@ function DataAppViewRoute() {
           answering: answering ?? undefined,
         })
         const askGuard = canAsk ? (
-          <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+          <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />
         ) : null
         if (blocked) {
           const unavailable = (
@@ -507,6 +534,8 @@ function DataAppViewRoute() {
                     client={ask.client}
                     chatId={ask.chatId}
                     chats={chats}
+                    historyFailed={askSessions.isError}
+                    onRetryHistory={() => void askSessions.refetch()}
                     onSelect={ask.openChat}
                     onForget={(id) => forget.mutate(id)}
                     onClose={() => setPanel(null)}
