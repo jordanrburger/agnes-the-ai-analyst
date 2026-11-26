@@ -88,7 +88,7 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 - Two sink options exist for SharePoint and a source should leave them alone: `origin` (the
   `sp_origin` written on every row, which the read side uses to tell SharePoint rows from hand
   uploads) and `connection_owned=True` (the write lock refuses a collection released from its
-  connection, a document landing on a held path updates that row instead of being parked, and
+  connection, a document with no mapping yet that lands on a held path updates that row instead of being parked (a mapped document moving onto a held path still meets the unique path constraint), and
   only a `rejected` document raises, and blank text is stored instead of refused).
 
 ## Testing a source

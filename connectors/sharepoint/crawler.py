@@ -3471,10 +3471,6 @@ def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class _Ingestor:
-    """Writes a converted document into a collection through ``CollectionSink``
-    (``src/ingest/source_sync.py``), the entry every document source uses.
-    """
-
     def __init__(self) -> None:
         # Resolved ONCE, up front: the mapping table is Postgres-only, so a
         # DuckDB-backed instance fails before a single file is downloaded
@@ -3508,17 +3504,6 @@ class _Ingestor:
         source_url: str | None = None,
         modified_at: datetime | None = None,
     ) -> Tuple[str, bool]:
-        """Store + upsert + (re)ingest one converted document.
-
-        Returns ``(file_id, was_new)``.
-
-        Raises when ``ingest_file`` marks the row ``rejected``: the caller
-        persists this item's cTag right after ``ingest()`` returns and Graph's
-        delta feed only re-offers an item once it changes upstream, so staying
-        silent would strand the document. Raising routes it through
-        ``_process_item``'s ``ingest_failed`` handling and :func:`_note_retry`,
-        until it succeeds or exhausts :data:`_MAX_ITEM_RETRY_ATTEMPTS`.
-        """
         from src.ingest.source_sync import IncomingDocument, IngestRejected
 
         document = IncomingDocument(

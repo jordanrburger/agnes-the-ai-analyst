@@ -450,6 +450,9 @@ def test_the_sharepoint_ingestor_keeps_writing_the_rows_it_always_wrote(repos, m
     taker, was_new = put("graph:d", "# D\n\ntakes the path", path="ENG/c.md")
     assert (taker == holder, was_new, files.get(holder)["path"]) == (True, True, "ENG/c.md")
 
+    blank, was_new = put("graph:h", "  \n", path="ENG/h.md")
+    assert (was_new, files.get(blank)["processing_status"]) == (True, "needs_review")
+
     def needs_review(file_id, **_):
         files.set_status(file_id, status="needs_review")
         return "needs_review"
@@ -457,9 +460,6 @@ def test_the_sharepoint_ingestor_keeps_writing_the_rows_it_always_wrote(repos, m
     monkeypatch.setattr("src.ingest.runner.ingest_file", needs_review)
     third, was_new = put("graph:e", "# E\n\nneeds a look", path="ENG/e.md")
     assert (was_new, files.get(third)["processing_status"]) == (True, "needs_review")
-
-    blank, was_new = put("graph:h", "  \n", path="ENG/h.md")
-    assert (was_new, files.get(blank)["processing_status"]) == (True, "needs_review")
 
     def reject(file_id, **_):
         files.set_status(file_id, status="rejected", detail={"reason": "bad text", "database_bound": True})
