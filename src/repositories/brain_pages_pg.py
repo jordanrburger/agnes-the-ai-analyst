@@ -168,6 +168,21 @@ class BrainPagesPgRepository:
         with self._engine.connect() as conn:
             return [str(row[0]) for row in conn.execute(query, {"key": audience_key, "domain": domain_id}).all()]
 
+    def open_pages_showing_items(self, item_ids: list[str]) -> list[str]:
+        wanted = sorted({str(i) for i in item_ids})
+        if not wanted:
+            return []
+        query = sa.text(
+            "SELECT DISTINCT t.artifact_id FROM brain_topics t"
+            " JOIN artifacts ar ON ar.id = t.artifact_id"
+            " JOIN brain_page_state s ON s.page_id = t.artifact_id"
+            " WHERE t.closed_at IS NULL AND jsonb_exists_any("
+            "COALESCE(s.sentences -> CAST(ar.head_version AS text) -> 'items', '{}'::jsonb), CAST(:ids AS text[]))"
+            " ORDER BY t.artifact_id"
+        )
+        with self._engine.connect() as conn:
+            return [str(row[0]) for row in conn.execute(query, {"ids": wanted}).all()]
+
     def clock(self) -> datetime:
         with self._engine.connect() as conn:
             return cast(datetime, conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one())

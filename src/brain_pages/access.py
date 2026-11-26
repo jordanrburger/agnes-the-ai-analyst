@@ -113,19 +113,31 @@ def brain_sharings(artifact_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     return {artifact_id: _sharing_for(keys.get(artifact_id), load) for artifact_id in wanted}
 
 
-def close_tokens(domain_id: str) -> int:
+def _close(ids: list[str]) -> int:
     from src.repositories import artifacts_repo, brain_pages_repo
 
-    pages = brain_pages_repo()
-    company = pages.open_pages_showing_domain(EVERYONE_KEY, domain_id)
-    ids = sorted({*pages.artifacts_for_key(DOMAIN_PREFIX + domain_id), *company})
     if not ids:
         return 0
+    pages = brain_pages_repo()
     for artifact_id in ids:
         pages.set_closed(artifact_id, True)
     repo = artifacts_repo()
     with repo.engine.begin() as conn:
         return int(repo.bump_share_generations(conn, ids))
+
+
+def close_tokens(domain_id: str) -> int:
+    from src.repositories import brain_pages_repo
+
+    pages = brain_pages_repo()
+    company = pages.open_pages_showing_domain(EVERYONE_KEY, domain_id)
+    return _close(sorted({*pages.artifacts_for_key(DOMAIN_PREFIX + domain_id), *company}))
+
+
+def close_pages_showing(item_ids: Iterable[str]) -> int:
+    from src.repositories import brain_pages_repo
+
+    return _close(brain_pages_repo().open_pages_showing_items(sorted({str(i) for i in item_ids})))
 
 
 def _curates(subject: Any, brain_key: str | None) -> bool:

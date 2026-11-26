@@ -553,3 +553,19 @@ def test_second_close_keeps_a_sync_started_between_closes_from_reopening(world):
     assert repo.set_closed(finance, True) is False
     assert repo.set_closed(finance, False, closed_before=opened) is False
     assert _brain_pages_closed([finance])
+
+
+def test_review_narrowing_an_item_closes_the_pages_showing_it_at_once(world):
+    from app.artifacts.access import effective_level
+
+    sync_tests._sync(world.extractor)
+    company = _company_page()
+    loner = _person(world, "loner1")
+    assert effective_level(loner, _artifact(company)) == "read"
+    before = int(_artifact(company)["share_generation"])
+    sync_tests._approve(
+        sync_tests.REVENUE, "revenue", ["md_finance"], action="update", target_id=world.ids["revenue"]
+    )
+    assert _brain_pages_closed([company])
+    assert effective_level(loner, _artifact(company)) is None
+    assert int(_artifact(company)["share_generation"]) > before

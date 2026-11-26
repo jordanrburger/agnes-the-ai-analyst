@@ -424,8 +424,10 @@ def decide(
     if recheck is not None:
         request_item_rechecks([recheck])
     if reach_changed:
+        from src.brain_pages.access import close_pages_showing
         from src.brain_pages.sync import request_sync
 
+        close_pages_showing([str(proposal["target_id"])])
         request_sync()
     if within is None:
         from src.corporate_memory.promotion import settle_promotions_quietly

@@ -418,9 +418,10 @@ def test_a_domain_owners_page_comment_is_no_owner_update(owners):
 
 
 def test_statement_comment_by_someone_who_no_longer_receives_it_is_ignored(pages):
-    sync_tests._approve(sync_tests.REVENUE, "revenue", ["md_finance"], action="update", target_id=pages.ids["revenue"])
     pages.extractor.classify = {"kind": "correction", "item_ids": [pages.ids["revenue"]]}
-    thread = _comment(pages, exact="booked monthly")
+    thread = _comment(pages, exact="booked monthly", classify=False)
+    sync_tests._approve(sync_tests.REVENUE, "revenue", ["md_finance"], action="update", target_id=pages.ids["revenue"])
+    _classify()
     assert _thread_signals(thread["id"]) == []
     assert _link(thread["id"])["state"] == "replied"
     assert [(r["item_id"], r["outcome"]) for r in _link_items(thread["id"])] == [(pages.ids["revenue"], "not_received")]
