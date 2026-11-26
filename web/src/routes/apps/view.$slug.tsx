@@ -121,7 +121,7 @@ function DataAppViewRoute() {
   const [attempt, setAttempt] = useState(0)
   const silent = useAnswering(client, slug, running && app?.state === 'running')
   const [frameLoadStart, setFrameLoadStart] = useState<number | null>(null)
-  const answering = useFrameGrace(frameLoadStart) ? null : silent.answering
+  const answering = useFrameGrace(frameLoadStart, silent.recheck) ? null : silent.answering
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 

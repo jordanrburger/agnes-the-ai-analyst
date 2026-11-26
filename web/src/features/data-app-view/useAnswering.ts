@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { DataAppReadiness } from '../data-app-detail/types'
 
 const SECOND_LOOK_MS = 4000
@@ -33,6 +33,7 @@ export function isAnswering(readiness: DataAppReadiness | undefined): boolean | 
 }
 
 export function useAnswering(client: ReadinessClient, slug: string, enabled: boolean) {
+  const [freshAfter, setFreshAfter] = useState(0)
   const [retriedAt, setRetriedAt] = useState(0)
   const query = useQuery({
     queryKey: ['data-app-answering', slug],
@@ -53,23 +54,39 @@ export function useAnswering(client: ReadinessClient, slug: string, enabled: boo
     const timer = setTimeout(() => void refetch(), SECOND_LOOK_MS)
     return () => clearTimeout(timer)
   }, [retriedAt, refetch])
-  const fresh = query.dataUpdatedAt > retriedAt
+  const recheck = useCallback(() => {
+    setFreshAfter(Date.now())
+    void refetch()
+  }, [refetch])
+  const fresh = query.dataUpdatedAt >= freshAfter
   return {
     answering: enabled && fresh ? isAnswering(query.data) : null,
     checking: query.isFetching,
-    retry: () => setRetriedAt(Date.now()),
+    retry: () => {
+      const now = Date.now()
+      setFreshAfter(now)
+      setRetriedAt(now)
+    },
+    recheck,
   }
 }
 
-export function useFrameGrace(loadStart: number | null, graceMs = FRAME_GRACE_MS): boolean {
+export function useFrameGrace(
+  loadStart: number | null,
+  onExpire?: () => void,
+  graceMs = FRAME_GRACE_MS,
+): boolean {
   const [expiredFor, setExpiredFor] = useState<number | null>(null)
   useEffect(() => {
     if (loadStart === null) return
     const timer = setTimeout(
-      () => setExpiredFor(loadStart),
+      () => {
+        setExpiredFor(loadStart)
+        onExpire?.()
+      },
       Math.max(0, loadStart + graceMs - Date.now()),
     )
     return () => clearTimeout(timer)
-  }, [loadStart, graceMs])
+  }, [loadStart, graceMs, onExpire])
   return loadStart !== null && expiredFor !== loadStart
 }
