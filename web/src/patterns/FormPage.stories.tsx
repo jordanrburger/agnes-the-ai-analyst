@@ -515,6 +515,7 @@ function RetentionPage() {
                   title: 'Delete runs right away?',
                   body: 'With 0 days, finished runs are deleted as soon as they end.',
                   label: 'Save anyway',
+                  tone: 'danger',
                 }
               : null,
           onSubmit: saveRetention,

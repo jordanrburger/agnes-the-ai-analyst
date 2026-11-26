@@ -180,7 +180,11 @@ function TypeDialog({
     >
       {text('name', 'Name', nameError)}
       <FormGroup>
-        <Label htmlFor={`${id}-description`}>Description in plain words</Label>
+        <Label htmlFor={`${id}-description`}>
+          {kind === 'entity'
+            ? 'Description in plain words'
+            : 'What it means, so it differs from similar relationship types'}
+        </Label>
         <Textarea
           id={`${id}-description`}
           value={form.description}
@@ -231,7 +235,6 @@ function MergeDialog({
   return (
     <ConfirmAction
       open
-      tone="primary"
       title={`Merge ${name} into another ${KIND_WORD[kind]}`}
       body={
         kind === 'entity'

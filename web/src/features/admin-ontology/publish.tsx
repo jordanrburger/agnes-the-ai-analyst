@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { humanError } from '../../api/errorMessages'
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { byUrgency, FactStrip, Note, StateView, type NoteItem } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
@@ -19,6 +19,16 @@ import type { StepDeps } from './deps'
 import { StepButton } from './StepButton'
 import { unreviewedCount } from './review'
 import { TextRows, type TextRow } from './TextRows'
+
+const NAME_ERRORS: Readonly<Record<string, string>> = {
+  slug_reserved: 'That ontology name is reserved. Choose a different “Ontology name” on step 6.',
+  source_owned:
+    'A connected source keeps the semantic model with that name up to date. Choose a different “Ontology name” on step 6.',
+}
+
+function publishError(error: unknown): string {
+  return NAME_ERRORS[apiErrorCode(error) ?? ''] ?? humanError(error)
+}
 
 function blockedReason(empty: boolean, renaming: boolean): string | undefined {
   if (empty) return 'Add at least one type before publishing'
@@ -45,7 +55,7 @@ export function PublishButton({
         'success',
       )
     } catch (error) {
-      toast(humanError(error), 'error')
+      toast(publishError(error), 'error')
     } finally {
       setBusy(false)
     }
@@ -84,13 +94,15 @@ function impactRows(impact: Impact): TextRow[] {
       title: 'Documents already read',
       body: (
         <>
-          Change only when an admin starts a re-read on the source.{' '}
+          Do not change by themselves. On a SharePoint source they change when an admin starts a
+          re-read.{' '}
           {!read
             ? 'How many were read could not be counted.'
             : read.documents === 0
               ? 'None has been read from a SharePoint source yet.'
               : `${pluralize(read.documents, 'document')} read from SharePoint sources. Re-reading them: ${costText(read)}`}{' '}
-          Documents in uploaded Collections are not counted.{' '}
+          Uploaded Collections cannot be re-read yet: a document there gets the new ontology only
+          after its content changes and an extraction runs, and is not counted here.{' '}
           <AppLink href="/admin/data-sources">Open Sources</AppLink>
         </>
       ),

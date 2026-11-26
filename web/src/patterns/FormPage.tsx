@@ -226,6 +226,7 @@ export interface SubmitConfirm {
   title: string
   body?: ReactNode
   label: string
+  tone?: 'primary' | 'danger'
 }
 
 export interface DangerAction {
@@ -1153,7 +1154,7 @@ function ConfirmedSubmit({
         body={confirm.body}
         confirmLabel={confirm.label}
         busy={busy}
-        tone="primary"
+        tone={confirm.tone ?? 'primary'}
         onCancel={() => setOpen(false)}
         onConfirm={() => void run()}
       />

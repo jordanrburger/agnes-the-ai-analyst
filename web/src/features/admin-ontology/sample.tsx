@@ -65,6 +65,7 @@ function replaceConfirm(deps: StepDeps, collectionId: string, unsaved: boolean) 
     title: 'Replace part of your sample?',
     body: lost.filter(Boolean).join(' '),
     label: 'Replace with suggestions',
+    tone: 'danger' as const,
   }
 }
 

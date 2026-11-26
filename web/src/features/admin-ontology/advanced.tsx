@@ -59,6 +59,7 @@ export function advancedSection(deps: StepDeps): FormPageSection {
         title: 'Replace the draft with the import?',
         body: `The import replaces ${pluralize(entities, 'entity type')} and ${pluralize(relationships, 'relationship type')} in the draft, including your edits, and may change the ontology name. The published ontology does not change until you publish.`,
         label: 'Replace with the import',
+        tone: 'danger',
       }
     },
     onSubmit: async (values) => {
