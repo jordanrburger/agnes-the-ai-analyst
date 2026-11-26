@@ -54,7 +54,9 @@ def test_the_backfill_skips_when_nothing_can_embed(monkeypatch):
 
 
 @pytest.mark.parametrize(("on_cpu", "batch", "rests"), [(True, 8, True), (False, 64, False)])
-def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_env, monkeypatch, on_cpu, batch, rests):
+def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(
+    e2e_env, monkeypatch, cgroup, on_cpu, batch, rests
+):
     from src.repositories import jobs_repo
 
     sizes: list[int] = []
@@ -71,8 +73,6 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
             return datetime(2026, 1, 1, tzinfo=UTC)
 
     monkeypatch.setattr(embedding_backfill, "datetime", _Fixed)
-    monkeypatch.setattr("src.ingest.embeddings.encode_threads", lambda: 1)
-    monkeypatch.setattr("src.ingest.embeddings._container_busy", lambda: True)
     monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
     monkeypatch.setattr(embedding_backfill, "embeds_on_cpu", lambda: on_cpu)
     monkeypatch.setattr(embedding_backfill, "embed_texts", _embed)
@@ -88,41 +88,66 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
         assert job["run_after"].replace(tzinfo=None) == datetime(2026, 1, 1, 0, 2, 0)
 
 
-@pytest.mark.parametrize(
-    ("threads", "percent", "rest"), [(1, 25, 120.0), (2, 25, 280.0), (1, 100, 0.0), (4, 100, 120.0)]
-)
-def test_the_rest_follows_cpu_seconds_not_wall_time(monkeypatch, threads, percent, rest):
+@pytest.fixture
+def cgroup(monkeypatch, tmp_path):
     import src.ingest.embeddings as embeddings
 
-    monkeypatch.setattr(embeddings, "encode_threads", lambda: threads)
-    monkeypatch.setattr(embeddings, "background_cpu_percent", lambda: percent)
-    monkeypatch.setattr(embeddings, "_container_busy", lambda: True)
+    files = {name: tmp_path / name for name in ("cpu.pressure", "cpu.stat", "cpu.max")}
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_PRESSURE", files["cpu.pressure"])
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_STAT", files["cpu.stat"])
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_MAX", files["cpu.max"])
+    monkeypatch.setattr(embeddings, "_pace", {"percent": 0, "periods": 0, "throttled": 0})
+    settings: dict[str, int] = {}
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: settings.get(keys[-1], default))
+
+    def configure(*, cpus: int = 2, floor: int = 25, ceiling: int = 25) -> None:
+        files["cpu.max"].write_text(f"{cpus * 100000} 100000\n")
+        settings.update(background_cpu_percent=floor, background_cpu_percent_max=ceiling)
+
+    def sample(waiting: float = 0.0, periods: int = 100, throttled: int = 0) -> None:
+        files["cpu.pressure"].write_text(
+            f"some avg10={waiting} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
+        )
+        files["cpu.stat"].write_text(f"nr_periods {periods}\nnr_throttled {throttled}\n")
+
+    configure()
+    sample()
+    return configure, sample, files
+
+
+@pytest.mark.parametrize(("cpus", "percent", "rest"), [(2, 25, 120.0), (4, 25, 280.0), (2, 100, 0.0), (8, 100, 120.0)])
+def test_the_rest_follows_cpu_seconds_not_wall_time(cgroup, cpus, percent, rest):
+    import src.ingest.embeddings as embeddings
+
+    cgroup[0](cpus=cpus, floor=percent, ceiling=percent)
 
     assert embeddings.background_rest_seconds(40.0) == rest
 
 
-def test_the_pace_rises_while_the_container_is_idle_and_falls_back_when_tasks_wait_for_cpu(monkeypatch, tmp_path):
+def test_the_pace_rises_while_the_container_is_idle_and_falls_back_when_tasks_wait_for_cpu(cgroup):
     import src.ingest.embeddings as embeddings
 
-    pressure, stat = tmp_path / "cpu.pressure", tmp_path / "cpu.stat"
-    monkeypatch.setattr(embeddings, "_CGROUP_CPU_PRESSURE", pressure)
-    monkeypatch.setattr(embeddings, "_CGROUP_CPU_STAT", stat)
-    monkeypatch.setattr(embeddings, "_pace", {"percent": 0, "periods": 0, "throttled": 0})
-    monkeypatch.setattr(embeddings, "encode_threads", lambda: 1)
-    monkeypatch.setattr(embeddings, "background_cpu_percent", lambda: 25)
-    monkeypatch.setattr(embeddings, "background_cpu_ceiling", lambda: 75)
+    configure, sample, files = cgroup
+    configure(floor=25, ceiling=75)
 
     def rest(waiting: float, periods: int, throttled: int) -> float:
-        pressure.write_text(
-            f"some avg10={waiting} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
-        )
-        stat.write_text(f"nr_periods {periods}\nnr_throttled {throttled}\n")
+        sample(waiting, periods, throttled)
         return round(embeddings.background_rest_seconds(40.0), 1)
 
     assert [rest(0.0, 100, 0), rest(0.2, 200, 1), rest(0.0, 300, 1), rest(0.0, 400, 1)] == [40.0, 13.3, 13.3, 13.3]
     assert rest(9.0, 500, 1) == 120.0
     assert rest(0.0, 600, 1) == 40.0
     assert rest(0.0, 700, 40) == 120.0
-    pressure.unlink()
-    stat.unlink()
+    files["cpu.pressure"].unlink()
+    files["cpu.stat"].unlink()
+    assert round(embeddings.background_rest_seconds(40.0), 1) == 120.0
+
+
+def test_a_first_run_that_was_throttled_rests_at_the_floor(cgroup):
+    import src.ingest.embeddings as embeddings
+
+    configure, sample, _ = cgroup
+    configure(floor=25, ceiling=75)
+    sample(waiting=0.0, periods=100, throttled=40)
+
     assert round(embeddings.background_rest_seconds(40.0), 1) == 120.0
