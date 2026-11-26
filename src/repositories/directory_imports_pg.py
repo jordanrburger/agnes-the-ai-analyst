@@ -304,7 +304,10 @@ class DirectoryImportsPgRepository:
             found = conn.execute(
                 sa.text(
                     """SELECT lower(u.email), count(*) FROM agents a JOIN users u ON u.id = a.owner_user_id
-                       WHERE a.deleted_at IS NULL AND lower(u.email) = ANY(CAST(:emails AS text[]))
+                       WHERE a.deleted_at IS NULL AND NOT a.is_default
+                         AND (a.status IS NULL OR a.status <> 'scratch')
+                         AND NOT EXISTS (SELECT 1 FROM personal_agents pa WHERE pa.agent_id = a.id)
+                         AND lower(u.email) = ANY(CAST(:emails AS text[]))
                        GROUP BY 1"""
                 ),
                 {"emails": sorted(emails)},
