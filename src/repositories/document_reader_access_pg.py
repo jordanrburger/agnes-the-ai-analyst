@@ -152,9 +152,6 @@ class DocumentReaderAccessPgRepository:
                 {"collection": collection_id},
             ).scalar_one_or_none()
 
-    def is_reserved(self, collection_id: str) -> bool:
-        return self.reservation_for(collection_id) is not None
-
     def reserved_collection_ids(self) -> frozenset[str]:
         with self._engine.connect() as conn:
             return frozenset(conn.execute(sa.text("SELECT collection_id FROM document_source_collections")).scalars())

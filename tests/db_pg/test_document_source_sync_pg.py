@@ -566,7 +566,7 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
 
     readers = repos.document_reader_access_repo()
     assert readers.reserve_collection("source", CORPUS_ID)
-    assert readers.is_reserved(CORPUS_ID)
+    assert readers.reservation_for(CORPUS_ID) == "source"
     assert not readers.reserve_collection("source", CORPUS_ID)
 
     wiki = Wiki()
@@ -753,7 +753,7 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
     assert readers.visible_file_ids("source", "second") == set()
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM source_connections WHERE id = 'source'"))
-    assert readers.is_reserved(CORPUS_ID)
+    assert readers.reservation_for(CORPUS_ID) == "source"
     assert readers.visible_file_ids("source", "first") == set()
 
 
@@ -1247,6 +1247,7 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
     from cryptography.fernet import Fernet
 
     from app import instance_config
+    from src.db_pg import get_engine
     from src.ingest import managed_document_sync as sync
     from src.ingest.exhaustive import ExhaustiveQuery
     from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
@@ -1294,13 +1295,21 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
             super().__init__()
             self.child = item("doc", "Offers.md", "text/markdown", parents=("source-root",))
             self.refused = item("stores", "Stores.txt", "text/plain", parents=("source-root",))
+            self.bob_earlier_child = None
+            self.bob_child_visible = True
 
         def __call__(self, request):
             path = request.url.path
             if path.endswith("/changes") and request.url.params["pageToken"] == "last":
                 return httpx.Response(200, json={"changes": [], "newStartPageToken": "last"})
-            if path.endswith("/files") and self.reader == "bob" and "pageToken" in request.url.params:
-                return httpx.Response(200, json={"files": []})
+            if path.endswith("/files") and self.reader == "bob" and request.url.params["q"].startswith("'source-root'"):
+                if not self.bob_child_visible:
+                    return httpx.Response(200, json={"files": []})
+                if "pageToken" in request.url.params:
+                    files = [self.child] if self.bob_earlier_child is not None else []
+                    return httpx.Response(200, json={"files": files})
+                if self.bob_earlier_child is not None:
+                    return httpx.Response(200, json={"files": [self.bob_earlier_child], "nextPageToken": "files-2"})
             if path.endswith("/files/doc") and request.url.params.get("alt") == "media":
                 return httpx.Response(200, content=offers)
             if path.endswith("/files/stores"):
@@ -1368,6 +1377,33 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
     assert exact(total, "other").total == "12.50"
     withheld = exact(relation, "other")
     assert withheld.status == "incomplete" and withheld.items == ()
+
+    def bob_checkpoint():
+        with get_engine().connect() as conn:
+            return conn.execute(
+                sa.text("SELECT cursor FROM document_reader_access WHERE connection_id = 'prose' AND user_id = 'other'")
+            ).scalar_one()
+
+    alice_files = access.visible_file_ids("prose", "u")
+    bob_files = access.visible_file_ids("prose", "other")
+    for different in ({"version": "0"}, {"parents": ["previous-folder"]}):
+        published = bob_checkpoint()
+        endpoint.bob_earlier_child = {**endpoint.child, **different}
+        with pytest.raises(sync.ManagedDocumentSyncError, match="could not be verified"):
+            sync.run_document_reader_refresh("prose", "other")
+        assert not access.visible_file_ids("prose", "other")
+        assert exact(total, "other").status == "incomplete"
+        assert access.visible_file_ids("prose", "u") == alice_files
+        assert bob_checkpoint() == published
+        endpoint.bob_earlier_child = endpoint.child.copy()
+        assert sync.run_document_reader_refresh("prose", "other") == {"status": "ready", "indexed": 1}
+        assert access.visible_file_ids("prose", "other") == bob_files
+
+    endpoint.bob_child_visible = False
+    assert sync.run_document_reader_refresh("prose", "other") == {"status": "ready", "indexed": 0}
+    assert not access.visible_file_ids("prose", "other")
+    assert not sync._Checkpoint.model_validate_json(bob_checkpoint()).documents
+    assert access.visible_file_ids("prose", "u") == alice_files
 
     endpoint.reader = "alice"
     approve(records, stores_cover_offers=False)

@@ -230,6 +230,7 @@ class GoogleDriveSource:
         if root.mime != _FOLDER or root.drive_id != self._drive_id:
             raise DriveSyncError("Selected Google Drive scope does not match the requested folder or drive")
         files: dict[str, InventoryFile] = {}
+        observed: dict[str, DriveFile] = {}
         pending: deque[tuple[DriveFile, tuple[DriveFile, ...]]] = deque()
         if self._readable(root) and root.can_list_children and self._root_is_listed(root):
             pending.append((root, ()))
@@ -252,6 +253,8 @@ class GoogleDriveSource:
                     raise DriveSyncError("Google Drive did not complete the scoped inventory")
                 for raw in page["files"]:
                     item = DriveFile.from_payload(raw)
+                    if observed.setdefault(item.id, item) != item:
+                        raise DriveSyncError("Google Drive returned conflicting inventory entries for one file")
                     if parent.id not in item.parents or item.drive_id != self._drive_id or not self._readable(item):
                         continue
                     if item.mime == _FOLDER:
