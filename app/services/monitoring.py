@@ -11,7 +11,6 @@ from fastapi import HTTPException, Request
 from app.artifacts.access import human_id
 from src.monitoring.notifications import reconcile_safely
 from src.repositories import monitoring_repo
-from src.request_memo import memoized
 
 
 def require_enabled() -> None:
@@ -32,7 +31,7 @@ def _set(set_id: str, user: Any, *, manage: bool = False) -> dict:
     from src.monitoring.authority import may_manage_set, may_read_set
 
     require_enabled()
-    row = memoized(("monitoring_set", set_id), lambda: monitoring_repo().get_set(set_id))
+    row = monitoring_repo().get_set(set_id)
     if (
         row
         and row.get("scope") == "personal"

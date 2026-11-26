@@ -6,6 +6,7 @@ import { currentIdentity } from '../../api/identityChange'
 import { prepareArtifactSettings } from '../../pageData'
 
 const QUIET_WAIT_MS = 10_000
+const SETTLE_MS = 300
 
 export function usePrepareArtifacts(
   api: ApiClient,
@@ -58,10 +59,15 @@ export function usePrepareArtifacts(
       }
     }
     const whenQuiet = () => {
+      let pause: ReturnType<typeof setTimeout> | undefined
       const settle = () => {
-        if (!active || queryClient.isFetching() > 0) return
-        stopWatching()
-        whenIdle()
+        if (!active) return
+        clearTimeout(pause)
+        if (queryClient.isFetching() > 0) return
+        pause = setTimeout(() => {
+          stopWatching()
+          whenIdle()
+        }, SETTLE_MS)
       }
       const latest = setTimeout(
         () => {
@@ -73,6 +79,7 @@ export function usePrepareArtifacts(
       const unsubscribe = queryClient.getQueryCache().subscribe(settle)
       stopWatching = () => {
         unsubscribe()
+        clearTimeout(pause)
         clearTimeout(latest)
       }
       settle()
