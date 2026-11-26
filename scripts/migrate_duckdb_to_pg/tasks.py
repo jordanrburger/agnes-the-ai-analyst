@@ -654,6 +654,8 @@ class RecomputedTableSkipTask(GenericCopyTask):
         }
 
 
+NOT_COPIED_TABLES = frozenset({"table_profiles"})
+
 EXPLICIT_TASKS: Dict[str, GenericCopyTask] = {
     "table_profiles": RecomputedTableSkipTask(table_name="table_profiles", pk_columns=["table_id"]),
     "corpus_chunks": CorpusChunksCopyTask(table_name="corpus_chunks", pk_columns=["id"]),

@@ -929,11 +929,12 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
     import sqlalchemy as sa
 
     from scripts.migrate_duckdb_to_pg.notes import NOTE_MOVE_TABLES
+    from scripts.migrate_duckdb_to_pg.tasks import NOT_COPIED_TABLES
     from src.db_pg import Base
     from src.sql_ident import quote_ident
 
     diffs: list[dict] = []
-    tables = [t.name for t in Base.metadata.sorted_tables]
+    tables = [t.name for t in Base.metadata.sorted_tables if t.name not in NOT_COPIED_TABLES]
 
     # E.1 — open the DuckDB file read-only. Verify is purely a SELECT
     # workload; a writable connection creates a .wal sidecar that adds
