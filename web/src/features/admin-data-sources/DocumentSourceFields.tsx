@@ -616,7 +616,7 @@ export function DocumentScopeSummary({
           scope.source_scope_id === savedScopeId,
       )
     : []
-  const savedPath = savedScopes.length === 1 ? savedScopes[0].display_path : undefined
+  const savedPath = savedScopes.length === 1 ? savedScopes[0]?.display_path : undefined
   const savedFolder = typeof savedPath === 'string' && savedPath ? savedPath : savedScopeId
   const folderChanged = scopes.isSuccess && !folder
   const loadingScope =
