@@ -462,13 +462,10 @@ def _tell(user_id: str, payload: dict[str, Any]) -> None:
 
 
 def _request_key(item: OpenItem, *, review_of: str | None = None) -> str:
-    from src.company_decisions.memory_conflicts import question_key_for
     from src.repositories import decision_requests_repo
 
     if review_of is not None:
         return decision_requests_repo().question_key(f"decision offer review {review_of}")
-    if item.kind == TWO_ANSWERS and item.proposal_id:
-        return question_key_for(item.proposal_id)
     return decision_requests_repo().question_key(f"decision offer {item.key}")
 
 
@@ -526,10 +523,19 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
                 logger.warning("decision-offer: answer on %s not recorded", conflict["id"], exc_info=True)
             return str(conflict["id"])
 
-    context = f"{_person_name(user)} answered in a conversation with Agnes: {chosen.label}. {chosen.statement}"
+    from src.repositories import decision_requests_repo
+    from src.repositories.decision_requests_pg import CONTEXT_MAX, RequestStateError
+
+    context = "Raised from decision cards in conversations with Agnes."
     if note:
-        context += f" Their note: “{note}”"
-    return str(_file_request(user, item, context=context, origin=ORIGIN_PERSON)["id"])
+        context += f" {_person_name(user)}'s note: “{note}”"
+    filed = _file_request(user, item, context=context, origin=ORIGIN_PERSON)
+    try:
+        tally = _with_tally(str(filed.get("context") or context), str(filed["id"]), item.key, user, chosen.label)
+        decision_requests_repo().update_text(str(filed["id"]), {"context": tally[:CONTEXT_MAX]})
+    except RequestStateError:
+        logger.warning("decision-offer: answer on %s not recorded", filed["id"], exc_info=True)
+    return str(filed["id"])
 
 
 TALLY = "\n\nAnswers in conversations with Agnes:"

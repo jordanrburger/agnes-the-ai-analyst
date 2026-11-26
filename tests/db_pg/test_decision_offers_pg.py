@@ -218,3 +218,47 @@ def test_conflict_answers_combine_into_one_tally(lab):
     assert again == context
     assert context.startswith("Decide which holds.")
     assert context.endswith("A (1): Cara\nB (2): Ben, Anna")
+
+
+def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statement(lab, monkeypatch):
+    import app.instance_config as instance_config
+    from src.company_decisions import offers
+    from src.repositories import improvement_proposals_repo
+
+    monkeypatch.setattr(instance_config, "get_company_decisions_enabled", lambda: True)
+    proposals = improvement_proposals_repo()
+    first = "Value renewals at the contracted ARR on the renewal date."
+    conflict = proposals.create(
+        action="resolve_conflict",
+        subject="Renewal values",
+        target_id="mem_renewal",
+        payload={
+            "title": "Renewal values",
+            "entities": [],
+            "scope": "all",
+            "conflict_item_ids": [],
+            "statement": first,
+        },
+        created_by="improvement-agent",
+        status="verified",
+    )
+    card = offers.for_link(
+        _user("ben"), next(i for i in offers.items_for(_user("ben")) if i.kind == "two_answers").public_id
+    )
+    assert offers.answer(card["offer_id"], user=_user("ben"), reading="B")["outcome"] == "answered"
+    before = _one(lab, "SELECT id, origin, context FROM decision_requests")
+    assert len(before) == 1 and "B (1): Ben" in before[0]["context"]
+    assert before[0]["origin"] == "memory_conflict"
+
+    edited = "Value renewals at the invoiced ARR on the renewal date."
+    proposals.set_payload_value(conflict["id"], "statement", edited)
+    fresh = next(i for i in offers.items_for(_user("cara")) if i.kind == "two_answers")
+    assert fresh.readings[1].statement == edited
+    card = offers.for_link(_user("cara"), fresh.public_id)
+    assert offers.answer(card["offer_id"], user=_user("cara"), reading="B")["outcome"] == "answered"
+    after = _one(lab, "SELECT id, origin, readings, context FROM decision_requests WHERE id <> :i", i=before[0]["id"])
+    assert len(after) == 1 and after[0]["origin"] == "person"
+    assert any(r["statement"] == edited for r in after[0]["readings"])
+    assert "B (1): Cara" in after[0]["context"]
+    untouched = _one(lab, "SELECT context FROM decision_requests WHERE id = :i", i=before[0]["id"])
+    assert untouched[0]["context"] == before[0]["context"]
