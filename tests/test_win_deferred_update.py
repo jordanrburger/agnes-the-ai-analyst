@@ -5,10 +5,18 @@ process exits. These tests exercise its pure logic (PID-wait / uv-install /
 verify / rollback / status) with subprocess mocked, so they run on any OS."""
 
 import json
+import subprocess
 
 import pytest
 
 from cli.commands import _win_deferred_update as h
+
+_real_wait_for_exit = h._wait_for_exit
+
+
+@pytest.fixture(autouse=True)
+def _staging_process_exited(monkeypatch):
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s: True)
 
 
 @pytest.fixture(autouse=True)
@@ -19,7 +27,6 @@ def _tool_dir(monkeypatch, tmp_path):
 
 
 def test_run_success_writes_status_and_lkg(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (0, ""))
     monkeypatch.setattr(h, "_installed_version_ok", lambda v: (True, v))
 
@@ -138,7 +145,6 @@ def test_write_status_failure_preserves_warned_at_failures(tmp_path):
 
 def test_run_verify_fails_rolls_back(monkeypatch, tmp_path):
     installs = []
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tmp_path / "tools", "0.72.1", installs, partial=True))
     monkeypatch.setattr(h.shutil, "rmtree", lambda path, **k: None)
 
@@ -186,7 +192,6 @@ def test_main_passes_install_state_dir(monkeypatch):
 
 def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
     sentinel_seen = []
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
 
     def _install(wheel, **k):
         sentinel_seen.append((tmp_path / "shared" / h._UPDATING_SENTINEL).exists())
@@ -210,7 +215,6 @@ def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
 
 
 def test_run_clears_updating_sentinel_on_install_failure(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (2, ""))
     cfg = tmp_path / "cfg"
     cfg.mkdir()
@@ -337,7 +341,7 @@ def test_venv_base_python_falls_back_to_the_venvs_version(tmp_path):
     assert h._venv_base_python(str(tmp_path / "missing")) is None
 
 
-def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False, stderr="error: invalid wheel"):
+def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False, stderr="error: invalid wheel", runs=True):
     def run(cmd, **k):
         if cmd[:3] == ["uv", "tool", "dir"]:
             return _FakeProc(0, stdout=str(tool_dir / "bin" if "--bin" in cmd else tool_dir))
@@ -346,6 +350,8 @@ def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False, stderr
             if partial:
                 (tool_dir / h._TOOL_PKG / "Lib").mkdir(parents=True, exist_ok=True)
             return _FakeProc(install_rc, stderr="" if install_rc == 0 else stderr)
+        if not runs:
+            return _FakeProc(1, stderr="ModuleNotFoundError: No module named 'cli'")
         return _FakeProc(0, stdout=f"agnes {version}\n")
 
     return run
@@ -469,7 +475,6 @@ def test_relocate_installs_into_the_env_dirs_and_keeps_the_old_launcher_on_failu
         launcher.write_text("new")
         return 0, ""
 
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_launcher_path", lambda: str(launcher))
     monkeypatch.setattr(h, "_uv_install", fake_install)
     monkeypatch.setattr(h, "_installed_version_ok", lambda v: (verify_ok, v if verify_ok else "verify reported ''"))
@@ -601,3 +606,118 @@ def test_recorded_reason_is_redacted_like_upgrade_status(tmp_path):
     h._write_status(str(tmp_path), success=False, reason="rc=2: error: GET https://user:s3cret@index.example/simple")
     assert "s3cret" not in json.loads((tmp_path / "upgrade_status.json").read_text())["last_failure_reason"]
     assert "aaaa" not in h.output_tail("error: " + "x" * 100 + "?token=" + "a" * 50, 30)
+
+
+class _FakeKernel:
+    def __init__(self, alive_for, *, created=None, open_error=87):
+        self.alive_for = dict(alive_for)
+        self.created = created or {}
+        self.open_error = open_error
+        self.handles = {}
+        self.waited = []
+
+    def GetCurrentProcess(self):
+        return "helper"
+
+    def OpenProcess(self, access, inherit, pid):
+        if pid not in self.alive_for:
+            return 0
+        handle = f"{pid}#{len(self.handles)}"
+        self.handles[handle] = pid
+        return handle
+
+    def WaitForSingleObject(self, handle, ms):
+        pid = self.handles[handle]
+        self.waited.append(pid)
+        if self.alive_for[pid] > 0:
+            self.alive_for[pid] -= 1
+            return 258
+        return 0
+
+    def CloseHandle(self, handle):
+        self.handles.pop(handle, None)
+
+
+def _kernel(monkeypatch, kernel, table=None):
+    monkeypatch.setattr(h, "_wait_for_exit", _real_wait_for_exit)
+    monkeypatch.setattr(h, "_win_api", lambda: (kernel, None))
+    monkeypatch.setattr(h, "_last_error", lambda: kernel.open_error)
+    monkeypatch.setattr(h, "_process_table", lambda ancestors_of=None: table or {})
+    monkeypatch.setattr(
+        h, "_created_at", lambda k32, handle: 100 if handle == "helper" else kernel.created.get(kernel.handles[handle])
+    )
+    monkeypatch.setattr(h.time, "sleep", lambda s: None)
+    monkeypatch.setattr(h.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(a, 10)))
+
+
+def test_wait_holds_until_the_staging_process_exits(monkeypatch):
+    kernel = _FakeKernel({30: 3})
+    _kernel(monkeypatch, kernel)
+
+    assert h._wait_for_exit(30, 60.0) is True
+    assert kernel.waited == [30, 30, 30, 30]
+
+
+def test_a_staging_process_that_cannot_be_checked_is_not_treated_as_exited(monkeypatch):
+    kernel = _FakeKernel({}, open_error=5)
+    _kernel(monkeypatch, kernel)
+
+    assert h._wait_for_exit(30, 0.0) is False
+
+
+def test_a_reused_pid_counts_as_exited(monkeypatch):
+    kernel = _FakeKernel({30: 99}, created={30: 500})
+    _kernel(monkeypatch, kernel)
+
+    assert h._wait_for_exit(30, 0.0) is True
+    assert kernel.waited == []
+
+
+def test_wait_covers_the_launchers_the_staging_process_runs_under(monkeypatch, tmp_path):
+    venv = tmp_path / "tools" / h._TOOL_PKG
+    (venv / "pyvenv.cfg").write_text("home = C:\\py\n")
+    table = {
+        30: h._Proc(30, 20, 400, "C:\\py\\python.exe", None),
+        20: h._Proc(20, 10, 300, str(venv / "Scripts" / "python.exe"), None),
+        10: h._Proc(10, 5, 200, "C:\\Users\\<user>\\.agnes\\bin\\agnes.exe", None),
+        5: h._Proc(5, 1, 100, "C:\\Program Files\\Claude\\claude.exe", None),
+    }
+    kernel = _FakeKernel({30: 0, 20: 2, 10: 1, 5: 99}, created={30: 400, 20: 300, 10: 200, 5: 100})
+    _kernel(monkeypatch, kernel, table)
+
+    assert h._wait_for_exit(30, 60.0) is True
+    assert kernel.waited == [30, 20, 20, 20, 10, 10]
+
+
+@pytest.mark.parametrize("mode", ["", "relocate"])
+def test_run_defers_while_the_staging_process_still_runs(monkeypatch, tmp_path, mode):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    kernel = _FakeKernel({30: 10**6})
+    _kernel(monkeypatch, kernel)
+    monkeypatch.setattr(h, "_WAIT_TIMEOUT_S", 0.0)
+    moved = []
+    monkeypatch.setattr(h, "_move_aside", lambda *a: moved.append(a) or (True, ""))
+
+    assert h.run(30, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == h._DEFERRED_RC
+
+    assert moved == []
+    assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
+    assert wheel.exists()
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "deferred"
+    assert status["deferred_reason"] == "the agnes command that staged it was still running"
+
+
+@pytest.mark.parametrize("mode", ["", "relocate"])
+def test_a_restored_venv_that_does_not_run_is_not_reported_as_restored(monkeypatch, tmp_path, mode):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    (tools / h._TOOL_PKG / "Lib" / "site-packages" / "agnes_the_ai_analyst-0.72.1.dist-info").mkdir(parents=True)
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", [], install_rc=2, runs=False))
+
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
+
+    log = (cfg / "deferred-update.log").read_text()
+    assert "put the previous venv back but it does not run: verify reported '' rc=1, expected 0.72.1" in log
+    assert "restored the previous venv" not in log
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_failure_reason"].startswith("the agnes CLI is broken and needs a reinstall")

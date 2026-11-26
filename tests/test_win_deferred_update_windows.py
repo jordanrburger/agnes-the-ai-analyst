@@ -22,8 +22,12 @@ def _wheel(directory, version):
     dist = f"agnes_the_ai_analyst-{version}.dist-info"
     files = {
         "agnes_probe.py": (
-            "import sys\n"
+            "import os, sys\n"
             "def main():\n"
+            "    if sys.argv[1:] == ['hold']:\n"
+            "        print(os.getpid(), flush=True)\n"
+            "        sys.stdin.read()\n"
+            "        return\n"
             "    if sys.argv[1:] == ['mcp']:\n"
             "        print('serving', flush=True)\n"
             "        sys.stdin.read()\n"
@@ -153,3 +157,22 @@ def test_update_stops_servers_of_closed_sessions_and_keeps_open_ones(monkeypatch
     assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == 0
     assert h._installed_version_ok("2.0.0")[0]
     assert "deferred_reason" not in json.loads((cfg / "upgrade_status.json").read_text())
+
+
+def test_the_helper_waits_for_the_staging_agnes_and_the_launchers_it_runs_under(monkeypatch, tmp_path):
+    monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "tools"))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tmp_path / "bin"))
+    subprocess.run(["uv", "tool", "install", "--force", str(_wheel(tmp_path, "1.0.0"))], check=True)
+    launcher = subprocess.Popen(
+        [str(tmp_path / "bin" / "agnes.exe"), "hold"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    try:
+        staging = int(launcher.stdout.readline())
+        chain = h._staging_chain(staging)
+        assert [p.pid for p in chain][::2] == [staging, launcher.pid]
+        assert [os.path.basename(p.exe).lower() for p in chain] == ["python.exe", "python.exe", "agnes.exe"]
+        assert h._wait_for_exit(staging, 1.0) is False
+    finally:
+        launcher.stdin.close()
+    assert h._wait_for_exit(staging, 60.0) is True
+    assert launcher.poll() is not None
