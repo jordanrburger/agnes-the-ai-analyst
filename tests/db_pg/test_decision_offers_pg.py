@@ -266,3 +266,17 @@ def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statemen
     assert "B (1): Cara" in after[0]["context"]
     untouched = _one(lab, "SELECT context FROM decision_requests WHERE id = :i", i=before[0]["id"])
     assert untouched[0]["context"] == before[0]["context"]
+
+
+def test_long_readings_each_keep_their_share_of_the_request():
+    from src.company_decisions import offers
+    from src.company_decisions.open_items import OpenItem, Reading
+
+    a, b = "a " * 900, "b " * 900
+    item = OpenItem(
+        key="k", kind="two_answers", subject="s", question="q", readings=(Reading("A", a, ""), Reading("B", b, ""))
+    )
+    context = offers._with_full_wording("Decide.", item)
+    assert "Full wording of A: a a" in context and "Full wording of B: b b" in context
+    assert len(context) <= len("Decide.") + offers.FULL_WORDING_MAX
+    assert offers._with_full_wording(context, item) == context

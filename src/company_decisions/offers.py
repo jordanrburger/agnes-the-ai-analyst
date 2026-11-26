@@ -547,11 +547,16 @@ TALLY_NAMES = 8
 
 def _with_full_wording(context: str, item: OpenItem) -> str:
     head, tally, rest = context.partition(TALLY)
-    for reading in item.readings:
-        block = f"\n\nFull wording of {reading.label}: {reading.statement}"
-        if len(reading.statement) > READING_MAX and block not in head:
-            head += block
-    return head[:FULL_WORDING_MAX] + tally + rest
+    long = [r for r in item.readings if len(r.statement) > READING_MAX]
+    share = FULL_WORDING_MAX // max(1, len(long))
+    for reading in long:
+        prefix = f"\n\nFull wording of {reading.label}: "
+        if prefix in head:
+            continue
+        room = share - len(prefix)
+        text = reading.statement if len(reading.statement) <= room else reading.statement[: room - 1] + "…"
+        head += prefix + text
+    return head + tally + rest
 
 
 def _with_tally(context: str, request_id: str, item_key: str, user: Mapping[str, Any], label: str) -> str:
