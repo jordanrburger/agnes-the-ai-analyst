@@ -1482,7 +1482,7 @@ email:
 ```
 
 The value must be one e-mail address: no display name, spaces or line breaks, ASCII only, at most
-254 characters. Settings refuses anything else on save, and a stored value that does not pass is
+254 characters (64 before the `@`), with a host name after the `@` made of letters, digits and hyphens. Settings refuses anything else on save, and a stored value that does not pass is
 not used: mail goes out as `noreply@example.com` and the server log says so.
 
 Used for magic link authentication. The relay itself is env-only —

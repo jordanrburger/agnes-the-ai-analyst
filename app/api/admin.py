@@ -2717,15 +2717,22 @@ def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
+    hidden: list[str] = []
     patch = sections.get("corporate_memory_v2")
-    if not isinstance(patch, dict):
-        return []
-    try:
-        _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
-    except HTTPException:
-        patch.pop("auto_audience_hints")
-        return ["corporate_memory_v2.auto_audience_hints"]
-    return []
+    if isinstance(patch, dict):
+        try:
+            _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
+        except HTTPException:
+            patch.pop("auto_audience_hints")
+            hidden.append("corporate_memory_v2.auto_audience_hints")
+    email = sections.get("email")
+    if isinstance(email, dict):
+        try:
+            _validate_email_section({"email": email})
+        except HTTPException:
+            email.pop("from_address")
+            hidden.append("email.from_address")
+    return hidden
 
 
 def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:

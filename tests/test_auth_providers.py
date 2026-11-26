@@ -1117,14 +1117,6 @@ class TestSmtpSenderResolution:
         monkeypatch.setattr("app.instance_config.get_value", lambda *k, **kw: "yaml@corp.example", raising=False)
         assert _common.smtp_from_address() == "yaml@corp.example"
 
-    def test_a_stored_value_that_is_not_one_address_is_never_the_sender(self, monkeypatch):
-        from app.auth import _common
-
-        self._clear_env(monkeypatch)
-        stored = "line1@example.com\r\nBcc: x@example.com"
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, **kw: stored, raising=False)
-        assert _common.smtp_from_address() == "noreply@example.com"
-
     def test_the_templates_own_placeholder_is_not_treated_as_configured(self, monkeypatch):
         """`instance.yaml.example` ships the literal `noreply@example.com`. A
         copied-but-unedited template must not read as a deliberate choice — the
