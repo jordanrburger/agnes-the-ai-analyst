@@ -724,6 +724,31 @@ def test_a_followup_needs_an_answer_from_this_connector_and_changes_no_other_hol
         )
     duplicate = _followup(fake, **{**body, "message_id": "F4"})
     assert duplicate.status_code == 409 and duplicate.json()["detail"]["error"] == "marked_duplicate", duplicate.text
+    original = duplicate.json()["detail"]["original"]
+    assert (original["title"], original["url"].endswith(silent.report_id)) == ("No answer coming", True)
+    unseen = desk._call(
+        "post", "/comments", json={"thread_ref": thread.thread_ref, "message_id": "D4", "poster": ANA, "body": "Hi"}
+    )
+    assert unseen.status_code == 409 and "original" not in unseen.json()["detail"], unseen.text
+
+
+def test_a_duplicates_resolve_names_its_original_to_a_connector_holding_it(env):
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    env["picks"].responder_id = "data"
+    original = fake.file(ANA, "Export is empty")
+    duplicate = fake.file(ANA, "Export shows nothing")
+    for thread in (original, duplicate):
+        run_triage(thread.report_id)
+        assert _answer(fake, thread_ref=thread.thread_ref, verdict="escalate").status_code == 200
+        run_route(thread.report_id)
+    fake.poll()
+    version = client.get(f"/api/issues/{duplicate.report_id}", headers=admin).json()["triage"]["version"]
+    body = {"of": original.report_id, "reason": "same export", "version": version}
+    marked = client.post(f"/api/issues/{duplicate.report_id}/duplicate", json=body, headers=admin)
+    assert marked.status_code == 200, marked.text
+    (resolved,) = [e for e in fake.poll() if e["type"] == "status.changed" and e["data"]["to"] == "resolved"]
+    assert resolved["data"]["duplicate_of"]["title"] == "Export is empty"
+    assert resolved["data"]["duplicate_of"]["number"] == repo().get(original.report_id)["number"]
 
 
 def test_followups_count_against_the_connectors_comment_cap(env):

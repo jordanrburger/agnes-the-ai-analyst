@@ -94,6 +94,25 @@ class IssueConnectorsPgRepository:
             ).first()
         return found is not None
 
+    def duplicate_originals(self, connector_id: str, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not issue_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT d.issue_id, o.id, o.number, o.title, o.page_url, o.source_surface "
+                        "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
+                        "WHERE d.issue_id = ANY(:ids) AND EXISTS (SELECT 1 FROM issue_connector_links l "
+                        "WHERE l.issue_id = o.id AND l.connector_id = :c)"
+                    ),
+                    {"ids": list(issue_ids), "c": connector_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {row["issue_id"]: dict(row) for row in rows}
+
     def thread_opener_names(self) -> list[str]:
         with self._engine.connect() as conn:
             return list(

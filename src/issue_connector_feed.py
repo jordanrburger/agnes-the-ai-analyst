@@ -171,6 +171,15 @@ def _event_data(
     return None
 
 
+def duplicate_originals(connector_id: str, issue_ids: list[str], base_url: str) -> dict[str, dict[str, Any]]:
+    found = _repo().duplicate_originals(connector_id, issue_ids)
+    return {
+        issue_id: {"number": row["number"], "title": row["title"], "url": report_url(base_url, row["id"])}
+        for issue_id, row in found.items()
+        if not withheld_from_connectors(row)
+    }
+
+
 def sequence() -> int:
     return int(_repo().assign_positions(SEQUENCE_BATCH))
 
@@ -233,6 +242,12 @@ def read_page(
                 "data": data,
             }
         )
+    resolved = [e["report"]["id"] for e in events if e["type"] == "status.changed" and e["data"]["to"] == "resolved"]
+    originals = duplicate_originals(connector_id, resolved, base_url) if resolved else {}
+    for event in events:
+        original = originals.get(event["report"]["id"])
+        if original is not None and event["type"] == "status.changed" and event["data"]["to"] == "resolved":
+            event["data"]["duplicate_of"] = original
     if after < repo.feed_bounds()[0]:
         raise CursorExpired
     more = (

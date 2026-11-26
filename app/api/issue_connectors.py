@@ -32,6 +32,7 @@ from src.issue_connector_feed import (
     Responders,
     answer_requests,
     comment_view,
+    duplicate_originals,
     feed_bounds,
     head_position,
     links_page,
@@ -826,9 +827,22 @@ def _thread_link(
     return connectors.link_by_issue(connector["id"], str(payload.report_id))
 
 
+async def _with_original(
+    refusal: HTTPException, connector: dict[str, Any], issue_id: str, request: Request
+) -> HTTPException:
+    from app.api.issues import _public_base_url
+
+    base_url = await run_in_threadpool(_public_base_url, request)
+    originals = await run_in_threadpool(duplicate_originals, connector["id"], [issue_id], base_url)
+    if issue_id in originals and isinstance(refusal.detail, dict):
+        refusal.detail = {**refusal.detail, "original": originals[issue_id]}
+    return refusal
+
+
 @connector_router.post("/comments", status_code=201, response_model=ConnectorCommentAdded)
 async def add_connector_comment(
     payload: ConnectorCommentCreate,
+    request: Request,
     response: Response,
     background: BackgroundTasks,
     connector: dict = Depends(require_issue_connector),
@@ -898,6 +912,10 @@ async def add_connector_comment(
         comment = await run_in_threadpool(add)
     except CapReached:
         raise await run_in_threadpool(_refuse_comment, connector) from None
+    except HTTPException as refused:
+        if isinstance(refused.detail, dict) and refused.detail.get("error") == "marked_duplicate":
+            raise await _with_original(refused, connector, row["id"], request) from None
+        raise
     except VerdictNotExpected:
         replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
         if replay is not None:
@@ -1181,6 +1199,7 @@ class ConnectorFollowupAdded(BaseModel):
 )
 async def add_connector_followup(
     payload: ConnectorFollowupCreate,
+    request: Request,
     response: Response,
     background: BackgroundTasks,
     connector: dict = Depends(require_issue_connector),
@@ -1222,7 +1241,9 @@ async def add_connector_followup(
         raise _unknown_answer_thread() from None
     except IssueRepliesClosed as closed:
         if isinstance(closed, IssueMarkedDuplicate):
-            raise _marked_duplicate(closed.original_number) from None
+            raise await _with_original(
+                _marked_duplicate(closed.original_number), connector, issue_id, request
+            ) from None
         raise _replies_closed() from None
     except CapReached:
         raise await run_in_threadpool(_refuse_comment, connector) from None
