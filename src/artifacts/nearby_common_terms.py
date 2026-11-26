@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from src.artifacts.nearby_explanation import term_counts
+from src.artifacts.nearby_explanation import plain_text, term_counts
 from src.artifacts.search_sections import HEADING_SEPARATOR, section_body
 from src.db_pg import bounded_statements
 
@@ -24,6 +24,7 @@ BOILERPLATE_SHARE = 0.05
 LINE_MIN_CHARS = 3
 LINE_MAX_CHARS = 120
 LINE_MIN_TERMS = 2
+LABEL_MAX_CHARS = 60
 REFRESH_SECONDS = 6 * 3600
 RETRY_SECONDS = 600
 SAMPLE_TIMEOUT_MS = 30000
@@ -49,19 +50,38 @@ def common_terms_of(
     return common_terms_of_rows(((None, body) for body in bodies), share, min_sample)
 
 
+def _line_key(text: str) -> str:
+    folded = unicodedata.normalize("NFC", text).casefold()
+    kept = "".join(" " if unicodedata.category(c)[0] in "PNSZC" else c for c in folded)
+    return " ".join(kept.split())
+
+
+def _unigrams(terms: Iterable[str]) -> int:
+    return sum(1 for term in terms if " " not in term)
+
+
 def boilerplate_lines(body: str) -> dict[str, frozenset[str]]:
     lines: dict[str, frozenset[str]] = {}
+
+    def add(key: str, terms: frozenset[str]) -> None:
+        lines[key] = lines.get(key, frozenset()) | terms
+
     for raw in body.splitlines():
-        pieces = _SENTENCE_END.split(raw) if len(raw) > LINE_MAX_CHARS else [raw]
+        flat = plain_text(raw)
+        pieces = _SENTENCE_END.split(flat) if len(flat) > LINE_MAX_CHARS else [flat]
         for piece in pieces:
-            folded = unicodedata.normalize("NFC", piece).casefold()
-            kept = "".join(" " if unicodedata.category(c)[0] in "PNSZC" else c for c in folded)
-            line = " ".join(kept.split())
-            if not LINE_MIN_CHARS <= len(line) <= LINE_MAX_CHARS:
-                continue
-            terms = frozenset(term_counts([piece]))
-            if sum(1 for term in terms if " " not in term) >= LINE_MIN_TERMS:
-                lines[line] = lines.get(line, frozenset()) | terms
+            line = _line_key(piece)
+            if LINE_MIN_CHARS <= len(line) <= LINE_MAX_CHARS:
+                terms = frozenset(term_counts([piece], plain=True))
+                if _unigrams(terms) >= LINE_MIN_TERMS:
+                    add(line, terms)
+            if ":" in piece:
+                label = piece.split(":", 1)[0]
+                key = _line_key(label)
+                if LINE_MIN_CHARS <= len(key) <= LABEL_MAX_CHARS:
+                    label_terms = frozenset(term_counts([label], plain=True))
+                    if _unigrams(label_terms) >= LINE_MIN_TERMS:
+                        add(key, label_terms)
     return lines
 
 

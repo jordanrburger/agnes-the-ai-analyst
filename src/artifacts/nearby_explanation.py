@@ -71,6 +71,10 @@ def _plain(text: str) -> str:
     return _without_attributes(_URL.sub(" . ", _LINK_TARGET.sub("] ", decoded)))
 
 
+def plain_text(text: str) -> str:
+    return _plain(text)
+
+
 def _words(text: str) -> list[str]:
     return [token for token in _TOKEN.findall(_normal(text)) if token[:1].isalnum()]
 
@@ -79,11 +83,11 @@ def _usable(token: str) -> bool:
     return token[:1].isalnum() and len(token) >= MIN_TOKEN_CHARS and not token.isdigit() and token not in STOPWORDS
 
 
-def term_counts(texts: Iterable[str], excluded: frozenset[str] = frozenset()) -> Counter[str]:
+def term_counts(texts: Iterable[str], excluded: frozenset[str] = frozenset(), *, plain: bool = False) -> Counter[str]:
     counts: Counter[str] = Counter()
     for text in texts:
         previous: str | None = None
-        for token in _TOKEN.findall(_plain(text)):
+        for token in _TOKEN.findall(text if plain else _plain(text)):
             if not _usable(token) or token in excluded:
                 previous = None
                 continue

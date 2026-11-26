@@ -236,6 +236,35 @@ def test_boilerplate_terms_are_the_union_over_every_original_line_of_a_key():
     assert {"sharepoint2016", "sharepoint2019"} <= common_terms_of_rows(rows)
 
 
+def test_real_migration_footers_with_titles_and_urls_make_their_labels_common():
+    confluence = (
+        "_Migrated from Confluence: [Topic{w} report{w} (notes{w})]"
+        "(https://example.atlassian.net/wiki/spaces/x/pages/{w}/Page{w})_"
+    )
+    slack = (
+        "<strong>slack chat:</strong>[https://example.slack.com/archives/C{w}/p{w}]"
+        "(https://example.slack.com/archives/C{w}/p{w})"
+    )
+    for line, expected in ((confluence, {"migrated", "confluence"}), (slack, {"slack", "chat"})):
+        common = common_terms_of_rows(_footer_rows(line, 30))
+        assert expected <= common
+        assert not {term for term in common if term.startswith(("topic", "report", "notes", "page"))}
+
+
+def test_a_single_word_label_is_not_boilerplate():
+    assert "kafka" not in common_terms_of_rows(_footer_rows("Kafka: notes{w}", 30))
+
+
+def test_a_label_in_only_four_artifacts_is_not_boilerplate():
+    assert "confluence" not in common_terms_of_rows(_footer_rows("Migrated from Confluence: page{w}", 4))
+
+
+def test_boilerplate_terms_are_flattened_exactly_once():
+    common = common_terms_of_rows(_footer_rows("Migrated from SharePoint&amp;#50;019.", 30))
+    assert {"migrated", "sharepoint"} <= common
+    assert "sharepoint2019" not in common
+
+
 def test_the_sentence_shows_an_identical_heading_once():
     same = {"source_heading": " External Message ", "heading": "external message"}
     assert sentence(40, same, [], False) == 'Covers 40% of this document; strongest match: "external message".'
