@@ -32,6 +32,10 @@ public struct RemoteArtifactRow: Identifiable, Equatable, Sendable {
   public let topics: [String]
   public let spaceMemberCount: Int?
   public let sentToMe: Bool
+  public var summary: String? = nil
+  public var openComments: Int? = nil
+  public var isWatched = false
+  public var headVersion: Int? = nil
 
   public static func decode(_ value: JSONValue) -> RemoteArtifactRow? {
     guard let id = remoteText(value["id"]) else { return nil }
@@ -59,7 +63,11 @@ public struct RemoteArtifactRow: Identifiable, Equatable, Sendable {
       spaceMemberCount: value["space_member_count"]?.intValue,
       sentToMe: (value["shared_directly"] == nil && value["via_group_ids"] == nil)
         || value["shared_directly"]?.boolValue == true
-        || remoteStrings(value["via_group_ids"]).contains { $0 != everyoneGroup })
+        || remoteStrings(value["via_group_ids"]).contains { $0 != everyoneGroup },
+      summary: remoteText(value["head_summary"]),
+      openComments: value["open_comments"]?.intValue,
+      isWatched: value["i_watch"]?.boolValue ?? false,
+      headVersion: value["head_version"]?.intValue)
   }
 }
 
@@ -83,6 +91,12 @@ public struct RemoteFacetChoice: Identifiable, Equatable, Sendable {
   public let id: String
   public let title: String
   public let count: Int?
+
+  public init(id: String, title: String, count: Int?) {
+    self.id = id
+    self.title = title
+    self.count = count
+  }
 }
 
 public struct RemoteArtifactFacets: Equatable, Sendable {
