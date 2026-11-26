@@ -101,8 +101,10 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.improvement_proposals_pg import (
+    DIRECT_SIGNAL_KEY,
     EVIDENCE_KIND_PROMOTION,
     PROMOTION_WITHDRAWN,
+    SIGNAL_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
@@ -157,6 +159,7 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
         "agent_id": signal.get("agent_id"),
+        DIRECT_SIGNAL_KEY: signal.get(DIRECT_SIGNAL_KEY),
     }
 
 
@@ -955,9 +958,9 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     return
                 try:
-                    proposal_id = self.handle(signal, set())
+                    proposal_id = self.handle({**signal, DIRECT_SIGNAL_KEY: signal["id"]}, set())
                 except ValueError as exc:
-                    if str(exc) != PROMOTION_WITHDRAWN:
+                    if str(exc) not in (PROMOTION_WITHDRAWN, SIGNAL_WITHDRAWN):
                         logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
                         failed.append(signal)
                         continue

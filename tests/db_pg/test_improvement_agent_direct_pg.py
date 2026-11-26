@@ -118,6 +118,22 @@ def test_a_direct_signal_becomes_a_proposal_and_is_consumed(store):
     assert row[0] == stats["proposal_ids"][0]
 
 
+def test_a_signal_withdrawn_after_its_claim_never_becomes_a_proposal(store):
+    signals, proposals = store
+    signal = _capture(signals, "n1")
+
+    class WithdrawsMidway(Scripted):
+        def extract_json(self, *args, **kwargs):
+            signals.withdraw_unconsumed([signal["id"]])
+            return super().extract_json(*args, **kwargs)
+
+    stats = _run(WithdrawsMidway(_create()), direct_only=True)
+    assert stats["proposal_ids"] == []
+    with signals._engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM improvement_proposals")).scalar() == 0
+    assert signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
+
+
 def test_two_facts_from_one_turn_become_two_proposals(store):
     signals, proposals = store
     _capture(signals, "n1", statement="Our fiscal year starts in July.")

@@ -32,6 +32,8 @@ EVIDENCE_KIND_RECHECK = "recheck"
 EVIDENCE_KIND_REVIEWER = "reviewer"
 EVIDENCE_KIND_PROMOTION = "promotion"
 PROMOTION_WITHDRAWN = "promotion_withdrawn"
+SIGNAL_WITHDRAWN = "signal_withdrawn"
+DIRECT_SIGNAL_KEY = "direct_signal_id"
 EVIDENCE_KINDS = (
     "signal",
     "legacy_item",
@@ -231,6 +233,17 @@ def _lock_live_promotions(conn: Connection, evidence: Sequence[dict]) -> None:
     for key in sorted(promoted):
         if not _promotion_live(conn, promoted[key]):
             raise ValueError(PROMOTION_WITHDRAWN)
+    direct = sorted({str(item[DIRECT_SIGNAL_KEY]) for item in evidence if item.get(DIRECT_SIGNAL_KEY)})
+    if direct:
+        signals = MemorySignal.__table__
+        live = conn.execute(
+            sa.select(signals.c.id)
+            .where(signals.c.id.in_(direct), signals.c.withdrawn_at.is_(None))
+            .order_by(signals.c.id)
+            .with_for_update()
+        ).all()
+        if len(live) != len(direct):
+            raise ValueError(SIGNAL_WITHDRAWN)
 
 
 def statement_fingerprint(text: Any) -> str:
