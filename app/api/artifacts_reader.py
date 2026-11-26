@@ -3998,6 +3998,14 @@ def _draft_reader(ctx: ReaderContext) -> str:
     return _reader_identity(ctx)
 
 
+def _is_space_home(ctx: ReaderContext) -> bool:
+    if not space_reader_enabled():
+        return False
+    from src.repositories import artifact_spaces_repo
+
+    return artifact_spaces_repo().get(ctx.artifact_id) is not None
+
+
 def _view_similar_token(ctx: ReaderContext, number: int) -> str | None:
     from app.artifacts import similar
 

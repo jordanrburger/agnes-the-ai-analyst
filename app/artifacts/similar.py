@@ -63,9 +63,10 @@ def token_for(ctx: Any, page: dict | None, version: Any) -> str | None:
 
 
 def verify(authorization: str, share_id: str) -> SimilarReader:
-    from app.artifacts.access import at_least, effective_level
+    from app.artifacts.access import at_least
     from app.artifacts.presence import access_holds
-    from app.artifacts.reader_auth import _reader_user_for_origin, _without_admin
+    from app.artifacts.reader_auth import _without_admin, bound_reader
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.secrets import read_similar_token
     from src.repositories import artifacts_repo
 
@@ -88,12 +89,10 @@ def verify(authorization: str, share_id: str) -> SimilarReader:
     held = access_holds(artifact, claims)
     if held is None:
         raise SimilarRefused(403, "access_ended")
-    user = _without_admin(held["user"])
-    if binding.get("sb") in ("cookie", "code"):
-        user = _reader_user_for_origin(user, binding.get("org"))
-    if not at_least(effective_level(user, artifact), "read"):
+    user = _without_admin(bound_reader(held["user"], binding))
+    if not at_least(held["level"], "read"):
         raise SimilarRefused(403, "access_ended")
-    return SimilarReader(artifact=artifact, user=user)
+    return SimilarReader(artifact=as_seen_at(artifact, held["level"]), user=user)
 
 
 def reader_path(artifact: dict, page_id: str | None) -> str:
