@@ -3,8 +3,8 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0669_decision_offers"
-down_revision = "0668_issue_connector_thread_url"
+revision = "0670_decision_offers"
+down_revision = "0669_daily_budget_topups"
 branch_labels = None
 depends_on = None
 
