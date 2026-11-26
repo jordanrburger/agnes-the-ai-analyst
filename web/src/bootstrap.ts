@@ -230,6 +230,7 @@ export const BootstrapSchema = z.object({
       agents: z.boolean(),
       guided_add: z.boolean().optional(),
       monitored_indicators: z.boolean().optional(),
+      focus: z.boolean().optional(),
     })
     .optional(),
   settings: z

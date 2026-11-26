@@ -180,12 +180,44 @@ export function NeedItemRow({
   now,
   opensRow = false,
   next = false,
+  lines = 1,
+  dense = false,
+  kind,
+  reveal = false,
+  ask,
 }: {
   item: DayItem
   now: Date
   opensRow?: boolean
   next?: boolean
+  lines?: 1 | 2
+  dense?: boolean
+  kind?: string
+  reveal?: boolean
+  ask?: { byline: ReactNode; title?: string; note?: ReactNode }
 }) {
+  const revealed = reveal && !ask ? ('hover' as const) : undefined
+  const asked = ask
+    ? {
+        byline: ask.byline,
+        title: ask.title ?? item.title,
+        note: ask.note,
+        sub: undefined,
+        meta: undefined,
+        actionReveal: undefined,
+      }
+    : {}
+  const withKind = (sub: ReactNode) =>
+    kind ? (
+      <>
+        <span className="landing-day__kind">{kind}</span>
+        {sub ? <> · {sub}</> : null}
+      </>
+    ) : (
+      sub
+    )
+  const markSize = dense ? 28 : 40
+  const rowSize = dense ? undefined : ('large' as const)
   const openDay = useOpenDayItem()
   const target =
     openDay && (item.kind === 'meeting' || item.kind === 'task')
@@ -197,12 +229,12 @@ export function NeedItemRow({
     const fact = meetingFact(item, now)
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         {...target}
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         action={
           join || prepare ? (
@@ -229,52 +261,65 @@ export function NeedItemRow({
     ]
     return (
       <ListRow
-        size="large"
-        mark={<IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />}
+        size={rowSize}
+        mark={
+          dense || lines === 2 ? (
+            <span className="landing-day__mark-box">
+              <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
+            </span>
+          ) : (
+            <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
+          )
+        }
         title={item.title}
-        sub={sub.filter(Boolean).join(' · ')}
-        clamp={1}
+        sub={withKind(sub.filter(Boolean).join(' · '))}
+        clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         {...target}
         action={item.stage === 'in_review' ? undefined : <HelpButton task={item} />}
         actionReveal="hover"
         trailing={item.stage === 'in_review' ? chevron : undefined}
+        {...asked}
       />
     )
   }
   if (item.kind === 'inbox' || item.kind === 'signal') {
     const mark =
       item.kind === 'inbox' ? (
-        <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={40} />
+        <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={markSize} />
       ) : (
-        <InboxMark kind="admin_queue" targetType={item.signal.key} size={40} />
+        <InboxMark kind="admin_queue" targetType={item.signal.key} size={markSize} />
       )
     const action = <ActionButton action={item.action} name={item.title} />
     return opensRow ? (
       <ListRow
-        size="large"
+        size={rowSize}
         href={item.action.href}
         mark={mark}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         action={action}
+        actionReveal={revealed}
+        {...asked}
       />
     ) : (
       <ListRow
-        size="large"
+        size={rowSize}
         mark={mark}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         action={action}
+        actionReveal={revealed}
+        {...asked}
       />
     )
   }
   const mark = (
     <AgentAvatar
       seed={item.agent.id}
-      size={40}
+      size={markSize}
       kind={item.agent.is_default ? 'default' : 'named'}
       look={item.agent.avatar}
       state={AVATAR_STATE[agentStatus(item.agent).tone]}
@@ -283,42 +328,47 @@ export function NeedItemRow({
   if (opensOnly(item.action))
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         href={item.action.href}
         mark={mark}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         trailing={chevron}
+        {...asked}
       />
     )
   const action = <ActionButton action={item.action} name={item.title} />
   return opensRow ? (
     <ListRow
-      size="large"
+      size={rowSize}
       href={item.action.href}
       mark={mark}
       title={item.title}
-      sub={item.context}
-      clamp={1}
+      sub={withKind(item.context)}
+      clamp={lines}
       action={action}
+      actionReveal={revealed}
+      {...asked}
     />
   ) : (
     <ListRow
-      size="large"
+      size={rowSize}
       mark={mark}
       title={item.title}
-      sub={item.context}
-      clamp={1}
+      sub={withKind(item.context)}
+      clamp={lines}
       action={action}
+      actionReveal={revealed}
+      {...asked}
     />
   )
 }
 
-function LoadingRows() {
+export function LoadingRows({ count = 2 }: { count?: number }) {
   return (
     <div className="landing-day__loading" aria-busy="true" aria-label="Loading">
-      {[0, 1].map((i) => (
+      {Array.from({ length: count }, (_, i) => i).map((i) => (
         <div key={i} className="landing-day__skeleton">
           <Skeleton className="landing-day__skeleton-mark" />
           <Skeleton className="landing-day__skeleton-line" />

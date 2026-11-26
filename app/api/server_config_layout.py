@@ -3607,6 +3607,24 @@ FIELDS: dict[str, _Field] = {
         "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
+    "features.home_focus_layout": {
+        "label": "Home in one column",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Home opens with one sentence about the week over the moving colour, then what needs each "
+        "person, what their agents are working on and what is coming up, their numbers shaped by their "
+        "data, and the week's agent work as a timeline. Off: the classic Home.",
+        "control": "toggle",
+    },
+    "features.home_focus_layout_groups": {
+        "label": "Home in one column for these groups",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "While Home in one column is on, only members of these groups get it; everyone else keeps "
+        "the classic Home. Empty means everyone.",
+    },
     "features.home_numbers_guided_add": {
         "label": "Guided number adding on Home",
         "area": "look",
