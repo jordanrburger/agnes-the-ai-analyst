@@ -10735,38 +10735,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/read-aloud": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["read_aloud_plan_api_artifacts__artifact_id__read_aloud_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/read-aloud/{index}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/artifacts/{artifact_id}/reads": {
         parameters: {
             query?: never;
@@ -31618,36 +31586,6 @@ export interface components {
             version_number?: number | null;
             window_bucket?: string | null;
         };
-        ArtifactReadAloudLanguage: {
-            code: string;
-            label: string;
-            voices?: components["schemas"]["ArtifactReadAloudVoice"][];
-        };
-        ArtifactReadAloudMark: {
-            at: number;
-            block: boolean;
-            part: number;
-            text: string;
-        };
-        ArtifactReadAloudPlan: {
-            chunks: number;
-            detected_language: string;
-            language: string;
-            languages: components["schemas"]["ArtifactReadAloudLanguage"][];
-            marks?: components["schemas"]["ArtifactReadAloudMark"][];
-            ready?: boolean[];
-            status: "preparing" | "ready" | "failed";
-            texts?: string[];
-            truncated: boolean;
-            version: number;
-            voice?: string | null;
-        };
-        ArtifactReadAloudVoice: {
-            default: boolean;
-            gender: string;
-            id: string;
-            name: string;
-        };
         ArtifactReader: {
             anonymous: boolean;
             email?: string | null;
@@ -32224,7 +32162,6 @@ export interface components {
             metric_governance: boolean;
             origin: string | null;
             public_links: boolean;
-            read_aloud: boolean;
             sheet_engine_version: string;
             sheets: boolean;
             space_reader_enabled: boolean;
@@ -92490,100 +92427,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_aloud_plan_api_artifacts__artifact_id__read_aloud_get: {
-        parameters: {
-            query?: {
-                version?: number | null;
-                lang?: string | null;
-                voice?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactReadAloudPlan"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get: {
-        parameters: {
-            query: {
-                version?: number | null;
-                voice: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                index: number;
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "audio/mpeg": unknown;
-                };
             };
             401: {
                 headers: {
