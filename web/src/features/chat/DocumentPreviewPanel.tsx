@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { Copy, MessageSquare } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { sessionFetch } from '../../api/sessionExpiry'
 import { StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
@@ -69,16 +69,21 @@ export const DocumentPreviewPanel = ({
   pane,
   onAsk,
   onOpenPreview,
+  docked = true,
 }: {
   pane: DocumentPane
   onAsk?: (document: FoundDocument) => void
   onOpenPreview: (target: PreviewTarget) => void
+  docked?: boolean
 }) => {
-  const { document } = pane
+  const open = pane.document !== null
+  const last = useRef(pane.document)
+  if (pane.document) last.current = pane.document
+  const document = docked ? pane.document : last.current
   const active = useConversationActive()
   const close = pane.close
   useEffect(() => {
-    if (!document || !active) return
+    if (!open || !active || !docked) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const overlay = Array.from(
@@ -88,7 +93,7 @@ export const DocumentPreviewPanel = ({
     }
     window.document.addEventListener('keydown', onKey)
     return () => window.document.removeEventListener('keydown', onKey)
-  }, [document, close, active])
+  }, [open, close, active, docked])
   const result = useQuery({
     queryKey: [
       'chat',
@@ -98,7 +103,7 @@ export const DocumentPreviewPanel = ({
       document?.passage ?? '',
     ],
     queryFn: () => (document ? loadText(document) : Promise.reject(new Error('no document'))),
-    enabled: document !== null,
+    enabled: open,
     retry: false,
     staleTime: 60_000,
     meta: { errorShownInline: true },
@@ -112,8 +117,8 @@ export const DocumentPreviewPanel = ({
   const url = document.url
   return (
     <SidePanel
-      docked
-      open
+      docked={docked}
+      open={open}
       onOpenChange={(next) => {
         if (!next) pane.close()
       }}

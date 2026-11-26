@@ -128,7 +128,7 @@ beforeEach(() => {
   inStack = false
   sections = null
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init)
+    const req = new Request(typeof input === 'string' ? new URL(input, location.href) : input, init)
     const url = new URL(req.url)
     calls.push({ method: req.method, path: url.pathname })
     if (url.pathname === '/api/library/page')
@@ -155,11 +155,21 @@ beforeEach(() => {
         ],
         searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
       })
+    if (url.pathname === '/api/collections/col9/files/cf1/preview')
+      return json({
+        kind: 'text',
+        text: '# Travel\nThe finance policy covers travel and expenses.',
+        reason: null,
+        offset: 0,
+        truncated: false,
+        ...(url.searchParams.get('find') ? { match: { start: 9, end: 55 } } : {}),
+      })
     if (url.pathname === '/api/collections/search')
       return json({
         results: [
           {
             file_id: 'cf1',
+            corpus_id: 'col9',
             filename: 'Finance_policy_v2.docx',
             path: 'Policies/Finance/Finance_policy_v2.docx',
             source_url: 'https://example.com/finance-policy',
@@ -401,6 +411,23 @@ describe('Library page', () => {
       'href',
       'https://example.com/finance-policy',
     )
+  })
+
+  it('previews an inside-files result over the page, with the passage marked', async () => {
+    mount('/library?q=finance')
+    expect(await screen.findByText('Policies › Finance', {}, { timeout: 5000 })).toBeInTheDocument()
+    const found = screen.getByRole('region', { name: 'Found inside files' })
+    const preview = within(found).getByRole('button', { name: /Preview/ })
+    await userEvent.click(preview)
+    const sheet = await screen.findByRole('dialog', { name: /Finance_policy_v2/ })
+    const mark = await within(sheet).findByText('The finance policy covers travel and expenses.', {
+      selector: 'mark',
+    })
+    expect(mark).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: /Ask about this file/ })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(preview).toHaveFocus())
   })
 
   it('keeps files that matched only by name out of the inside-files results', async () => {
