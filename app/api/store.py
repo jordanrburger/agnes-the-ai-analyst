@@ -2735,7 +2735,7 @@ def _dryrun_review(
             status_code=429,
             detail={
                 "code": "dryrun_review_rate_limited",
-                "message": "Too many AI pre-reviews in the last hour. Try again later, or upload for the regular review.",
+                "message": "Too many automated reviews started before upload in the last hour. Try again later, or upload now.",
                 "retry_after_seconds": limited.retry_after_s,
             },
             headers={"Retry-After": str(limited.retry_after_s)},

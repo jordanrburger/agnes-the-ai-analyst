@@ -550,7 +550,8 @@ verdict is kept in the coordination key/value store
 by default and in Redis where the instance runs one.
 
 Each user may start `guardrails.dryrun_reviews_per_hour` new reviews per
-hour (default 30, `0` disables the cap); a reused verdict does not count.
+hour (default 30, `0` disables the cap); a reused verdict does not count,
+a review whose call failed does.
 Over the cap the dry-run answers `429` with
 `detail.code = "dryrun_review_rate_limited"` and a `Retry-After` header.
 The upload wizard and the skill builder then skip the pre-review and

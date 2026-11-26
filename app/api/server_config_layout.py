@@ -5669,12 +5669,12 @@ FIELDS: dict[str, _Field] = {
         "in 24 hours. Stops a script from endlessly retrying.",
     },
     "guardrails.dryrun_reviews_per_hour": {
-        "label": "Upload pre-reviews per person per hour",
+        "label": "Automated reviews before upload per person per hour",
         "area": "knowledge",
         "group": "Marketplace & Store",
         "tier": "advanced",
         "unit": "reviews/hour",
-        "help": "How many new AI reviews one person can start in an hour by checking "
+        "help": "How many new automated reviews one person can start in an hour by checking "
         "an upload before submitting it. Checking the same upload again does not "
         "count. 0 turns the limit off.",
     },
