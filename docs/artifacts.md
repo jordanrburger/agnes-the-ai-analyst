@@ -1299,6 +1299,17 @@ within `query_timeout_s` it does not run, and that query alone reports the
 server as busy, keeping its last good rows the way any transient failure
 does. Neither cap covers shared-mode refreshes or filtered runs.
 
+**One per-reader refresh at a time.** A `viewer` refresh holds a lease named
+after the reader's cache key (artifact, reader, share generation, mode and
+query set) for as long as it runs, renewed every third of its lifetime of
+`2 × query_timeout_s + 30 s`. A second refresh of the same key -- another tab,
+a reload, the agent API -- does not run the queries again: it waits for the
+running one to end, at most `3 × query_timeout_s`, and answers with the rows
+that run left (`refreshed: false`). Other readers and other reports are not
+affected. A lease left by a process that died expires on its own, and the next
+refresh runs. If the coordination backend is unavailable the refresh runs
+unguarded.
+
 Both are editable in `/admin/server-config` (Integrations, advanced) or with
 `agnes admin config apply`, and are read on every refresh: a save applies to
 the next query that asks for a slot, with no restart. Raising them trades

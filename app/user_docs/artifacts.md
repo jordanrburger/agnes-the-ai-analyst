@@ -1667,7 +1667,10 @@ floor an admin sets for the instance (every 60 seconds by default); a shorter
 interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
-at that time.
+at that time. While a refresh is running, *Refresh data* says *Refreshing
+data…* and stays off until it finishes. Pressing it again, reloading the page
+or opening the report in a second tab waits for that refresh instead of
+starting another one.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's

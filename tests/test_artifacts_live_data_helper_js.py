@@ -210,10 +210,16 @@ const scenarios = {
     routes['GET /b'] = {get length() { return 2; }, shift: () => snap('b'), 0: null};
     const origRefresh = routes['POST /refresh'];
     routes['POST /refresh'] = {get length() { return 2; }, shift: () => { refreshed = true; return origRefresh[0]; }};
-    const [a, b] = await Promise.all([Agnes.data('a'), Agnes.data('b')]);
+    const panels = Promise.all([Agnes.data('a'), Agnes.data('b')]);
+    const clicked = Agnes.refresh();
+    const busy = Agnes.freshness().refreshing;
+    const [a, b] = await panels;
+    await clicked;
     const first = calls.filter(c => c.key === 'POST /refresh').length;
+    const idle = Agnes.freshness().refreshing;
+    const marks = events.filter(type => type === 'agnes:data-refreshing').length;
     await Agnes.refresh();   // settled -> a later refresh is a new request
-    return {a: a.rows, b: b.rows, first, after: calls.filter(c => c.key === 'POST /refresh').length};
+    return {a: a.rows, b: b.rows, first, busy, idle, marks, after: calls.filter(c => c.key === 'POST /refresh').length};
   },
 
   async proactive_renewal() {
@@ -503,6 +509,8 @@ def test_parallel_cold_panels_share_one_refresh():
     result = _run("parallel_cold_panels")
     assert result["a"] == [["a"]] and result["b"] == [["b"]]
     assert result["first"] == 1  # one warehouse run for both panels
+    assert result["busy"] is True and result["idle"] is False
+    assert result["marks"] == 2
     assert result["after"] == 2  # the in-flight promise cleared once settled
 
 
