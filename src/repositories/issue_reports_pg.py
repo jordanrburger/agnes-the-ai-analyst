@@ -16,6 +16,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import takewhile
 from typing import Any
 from uuid import uuid4
 
@@ -3482,11 +3483,11 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT c.id, c.body, c.created_at, c.author_kind, c.author_display_name, c.author_email, "
-                        "c.author_id, c.automated FROM issue_comments c "
-                        f"WHERE c.issue_id = :id AND c.{OUTBOUND_AUTHOR_KINDS_SQL} "
-                        "AND c.external_comment_id IS NULL AND c.external_error IS NULL "
-                        "AND c.created_at <= :ended AND COALESCE(c.attachments_expected, 0) = 0 AND btrim(c.body) <> '' "
-                        "AND NOT EXISTS (SELECT 1 FROM issue_comment_uploads u WHERE u.comment_id = c.id) "
+                        f"c.author_id, {AUTOMATED_COMMENT_SQL} AS automated, "
+                        "(COALESCE(c.attachments_expected, 0) > 0 OR btrim(COALESCE(c.body, '')) = '' OR EXISTS "
+                        "(SELECT 1 FROM issue_comment_uploads u WHERE u.comment_id = c.id)) AS stays_live "
+                        f"FROM issue_comments c WHERE c.issue_id = :id AND c.{OUTBOUND_AUTHOR_KINDS_SQL} "
+                        "AND c.external_comment_id IS NULL AND c.external_error IS NULL AND c.created_at <= :ended "
                         "ORDER BY c.created_at, c.id"
                     ),
                     {"id": issue_id, "ended": hold["ended_at"]},
@@ -3494,9 +3495,10 @@ class IssueReportsPgRepository:
                 .mappings()
                 .all()
             )
-        if not comments:
+        held = list(takewhile(lambda c: not c["stays_live"], comments))
+        if not held:
             return None
-        return {"connector": hold["name"], "comments": [dict(c) for c in comments]}
+        return {"connector": hold["name"], "comments": [dict(c) for c in held]}
 
     def mark_external_error(self, issue_id: str, *, error: str | None) -> bool:
         """Record — or clear — a NON-RETRYABLE outbound failure on a report.

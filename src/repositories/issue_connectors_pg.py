@@ -710,7 +710,7 @@ def _via_links(conn: Connection, issue_ids: list[str]) -> dict[str, dict[str, An
                 "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
                 "AND p.external_user_id = l.reporter_external_user_id "
                 "WHERE l.issue_id = ANY(:ids) AND l.role IN ('origin', 'mirror') "
-                "ORDER BY l.issue_id, (l.role = 'origin') DESC, l.created_at"
+                "ORDER BY l.issue_id, (l.role = 'origin') DESC, (l.thread_url IS NOT NULL) DESC, l.created_at"
             ),
             {"ids": list(issue_ids)},
         )
