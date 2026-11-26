@@ -184,7 +184,7 @@ def _unconfirmed_items(
                 key=f"unconfirmed:{item['id']}",
                 kind=NOT_CONFIRMED,
                 subject=_short(item.get("title") or statement),
-                question=f'Agnes uses a fact nobody has confirmed: "{statement}" Is it right?',
+                question=f"Agnes uses a fact nobody has confirmed: “{statement}” Is it right?",
                 readings=(
                     Reading("yes", "Yes, it's right", ""),
                     Reading("no", "No, it's wrong", ""),
@@ -301,7 +301,7 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
                 key=f"waiting:{proposal['id']}",
                 kind=NOT_CONFIRMED,
                 subject=subject,
-                question=f'A colleague taught Agnes: "{statement}" Is it right?',
+                question=f"A colleague taught Agnes: “{statement}” Is it right?",
                 readings=(Reading("yes", "Yes, it's right", ""), Reading("no", "No, it's wrong", "")),
                 terms=tuple(terms),
                 domain_id=(payload.get("domain_ids") or [None])[0],
@@ -364,7 +364,7 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> lis
     items_by_id = {str(i["id"]): i for i in visible}
     definitions = load_definitions()
     support = memory_items_repo().support_counts(list(items_by_id), reader=MemoryReader.organisation())
-    teachers = memory_items_repo().teachers(list(items_by_id))
+    teachers = memory_items_repo().teachers(list(items_by_id), reader=MemoryReader.organisation())
     proposals = [p for p in _open_memory_proposals() if _reaches_proposal(p, user_id, audience.domain_ids)]
     conflict_proposals = [
         p

@@ -544,25 +544,26 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
 
-    def teachers(self, item_ids: Sequence[str]) -> dict[str, frozenset[str]]:
+    def teachers(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, frozenset[str]]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return {}
+        admitted = self._admitted(reader)
         revisions = self._revisions
         proposals = ImprovementProposal.__table__
         evidence = ImprovementProposalEvidence.__table__
         by_revision = sa.select(revisions.c.item_id, revisions.c.created_by.label("user_id")).where(
-            revisions.c.item_id.in_(wanted), revisions.c.created_by.is_not(None)
+            revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(admitted), revisions.c.created_by.is_not(None)
         )
         by_proposal = (
             sa.select(revisions.c.item_id, proposals.c.created_by.label("user_id"))
             .join(proposals, proposals.c.id == revisions.c.proposal_id)
-            .where(revisions.c.item_id.in_(wanted), proposals.c.created_by.is_not(None))
+            .where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(admitted), proposals.c.created_by.is_not(None))
         )
         by_evidence = (
             sa.select(revisions.c.item_id, evidence.c.user_id)
             .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
-            .where(revisions.c.item_id.in_(wanted), evidence.c.user_id.is_not(None))
+            .where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(admitted), evidence.c.user_id.is_not(None))
         )
         found: dict[str, set[str]] = {}
         with self._engine.connect() as conn:

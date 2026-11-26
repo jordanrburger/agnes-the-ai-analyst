@@ -483,7 +483,7 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
 
     context = f"{_person_name(user)} answered in a conversation with Agnes: {chosen.label}. {chosen.statement}"
     if note:
-        context += f' Their note: "{note}"'
+        context += f" Their note: “{note}”"
     return str(_file_request(user, item, context=context, origin=ORIGIN_PERSON)["id"])
 
 
@@ -497,7 +497,7 @@ def _pass_fact_on(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id
     verdict = "right" if chosen.label == "yes" else "wrong"
     body = f"{_person_name(user)} says this is {verdict}: {item.subject}"
     if note:
-        body += f' Their note: "{note}"'
+        body += f" Their note: “{note}”"
     for person in deciders(item):
         if person == str(user["id"]):
             continue
@@ -771,7 +771,7 @@ def ask(offer_id: str, *, user: Mapping[str, Any], target_id: str, note: str | N
     readings = " ".join(f"{r.label}: {r.statement}" for r in item.readings)
     text = f"{_person_name(user)} asks you to decide: {item.subject}. {readings}"
     if note:
-        text += f' Note: "{note}"'
+        text += f" Note: “{note}”"
     _tell(
         target_id,
         {

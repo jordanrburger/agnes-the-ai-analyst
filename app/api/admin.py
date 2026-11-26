@@ -10774,6 +10774,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on."
             ),
         },
+        "decision_offers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask a person in web chat to settle what the company knowledge has not settled, under a finished "
+                "answer on its topic. Someone with decision rights settles it; anyone else's answer goes to them."
+            ),
+        },
+        "decision_offers_claude_code": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Show the same decision cards in Claude Code in Agnes workspaces, as a note to the person.",
+        },
         "question_offers": {
             "kind": "bool",
             "default": False,
