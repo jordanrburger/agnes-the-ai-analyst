@@ -143,8 +143,7 @@ class UserPreferencesPgRepository:
             ).all()
         found = {str(row[0]): row[1] for row in rows}
         return {
-            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset"
-            for user_id in user_ids
+            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset" for user_id in user_ids
         }
 
     def set_artifact_live_cursors(self, user_id: str, value: str) -> str:
@@ -217,6 +216,9 @@ class UserPreferencesPgRepository:
         return level
 
     def effective_approval_level(self, user_id: str, agent_id: str | None) -> str:
+        return self.chosen_approval_level(user_id, agent_id) or "ask"
+
+    def chosen_approval_level(self, user_id: str, agent_id: str | None) -> str | None:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -229,4 +231,4 @@ class UserPreferencesPgRepository:
         for value in row:
             if value in APPROVAL_LEVELS:
                 return value
-        return "ask"
+        return None

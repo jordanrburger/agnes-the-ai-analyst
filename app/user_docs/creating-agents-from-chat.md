@@ -56,6 +56,12 @@ When you already said what the agent is for and what it should check with you
 before acting, it asks nothing: its conversation opens with its greeting, one
 sentence on what its job is and what it works with.
 
+Where your admin turned it on, a new agent asks no setup questions at all, whether
+you made it in chat, by name on the Agents page, from Claude or with the CLI. Its conversation opens with its greeting and it is ready to use. To have it
+check with you first, say so when you ask for it ("check with me before sending
+anything"), or tell it later in its chat or set it on the agent's page. An agent
+that was still waiting for your answers stops asking them.
+
 ## Changing an agent in chat
 
 Ask in chat to change an agent you own: "call yourself Deal Desk", "be more

@@ -561,6 +561,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_opens_ready",
+        purpose="rollout",
+        issue=8178,
+        introduced="2026-11-24",
+        config_keys=("features", "agent_opens_ready"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
+            "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
+            "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
+            "choices). An agent made in the builder never had that opening and is unchanged. A person who wants a check-before rule says it while creating "
+            "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
+            "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
+            "check-before rule is saved, the agent checks with the person before any write, send or delete. "
+            "A card that waits only because the person never chose an approval level says that Always ask is "
+            "the default. Off: a new agent opens with its setup questions as before."
+        ),
+    ),
+    Switch(
         name="approval_levels",
         purpose="rollout",
         issue=6779,

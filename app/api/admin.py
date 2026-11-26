@@ -12843,6 +12843,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "agent_opens_ready": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_opens_ready", False),
+            "hint": (
+                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
+                "before acting. OFF by default. Takes effect on the next request."
+            ),
+        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
