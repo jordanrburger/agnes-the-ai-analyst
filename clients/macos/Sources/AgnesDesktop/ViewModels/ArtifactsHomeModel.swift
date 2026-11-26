@@ -49,6 +49,7 @@ public final class ArtifactsHomeModel: ObservableObject {
 
   private let defaults: any AppDefaultsProviding
   private var generation = 0
+  private var spacesGeneration = 0
   private var nextOffset = 0
   private var loadedAt: Date?
   private var loadedProfile: String?
@@ -78,7 +79,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func refreshInBackground() async {
-    guard phase == .loaded, !isRefreshing, !isLoadingMore, let client = client(),
+    guard phase == .loaded, !isRefreshing, !isLoadingMore, nextOffset <= Self.refreshLimit, let client = client(),
       loadedProfile == client.account.profile
     else { return }
     await reload(keepingRange: true)
@@ -188,8 +189,12 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func loadAllSpaces() async {
-    guard let client = client() else { return }
-    let current = generation
+    spacesGeneration += 1
+    let current = spacesGeneration
+    guard let client = client() else {
+      allSpacesPhase = .failed(.signIn)
+      return
+    }
     allSpacesPhase = .loading
     do {
       let spaceQuery = RemoteArtifactQuery(sort: .title, onlySpaces: true)
@@ -198,7 +203,7 @@ public final class ArtifactsHomeModel: ObservableObject {
       var offset = 0
       while true {
         let page = try await client.artifacts(query: spaceQuery.listItems(offset: offset, limit: Self.allSpacesLimit))
-        guard current == generation, isCurrent(client) else { return }
+        guard current == spacesGeneration, isCurrent(client) else { return }
         for row in page.rows where known.insert(row.id).inserted { collected.append(row) }
         offset += page.received
         guard page.received > 0, offset < page.total else { break }
@@ -206,7 +211,7 @@ public final class ArtifactsHomeModel: ObservableObject {
       allSpaces = collected
       allSpacesPhase = .loaded
     } catch {
-      guard current == generation, !(error is CancellationError) else { return }
+      guard current == spacesGeneration, !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
       allSpacesPhase = .failed(RemoteFailure.of(error))
     }
@@ -281,6 +286,7 @@ public final class ArtifactsHomeModel: ObservableObject {
     searchDebounce?.cancel()
     searchDebounce = nil
     generation += 1
+    spacesGeneration += 1
     isRefreshing = false
     isLoadingMore = false
   }

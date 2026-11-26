@@ -511,10 +511,12 @@ me keeps only rows sent to you directly, after the server paginated, so a
 page whose rows are all hidden is followed by the next one (up to five pages
 per load) and Load more stays offered while the server has more. With
 Artifacts on screen and no reader open, the 60-second refresh reloads the
-home in the background with the range already loaded (up to 200 rows), so
-new artifacts appear without losing your place. Without a REST account for
+home in the background with the range already loaded, so new artifacts
+appear without losing your place; past 200 loaded rows it skips that refresh
+rather than cut the list. Without a REST account for
 the active profile the home shows its failure state instead of loading.
-All Spaces pages through every Space (200 a request) until `total`. A newer
+All Spaces pages through every Space (200 a request) until `total`, with
+its own generation, so a home refresh never orphans its load. A newer
 query always wins: every load carries a generation and the account it was
 asked for, and an answer for an older query or another server is dropped.
 Every card shows its content preview image, title, owner, relative date, the
