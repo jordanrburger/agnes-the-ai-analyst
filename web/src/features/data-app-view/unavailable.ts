@@ -5,6 +5,7 @@ export type UnavailableAction =
   | 'logs'
   | 'ask_owner'
   | 'external'
+  | 'retry'
   | null
 
 export interface UnavailableView {
@@ -12,7 +13,8 @@ export interface UnavailableView {
   message: string
   action: UnavailableAction
   tone: 'blocked' | 'failed' | 'empty'
-  icon: 'stopped' | 'external' | 'unpublished' | 'trash' | 'draft' | null
+  icon: 'stopped' | 'external' | 'unpublished' | 'trash' | 'draft' | 'silent' | null
+  also?: 'logs' | 'ask_owner' | null
 }
 
 export interface UnavailableInput {
@@ -28,6 +30,7 @@ export interface UnavailableInput {
   canStart: boolean
   ownerName: string
   hasOwnerEmail: boolean
+  answering?: boolean
 }
 
 const NOT_SERVED = new Set(['stopped', 'failed', 'error'])
@@ -119,6 +122,26 @@ export function unavailableView(app: UnavailableInput): UnavailableView | null {
           action: ask,
           tone: 'failed',
           icon: null,
+        }
+  }
+  if (app.state === 'running' && app.answering === false) {
+    return app.canManage
+      ? {
+          title: `${app.name} isn't answering`,
+          message:
+            'Agnes shows it as running, but it did not respond. Try again, or check the logs. Redeploying restarts it.',
+          action: 'retry',
+          also: 'logs',
+          tone: 'failed',
+          icon: 'silent',
+        }
+      : {
+          title: `${app.name} isn't answering`,
+          message: `It did not respond just now. Try again in a minute, or tell ${app.ownerName}.`,
+          action: 'retry',
+          also: ask,
+          tone: 'failed',
+          icon: 'silent',
         }
   }
   if (!app.servable) {

@@ -644,7 +644,7 @@ def test_readiness_reports_a_failed_wake_as_error(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/wakefail/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "error", "ready": False}
+    assert r.json() == {"state": "error", "ready": False, "checked": True}
 
 
 def test_holding_page_carries_the_servers_reachable_states(client_granted, fake_runner, sleeping_app):
@@ -993,7 +993,7 @@ def test_readiness_flips_deploying_to_running(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/dep/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "running", "ready": True}
+    assert r.json() == {"state": "running", "ready": True, "checked": True}
     assert data_apps_repo().get_by_slug("dep")["state"] == "running"
 
 
@@ -1021,7 +1021,7 @@ def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):
 
     r = client_granted.get("/api/data-apps/dep2/readiness")
     assert r.status_code == 200
-    assert r.json() == {"state": "deploying", "ready": False}
+    assert r.json() == {"state": "deploying", "ready": False, "checked": True}
     assert data_apps_repo().get_by_slug("dep2")["state"] == "deploying"
 
 
@@ -1937,7 +1937,7 @@ def test_relative_readiness_poll_still_resolves_on_the_apps_own_subdomain(client
 
     r = client_granted.get("/api/data-apps/s/readiness", headers={"host": "s.apps.example.com"})
     assert r.status_code == 200
-    assert r.json() == {"state": "running", "ready": True}
+    assert r.json() == {"state": "running", "ready": True, "checked": True}
 
 
 def test_logged_out_on_subdomain_redirects_to_the_main_host(proxy_client, running_app, proxy_env):

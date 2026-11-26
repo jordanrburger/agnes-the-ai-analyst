@@ -1,0 +1,2 @@
+### Changed
+- **An app that stops answering says so.** When an app is marked running but doesn't respond, the app page shows Not answering in the header instead of Running, and the app area explains it with Try again: managers also get Open logs, everyone else can email the owner. Agnes takes a second look before saying so, checks again every minute, never says so when it could not reach the service that runs apps, and Try again goes back to the app as soon as it answers. The readiness endpoint now also returns `checked: false` when that service could not be asked.

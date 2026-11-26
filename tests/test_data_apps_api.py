@@ -1567,6 +1567,18 @@ class TestReadiness:
         assert body["state"] == "created"
         assert body["ready"] is False
 
+    def test_readiness_says_when_the_runner_could_not_be_asked(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["checked"] is True
+
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _DeadRunner())
+        body = client_as_user.get("/api/data-apps/sapp/readiness").json()
+        assert body == {"state": "running", "ready": False, "checked": False}
+
 
 class TestReap:
     def test_reap_idle_skips_app_with_op_lease_held_elsewhere(self, admin_client, fake_runner, running_idle_app):
@@ -3020,7 +3032,7 @@ class TestDeployWaitsForReadiness:
         assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
         fake_runner._status = {"container": "running", "ready": True}
         r = client_as_user.get("/api/data-apps/sapp/readiness")
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
 
     @pytest.mark.parametrize("container", ["stopped", "absent"])
     def test_dead_container_is_502_and_error_state(
@@ -3317,7 +3329,6 @@ class TestIsChatSessionCredential:
 
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
-
 
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt

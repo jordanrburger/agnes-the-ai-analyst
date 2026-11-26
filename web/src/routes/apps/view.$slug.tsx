@@ -18,6 +18,7 @@ import { AccessChip } from '../../features/data-app-view/AccessChip'
 import { accessChip } from '../../features/data-app-view/accessSummary'
 import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
 import { UnavailableState } from '../../features/data-app-view/UnavailableState'
+import { useAnswering } from '../../features/data-app-view/useAnswering'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
@@ -118,6 +119,7 @@ function DataAppViewRoute() {
   })
 
   const [attempt, setAttempt] = useState(0)
+  const silent = useAnswering(client, slug, running && app?.state === 'running')
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
@@ -293,6 +295,8 @@ function DataAppViewRoute() {
           marks:
             entity.kind === 'linked' ? (
               linkedBadge(entity)
+            ) : entity.state === 'running' && silent.answering === false ? (
+              <StatusMark tone="stuck" label="Not answering" />
             ) : (
               <StatusMark tone={state.tone} label={state.label} />
             ),
@@ -351,6 +355,7 @@ function DataAppViewRoute() {
           canStart: Boolean(entity.deployed_sha) && entity.can_author !== false,
           ownerName: owner,
           hasOwnerEmail: Boolean(entity.owner_email),
+          answering: silent.answering ?? undefined,
         })
         if (blocked) {
           return (
@@ -363,6 +368,11 @@ function DataAppViewRoute() {
               settingsHref={detailHref}
               starting={start.isPending}
               onStart={() => start.mutate()}
+              retrying={silent.checking}
+              onRetry={() => {
+                silent.recheck()
+                setAttempt((n) => n + 1)
+              }}
             />
           )
         }
@@ -440,6 +450,7 @@ function DataAppViewRoute() {
           )
         const open = (path: string, title: string) => (
           <AppCanvas
+            key={attempt}
             grant={grant}
             target={frameTarget({ url: entity.url, slug, myRole: entity.my_role }, path)}
             title={title}

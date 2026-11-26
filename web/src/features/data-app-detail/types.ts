@@ -96,6 +96,7 @@ export function usageTrackingOf(app: object): boolean {
 export interface DataAppReadiness {
   state: string
   ready: boolean
+  checked?: boolean
 }
 
 export interface DataAppTable {
