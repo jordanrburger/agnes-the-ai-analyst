@@ -880,6 +880,7 @@ def test_a_refresh_that_does_not_join_runs_its_own_queries_while_another_runs(sv
         proceed.set()
         first.join(60)
     assert not first.is_alive()
+    assert outs["browser"]["results"]["revenue"]["rows"] == [[1]]
     assert outs["monitoring"]["refreshed"] is True
     assert outs["monitoring"]["results"]["revenue"]["rows"] == [[1]]
     assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * (2 * len(QUERIES))
