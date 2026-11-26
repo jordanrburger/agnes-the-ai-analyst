@@ -52,14 +52,15 @@ def _index(monkeypatch):
 
 
 class TestNativeRunnerNames:
-    def test_a_native_passthrough_name_maps_to_its_tool_and_source(self):
-        assert ta.tool_approval_keys_for_frame("mcp__agnes__github.create_pr", "ag_1") == [
-            "tool:t_gh_pr",
-            "source:src_gh",
-        ]
-
-    def test_a_native_foundation_name_maps_to_its_agnes_key(self):
-        assert ta.tool_approval_keys_for_frame("mcp__agnes__report_issue", "ag_1") == ["agnes:report_issue"]
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("mcp__agnes__github.create_pr", ["tool:t_gh_pr", "source:src_gh"]),
+            ("mcp__agnes__report_issue", ["agnes:report_issue"]),
+        ],
+    )
+    def test_a_native_name_maps_to_its_keys(self, name, expected):
+        assert ta.tool_approval_keys_for_frame(name, "ag_1") == expected
 
     def test_a_read_only_foundation_tool_is_never_a_candidate(self):
         # It never raises a card in the first place; an approval for it would

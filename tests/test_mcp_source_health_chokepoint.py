@@ -207,13 +207,9 @@ def test_list_tools_success_is_reachable(status):
     assert [o["outcome"] for o in _observed(status)] == ["reachable"]
 
 
-def test_a_url_refused_by_the_runtime_policy_is_not_recorded(status):
-    _fails(_source("http://169.254.169.254/mcp"))
-    assert _observed(status) == []
-
-
-def test_a_missing_url_is_not_recorded(status):
-    _fails(_source(""))
+@pytest.mark.parametrize("url", ["http://169.254.169.254/mcp", ""])
+def test_a_refused_or_missing_url_is_not_recorded(status, url):
+    _fails(_source(url))
     assert _observed(status) == []
 
 
