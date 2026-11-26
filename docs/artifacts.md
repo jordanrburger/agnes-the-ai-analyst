@@ -1321,13 +1321,13 @@ the waiting refresh runs the queries itself; at the limit it answers with
 whatever rows are cached, also `refreshed: false`, while the running one goes
 on. A refresh that finds the lease free but a run of the same key finished
 after it was asked for answers with that run's rows too. A refresh that skips
-the fetches (the agent API reading one entry) never joins one that runs them,
-nor the reverse, and a refresh after the reader reconnected a source never
-joins one planned against the old connection. Personal monitoring never joins:
-it runs its own refresh, as before, so a long browser refresh cannot leave it
-without a value. Other readers and other reports are not affected. A lease
-left by a process that died expires on its own, and the next refresh runs. If
-the coordination backend is unavailable the refresh runs unguarded.
+the fetches never joins one that runs them, nor the reverse, and a refresh
+after the reader reconnected a source never joins one planned against the old
+connection. Personal monitoring and the agent API never join: they run their
+own refresh, as before, so a long browser refresh cannot leave them without a
+value. Other readers and other reports are not affected. A lease left by a
+process that died expires on its own, and the next refresh runs. If the
+coordination backend is unavailable the refresh runs unguarded.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
