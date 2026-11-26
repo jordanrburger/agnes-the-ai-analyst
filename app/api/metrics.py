@@ -5,6 +5,7 @@ from typing import Any, List, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, model_validator
 
 from app.api.metric_catalog_models import MetricCatalog, MetricDetail
@@ -296,7 +297,7 @@ async def delete_metric(
     _drop_governance(metric_id, user)
     from src.record_route import forget_source_record
 
-    forget_source_record("metric", metric_id)
+    await run_in_threadpool(forget_source_record, "metric", metric_id)
 
 
 def _drop_governance(metric_id: str, user: dict) -> None:
