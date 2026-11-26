@@ -4961,6 +4961,192 @@
         "title": "AdminArtifactReasonBody",
         "type": "object"
       },
+      "AdminChangeDecisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "run",
+              "decline"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "digest"
+        ],
+        "title": "AdminChangeDecisionRequest",
+        "type": "object"
+      },
+      "AdminChangeDecisionResponse": {
+        "properties": {
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "state"
+        ],
+        "title": "AdminChangeDecisionResponse",
+        "type": "object"
+      },
+      "AdminChangeList": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/AdminChangeView"
+            },
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "AdminChangeList",
+        "type": "object"
+      },
+      "AdminChangeView": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "chat_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Session Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "result_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Status"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Reason"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "request_id",
+          "state"
+        ],
+        "title": "AdminChangeView",
+        "type": "object"
+      },
       "AdminChatSession": {
         "properties": {
           "crash_count": {
@@ -7602,6 +7788,12 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "listed": {
+            "default": true,
+            "description": "The agent shows in the caller's Agents list. Always true for the caller's own agents; an agent shared with them is listed only once they add it (`PUT /api/v1/agents/{agent_id}/listing`).",
+            "title": "Listed",
+            "type": "boolean"
+          },
           "mine": {
             "default": false,
             "title": "Mine",
@@ -7781,6 +7973,37 @@
           "agent_count"
         ],
         "title": "AgentLedUnitRef",
+        "type": "object"
+      },
+      "AgentListingRequest": {
+        "properties": {
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "listed"
+        ],
+        "title": "AgentListingRequest",
+        "type": "object"
+      },
+      "AgentListingResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id",
+          "listed"
+        ],
+        "title": "AgentListingResponse",
         "type": "object"
       },
       "AgentOut": {
@@ -9823,28 +10046,6 @@
         "title": "AgentRunPaymentsOut",
         "type": "object"
       },
-      "AgentRunRecentOut": {
-        "description": "Body of `GET /api/v1/agent-runs/recent` \u2014 the caller's agent runs since a moment.",
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/AgentRunOut"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "since": {
-            "title": "Since",
-            "type": "string"
-          }
-        },
-        "required": [
-          "since",
-          "data"
-        ],
-        "title": "AgentRunRecentOut",
-        "type": "object"
-      },
       "AgentRunReviewOut": {
         "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
         "properties": {
@@ -11659,6 +11860,12 @@
           "is_admin": {
             "default": false,
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "listing_available": {
+            "default": false,
+            "description": "Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
+            "title": "Listing Available",
             "type": "boolean"
           },
           "run_cancel_enabled": {
@@ -16576,6 +16783,31 @@
         "title": "ArtifactDataHeld",
         "type": "object"
       },
+      "ArtifactDataMissingColumn": {
+        "properties": {
+          "column": {
+            "description": "`<input>.<column>` of a certified query's MCP input, absent from every row.",
+            "title": "Column",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "ArtifactDataMissingColumn",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -16820,6 +17052,24 @@
               }
             ],
             "title": "Max Rows"
+          },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+            "title": "Missing Columns"
           },
           "name": {
             "title": "Name",
@@ -17360,6 +17610,14 @@
                 "type": "null"
               }
             ]
+          },
+          "missing_columns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataMissingColumn"
+            },
+            "title": "Missing Columns",
+            "type": "array"
           },
           "mode": {
             "enum": [
@@ -26504,6 +26762,24 @@
             ],
             "title": "Metric Name"
           },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+            "title": "Missing Columns"
+          },
           "reason": {
             "anyOf": [
               {
@@ -30563,6 +30839,19 @@
               }
             ],
             "title": "Code Challenge Method"
+          },
+          "elevate_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevate Minutes"
           },
           "port": {
             "anyOf": [
@@ -35740,6 +36029,21 @@
             "title": "Health",
             "type": "string"
           },
+          "inputs_changed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Names of the inputs whose rows in the last check differ from the rows the query was certified on, sorted; null for a query without inputs. It never changes the check status.",
+            "title": "Inputs Changed"
+          },
           "last_check_at": {
             "anyOf": [
               {
@@ -36053,6 +36357,14 @@
             "title": "Fetched At",
             "type": "string"
           },
+          "missing_columns": {
+            "description": "Declared columns whose path was in no row of the answer; the run loaded them as empty values, so a number computed from them is not the certified one.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Columns",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -36133,6 +36445,22 @@
             "additionalProperties": true,
             "title": "Expected Result",
             "type": "object"
+          },
+          "input_fingerprints": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per input name, the data this certification was made on: {row_count, rows_sha256, fetched_at}. Null for a query without inputs and for a certification made before fingerprints were stored.",
+            "title": "Input Fingerprints"
           },
           "params": {
             "additionalProperties": true,
@@ -41663,7 +41991,6 @@
         "description": "The new sibling connection's own name \u2014 everything else (identity,\ncredential references, site/host discovery bookkeeping) is copied from\nthe source (see :func:`clone_connection`).",
         "properties": {
           "name": {
-            "minLength": 1,
             "title": "Name",
             "type": "string"
           }
@@ -54274,6 +54601,17 @@
             ],
             "title": "Size"
           },
+          "sleep_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppSleepLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The longest idle timeout an owner may choose and whether an owner may choose pause mode; null for a linked app."
+          },
           "sleep_mode": {
             "anyOf": [
               {
@@ -55657,6 +55995,17 @@
             ],
             "title": "Size"
           },
+          "sleep_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppSleepLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The longest idle timeout an owner may choose and whether an owner may choose pause mode; null for a linked app."
+          },
           "sleep_mode": {
             "anyOf": [
               {
@@ -56126,6 +56475,17 @@
               }
             ],
             "title": "Size"
+          },
+          "sleep_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppSleepLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The longest idle timeout an owner may choose and whether an owner may choose pause mode; null for a linked app."
           },
           "sleep_mode": {
             "anyOf": [
@@ -56615,6 +56975,25 @@
           "channel_id"
         ],
         "title": "DataAppSlackChannelOut",
+        "type": "object"
+      },
+      "DataAppSleepLimits": {
+        "description": "What an owner may choose for the app's sleep settings; an Admin is not bound by it.",
+        "properties": {
+          "max_idle_timeout_s": {
+            "title": "Max Idle Timeout S",
+            "type": "integer"
+          },
+          "owner_pause_allowed": {
+            "title": "Owner Pause Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "max_idle_timeout_s",
+          "owner_pause_allowed"
+        ],
+        "title": "DataAppSleepLimits",
         "type": "object"
       },
       "DataAppStopOut": {
@@ -107686,6 +108065,23 @@
             ],
             "title": "Metric Name"
           },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Columns"
+          },
           "number_verified": {
             "anyOf": [
               {
@@ -113418,6 +113814,94 @@
           "anonymous_read_events"
         ],
         "title": "OutsideArtifact",
+        "type": "object"
+      },
+      "OutsideContentClearRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "seen_up_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest first_seen_at the banner showed; only marks first seen by then are cleared.",
+            "title": "Seen Up To"
+          }
+        },
+        "title": "OutsideContentClearRequest",
+        "type": "object"
+      },
+      "OutsideContentCleared": {
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "integer"
+          },
+          "tainted": {
+            "title": "Tainted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cleared",
+          "tainted"
+        ],
+        "title": "OutsideContentCleared",
+        "type": "object"
+      },
+      "OutsideContentSource": {
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "OutsideContentSource",
+        "type": "object"
+      },
+      "OutsideContentState": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OutsideContentSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tainted": {
+            "title": "Tainted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tainted",
+          "sources"
+        ],
+        "title": "OutsideContentState",
         "type": "object"
       },
       "OverrideBody": {
@@ -132143,6 +132627,47 @@
         "title": "RerunStepOut",
         "type": "object"
       },
+      "RescopeSurfaceRequest": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "code_verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Verifier"
+          },
+          "ttl_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Minutes"
+          }
+        },
+        "title": "RescopeSurfaceRequest",
+        "type": "object"
+      },
       "RescopeSurfaceResponse": {
         "properties": {
           "email": {
@@ -132167,6 +132692,17 @@
           "token": {
             "title": "Token",
             "type": "string"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
           }
         },
         "required": [
@@ -161878,6 +162414,11 @@
               }
             ],
             "title": "Note"
+          },
+          "outside_text": {
+            "default": false,
+            "title": "Outside Text",
+            "type": "boolean"
           },
           "result_message_id": {
             "anyOf": [
@@ -223362,7 +223903,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/clone": {
       "post": {
-        "description": "Create a sibling SharePoint connection wired to the SAME credential\nmaterial as ``connection_id`` \u2014 the other half of splitting one large\nsite across several connections (each with its own crawl and facts\njobs, so they run in parallel; see :func:`bulk_add_scopes`).\n\nCopies every config key EXCEPT :data:`_CLONE_EXCLUDED_CONFIG_KEYS`\n(``scopes``, the confirmed-scope rows, and ``extraction``, the\nextraction schedule's own dispatch bookkeeping) \u2014 the clone starts with\nzero scopes and no dispatch history, so no scheduled crawl/ACL-sync/\nsubtree-sweep/facts-extraction sweep touches it until an admin confirms\nscopes on it. Everything else carries over, including ``manual_sites``\n\u2014 under ``Sites.Selected`` (module docstring: that permission\n403-forbids ``/sites`` enumeration), a bookmarked site added by URL is\nhow the clone can resolve anything at all, so leaving it behind would\nmake the clone unable to browse the very site it exists to split;\n``webhook_secret`` and ``retired_scope_collections`` carry over for the\nsame \"same site/host settings\" reason, and are inert until the clone\nhas scopes/subscriptions of its own.\n\n**The certificate/secret VALUE is never decrypted or re-encrypted.**\nWhen the source's certificate lives in a deployment env var\n(``config.cert_private_key_env``/``client_secret_env``, the common\ncase), the clone resolves the exact same value on its own, no admin\naction required (:func:`connectors.sharepoint.settings.\nresolve_sharepoint_settings`). When it was instead uploaded to the\nsource's OWN vault slot (``connection_secrets`` \u2014 one row per\n``connection_id``, see that module's docstring), this call duplicates\nthat row's ciphertext verbatim under the clone's id\n(``ConnectionSecretsRepository.copy_secret`` \u2014 a read-and-reinsert, not a\ndecrypt: the ciphertext is not bound to a connection id, so a byte-for-\nbyte copy decrypts identically for the new id) \u2014 the clone can resolve\nsettings and crawl immediately, no re-upload. The response's\n``secret_copied`` reports whether a vault row existed to copy (``False``\nis not an error \u2014 it just means the source's credential comes from an\nenv var, which every clone already resolves on its own). ``404`` for an\nunknown/non-SharePoint connection id; ``409 connection_name_exists`` if\n``name`` is already taken (same rule as ``POST\n/api/admin/source-connections``).",
+        "description": "Create a sibling SharePoint connection wired to the SAME credential\nmaterial as ``connection_id`` \u2014 the other half of splitting one large\nsite across several connections (each with its own crawl and facts\njobs, so they run in parallel; see :func:`bulk_add_scopes`).\n\nCopies every config key EXCEPT :data:`_CLONE_EXCLUDED_CONFIG_KEYS`\n(``scopes``, the confirmed-scope rows, and ``extraction``, the\nextraction schedule's own dispatch bookkeeping) \u2014 the clone starts with\nzero scopes and no dispatch history, so no scheduled crawl/ACL-sync/\nsubtree-sweep/facts-extraction sweep touches it until an admin confirms\nscopes on it. Everything else carries over, including ``manual_sites``\n\u2014 under ``Sites.Selected`` (module docstring: that permission\n403-forbids ``/sites`` enumeration), a bookmarked site added by URL is\nhow the clone can resolve anything at all, so leaving it behind would\nmake the clone unable to browse the very site it exists to split;\n``webhook_secret`` and ``retired_scope_collections`` carry over for the\nsame \"same site/host settings\" reason, and are inert until the clone\nhas scopes/subscriptions of its own.\n\n**The certificate/secret VALUE is never decrypted or re-encrypted.**\nWhen the source's certificate lives in a deployment env var\n(``config.cert_private_key_env``/``client_secret_env``, the common\ncase), the clone resolves the exact same value on its own, no admin\naction required (:func:`connectors.sharepoint.settings.\nresolve_sharepoint_settings`). When it was instead uploaded to the\nsource's OWN vault slot (``connection_secrets`` \u2014 one row per\n``connection_id``, see that module's docstring), this call duplicates\nthat row's ciphertext verbatim under the clone's id\n(``ConnectionSecretsRepository.copy_secret`` \u2014 a read-and-reinsert, not a\ndecrypt: the ciphertext is not bound to a connection id, so a byte-for-\nbyte copy decrypts identically for the new id) \u2014 the clone can resolve\nsettings and crawl immediately, no re-upload. The response's\n``secret_copied`` reports whether a vault row existed to copy (``False``\nis not an error \u2014 it just means the source's credential comes from an\nenv var, which every clone already resolves on its own). ``404`` for an\nunknown/non-SharePoint connection id; ``name`` follows the rule of ``POST\n/api/admin/source-connections`` (``409 connection_name_exists`` if taken).",
         "operationId": "clone_connection_api_admin_sharepoint_connections__connection_id__clone_post",
         "parameters": [
           {
@@ -252322,6 +252863,182 @@
         ]
       }
     },
+    "/api/chat/admin-changes/{change_id}": {
+      "get": {
+        "operationId": "get_admin_change_api_chat_admin_changes__change_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 25,
+              "minimum": 0,
+              "title": "Wait",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeView"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "The person declined the change."
+          },
+          "410": {
+            "description": "The change expired before the person decided."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "The change did not complete."
+          }
+        },
+        "summary": "Get Admin Change",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
+    "/api/chat/admin-changes/{change_id}/decision": {
+      "post": {
+        "operationId": "decide_admin_change_api_chat_admin_changes__change_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminChangeDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeDecisionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeDecisionResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Admin Change",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
     "/api/chat/agents/{agent_ref}/conversation": {
       "get": {
         "description": "The caller's one ongoing conversation with a named agent. Never creates one:\n`404 conversation_not_found` until the first message starts it.",
@@ -253374,6 +254091,70 @@
         "summary": "Archive Session",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/admin-changes": {
+      "get": {
+        "operationId": "list_session_admin_changes_api_chat_sessions__chat_id__admin_changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Session Admin Changes",
+        "tags": [
+          "chat-admin-changes"
         ]
       }
     },
@@ -254735,6 +255516,144 @@
         "summary": "Open In Full Chat",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/outside-content": {
+      "get": {
+        "operationId": "get_outside_content_api_chat_sessions__chat_id__outside_content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutsideContentState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Outside Content",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/outside-content/clear": {
+      "post": {
+        "operationId": "clear_outside_content_api_chat_sessions__chat_id__outside_content_clear_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutsideContentClearRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutsideContentCleared"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Outside Content",
+        "tags": [
+          "chat-admin-changes"
         ]
       }
     },
@@ -258200,7 +259119,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). Only the owner or an Admin\nmay change it; a collaborator is refused (403\n``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is\nalready shared with a group to a service account answers 409\n``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because\neveryone it is shared with then sees what the account may see.\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). Only the owner or an Admin\nmay change it; a collaborator is refused (403\n``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is\nalready shared with a group to a service account answers 409\n``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because\neveryone it is shared with then sees what the account may see.\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live. An owner may raise ``idle_timeout_s`` only up to\n``sleep_limits.max_idle_timeout_s`` (``403 idle_timeout_above_limit``) and\nmay choose ``pause`` only while ``sleep_limits.owner_pause_allowed`` is true\n(``403 admin_required_for_pause``); an Admin sets either on any app, and a\nvalue an app already has stays. ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -276817,6 +277736,90 @@
         ]
       }
     },
+    "/api/me/admin-changes": {
+      "get": {
+        "operationId": "list_my_admin_changes_api_me_admin_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Admin Changes",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
     "/api/me/artifact-events": {
       "get": {
         "description": "Events on artifacts you follow (and mentions and shares addressed to you) after a cursor, minus your own actions.",
@@ -289621,7 +290624,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -301411,86 +302414,6 @@
         ]
       }
     },
-    "/api/v1/agent-runs/recent": {
-      "get": {
-        "description": "What your own agents did since a moment \u2014 the Agents page's \"Today\" digest.\n\nEvery run of an agent you own that started or finished at or after\n`since`, newest first, whatever started it except a chat turn (a person\ntyping at the agent is not work the agent did on its own). Scoped to\n`owner_user_id`, like `GET /agent-runs/attention`: an agent shared with\nyou reports to its owner. `since` without a timezone is read as UTC and\nis clamped to the last seven days. A person only: an agent's or a\nsandbox's credential gets `403 session_required`.",
-        "operationId": "list_recent_agent_runs_api_v1_agent_runs_recent_get",
-        "parameters": [
-          {
-            "description": "Start of the window, e.g. the caller's local midnight.",
-            "in": "query",
-            "name": "since",
-            "required": true,
-            "schema": {
-              "description": "Start of the window, e.g. the caller's local midnight.",
-              "format": "date-time",
-              "title": "Since",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 200,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentRunRecentOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Recent Agent Runs",
-        "tags": [
-          "agent-runtime"
-        ]
-      }
-    },
     "/api/v1/agent-runs/{run_id}/cancel": {
       "post": {
         "description": "Request a stop of one agent run, by its id.\n\nAllowed for the person who started the run, the agent's owner for runs\nunder the owner's own permissions, and an Admin. Anyone else, and any\nagent credential, gets a uniform `404 run_not_found`. `200 stopped` means\nthe run was never handed to a runner and is closed; `202 requested` means\nit was dispatched and a stop was signalled, confirmed only on evidence (it\nmay stay `requested` on a provider that cannot verify termination);\n`200 already_cancelled` is a repeat after confirmation. A run that already\nfinished on its own verified end of turn answers `409 run_already_finished`;\na chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).\n`payments` lists what the run's turn bought: `paid` (settled),\n`remaining_exposure` (signed, not yet settled), `reserved` and `refused`;\namounts are shown to the person who funded them and to an Admin, counts\nto everyone else. `409 feature_disabled` when run cancellation is disabled\nfor ordinary runs; `501` on a DuckDB app-state instance.",
@@ -305498,6 +306421,81 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/listing": {
+      "put": {
+        "description": "Add an agent shared with the caller to their Agents list, or take it off again.\n\nChanges only the caller's own list, never the share: an agent left off the list still opens by its link and\nstill runs. The caller's own agents are always listed (400 `own_agent`). Needs a Postgres-backed instance\n(501 otherwise).",
+        "operationId": "set_agent_listing_api_v1_agents__agent_id__listing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentListingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentListingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Listing",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/memories": {
       "get": {
         "operationId": "list_agent_memories_api_v1_agents__agent_id__memories_get",
@@ -308239,6 +309237,71 @@
       }
     },
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": {
+      "delete": {
+        "description": "Take back a Dismiss: the run asks its owner again.\n\nUndoes only what `POST .../acknowledge` did: a finished schedule run the\ncaller themselves dismissed. Anything else (a run nobody dismissed, one\ndismissed by someone else, a chat turn) is left as it is, so the call is\nidempotent and can never reopen a notice the owner did not close. The\nrun's `status` is untouched.\n\nOwner only, with the same rules as the acknowledge it undoes.",
+        "operationId": "unacknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unacknowledge Agent Run",
+        "tags": [
+          "agent-runtime"
+        ]
+      },
       "post": {
         "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.\n\nA run still queued or running past the stuck threshold is dismissed as\nstuck instead: it stops counting as needing you, and how it ends still\nreaches you.\n\nOwner only: the owner's session or PAT, or this agent's own agent PAT. A\nrun asks its owner, so only its owner may say it has been seen; a grantee\nwho may RUN a shared agent, admin included, may not silence the owner's\nnotice. One they started themselves is `403 agent_run_acknowledge_owner_only`;\nanyone else's run is a `404 run_not_found`.",
         "operationId": "acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post",
@@ -313575,7 +314638,7 @@
     },
     "/api/v1/chat-connections": {
       "get": {
-        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
         "operationId": "list_chat_connections_api_v1_chat_connections_get",
         "parameters": [
           {
@@ -313663,7 +314726,7 @@
     },
     "/api/v1/chat-connections/card": {
       "get": {
-        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin), `requested`, or `not_registered` (no such service;\n`admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the\ncard itself in the browser with `?session=`.",
+        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser, and `href` is then set when the\nconnection's member access or tools have to be set up first; `admin` is only ever set for the person's own\ncredential, never for the chat's, which cannot know the browser's Admin mode), `requested`, or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
         "operationId": "chat_connection_card_api_v1_chat_connections_card_get",
         "parameters": [
           {
@@ -317630,7 +318693,7 @@
     },
     "/api/v1/connection-access-requests": {
       "post": {
-        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it. With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
         "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
         "parameters": [
           {
@@ -335821,7 +336884,7 @@
     },
     "/cli/auth/rescope-surface": {
       "post": {
-        "description": "Mint a fresh ``surface='all'`` PAT for an ADMIN caller (v106).\n\nThe `agnes init` exchange deliberately mints ``surface='stack'`` PATs\n(workspace read surface = the owner's stack, admins included). This is\nthe explicit opt-up behind ``agnes init --as-admin``: the CLI calls it\nwith its freshly-saved stack PAT and persists the returned full-surface\ntoken instead. Requirements, both re-checked server-side per request:\n\n- Admin-group membership NOW \u2014 ``Depends(require_admin)`` (which also\n  hard-denies agent principals before any admin lookup). A\n  later demotion doesn't matter: enforcement in ``src/rbac.py``\n  requires admin AND surface=all at every read, so a demoted owner's\n  'all' PAT reads as stack anyway.\n- A PAT credential (not a session JWT) \u2014 this is a CLI-only surface,\n  mirroring the exchange endpoint; checked below via the\n  ``token_type`` stamp from ``get_current_user``.\n\nThe caller's current PAT is left untouched (revoking it here would\nyank credentials out from under the very `agnes init` run that is\nstill using it; both tokens are the same user, listed side by side in\n/auth/tokens with their surface).",
+        "description": "Mint a fresh ``surface='all'`` PAT for an ADMIN caller (v106).\n\nThe `agnes init` exchange deliberately mints ``surface='stack'`` PATs\n(workspace read surface = the owner's stack, admins included). This is\nthe explicit opt-up behind ``agnes init --as-admin``: the CLI calls it\nwith its freshly-saved stack PAT and persists the returned full-surface\ntoken instead. Requirements, both re-checked server-side per request:\n\n- Admin-group membership NOW \u2014 ``Depends(require_admin)`` (which also\n  hard-denies agent principals before any admin lookup). A\n  later demotion doesn't matter: enforcement in ``src/rbac.py``\n  requires admin AND surface=all at every read, so a demoted owner's\n  'all' PAT reads as stack anyway.\n- A PAT credential (not a session JWT) \u2014 this is a CLI-only surface,\n  mirroring the exchange endpoint; checked below via the\n  ``token_type`` stamp from ``get_current_user``.\n\nThe caller's current PAT is left untouched (revoking it here would\nyank credentials out from under the very `agnes init` run that is\nstill using it; both tokens are the same user, listed side by side in\n/auth/tokens with their surface).\n\n``ttl_minutes`` (5 to 1440) mints a short elevation instead of the\n90-day token: ``agnes auth elevate`` asks for one hour and keeps the\ncaller's stack PAT for when it expires.\n\n``auth.cli_elevation`` decides who confirms. ``browser`` (default) needs\nthe ``code`` and ``code_verifier`` from a ``POST /cli/auth/start`` the\ncaller approved in a browser session for the same ``ttl_minutes``;\n``self`` mints without it; ``off`` refuses. A request without\n``ttl_minutes`` (``agnes init --as-admin``) needs ``self``.\n``auth.cli_elevation_max_minutes`` caps ``ttl_minutes``.",
         "operationId": "rescope_surface_cli_auth_rescope_surface_post",
         "parameters": [
           {
@@ -335841,6 +336904,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RescopeSurfaceRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

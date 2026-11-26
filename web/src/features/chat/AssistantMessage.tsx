@@ -43,7 +43,11 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import type { PackageAccessClient } from '../package-access/api'
 import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
-import { packageAccessCardOf } from '../package-access/packageAccessCardResult'
+import {
+  allQueryAccessOffers,
+  packageAccessCardOf,
+} from '../package-access/packageAccessCardResult'
+import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
@@ -68,12 +72,14 @@ import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
-import { heldKey, liveStatus, updateKeys } from './textingStyle'
+import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
+import { viewShowsFigures } from './genui/fence'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
+const NOTHING_HELD: ReadonlySet<string> = new Set()
 
 export interface AssistantIdentity {
   seed: string
@@ -200,7 +206,7 @@ export const AssistantMessage = ({
         )
   }, [next, live, message.id, message.parts])
   const updates = updateKeys(segments)
-  const held = live ? heldKey(segments) : null
+  const held = live ? heldKeys(segments) : NOTHING_HELD
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -239,6 +245,7 @@ export const AssistantMessage = ({
   const claims = live ? [] : (message.sources?.claims ?? [])
   const apps = next && !live ? dataAppsOf(message.parts) : []
   const card = cardOf(message)
+  const viewed = card !== null && viewShowsFigures(messageText(message.parts))
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
     : -1
@@ -385,7 +392,7 @@ export const AssistantMessage = ({
         </Fragment>
       )
     }
-    if (segment.key === held) return null
+    if (held.has(segment.key)) return null
     if (card && index === cardSegment) {
       return (
         <ViewHostProvider key={segment.key} host={viewHost}>
@@ -396,6 +403,7 @@ export const AssistantMessage = ({
             claims={claims}
             citations={citations}
             anchor={message.id}
+            tile={!viewed}
           />
         </ViewHostProvider>
       )
@@ -418,7 +426,7 @@ export const AssistantMessage = ({
       </ViewHostProvider>
     )
   }
-  const status = live ? liveStatus(processSteps, held !== null) : null
+  const status = live ? liveStatus(processSteps, held.size > 0) : null
   if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
@@ -567,6 +575,10 @@ export const AssistantMessage = ({
                     ]
                   : []
               })}
+            {packageAccess &&
+              allQueryAccessOffers(steps).map(({ key, offer }) => (
+                <QueryAccessOfferCard key={key} offer={offer} client={packageAccess} />
+              ))}
             {workflowRunCards &&
               steps.flatMap((part) => {
                 const card = runCardOf(part)

@@ -11935,6 +11935,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/admin-changes/{change_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_admin_change_api_chat_admin_changes__change_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/admin-changes/{change_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_admin_change_api_chat_admin_changes__change_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/agents/{agent_ref}/conversation": {
         parameters: {
             query?: never;
@@ -12122,6 +12154,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["archive_session_api_chat_sessions__chat_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/admin-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_session_admin_changes_api_chat_sessions__chat_id__admin_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12393,6 +12441,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/outside-content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_outside_content_api_chat_sessions__chat_id__outside_content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/outside-content/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["clear_outside_content_api_chat_sessions__chat_id__outside_content_clear_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16471,6 +16551,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_me_api_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/admin-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_my_admin_changes_api_me_admin_changes_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21439,22 +21535,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent-runs/recent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_recent_agent_runs_api_v1_agent_runs_recent_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent-runs/{run_id}/cancel": {
         parameters: {
             query?: never;
@@ -22159,6 +22239,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/listing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_agent_listing_api_v1_agents__agent_id__listing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -22601,7 +22697,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post"];
-        delete?: never;
+        delete: operations["unacknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -29041,6 +29137,33 @@ export interface components {
         AdminArtifactReasonBody: {
             reason: string;
         };
+        AdminChangeDecisionRequest: {
+            decision: "run" | "decline";
+            digest: string;
+        };
+        AdminChangeDecisionResponse: {
+            request_id: string;
+            state: string;
+        };
+        AdminChangeList: {
+            changes: components["schemas"]["AdminChangeView"][];
+        };
+        AdminChangeView: {
+            category?: string | null;
+            chat_session_id?: string | null;
+            created_at?: string | null;
+            digest?: string | null;
+            expires_at?: string | null;
+            policy?: string | null;
+            preview?: {
+                [key: string]: unknown;
+            } | null;
+            request_id: string;
+            result_status?: number | null;
+            state: string;
+            state_reason?: string | null;
+            turn_id?: string | null;
+        };
         AdminChatSession: {
             crash_count: number;
             id: string;
@@ -29487,6 +29610,7 @@ export interface components {
             id: string;
             ingredients: string[];
             is_default: boolean;
+            listed: boolean;
             mine: boolean;
             name: string;
             ownership: components["schemas"]["AgentIndexOwnership"];
@@ -29516,6 +29640,13 @@ export interface components {
             id: string;
             name: string;
             unit_path: string[];
+        };
+        AgentListingRequest: {
+            listed: boolean;
+        };
+        AgentListingResponse: {
+            agent_id: string;
+            listed: boolean;
         };
         AgentOut: {
             id: string;
@@ -29777,10 +29908,6 @@ export interface components {
             remaining_exposure: components["schemas"]["AgentRunExposureOut"];
             reserved: components["schemas"]["AgentRunExposureOut"];
         };
-        AgentRunRecentOut: {
-            data: components["schemas"]["AgentRunOut"][];
-            since: string;
-        };
         AgentRunReviewOut: {
             cost_usd: number;
             duration_ms: number;
@@ -30014,6 +30141,7 @@ export interface components {
             can_chat: boolean;
             chat_enabled: boolean;
             is_admin: boolean;
+            listing_available: boolean;
             run_cancel_enabled: boolean;
         };
         AiKeyBody: {
@@ -30671,6 +30799,10 @@ export interface components {
             message: string;
             state: string;
         };
+        ArtifactDataMissingColumn: {
+            column: string;
+            query?: string | null;
+        };
         ArtifactDataPanel: {
             backing_accounts?: components["schemas"]["ArtifactBackingAccount"][];
             cadence_choices?: components["schemas"]["ArtifactCadenceChoice"][];
@@ -30704,6 +30836,9 @@ export interface components {
             last_error?: string | null;
             locked?: boolean | null;
             max_rows?: number | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             name: string;
             over?: string | null;
             parameters?: {
@@ -30774,6 +30909,7 @@ export interface components {
             last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
             last_attempt_at?: string | null;
             last_error?: components["schemas"]["ArtifactDataError"] | null;
+            missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
             mode: "none" | "shared" | "viewer";
             next_allowed_at?: string | null;
             oldest_refreshed_at?: string | null;
@@ -31950,6 +32086,9 @@ export interface components {
             locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             reason?: string | null;
             result_id?: string | null;
             status: string;
@@ -32466,6 +32605,7 @@ export interface components {
         AuthorizeLoopbackRequest: {
             code_challenge?: string | null;
             code_challenge_method?: string | null;
+            elevate_minutes?: number | null;
             port?: number | null;
             redirect?: string | null;
             state: string;
@@ -33272,6 +33412,7 @@ export interface components {
         };
         CertifiedQueryCheckHealth: {
             health: "healthy" | "missing" | "lapsed";
+            inputs_changed?: string[] | null;
             last_check_at?: string | null;
             next_sweep_at?: string | null;
             reason?: string | null;
@@ -33324,6 +33465,7 @@ export interface components {
         CertifiedQueryInputMeta: {
             complete: boolean;
             fetched_at: string;
+            missing_columns?: string[];
             name: string;
             pages: number;
             row_count: number;
@@ -33341,6 +33483,11 @@ export interface components {
             expected_result: {
                 [key: string]: unknown;
             };
+            input_fingerprints?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
             params: {
                 [key: string]: unknown;
             };
@@ -36103,6 +36250,7 @@ export interface components {
             sent_to_me: boolean;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36301,6 +36449,7 @@ export interface components {
             sent_to_me: boolean;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36353,6 +36502,7 @@ export interface components {
             runtime_tag?: string | null;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36435,6 +36585,10 @@ export interface components {
             channel_id: string;
             created_at?: string | null;
             last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+        };
+        DataAppSleepLimits: {
+            max_idle_timeout_s: number;
+            owner_pause_allowed: boolean;
         };
         DataAppStopOut: {
             state: "created" | "stopped";
@@ -43993,6 +44147,9 @@ export interface components {
             locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             number_verified?: boolean | null;
             reason?: string | null;
             result_id?: string | null;
@@ -44889,6 +45046,22 @@ export interface components {
             read_events_in_window: number;
             title: string;
             title_hidden: boolean;
+        };
+        OutsideContentClearRequest: {
+            seen_up_to?: string | null;
+        };
+        OutsideContentCleared: {
+            cleared: number;
+            tainted: boolean;
+        };
+        OutsideContentSource: {
+            first_seen_at?: string | null;
+            kind: string;
+            label: string;
+        };
+        OutsideContentState: {
+            sources: components["schemas"]["OutsideContentSource"][];
+            tainted: boolean;
         };
         OverrideBody: {
             decision?: ("normal" | "restrict" | "erase") | null;
@@ -47655,11 +47828,17 @@ export interface components {
             iteration: number;
             step_path: string;
         };
+        RescopeSurfaceRequest: {
+            code?: string | null;
+            code_verifier?: string | null;
+            ttl_minutes?: number | null;
+        };
         RescopeSurfaceResponse: {
             email: string;
             expires_at: string | null;
             surface: string;
             token: string;
+            token_id?: string | null;
         };
         ReservedPageIds: {
             page_ids: string[];
@@ -52202,6 +52381,7 @@ export interface components {
             label: string;
             next_attempt_at: string;
             note?: string | null;
+            outside_text: boolean;
             result_message_id?: string | null;
             state: string;
             subject_id: string;
@@ -96591,6 +96771,126 @@ export interface operations {
             };
         };
     };
+    get_admin_change_api_chat_admin_changes__change_id__get: {
+        parameters: {
+            query?: {
+                wait?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeView"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide_admin_change_api_chat_admin_changes__change_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminChangeDecisionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeDecisionResponse"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeDecisionResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_conversation_api_chat_agents__agent_ref__conversation_get: {
         parameters: {
             query?: never;
@@ -97178,6 +97478,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_session_admin_changes_api_chat_sessions__chat_id__admin_changes_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeList"];
+                };
             };
             401: {
                 headers: {
@@ -97955,6 +98298,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenInFullChatResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_outside_content_api_chat_sessions__chat_id__outside_content_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutsideContentState"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_outside_content_api_chat_sessions__chat_id__outside_content_clear_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutsideContentClearRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutsideContentCleared"];
                 };
             };
             401: {
@@ -111173,6 +111606,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_admin_changes_api_me_admin_changes_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeList"];
                 };
             };
             401: {
@@ -126937,50 +127414,6 @@ export interface operations {
             };
         };
     };
-    list_recent_agent_runs_api_v1_agent_runs_recent_get: {
-        parameters: {
-            query: {
-                since: string;
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentRunRecentOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     cancel_agent_run_api_v1_agent_runs__run_id__cancel_post: {
         parameters: {
             query?: never;
@@ -129545,6 +129978,53 @@ export interface operations {
             };
         };
     };
+    set_agent_listing_api_v1_agents__agent_id__listing_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentListingRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentListingResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_memories_api_v1_agents__agent_id__memories_get: {
         parameters: {
             query?: {
@@ -131219,6 +131699,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentRunOut"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unacknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -147868,7 +148390,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RescopeSurfaceRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {

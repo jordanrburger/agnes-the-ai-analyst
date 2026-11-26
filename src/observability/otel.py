@@ -442,9 +442,9 @@ def session_content_withheld(session_id: str | None) -> bool:
     if not session_id:
         return False
     try:
-        from src.source_access.session_audience import repository_touched
+        from src.source_access.session_audience import withheld_from_admins
 
-        return repository_touched(session_id)
+        return withheld_from_admins(session_id)
     except Exception:  # noqa: BLE001
         logger.warning("otel: could not read whether a session read a Personal Knowledge Repository; withholding")
         return True

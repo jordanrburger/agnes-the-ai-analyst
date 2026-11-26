@@ -31,6 +31,7 @@ CHECK_ERROR = "check_error"
 CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
+INPUT_COLUMN_MISSING = query_inputs.INPUT_COLUMN_MISSING
 FEATURE_DISABLED = "feature_disabled"
 LOCKED_TO_EARLIER_DEFINITION = "locked_to_earlier_definition"
 LOCK_REVOKED_TEXT = "the locked version was revoked, numbers are hidden; unlock to follow"
@@ -636,6 +637,11 @@ def attempt_evidence(resolution: Any) -> dict[str, Any] | None:
     }
 
 
+def missing_columns(evidence: Any) -> dict[str, list[str]] | None:
+    found = evidence.get("missing_columns") if isinstance(evidence, dict) else None
+    return found or None
+
+
 def projection(
     query: Query | None,
     status: str,
@@ -662,6 +668,7 @@ def projection(
         "last_check_at": _iso(health.get("last_check_at")),
         "locked": state is not None and state.locked,
         "behind": state is not None and state.behind,
+        "missing_columns": missing_columns(evidence),
         "data_as_of": evidence.get("data_as_of"),
         "expires_at": evidence.get("expires_at"),
         "checked_at": now.isoformat(),
@@ -695,6 +702,10 @@ def facts(query: Query, now: datetime) -> dict[str, Any]:
     }
 
 
+def _without_missing_columns(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    return {k: v for k, v in evidence.items() if k != "missing_columns"} if evidence else evidence
+
+
 def evaluate(
     query: Query,
     *,
@@ -709,6 +720,8 @@ def evaluate(
         evidence = None
     result_id = row.get("result_id")
     state = current(query)
+    if not has_object:
+        evidence = _without_missing_columns(evidence)
 
     def shown(
         status: str,
@@ -721,7 +734,8 @@ def evaluate(
 
     held = hold(query, evidence, mode=mode)
     if held is not None:
-        return shown("unverified" if held.reason == FEATURE_DISABLED else "lapsed", held.reason)
+        unnamed = _without_missing_columns(evidence)
+        return shown("unverified" if held.reason == FEATURE_DISABLED else "lapsed", held.reason, unnamed)
     if evidence is None or evidence.get("failed"):
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, None, None)
     from app.instance_config import get_metric_governance_enabled
@@ -751,6 +765,8 @@ def evaluate(
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if datetime.fromisoformat(expires) <= _aware(now):
         return shown("lapsed", DATA_TOO_OLD, health=view)
+    if missing_columns(evidence):
+        return shown("unverified", INPUT_COLUMN_MISSING, health=view)
     standing = provenance.scope_status(evidence)
     if standing is None:
         return shown("unverified", provenance.SCOPE_UNKNOWN, health=view)

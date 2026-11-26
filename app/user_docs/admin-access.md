@@ -25,11 +25,11 @@ Two groups exist on every instance and can't be renamed or deleted:
 
 | Group | What it means |
 |---|---|
-| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. When your operator turns on [super admin mode](#super-admins-content-admins-and-the-two-rights), it is shown as **Content admin** and no longer does everything. |
+| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. When your operator turns on [super admin mode](#super-admins-content-admins-and-the-three-rights), it is shown as **Content admin** and no longer does everything. |
 | **Everyone** | Every account joins it automatically when the account is created. A grant to Everyone reaches the whole instance. |
 
 With super admin mode on, a third group, **Super admin**, also exists, and
-the two rights described below appear among the things that can be granted.
+the three rights described below appear among the things that can be granted.
 Only super admins see that group and those rights on [Access](/admin/access).
 
 Create any other group you need, such as `finance`, `sales-emea` or
@@ -60,9 +60,11 @@ labels each member with its source:
   and everything below it") and has no add or remove for members. **Change
   unit** points the group at another unit, for example after the directory
   renamed it, shows the effect first and reports who joined and left. A unit
-  group can't be granted transcript access, audit log access or memory domain
-  curation, because its members follow the directory rather than a super
-  admin's choice; grant those to a group whose members you choose. Rename and
+  group can't be granted transcript access, audit log access, full data access
+  or memory domain curation, because its members follow the directory rather
+  than a super admin's choice; grant those to a group whose members you choose.
+  Full data access also refuses any group with a synced or owned member: only
+  memberships an admin added count. Rename and
   delete work as for any group. You can also use
   `agnes admin group create <name> --from-unit "Company/Sales"`; see
   [the directory guide](/documentation/admin-directory#unit-groups).
@@ -213,7 +215,7 @@ Starting and stopping the view is recorded in the [Audit log](/admin/activity),
 and so is each of the person's own records you open while viewing (their
 conversations, uploads, profile and the like), under your name. With super
 admin mode on, viewing needs Transcript access (see below), and only a super
-admin can view as a super admin or as someone who holds one of the two rights.
+admin can view as a super admin or as someone who holds one of the rights.
 
 ## Row and column access policies
 
@@ -319,8 +321,8 @@ ID or an email), attach an access policy to the table.
   - `off` (default): no **Request access** button; the Not shared with you yet
     page keeps Copy request for your admin.
   - `url`: the button opens `access_requests.url_template` in a new tab. It must
-    be an https address; `{package}`, `{package_id}`, `{table}`, `{user_email}`
-    and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
+    be an https address; `{package}` (the package's name), `{package_slug}`,
+    `{package_id}`, `{table}`, `{user_email}` and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
     The reader's table shows **Request opened**.
   - `webhook`: {{ brand }} POSTs JSON `{package_id, tables, user, reason,
     requested_at}` to `access_requests.webhook_url` (https only, under the same
@@ -357,18 +359,20 @@ where they are.
 
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
-from one place. The same page lets you correct the person's display name.
+from one place. The same page lets you correct the person's display name
+(plain text of at most 120 characters: line breaks, tabs and invisible
+formatting characters are refused).
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
 ones as you scroll, and searching by owner email finds any of them.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
-Transcript access or Audit log access, can be reset, deleted, deactivated or
+Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or
 have their tokens revoked only by a super admin. The accounts your automations
 run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
 
-## Super admins, Content admins and the two rights
+## Super admins, Content admins and the three rights
 
 Super admin mode is an option your operator can turn on, and it is off unless
 they do. Everything above describes an instance where it is off: members of
@@ -376,7 +380,7 @@ they do. Everything above describes an instance where it is off: members of
 With it on:
 
 - **Super admin** is a smaller role. Only a super admin decides who is a
-  Content admin or a super admin, grants the two rights below, changes
+  Content admin or a super admin, grants the three rights below, changes
   [Instance settings](/admin/server-config) and the system secrets (the AI
   provider key, sign-in provider secrets, telemetry export, messaging and
   similar), and manages protected accounts. A super admin can do everything a
@@ -411,21 +415,35 @@ With it on:
   page as them**. Without it these read *withheld* or are left out.
 - **Audit log access** lets someone read the [Audit log](/admin/activity) of
   everyone, with its saved views. Everyone still reads their own entries.
+- **Full data access** lets someone read every row of a table that has a row
+  policy and every document, whatever the policy or the SharePoint permission
+  says. Without it a Content admin is filtered by row policies and reads
+  documents by their own SharePoint permissions, like anyone else, and the
+  hybrid query and the policy preview pages are refused (*full data access
+  required*). A Content admin still sees and manages every table and
+  collection and still edits policies. A super admin does not hold this right
+  until a super admin, themselves included, grants it. Every read that uses it
+  is marked in the audit log, and so is an admin's read past a policy while
+  super admin mode is off.
 
 Anyone signed in can see who the super admins are, to know whom to ask when
 something needs one: run `agnes super-admins`. The Artifacts page lists them
 when it refuses the **All on instance** view.
 
-A super admin grants a right to a group on [Access](/admin/access), and the
-group need not consist of admins: a compliance group is the expected case. For
-one person, make a group of one. Someone who holds a right but is not an admin
-gets read-only access to exactly the pages of that right and nothing else of the
-admin area; actions on those pages, such as saving a note on a session or
-starting a session analysis, need admin as well as the right. A super admin
-holds both rights without being granted them.
+A super admin grants a right to a group on [Access](/admin/access). For
+Transcript access and Audit log access the group need not consist of admins: a
+compliance group is the expected case. For one person, make a group of one.
+Someone who holds one of those two rights but is not an admin gets read-only
+access to exactly the pages of that right and nothing else of the admin area;
+actions on those pages, such as saving a note on a session or starting a session
+analysis, need admin as well as the right. Full data access goes to a group
+whose members an admin added by hand, never to a directory or synced group, and
+it adds nothing for someone who is not an admin. A super admin holds Transcript
+access and Audit log access without being granted them, but not Full data access.
 
 What you see when something is refused is a plain message: *super admin
-required*, *transcript access required* or *audit log access required*. The
+required*, *transcript access required*, *audit log access required* or *full data access
+required*. The
 pages and menu entries a Content admin cannot use are hidden. **Report a
 problem** on a transcript or audit log page sends no screenshot, such a report
 is visible only to holders of the matching right, and it leaves {{ brand }} only
@@ -469,6 +487,51 @@ stopping someone's run, which return nothing of it; and scripts or command-line 
 registered before the mode was turned on, which keep running. Your operator
 reviews these when turning the mode on.
 
+## What your chat may do with your admin rights
+
+When your instance turns this on, a chat you open on the web can make admin changes with your admin rights. Your chat in a sandbox starts with no admin rights, and this is what widens that. It applies only to your own chat, and only while you are an admin. Chats in channels, shared conversations and other people's chats never get it.
+
+Each admin change belongs to a category, and your instance sets what the chat does for each one:
+
+- **Allow**: the chat does it at once.
+- **Ask**: the chat waits for you. You decide on a card in the chat.
+- **Deny**: the chat is refused.
+
+These categories are allowed from the start: data apps, tables, routine jobs, knowledge and semantic models. These ask from the start: changes to other people's content, ownership transfers, groups and grants, people and accounts, secrets and sign-in, instance settings, the audit trail, deletes and purges, and every other admin change. Run and deploy of a script is in the last group, so it asks.
+
+An admin changes these on [Instance settings](/admin/server-config), in the Chat section. The chat itself can never change them.
+
+### The card
+
+A change that asks shows a card in the chat. It says in one sentence what will happen, which category it is, and why it asks. Choose **Run it** to make exactly that change, or **Don't run** to stop it. A card waits for five minutes, then it expires and nothing happens. If you do nothing, nothing is changed.
+
+Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
+
+While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+
+### What you see when the chat acts alone
+
+Every change a chat makes at once is shown. You get a row in the conversation that says what changed, one notification for each turn that made changes, and an entry in [Admin changes by your chats](/me/admin-changes). That list also shows the changes that waited for you, each with a link to its conversation. Each one is also in the audit log, with the chat marked as the channel.
+
+### What never works from a chat
+
+Some things are refused whatever your instance sets. Make them yourself in the web app:
+
+- reading other people's conversations or the audit log as a super admin;
+- creating tokens, passwords, sign-in codes or invitations that carry a sign-in link;
+- actions that only a person may take, such as approving something or spending money;
+- changing the settings of this feature, the trusted sources, who may sign in, or the rollout switches it depends on.
+
+### Which sources are trusted
+
+A chat reads many things. Content from a source your organization trusts does not get in the way: {{ brand }}'s own data and tools, your own messages and uploads, the connectors an admin lists as trusted, mail from your organization's own domains, and web pages under the prefixes an admin lists. Everything else is untrusted: the public web, mail from other domains, and anything {{ brand }} could not tell. An admin lists the trusted sources on [Instance settings](/admin/server-config), in the Chat section.
+
+When your chat reads untrusted content, a banner says so, and every change that would run at once waits for you on a card instead. Choose **I have checked the content** once you have looked at what it read. That lifts the wait for what was read so far. Reading more untrusted content brings the banner back. Only you can choose it, and clearing the chat's context also lifts it.
+
+A card also appears when a change uses a value that first appeared in untrusted content, such as an email address in a web page. The card names the value. Choosing **I have checked the content** does not remove this, because that is the case where a second look helps most. A value you typed yourself in the chat is not flagged.
+
+This is a safety net, not a guarantee. A trusted source can still hold text an outsider wrote, and a value that was reworded may get past the check. Keep sensitive categories on ask.
+
 ## Doing it from the CLI (technical)
 
 ```
@@ -498,8 +561,8 @@ lists of collections and files to grant (and of facts, ingest runs and an
 agent's reach) show only what that admin can open themselves; another person's
 private collection is left out. Grants and revokes still work there. To see
 and manage every collection and file, use the [Access](/admin/access) page in
-the browser, a regular personal access token or a workspace set up with
-`agnes init --as-admin`.
+the browser, a regular personal access token, a workspace set up with
+`agnes init --as-admin`, or the CLI for an hour after `agnes auth elevate`.
 
 `grant batch` applies a list of changes all together or not at all: if any item is
 refused, nothing changes and every refused item is listed with the reason. The file
@@ -548,16 +611,14 @@ without admin rights.
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
   The pause belongs to that browser: pages and admin actions behave as the
   admin's groups allow, while commands signed in with a token keep admin
-  powers. When your admin has turned on **Paused admin mode also applies to
-  reads** in [Instance settings](/admin/server-config), the pause also
-  filters the admin's rows by every table access policy, like any other
-  person, and the tables, plugins, decision rights, usage tables, hidden
-  data packages and other people's collections the admin reaches follow the
-  admin's groups too. Your access summary on the same page shows the
+  powers. The pause also filters the admin's rows by every table access
+  policy, like any other person, and the tables, plugins, decision rights,
+  usage tables, hidden data packages and other people's collections the
+  admin reaches follow the admin's groups too. Your access summary on the same page shows the
   tables and counts the pause leaves you while it lasts.
-- **Keep super admins fewer still, and give the two rights to groups.** If
+- **Keep super admins fewer still, and give the rights to groups.** If
   your instance uses super admin mode, name a few super admins and give
-  Transcript access and Audit log access to the small groups that need them,
+  Transcript access, Audit log access and Full data access to the small groups that need them,
   so reading people's conversations stays a decision somebody made.
 - **Simulate before you promise.** Run [Simulate a
   person](/admin/users) before you tell anyone they have

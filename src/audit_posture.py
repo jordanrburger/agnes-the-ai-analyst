@@ -558,6 +558,7 @@ POSTURE: dict[str, str] = {
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "DELETE /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.unacknowledge",
     "POST /api/v1/agent-runs/attention/acknowledge": "agent_run.acknowledge_bulk",
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "agent_schedule.run_now",
     "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
@@ -722,6 +723,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
     "PUT /api/v1/agents/{agent_id}/avatar": "agent.avatar.set",
+    "PUT /api/v1/agents/{agent_id}/listing": "agent.listing.update",
     "DELETE /api/v1/agents/{agent_id}/avatar": "agent.avatar.reset",
     "PUT /api/me/home/layout": "home.layout.save",
     "DELETE /api/me/home/layout": "home.layout.reset",
@@ -783,6 +785,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/admin-changes/{change_id}/decision": "chat.admin_change.approve",
+    "POST /api/chat/sessions/{chat_id}/outside-content/clear": "chat.outside_content.clear",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     # Handler-written (the resource is the NEW session, which the middleware
@@ -2151,7 +2155,6 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
-    "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
     "GET /api/notifications/{notification_id}": "exempt:self",
@@ -2328,6 +2331,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/admin-changes/{change_id}": "chat.admin_change.read",
+    "GET /api/chat/sessions/{chat_id}/admin-changes": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/outside-content": "exempt:self",
+    "GET /api/me/admin-changes": "exempt:self",
     "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
@@ -3124,6 +3131,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
+    "GET /_pub/.well-known/apple-app-site-association": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
     # mints a 12-hour viewer session, so it declares the auth action and the
     # handler writes that row itself (with the host, never the code or the
@@ -3202,6 +3210,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
         "GET /api/data-apps/{slug}/code/file",
         "GET /api/data-apps/{slug}/code/changes",
@@ -3623,6 +3632,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "monitoring_snooze": "monitoring.finding_snoozed",
     "monitoring_delivered": "monitoring.findings_delivered",
     "server_info": "exempt:health",  # primary call is GET /api/health
+    "admin_change_wait": "chat.admin_change.read",
     "catalog": "catalog.list",
     "collections_list": "exempt:ui_support",
     "collection_get": "exempt:ui_support",

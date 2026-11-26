@@ -404,6 +404,8 @@ __all__ = [
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
     "session_analysis_snapshots_repo",
+    "chat_admin_changes_repo",
+    "chat_outside_content_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_instructions_repo",
@@ -456,6 +458,7 @@ __all__ = [
     "home_pins_repo",
     "nav_pins_repo",
     "data_app_signals_repo",
+    "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -1568,6 +1571,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_analysis_snapshots": {
         PG: ("src.repositories.session_analysis_snapshots_pg", "SessionAnalysisSnapshotsPgRepository"),
     },
+    "chat_admin_changes": {
+        PG: ("src.repositories.chat_admin_changes_pg", "ChatAdminChangesPgRepository"),
+    },
+    "chat_outside_content": {
+        PG: ("src.repositories.chat_outside_content_pg", "ChatOutsideContentPgRepository"),
+    },
     # Unattended tool approvals per agent (0149_agent_tool_approvals) —
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_tool_approvals": {
@@ -1712,6 +1721,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_signals": {
         PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
+    },
+    "user_agent_listings": {
+        PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
     },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
@@ -3162,6 +3174,10 @@ def data_app_signals_repo() -> Any:
     return _build("data_app_signals")
 
 
+def user_agent_listings_repo() -> Any:
+    return _build("user_agent_listings")
+
+
 def monitoring_repo() -> Any:
     return _build("monitoring")
 
@@ -3284,3 +3300,11 @@ def capability_evidence_repo() -> Any:
 
 def access_policy_writers_repo() -> Any:
     return _build("access_policy_writers")
+
+
+def chat_admin_changes_repo() -> Any:
+    return _build("chat_admin_changes")
+
+
+def chat_outside_content_repo() -> Any:
+    return _build("chat_outside_content")

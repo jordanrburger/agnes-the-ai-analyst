@@ -3,12 +3,20 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.services.passthrough_call import FORBIDDEN, NEEDS_CONNECTION, UPSTREAM_ERROR, PassthroughOutcome
-from src.artifacts import certified_input_live
+from app.services.passthrough_call import (
+    FORBIDDEN,
+    NEEDS_CONNECTION,
+    OK,
+    THROTTLED,
+    UPSTREAM_ERROR,
+    PassthroughOutcome,
+)
+from src.artifacts import certified_entries, certified_input_live
 from src.artifacts.errors import ArtifactError
 from src.semantic import certified_query_inputs as query_inputs
 from tests.artifacts.test_certified_entries import (  # noqa: F401
@@ -144,6 +152,136 @@ def test_rows_are_dropped_when_access_changes_between_the_run_and_the_serve(live
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
 
 
+def _answer(*items: dict) -> PassthroughOutcome:
+    return replace(BAD, kind=OK, reason="ok", text=json.dumps({"items": items}), data={"items": list(items)})
+
+
+NO_ID = _answer({"title": "a"}, {"title": "b"})
+
+
+def _standing(verification: dict) -> tuple:
+    return verification["status"], verification["reason"], verification["missing_columns"]
+
+
+MISSING = ("unverified", "input_column_missing", {"issues": ["id"]})
+
+
+def test_a_column_missing_in_every_row_is_unverified_and_named_for_that_reader_only(
+    live, pub, upstream, runner, cache, monkeypatch
+):
+    from app.api.artifacts_models import ArtifactQueryResult
+    from src.artifacts import agent_access
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    monkeypatch.setattr(live, "_interval", lambda _artifact: 60)
+    _refresh(live, pub, OTHER)
+    upstream.answer = NO_ID
+    refreshed = _refresh(live, pub)
+    throttled = live.refresh_viewer(pub, viewer=VIEWER)
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert throttled["refreshed"] is False
+    for shown in (refreshed, throttled["results"]["big"], snapshot):
+        assert (shown["rows"], _standing(shown["verification"])) == ([[1]], MISSING)
+        assert "evidence" not in shown
+    read = agent_access.read_query(pub, "big", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    assert ArtifactQueryResult(**read).verification.missing_columns == {"issues": ["id"]}
+    (entry,) = live.manifest_for(pub, viewer=VIEWER)["queries"]
+    assert entry["missing_columns"] == {"issues": ["id"]} and entry["complete"] is True
+    assert "missing_columns" not in live.manifest_for(pub, viewer=OTHER)["queries"][0]
+    assert _standing(live.snapshot(pub, "big", viewer=OTHER)["verification"]) == ("verified", None, None)
+
+    _age(live, pub, cache, "big")
+    upstream.answer = upstream.ok()
+    assert _standing(_refresh(live, pub)["verification"]) == ("verified", None, None)
+    assert _standing(live.snapshot(pub, "big", viewer=VIEWER)["verification"]) == ("verified", None, None)
+    assert "missing_columns" not in live.manifest_for(pub, viewer=VIEWER)["queries"][0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "rows", "expected"),
+    [
+        (_answer(), [[1]], ("verified", None, None)),
+        (_answer({"id": None}), [[1]], ("verified", None, None)),
+        (NO_ID, [], MISSING),
+    ],
+    ids=["no_input_rows", "explicit_null", "no_result_rows"],
+)
+def test_only_a_column_absent_from_every_input_row_counts_as_missing(
+    live, pub, upstream, runner, answer, rows, expected
+):
+    upstream.answer, runner.default.rows = answer, rows
+    assert _standing(_refresh(live, pub)["verification"]) == expected
+    assert _standing(live.snapshot(pub, "big", viewer=VIEWER)["verification"]) == expected
+
+
+def test_the_same_column_missing_from_two_inputs_is_named_for_each(live, pub, joined, upstream):
+    inputs = [_input(), {**_input("search_prs"), "name": "prs"}]
+    joined["check"](joined["recertify"](SQL + " JOIN prs p ON p.id = i.id", inputs=inputs))
+    upstream.answer = NO_ID
+    assert _refresh(live, pub)["verification"]["missing_columns"] == {"issues": ["id"], "prs": ["id"]}
+
+
+def test_too_old_data_keeps_its_reason_and_the_missing_columns(live, pub, upstream):
+    upstream.answer = NO_ID
+    _refresh(live, pub)
+    entry = certified_input_live.cached(live, pub, live.manifest(pub), VIEWER)["big"]
+    query = live.manifest(pub).get("big")
+
+    def shown(**changed) -> tuple:
+        row = {**entry, "evidence": {**entry["evidence"], **changed}}
+        return _standing(
+            certified_entries.evaluate(query, row=row, has_object=True, now=datetime.now(UTC), mode="viewer")
+        )
+
+    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    assert shown(expires_at=past) == ("lapsed", "data_too_old", {"issues": ["id"]})
+    assert shown(unverified="provenance_unknown") == ("unverified", "provenance_unknown", {"issues": ["id"]})
+    assert shown(execution_scope=None) == MISSING
+
+
+def test_a_result_cached_before_the_check_existed_is_not_shown(live, pub, monkeypatch):
+    current = certified_input_live.RESULT_FORMAT
+    monkeypatch.setattr(certified_input_live, "RESULT_FORMAT", current - 1)
+    _refresh(live, pub)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is not None
+    monkeypatch.setattr(certified_input_live, "RESULT_FORMAT", current)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+@pytest.mark.parametrize("change", ["switch_off", "switch_off_mid_run", "grant_revoked", "certification_changed"])
+def test_withheld_rows_name_no_missing_columns(live, pub, joined, upstream, switch, change):
+    upstream.answer = NO_ID
+    if change == "switch_off_mid_run":
+        upstream.on_call = lambda: switch.update(on=False)
+    first = _refresh(live, pub)
+    if change == "switch_off_mid_run":
+        assert first["rows"] == [] and first["verification"]["missing_columns"] is None
+    elif change == "switch_off":
+        switch["on"] = False
+    elif change == "grant_revoked":
+        upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+    else:
+        joined["change"](SQL + " AND s.amount > 0", inputs=[_input()])
+    for shown in (live.snapshot(pub, "big", viewer=VIEWER), _refresh(live, pub)):
+        assert shown["rows"] == [] and shown["verification"]["missing_columns"] is None
+    assert "missing_columns" not in live.manifest_for(pub, viewer=VIEWER)["queries"][0]
+
+
+def test_the_numbers_page_names_missing_columns_as_text():
+    from app.artifacts import pages
+
+    verification = {
+        "status": "unverified",
+        "reason": "input_column_missing",
+        "kind": "certified_query",
+        "missing_columns": {"sales": ["<b>amount"]},
+    }
+    item = {"name": "big", "columns": [], "rows": [], "total_rows": 0, "verification": verification}
+    page = pages.numbers_page("sharE1", "Report", [item])
+    assert "Input column sales.&lt;b&gt;amount is missing in every row. Ask" in page
+    assert "<b>amount" not in page
+
+
 def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     _refresh(live, pub)
     _age(live, pub, cache, "big")
@@ -152,6 +290,25 @@ def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     failed = _refresh(live, pub)
     assert failed["rows"] == [] and failed["error"] and failed["refreshed_at"] is None
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def test_a_refresh_does_not_wait_for_a_throttled_input(live, pub, upstream):
+    upstream.answer = PassthroughOutcome(
+        THROTTLED, "upstream_rate_limited", "slow down", retry_after=1.0, source_id="src-gh"
+    )
+    assert _refresh(live, pub)["error"]
+    assert len(upstream.calls) == 1
+
+
+def test_the_switch_off_stops_the_next_call_of_a_running_fetch(switch):
+    from src.artifacts.mcp_fetch import AdmissionRefused
+
+    declared = query_inputs.normalize_inputs([_input()])
+    admit = query_inputs._run_admission({spec.name: spec for spec in declared}, [], VIEWER)
+    switch["on"] = False
+    with pytest.raises(AdmissionRefused) as refused:
+        admit(declared[0].as_dict())
+    assert refused.value.reason == "feature_disabled"
 
 
 def test_the_switch_off_withholds_rows_and_refuses_publishing(live, pub, svc, repos, switch, upstream):

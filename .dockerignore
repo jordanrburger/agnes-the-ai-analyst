@@ -43,6 +43,7 @@ web/storybook-static/
 web/gates/output/
 app/web/static/spa/
 web/src/routeTree.gen.ts
+clients/ios/
 clients/macos/.build/
 clients/macos/dist/
 **/gha-creds-*.json

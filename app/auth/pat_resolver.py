@@ -29,6 +29,7 @@ from typing import Any, Literal
 import duckdb
 from fastapi import Request
 
+from app.auth.admin_gate import ADMIN_CHANGE_CLAIM, verified_admin_change
 from app.auth.jwt import verify_token
 
 logger = logging.getLogger(__name__)
@@ -609,6 +610,11 @@ def resolve_token_to_user(
     if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
         return None, "wrong_token_type"
 
+    if ADMIN_CHANGE_CLAIM in payload:
+        mark = verified_admin_change(request, payload, bound=True)
+        if mark is None or mark.get("approved") is not True or mark.get("id") != payload.get(ADMIN_CHANGE_CLAIM):
+            return None, "invalid_token"
+
     scope = payload.get("scope") or ""
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
         return None, "pat_scope_forbidden"
@@ -683,6 +689,7 @@ def resolve_token_to_user(
 
     typ = payload.get("typ")
     chat_session_id = payload.get("chat_session_id")
+    channel_session = None
 
     if typ == "channel_session":
         from src.chat_channels.capabilities import CAPABILITY_REFUSAL_CODE, channel_capability_allowed
@@ -729,6 +736,7 @@ def resolve_token_to_user(
             if not agent_id:
                 return None, "invalid_token"
             from src.agents_managed import is_managed
+            from src.source_access.channel_reach import is_channel_session
 
             if is_managed(agent_id):
                 from src.workflows.agent_claims import managed_session_refusal
@@ -777,15 +785,21 @@ def resolve_token_to_user(
                 agent_id=agent_id,
                 owner_user_id=owner["id"],
                 owner_email=owner["email"],
-                intersection=resolve_caller_authority(agent_id, caller["id"]),
+                intersection=_channel_narrowed(session, resolve_caller_authority(agent_id, caller["id"])),
                 caller_user_id=caller["id"],
                 caller_email=caller["email"],
                 action_mode=is_action_mode_session(session),
+                channel_answer=is_channel_session(session),
             )
             _stash_payload(request, payload)
             return agent_principal, None
 
         session = chat_session_repo().get_session(chat_session_id)
+        from src.source_access.channel_reach import CHANNEL_SESSION_CLAIM, is_channel_session
+
+        if session is None and payload.get(CHANNEL_SESSION_CLAIM) is True:
+            return None, "invalid_token"
+        channel_session = session if is_channel_session(session) else None
         if session is not None and getattr(session, "channel_thread_id", None):
             return None, "invalid_token"
         if session is not None and getattr(session, "agent_id", None):
@@ -806,6 +820,17 @@ def resolve_token_to_user(
     if not bool(user.get("active", True)):
         return None, "deactivated"
 
+    if channel_session is not None:
+        from src.source_access.channel_reach import channel_principal
+
+        if str(user.get("email") or "").lower() != str(channel_session.user_email or "").lower():
+            return None, "invalid_token"
+        narrowed_principal = channel_principal(channel_session, user)
+        if narrowed_principal is None:
+            return None, "invalid_token"
+        _stash_payload(request, payload)
+        return narrowed_principal, None
+
     if payload.get("typ") not in _PAT_LIKE_TYPES:
         # v106 follow-up: session-JWT-backed AGENT surfaces get the stack
         # data-read surface, mirroring the PAT default minted by `agnes
@@ -825,7 +850,9 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             from app.auth.admin_gate import chat_admin_reads_open
 
-            if not chat_admin_reads_open(payload, getattr(request, "method", "") if request is not None else ""):
+            if verified_admin_change(request, payload, bound=True) is None and not chat_admin_reads_open(
+                payload, getattr(request, "method", "") if request is not None else ""
+            ):
                 user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
             from app.auth.mcp_oauth import issued_access_token
@@ -972,6 +999,14 @@ def resolve_token_to_user(
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _channel_narrowed(session, intersection):
+    from src.source_access.channel_reach import is_channel_session, narrow_to_channel
+
+    if not is_channel_session(session):
+        return intersection
+    return narrow_to_channel(dict(intersection))
 
 
 def _schedule_group_resync(user: dict) -> None:

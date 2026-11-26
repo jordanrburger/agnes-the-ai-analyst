@@ -111,7 +111,7 @@ struct MoreView: View {
   private func webRow(title: String, symbol: String, path: String, primary: Bool) -> some View {
     let target = app.api?.resolve(path)
     return Button {
-      if let target { UIApplication.shared.open(target) }
+      if let target { HandOffs.shared.open(target) }
     } label: {
       HStack(spacing: 12) {
         Image(systemName: symbol)

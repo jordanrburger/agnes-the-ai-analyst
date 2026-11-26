@@ -216,7 +216,10 @@ reach. Per file it probes:
 
 File ids are not configured. The persona named by `discovery_persona` (an
 admin) lists every collection and its files once, and each inventory `key` is
-matched against the file `path` (or `filename`).
+matched against the file `path` (or `filename`). An admin does not list the files
+of a collection another person owns and never shared, so a file there is
+reported as not found by the discovery persona; share the collection, or use a
+discovery persona who owns it or holds the right to read private content.
 
 Expectations may be a `{mode: value}` mapping instead of a plain value:
 `expect_tables`, `expect_collections`, `expect_files`, `expect_listed`,

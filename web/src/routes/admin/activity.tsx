@@ -90,6 +90,9 @@ function AdminActivityRoute() {
         menu: [
           { label: 'Telemetry', href: '/admin/telemetry' },
           { label: 'Sessions', href: '/admin/sessions' },
+          ...(bootstrap.flags?.guards.chat_admin_writes === true
+            ? [{ label: 'Admin changes by chats', href: '/me/admin-changes' }]
+            : []),
         ],
       })}
       sections={(data) =>

@@ -4,6 +4,11 @@
 <dict>
 	<key>aps-environment</key>
 	<string>production</string>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:artifacts.agnes.keboola.dev</string>
+		<string>applinks:artifacts.agnes.keboola.systems</string>
+	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.com.keboola.agnes.ios</string>

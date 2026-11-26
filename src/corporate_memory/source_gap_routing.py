@@ -12,6 +12,7 @@ from src.corporate_memory.curator_routing import (
     domain_from_wording,
     domain_profiles,
     gap_wordings,
+    strict_gap_merges_on,
 )
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.improvement_proposals_pg import (
@@ -167,7 +168,7 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
         gap.linked_questions = by_gap.get(gap.gap_id, [])
     if status == "open":
         titles = {gap.gap_id: gap.title for gap in gaps}
-        peers = cluster_peers({gap.gap_id: gap.ref().wordings for gap in gaps})
+        peers = cluster_peers({gap.gap_id: gap.ref().wordings for gap in gaps}, complete=strict_gap_merges_on())
         named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
         for gap in gaps:
             gap.suggested_merges = [(other, titles[other]) for other in peers.get(gap.gap_id, [])]

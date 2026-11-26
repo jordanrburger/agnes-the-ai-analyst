@@ -277,7 +277,7 @@ function CatOptions({
           orientation="vertical"
           className="fbar-menu__radios"
           aria-label={label}
-          value={picked[0] ?? null}
+          value={picked[0] ?? ''}
           onValueChange={onToggle}
         >
           {options.map((v) => (

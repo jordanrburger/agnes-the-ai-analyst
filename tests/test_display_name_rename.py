@@ -40,7 +40,7 @@ class TestSelfServiceEndpoint:
         assert r.json()["name"] == "Alex Doe"
         assert users_repo().get_by_id("analyst1")["name"] == "Alex Doe"
 
-    @pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+    @pytest.mark.parametrize("blank", ["", "   ", "\t\n", "\u200d \u200d"])
     def test_blank_name_is_refused_and_leaves_the_name_alone(self, seeded_app, blank):
         r = _patch_self(seeded_app, blank)
         assert r.status_code == 422
@@ -89,6 +89,15 @@ class TestAdminEndpoint:
             "/api/users/analyst1", json={"active": True}, headers=_auth(seeded_app["admin_token"])
         )
         assert r.status_code == 200, r.text
+        assert users_repo().get_by_id("analyst1")["name"] == "Analyst"
+
+    def test_name_that_is_not_plain_text_is_refused_on_both_routes(self, seeded_app):
+        names = ["Alex\u202eeoD", "Alex\nDoe", "Alex\u2066Doe\u2069"]
+        responses = [_patch_user(seeded_app, "analyst1", n) for n in names] + [
+            _patch_self(seeded_app, n) for n in names
+        ]
+
+        assert [r.status_code for r in responses] == [422] * 6
         assert users_repo().get_by_id("analyst1")["name"] == "Analyst"
 
     def test_non_admin_cannot_rename_another_account(self, seeded_app):

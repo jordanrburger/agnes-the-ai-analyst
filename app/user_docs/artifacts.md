@@ -750,7 +750,7 @@ and the inline **Sharing** section also say who will get the numbers:
   changes nobody sees the data, also the people you add now. Where your admin
   has turned on **Live data decided per person**, a person is not in this list:
   only that person does not see the data, and everyone else keeps it.
-- In **Share** on the open artifact, an admin can then choose **Allow data…** for the people who need data approval,
+- In **Share**, an admin can then choose **Allow data…** for the people who need data approval,
   and who of them when there are several. The dialog lists every table and view the service account reads for this
   artifact; they see everything it reads from them, also when a view behind the
   same name changes later. **Share and allow data** saves it, with an end date if
@@ -763,9 +763,8 @@ and the inline **Sharing** section also say who will get the numbers:
   an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: an admin
-  allows them the data in **Share** on the open artifact, where **Live data
-  decided per person** is on, or
-  adds them to a group the account may serve. A group or Everyone the account may
+  allows them the data in **Share**, where **Live data decided per person** is
+  on, or adds them to a group the account may serve. A group or Everyone the account may
   not serve is still refused, and then nothing is saved. When nothing could be
   saved, **Save** is disabled and says why. If the check fails, choose **Try
   again** or save: saving checks it too.
@@ -1745,6 +1744,10 @@ reads inputs from MCP tools works in a report that uses each reader's own
 access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
 who is not signed in to the source sees a link to connect instead of numbers.
 Such a query cannot be used with shared data.
+When a column the query reads is missing in every row the source returned to a
+reader, that reader still sees the number, but it is *Not verified* and the
+report names the column, for example `sales.amount`. Another reader with a full
+answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
@@ -1909,7 +1912,8 @@ with me**, **Recent** and **All on instance**. A link that names a view, such as
 browser only.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
-to a full-surface personal token. A chat agent, an MCP connector and the token
+to a full-surface personal token, such as the one-hour one `agnes auth elevate`
+adds. A chat agent, an MCP connector and the token
 `agnes auth login` stores see artifacts as any other person would, so someone
 else's private artifact is not found there and **All on instance** is refused. A
 chat cannot be opened about an artifact that is not shared with you, even from
@@ -2113,6 +2117,8 @@ auth header is tied to the URL it was set for, so when you change the URL of a
 channel that has one, enter the header again or remove it. After a URL change,
 **Send test** checks the new receiver. On the command line:
 `agnes artifact channel update NAME --url URL`.
+
+When a watch hands a change to your agent, the run works from titles and text other people wrote. It can read with your access and tell you about the change, but it cannot use your approvals in advance, change settings, write memory, use web access or tools of outside servers, or hand work to another agent.
 
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the

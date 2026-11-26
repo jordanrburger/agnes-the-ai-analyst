@@ -402,6 +402,7 @@ const isLeaf = (type: unknown): type is LeafType =>
 
 interface Walk {
   dropped: number
+  empty: number
   count: number
   ids: Set<string>
 }
@@ -451,12 +452,33 @@ const leafBlock = (type: LeafType, raw: unknown, path: string, walk: Walk): View
   }
 }
 
+const EMPTY_WHEN: Record<string, string> = {
+  chart: 'data',
+  checklist: 'items',
+  timeline: 'items',
+  steps: 'items',
+  progress: 'items',
+  metrics: 'items',
+}
+
+const isEmptyResult = (raw: unknown): boolean => {
+  if (!isRecord(raw) || typeof raw.type !== 'string') return false
+  const field = EMPTY_WHEN[raw.type]
+  if (!field) return false
+  const value = raw[field]
+  return Array.isArray(value) && value.length === 0
+}
+
 const blocksOf = (raws: unknown[], depth: number, walk: Walk, prefix: string): ViewBlock[] => {
   const out: ViewBlock[] = []
   raws.forEach((raw, index) => {
     const path = `${prefix}${index + 1}`
     if (walk.count >= MAX_BLOCKS * 2) {
       walk.dropped += 1
+      return
+    }
+    if (isEmptyResult(raw)) {
+      walk.empty += 1
       return
     }
     const type = isRecord(raw) ? raw.type : undefined
@@ -474,7 +496,10 @@ const blocksOf = (raws: unknown[], depth: number, walk: Walk, prefix: string): V
       const shell = sectionShell.safeParse(raw)
       if (shell.success) {
         const { blocks, ...rest } = shell.data
+        const before = { dropped: walk.dropped, empty: walk.empty }
         const inner = blocksOf(blocks, depth + 1, walk, `${path}s-`)
+        if (inner.length === 0 && walk.dropped === before.dropped && walk.empty > before.empty)
+          return
         block = inner.length > 0 ? { ...rest, blocks: inner } : null
       }
     } else if (isLeaf(type)) {
@@ -498,8 +523,12 @@ export const parseView = (source: string): ParsedView | null => {
   }
   const shell = viewShell.safeParse(json)
   if (!shell.success) return null
-  const walk: Walk = { dropped: 0, count: 0, ids: new Set() }
-  const blocks = blocksOf(shell.data.blocks, 0, walk, '')
+  const walk: Walk = { dropped: 0, empty: 0, count: 0, ids: new Set() }
+  const found = blocksOf(shell.data.blocks, 0, walk, '')
+  const blocks: ViewBlock[] =
+    found.length === 0 && walk.empty > 0 && walk.dropped === 0
+      ? [{ type: 'note', tone: 'info', text: 'Nothing to show for this.' }]
+      : found
   if (blocks.length === 0) return null
   return {
     view: {

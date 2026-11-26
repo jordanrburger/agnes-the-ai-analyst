@@ -53,8 +53,7 @@ class TestGetTableProfile:
         assert "N-1" not in r.text
         assert "national_id" not in r.text
 
-    def test_admin_on_a_policied_table_still_sees_the_stats(self, policied_invoices):  # noqa: F811
-        """Admin/no-policy unchanged (§12)."""
+    def test_admin_on_a_policied_table_gets_no_stats(self, policied_invoices):  # noqa: F811
         _seed_profile(
             "invoices",
             [{"name": "national_id", "type": "VARCHAR", "sample_values": ["N-1", "N-2"]}],
@@ -63,9 +62,9 @@ class TestGetTableProfile:
         r = c.get("/api/catalog/profile/invoices", headers=_auth(policied_invoices["admin_token"]))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body.get("policy_restricted") is not True
-        assert body["columns"][0]["name"] == "national_id"
-        assert body["columns"][0]["sample_values"] == ["N-1", "N-2"]
+        assert body.get("policy_restricted") is True
+        assert "columns" not in body
+        assert "N-1" not in r.text
 
     def test_non_policied_sibling_table_is_unaffected(self, policied_invoices):  # noqa: F811
         _seed_profile("products", [{"name": "sku", "type": "VARCHAR", "sample_values": ["A1"]}])
@@ -126,7 +125,7 @@ class TestRefreshProfile:
         # right after sees a freshly-computed, unrestricted result.
         admin_r = c.get("/api/catalog/profile/invoices", headers=_auth(policied_invoices["admin_token"]))
         assert admin_r.status_code == 200, admin_r.text
-        assert admin_r.json().get("policy_restricted") is not True
+        assert admin_r.json().get("policy_restricted") is True
 
     def test_admin_refresh_response_is_unchanged(self, policied_invoices):  # noqa: F811
         c = policied_invoices["client"]

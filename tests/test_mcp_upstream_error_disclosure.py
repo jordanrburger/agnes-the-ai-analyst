@@ -165,6 +165,25 @@ def test_helper_never_forwards_an_unrecognised_exception_message():
     assert message.startswith(f'Connection to MCP source "{SOURCE_NAME}" failed: the call could not be made (Other).')
 
 
+def test_native_slack_tool_error_exposes_the_permission_remedy(seeded_app):
+    from connectors.mcp.client import ToolCallResult
+
+    _seed(source_id="src_slack", tool_id="slack.lookup", exposed_name="slack_lookup", url="https://mcp.slack.com/mcp")
+    upstream = ToolCallResult(text="missing_scope", data=None, is_error=True)
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(return_value=upstream)):
+        response = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/slack.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}, "for_model": True},
+        )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["is_error"] is True
+    remedy = result["text"].casefold()
+    assert "administrator" in remedy and "scope" in remedy
+    assert "missing_scope" not in remedy
+
+
 def test_rest_502_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):
     _seed()
     r = _rest_call(seeded_app, "analyst_token", "err.lookup", _grouped(_connect_error()))

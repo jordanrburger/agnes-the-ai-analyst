@@ -87,6 +87,7 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
     ChatChannel,
     ChatChannelArtifactGrant,
@@ -383,6 +384,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
+from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
@@ -567,9 +569,12 @@ __all__ = [
     "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
+    "ChatAdminChange",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
+    "ChatOutsideContent",
+    "ChatOutsideValue",
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
@@ -874,6 +879,7 @@ __all__ = [
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
     "UserAgentApprovalLevel",
+    "UserAgentListing",
     "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",

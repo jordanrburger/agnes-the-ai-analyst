@@ -750,7 +750,30 @@ def is_agent_surface_credential(request: Request) -> bool:
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") in ("chat", "mcp-oauth"))
 
 
+def is_chat_admin_principal_credential(request: Request) -> bool:
+    from app.auth.admin_gate import ADMIN_CHANGE_CLAIM
+
+    _token, payload = _request_credential(request)
+    return bool(
+        payload.get("scope") == "chat" and (payload.get("admin_gate_closed") is True or ADMIN_CHANGE_CLAIM in payload)
+    )
+
+
+def _route_accepts_admin_change(request: Request) -> bool:
+    app = request.scope.get("app")
+    if app is None:
+        return False
+    from app.auth.admin_routes import classify
+
+    return classify(app, request.method, request.url.path).kind in ("admin", "admin_on_refusal")
+
+
 def refuse_agent_surface_credential(request: Request) -> None:
+    from app.auth.admin_gate import verified_admin_change
+
+    _token, payload = _request_credential(request)
+    if verified_admin_change(request, payload, bound=True) is not None and _route_accepts_admin_change(request):
+        return
     if is_agent_surface_credential(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -817,7 +840,8 @@ _STACK_SURFACE_MESSAGE = (
     "This action needs an interactive session or your own full-surface personal token. "
     "The token `agnes auth login` stores is stack-surface. Create a full-surface token on your profile's "
     "tokens page in the web UI and load it with `agnes auth import-token`. That makes this CLI credential "
-    "able to control spending: never put it in a sandbox or chat."
+    "able to control spending: never put it in a sandbox or chat. An admin can instead run `agnes auth elevate` "
+    "for one hour of full access."
 )
 
 

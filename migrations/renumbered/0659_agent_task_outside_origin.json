@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0659_mcp_oauth_rejected_at",
+    "0660_query_input_fingerprints"
+  ],
+  "stamp": "0661_agent_task_outside_origin"
+}

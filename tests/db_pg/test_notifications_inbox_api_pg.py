@@ -355,6 +355,7 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "needs_you_new": 2,
         "needs_you_badge": 2,
         "updates_unread": 1,
+        "agents_need_you": 0,
     }
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
     counts = c.get(f"{_BASE}/unread-count", headers=h).json()
@@ -365,17 +366,14 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "needs_you_new": 0,
         "needs_you_badge": 0,
         "updates_unread": 1,
+        "agents_need_you": 0,
     }
 
 
 @pytest.mark.pg_only
-@pytest.mark.parametrize("switch", ["home_dashboard", "agents_inbox_next"])
-def test_home_or_the_agents_inbox_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch, switch):
-    from app import switches
+def test_the_unread_count_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch):
     from app.services import admin_dashboard
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or real(name))
     monkeypatch.setattr(admin_dashboard, "_cache_value", None)
     monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda **_: pytest.fail("poll ran the checks"))
     c, h = env["c"], env["analyst_h"]

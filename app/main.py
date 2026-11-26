@@ -981,6 +981,7 @@ from app.api.certification_requests import router as certification_requests_rout
 from app.api.certified_queries import admin_router as certified_queries_admin_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
+from app.api.chat_admin_changes import router as chat_admin_changes_router
 from app.api.chat_channel_contributions import router as chat_channel_contributions_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
@@ -3786,6 +3787,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ReaderDataCorsMiddleware)
 
+    from app.middleware.chat_admin_change import ChatAdminChangeMiddleware
+
+    app.add_middleware(ChatAdminChangeMiddleware)
+
     # Data-apps subdomain rewrite (Task 8): `<slug>.<subdomain_base>` host
     # requests get `scope["path"]` rewritten to `/apps/<slug>/...` before
     # routing. Pure passthrough (a no-op) unless `data_apps.subdomain_base`
@@ -4540,6 +4545,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_analytics_router)
     app.include_router(marketplace_server_router)
     app.include_router(chat_router)
+    app.include_router(chat_admin_changes_router)
     app.include_router(chat_uploads_router)
     app.include_router(chat_session_files_router)
     app.include_router(chat_citation_router)
@@ -4989,7 +4995,11 @@ def create_app() -> FastAPI:
 
     import sqlalchemy.exc as _sa_exc
 
-    from app.middleware.nul_character import NUL_REFUSAL, is_nul_rejection
+    from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused, is_nul_rejection
+
+    @app.exception_handler(NulCharacterRefused)
+    async def _nul_character_refused_handler(request, exc: NulCharacterRefused):
+        return JSONResponse(status_code=422, content=NUL_REFUSAL)
 
     @app.exception_handler(_sa_exc.DataError)
     async def _nul_character_handler(request, exc: _sa_exc.DataError):

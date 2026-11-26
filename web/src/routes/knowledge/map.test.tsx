@@ -49,7 +49,7 @@ function mount(path: string) {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/knowledge/map',
     routes: [{ path: '/knowledge/map', spa: true }],
-    switches: { plugins_destination: true, agents_inbox_next: false, knowledge: true },
+    switches: { plugins_destination: true, knowledge: true },
   }
   const history = createMemoryHistory({ initialEntries: [path] })
   const router = createAppRouter(bootstrap, api, history)

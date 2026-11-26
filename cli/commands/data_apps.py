@@ -282,6 +282,8 @@ _ERROR_MESSAGES = {
     ),
     "nothing_to_update": "Nothing to update — pass --description, an identity, a data package, or a setting.",
     "invalid_sleep_mode": "--sleep-mode must be recreate or pause.",
+    "idle_timeout_above_limit": "That idle timeout is longer than an owner may set. Ask an Admin to set it.",
+    "admin_required_for_pause": "Only an Admin can set pause mode on this instance.",
     "invalid_deploy_mode": "--mode must be prod or dev.",
     "invalid_sha": "--sha must be a commit id of 4 to 64 hexadecimal characters.",
     "idempotency_key_conflict": "That idempotency key was already used with different rows. Use a new key.",
@@ -390,6 +392,11 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
     info = detail or {}
     if code in _RESERVED_NAME_CODES:
         return _reserved_name_message(info, names)
+    if code == "idle_timeout_above_limit" and info.get("max_idle_timeout_s"):
+        return (
+            f"--idle-timeout may be at most {info['max_idle_timeout_s']} seconds for an owner. "
+            "Ask an Admin to set a longer one."
+        )
     if code == "invalid_sleep_mode" and info.get("valid"):
         return f"--sleep-mode must be one of: {_joined(info['valid'])}."
     if code == "invalid_deploy_mode" and info.get("valid"):

@@ -55,7 +55,7 @@ from app.api.mcp_policy import (
     visible_mcp_source_ids,
 )
 from app.auth.access import tool_grant_group_ids
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import credential_chat_session_id, get_current_user
 from app.services.passthrough_call import PassthroughContext, PassthroughOutcome, call_passthrough
 from connectors.mcp.client import call_tool_async
 from src.agent_credentials import AgentCredentialUnavailable
@@ -148,17 +148,19 @@ def source_sign_in(source: dict[str, Any] | None) -> str:
     return "personal_oauth" if (source.get("auth_method") or "").lower() == "oauth" else "personal"
 
 
-def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> PassthroughToolDTO:
+def _to_dto(tool: dict[str, Any], source: dict[str, Any]) -> PassthroughToolDTO:
+    from app.services.slack_mcp import description
+
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
         tool_id=tool["tool_id"],
         source_id=tool["source_id"],
-        source_name=source_name,
+        source_name=source["name"],
         exposed_name=tool["exposed_name"],
-        description=tool.get("description"),
+        description=description(source, tool, tool.get("description")),
         input_schema=input_schema,
         mutating=bool(tool.get("mutating")),
-        sign_in=sign_in,
+        sign_in=source_sign_in(source),
     )
 
 
@@ -195,7 +197,7 @@ def docker_listing(authority: CallerAuthority) -> DockerListing:
             skipped[tool["tool_id"]] = "name_collision"
             continue
         taken.add(client_name)
-        entries.append(_to_dto(tool, source["name"], source_sign_in(source)))
+        entries.append(_to_dto(tool, source))
     return DockerListing(entries=entries, skipped=skipped)
 
 
@@ -272,6 +274,16 @@ def _visible_passthrough_tools(
     if authority.action_mode:
         by_id = sources if sources is not None else _all_sources_by_id()
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        everyone_tools = everyone_tool_ids()
+        by_id = sources if sources is not None else _all_sources_by_id()
+        rows = [
+            t
+            for t in rows
+            if t.get("tool_id") in everyone_tools and not uses_personal_login(by_id.get(t.get("source_id")) or {})
+        ]
     if ignore_agent_policy:
         return rows
     return filter_by_agent_tool_policy(rows, authority)
@@ -440,6 +452,7 @@ _REST_STATUS = {
     "source_unavailable": 409,
     "source_url_refused": 409,
     "upstream_failed": 502,
+    "upstream_rate_limited": 502,
     "upstream_auth_rejected": 502,
     "response_too_large": 502,
 }
@@ -477,6 +490,7 @@ async def invoke_passthrough_tool(
         authority=authority,
         agent_id=agent_id,
         reader_credential_only=authority.action_mode,
+        chat_session_id=credential_chat_session_id(request),
     )
     outcome = await call_passthrough(tool_id, body.arguments, context, call=call_tool_async)
     if not outcome.ok and not (outcome.reason == "tool_error" and outcome.is_error):

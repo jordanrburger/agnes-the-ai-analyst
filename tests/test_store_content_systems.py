@@ -41,7 +41,11 @@ def _login(client, email="author@example.com", password="UserPass1!"):
 def _chat_headers(user_id, email="author@example.com"):
     from app.auth.jwt import create_access_token
 
-    token = create_access_token(user_id, email, extra_claims={"scope": "chat", "chat_session_id": "cs_test"})
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    session_id = chat_session_repo().create_session(user_email=email, surface=Surface.WEB).id
+    token = create_access_token(user_id, email, extra_claims={"scope": "chat", "chat_session_id": session_id})
     return {"Authorization": f"Bearer {token}"}
 
 

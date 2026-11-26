@@ -77,8 +77,8 @@ def autonomous_enabled() -> bool:
     return autonomous_agent_enabled()
 
 
-def task_view(task: dict[str, Any]) -> dict[str, Any]:
-    return {
+def task_view(task: dict[str, Any], *, hide_outside_text: bool = False) -> dict[str, Any]:
+    view = {
         "id": task["id"],
         "agent_id": task["agent_id"],
         "subject_id": task["subject_id"],
@@ -93,7 +93,11 @@ def task_view(task: dict[str, Any]) -> dict[str, Any]:
         "result_message_id": task["result_message_id"],
         "created_at": task["created_at"],
         "finished_at": task["finished_at"],
+        "outside_text": bool(task.get("outside_origin")),
     }
+    if hide_outside_text and view["outside_text"]:
+        view.update(subject_id="", label="", topic_id="", note=None, result_message_id=None)
+    return view
 
 
 def _guidance(task: dict[str, Any], *, bound: bool, yielded: bool, due: bool) -> str:
@@ -120,7 +124,7 @@ def _guidance(task: dict[str, Any], *, bound: bool, yielded: bool, due: bool) ->
     return "This task is waiting. Do not work on it in this run."
 
 
-def _history(conn: Any, task: dict[str, Any]) -> list[dict[str, Any]]:
+def _history(conn: Any, task: dict[str, Any], *, reader_outside: bool = True) -> list[dict[str, Any]]:
     rows = store.history_on(conn, task["agent_id"], task["subject_id"], limit=HISTORY_LIMIT)
     return [
         {
@@ -128,13 +132,17 @@ def _history(conn: Any, task: dict[str, Any]) -> list[dict[str, Any]]:
             "state": row["state"],
             "end_code": row["end_code"],
             "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
-            "result": (row["result"] or "")[:HISTORY_RESULT_MAX_CHARS] or None,
+            "result": None
+            if row.get("outside_origin") and not reader_outside
+            else (row["result"] or "")[:HISTORY_RESULT_MAX_CHARS] or None,
         }
         for row in rows
     ]
 
 
-def _continue_view(conn: Any, task: dict[str, Any], *, bound: bool, yielded: bool = False) -> dict[str, Any]:
+def _continue_view(
+    conn: Any, task: dict[str, Any], *, bound: bool, yielded: bool = False, reader_outside: bool = True
+) -> dict[str, Any]:
     due = task["next_attempt_at"] <= _now()
     view = {
         "task_id": task["id"],
@@ -146,7 +154,7 @@ def _continue_view(conn: Any, task: dict[str, Any], *, bound: bool, yielded: boo
         "topic_id": task["topic_session_id"],
         "attempt": task["dispatch_generation"],
         "failures": task["failures"],
-        "history": _history(conn, task),
+        "history": _history(conn, task, reader_outside=reader_outside),
         "message": _guidance(task, bound=bound, yielded=yielded, due=due),
     }
     if task.get("resume_note"):
@@ -186,6 +194,21 @@ def _owner_email(user_id: str) -> str:
     return str(owner["email"])
 
 
+def _outside_origin_of(run: dict[str, Any]) -> str | None:
+    from src.source_access.outside_text import task_origin_for_run
+
+    origin = task_origin_for_run(run.get("session_id"))
+    if origin is None and run.get("trigger_kind") == "webhook":
+        return "webhook"
+    return origin
+
+
+def mark_outside_on(conn: Any, task_id: str, run: dict[str, Any]) -> None:
+    origin = _outside_origin_of(run)
+    if origin is not None:
+        store.mark_outside_on(conn, task_id, origin)
+
+
 def _prepares_exchange_answer(run: dict[str, Any]) -> bool:
     from src.agent_exchanges.guard import is_answer_session
 
@@ -207,6 +230,7 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
     run = _run_for_tool(run_id, caller_user_id)
     agent_id = str(run["agent_id"])
     owner_email = _owner_email(str(run["owner_user_id"]))
+    reader_outside = _outside_origin_of(run) is not None
     repo = _repo()
     notify = False
     try:
@@ -221,7 +245,14 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                 held = store.get_on(conn, link["task_id"])
                 assert held is not None
                 if held["subject_id"] == subject:
-                    return _continue_view(conn, held, bound=True, yielded=link["yielded_at"] is not None)
+                    mark_outside_on(conn, held["id"], run)
+                    return _continue_view(
+                        conn,
+                        held,
+                        bound=True,
+                        yielded=link["yielded_at"] is not None,
+                        reader_outside=reader_outside,
+                    )
                 if is_exchange_subject(held.get("subject_id")):
                     raise TaskRefusal(403, EXCHANGE_READ_ONLY_CODE)
                 if link["yielded_at"] is not None:
@@ -237,7 +268,9 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
             if existing is None:
                 topic = _conversations().acquire_topic_on(
                     conn,
-                    existing_topic_id=store.last_topic_for_subject_on(conn, agent_id, subject),
+                    existing_topic_id=store.last_topic_for_subject_on(
+                        conn, agent_id, subject, reuse_outside_text=reader_outside
+                    ),
                     session_id=new_thread_session_id(),
                     main_session_id=new_thread_session_id(),
                     user_email=owner_email,
@@ -257,6 +290,7 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                     origin_prompt=str(run["prompt"] or ""),
                     state=state,
                     now=now,
+                    outside_origin=_outside_origin_of(run),
                 )
                 if state == "running":
                     store.bind_run_on(conn, run_id=run_id, task_id=task["id"], generation=1, now=now)
@@ -264,6 +298,8 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                 else:
                     notify = True
             else:
+                if existing.get("outside_origin") and not reader_outside:
+                    raise TaskRefusal(403, "outside_text_task")
                 task = existing
                 if task["state"] == "queued" and running is None and can_bind:
                     _conversations().lock_thread_on(conn, task["topic_session_id"])
@@ -279,7 +315,9 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                         assert claimed is not None
                         task = claimed
                         bound = True
-            return _continue_view(conn, task, bound=bound)
+            if bound:
+                mark_outside_on(conn, task["id"], run)
+            return _continue_view(conn, task, bound=bound, reader_outside=reader_outside)
     except TopicLimitReached as exc:
         raise TaskRefusal(409, "topic_limit_reached") from exc
     except IntegrityError as exc:
@@ -361,6 +399,7 @@ def wait_task(
             if arrived:
                 when = now
                 note_text = "\n".join([note_text, *arrived]).strip()[: NOTE_MAX_CHARS * 2]
+            mark_outside_on(conn, task["id"], run)
             store.hold_on(conn, task["id"], until=when, note=note_text, now=now)
             until_local = when.astimezone(zone).strftime("%Y-%m-%d %H:%M")
             receipt = {
@@ -817,7 +856,9 @@ def dispatch_task(task: dict[str, Any]) -> str:
         "prompt": task_prompt(task, next_generation, asked),
         "metadata": {"trigger": "agent_task", "task_id": task["id"], "generation": next_generation},
         "response_format": None,
-        "origin": AGENT_EXCHANGE_ORIGIN if is_exchange_subject(task.get("subject_id")) else "schedule",
+        "origin": AGENT_EXCHANGE_ORIGIN
+        if is_exchange_subject(task.get("subject_id"))
+        else (task.get("outside_origin") or "schedule"),
     }
     run = {
         "id": run_id,

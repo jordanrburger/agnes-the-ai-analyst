@@ -107,6 +107,33 @@ class Switch:
     runtime_view: str | None = None
 
 
+def _chat_admin_policy_switches() -> tuple["Switch", ...]:
+    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
+    from src.chat_admin_policy import CATEGORIES as CHAT_ADMIN_CATEGORIES
+
+    return tuple(
+        Switch(
+            name=f"chat_admin_policy_{category}",
+            purpose="config",
+            config_keys=("chat_admin_policy", category),
+            env_var="",
+            kind="select",
+            options=POLICIES,
+            default=default,
+            effect="live",
+            category="product",
+            editable=True,
+            description=(
+                f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
+                "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
+                "deny refuses it. A tainted conversation or an outside value turns allow into ask. Needs "
+                "chat_admin_writes on. Read on every request."
+            ),
+        )
+        for category, default in CHAT_ADMIN_CATEGORIES.items()
+    )
+
+
 SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="studio",
@@ -803,6 +830,20 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_owner_pause",
+        purpose="config",
+        config_keys=("features", "data_app_owner_pause"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether an app owner may choose pause as a hosted app's sleep mode. A paused app keeps its memory while asleep. Off: only an admin sets pause, and an app already in pause mode keeps it. Read on every change of an app's sleep mode."
+        ),
+    ),
+    Switch(
         name="native_table_definition_push",
         purpose="rollout",
         issue=6089,
@@ -1173,27 +1214,6 @@ SWITCHES: tuple[Switch, ...] = (
             "`decider_names` and `decider_ids` fields), Inbox notices in plain words that say area instead of "
             "domain, centred side-menu pages, and map legends where Shift+Enter, a double-click or press and "
             "hold shows only one type."
-        ),
-    ),
-    Switch(
-        name="agents_inbox_next",
-        purpose="rollout",
-        introduced="2026-10-22",
-        issue=5324,
-        config_keys=("features", "agents_inbox_next_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
-            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
-            "(GET /api/v1/agent-runs/recent), one-click fixes on a failed run card, and run reading "
-            "on Agents: a resizable agent panel with Expand, long reports folded in the chat, run "
-            "rows that open in place and tables that fade at a cut edge. Off: Inbox and Agents work "
-            "as before and the recent-runs endpoint answers 404."
         ),
     ),
     Switch(
@@ -1590,6 +1610,29 @@ SWITCHES: tuple[Switch, ...] = (
             "conversations keep acting without admin rights. Needs chat_broker_admin_reads on. Off: as "
             "before, the chat reads and writes without admin rights except the read-only admin routes "
             "chat_broker_admin_reads replays. Read on every request."
+        ),
+    ),
+    Switch(
+        name="chat_admin_writes",
+        purpose="rollout",
+        issue=7818,
+        introduced="2026-11-19",
+        config_keys=("features", "chat_admin_writes"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin writes in an admin's own web chat: a write the chat makes with its own credential falls "
+            "into a category whose policy (chat_admin_policy_*) is allow, ask or deny. Allow runs it at once "
+            "and shows it, ask holds it for a card the person decides in their browser, deny refuses it. A "
+            "fixed core stays closed whatever the policy: break-glass and transcript access, durable "
+            "credentials, person-only actions and the settings of this feature. A conversation that read "
+            "untrusted content turns allow into ask. Needs chat_admin_reads and chat_broker_admin_reads on, "
+            "and cannot be turned on while data_apps.allow_same_origin is on. Off: a chat's admin writes are "
+            "refused as before. Read on every request."
         ),
     ),
     Switch(
@@ -2076,6 +2119,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
             "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
             "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
+        ),
+    ),
+    Switch(
+        name="memory_gap_merge_complete_linkage",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-20",
+        config_keys=("corporate_memory_v2", "gap_merge_complete_linkage"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Suggests merging source gaps only when every gap in the group is worded like every other one, so a "
+            "chain of look-alike pairs no longer joins unrelated gaps into one large group. The same "
+            "groups decide the domain a gap with none is given from its look-alikes. Takes effect only while "
+            "`memory_curator_routing` is on. Open questions keep their merge suggestions as before. Postgres-only. "
+            "Makes no LLM calls and writes nothing. Off: source gaps join any chain of look-alike pairs, as before."
         ),
     ),
     Switch(
@@ -5028,7 +5091,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
             "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
-            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "Transcript access, Audit log access and Full data access rights, and changes server configuration "
+            "and system secrets; "
             "an admin without those rights no longer reads other people's transcripts or the audit trail of "
             "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
             "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
@@ -6276,27 +6340,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="claude_enterprise_analytics",
-        purpose="rollout",
-        issue=7288,
-        introduced="2026-11-12",
-        config_keys=("features", "claude_enterprise_analytics"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
-            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
-            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
-            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
-            "created and its tables cannot be registered, the connection key test says the feature is off, and "
-            "Add source does not offer it. Read on every request."
-        ),
-    ),
-    Switch(
         name="artifact_reader_version",
         purpose="rollout",
         issue=7359,
@@ -6573,6 +6616,7 @@ SWITCHES: tuple[Switch, ...] = (
             "or returned to readers. Read on every request."
         ),
     ),
+    *_chat_admin_policy_switches(),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
