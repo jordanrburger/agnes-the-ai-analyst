@@ -1,6 +1,7 @@
 import { Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { usePaneHost } from './PaneHost'
+import { rememberedShape } from './homeShape'
 import './patterns.css'
 
 export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder' | 'home'
@@ -113,7 +114,7 @@ function HomeCard({ rows, tall = false }: { rows: number; tall?: boolean }) {
 
 function HomeClassic() {
   return (
-    <div className="page-skeleton__home page-skeleton__home--classic">
+    <div className="page-skeleton__home page-skeleton__home--classic" {...rememberedShape()}>
       <div className="page-skeleton__home-head">
         <Bar slot="title" height="md" />
       </div>
@@ -136,6 +137,29 @@ function HomeClassic() {
         <HomeCard rows={4} tall />
         <HomeCard rows={2} />
         <HomeCard rows={3} />
+      </div>
+      <div className="page-skeleton__home-start">
+        <div className="page-skeleton__home-section page-skeleton__home-lead">
+          <Bar slot="heading" height="md" />
+          <div className="page-skeleton__home-tiles">
+            {[0, 1, 2, 3].map((tile) => (
+              <div className="page-skeleton__home-tile" key={tile} />
+            ))}
+          </div>
+          <div className="page-skeleton__home-card page-skeleton__home-lead-card">
+            <Bar slot="line" />
+            <Bar slot="line" />
+          </div>
+        </div>
+        <div className="page-skeleton__home-start-head">
+          <Bar slot="heading" height="md" />
+          <Bar slot="line" />
+        </div>
+        <div className="page-skeleton__home-start-tiles">
+          {[0, 1, 2, 3].map((tile) => (
+            <div className="page-skeleton__home-start-tile" key={tile} />
+          ))}
+        </div>
       </div>
     </div>
   )

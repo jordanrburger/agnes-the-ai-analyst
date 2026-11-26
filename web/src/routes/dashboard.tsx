@@ -214,6 +214,7 @@ function DashboardRoute() {
             onLayout={change}
             brand={brand}
             onTrack={onTrack}
+            viewer={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
             onAsk={
               bootstrap.user.can_chat !== false
                 ? (text) => setDraft({ text, caret: text.length, at: Date.now() })

@@ -1,0 +1,2 @@
+### Fixed
+- **An empty Home no longer turns into a different page while it loads.** Home remembers in your browser whether it last ended as Start here or as the full set of sections, and draws that layout from the first frame, so a nearly empty Home stays in the Start here column instead of showing six section placeholders and then swapping. Sections that come back empty now settle together once everything has loaded instead of collapsing one by one, and Your numbers shows as many loading tiles as it had last time.

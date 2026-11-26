@@ -250,6 +250,10 @@ archetype: the build reads each route's archetype (the same reading the
 archetype guard uses) and renders the matching skeleton to HTML. A bespoke
 screen gets the generic one unless the build plugin
 (`web/src/build-plugins/page-skeleton.ts`) names its own, as the inbox does.
+The classic Home skeleton follows how the visitor's last Home ended
+(`web/src/patterns/homeShape.ts`, remembered in the browser): Start here, or the
+sections. A build-time inline script picks it before first paint, so its Start
+here sizes mirror the `StartHere` pattern and change with it.
 The router shows `PageSkeleton` while a page's code loads; a route whose layout
 outlives the page (a secondary nav) sets its own `pendingComponent` that keeps
 that layout, as `/admin/server-config` does.

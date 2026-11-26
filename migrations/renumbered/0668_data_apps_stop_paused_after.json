@@ -2,7 +2,8 @@
   "apply": [
     "0668_issue_connector_thread_url",
     "0669_daily_budget_topups",
-    "0670_decision_offers"
+    "0670_decision_offers",
+    "0671_orphan_corpus_file_grants"
   ],
-  "stamp": "0671_data_apps_stop_paused_after"
+  "stamp": "0672_data_apps_stop_paused_after"
 }
