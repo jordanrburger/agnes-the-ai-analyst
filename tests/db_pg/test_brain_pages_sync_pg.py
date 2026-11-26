@@ -1078,6 +1078,18 @@ def _finance_and_general_areas(world) -> None:
     _three("holidays", ("Holidays are booked in HR.", "Holidays carry over to March.", "Holidays need cover."))
 
 
+def test_domain_rename_retitles_its_pages(world):
+    from src.repositories import artifacts_repo, memory_domains_repo
+
+    _sync(world.extractor)
+    finance = _topic_by_slug("payroll", everyone=False)["artifact_id"]
+    everyone = _topic_by_slug("revenue")["artifact_id"]
+    company_head = artifacts_repo().get(everyone)["head_version"]
+    memory_domains_repo().update("md_finance", name="Accounting")
+    _sync(world.extractor)
+    assert artifacts_repo().get(finance)["title"] == "Payroll · Accounting"
+    assert artifacts_repo().get(everyone)["head_version"] == company_head
+
 def test_space_per_reach_is_an_index_grouped_by_area(world):
     _finance_and_general_areas(world)
     _sync(world.extractor)

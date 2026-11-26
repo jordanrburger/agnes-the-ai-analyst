@@ -63,6 +63,7 @@ def topic_value(
     conflicts: dict,
     entities: list[Entity],
     findings: list[dict],
+    name: str = "",
 ) -> str:
     rows = sorted(
         [
@@ -74,13 +75,14 @@ def topic_value(
         ]
         for i in items
     )
-    content = _hash(
-        {
-            "items": rows,
-            "conflicts": {key: conflicts[key] for key in sorted(conflicts) if conflicts[key]},
-            "entities": [[e.key, e.name, e.kind, e.url] for e in entities],
-        }
-    )
+    shown: dict[str, Any] = {
+        "items": rows,
+        "conflicts": {key: conflicts[key] for key in sorted(conflicts) if conflicts[key]},
+        "entities": [[e.key, e.name, e.kind, e.url] for e in entities],
+    }
+    if name:
+        shown["name"] = name
+    content = _hash(shown)
     found = _hash(findings) if findings else ""
     return f"{PAGE_FORMAT}|{content}|{found}"
 
@@ -307,7 +309,7 @@ class PageBuilder:
         state = self.repo.page_state(str(artifact_id)) if artifact_id else None
         if state is not None:
             page.findings = self._findings(str(artifact_id), int(state["published_revision"]))
-        page.value = topic_value(page.items, page.conflicts, page.entities, page.findings)
+        page.value = topic_value(page.items, page.conflicts, page.entities, page.findings, self._brain_label(page))
         if state is None or int(state["published_revision"]) != self.out.head(str(artifact_id)):
             page.priority = NEW
             return
@@ -338,10 +340,12 @@ class PageBuilder:
             self.domain_names = load.domain_names()
         return self.domain_names
 
+    def _brain_label(self, page: Page) -> str:
+        return "" if page.reach.everyone else brain_name(page.reach, self._domain_names())
+
     def _page_title(self, page: Page, title: str) -> str:
-        if page.reach.everyone:
-            return title
-        return f"{title}{TITLE_SEP}{brain_name(page.reach, self._domain_names())}"
+        label = self._brain_label(page)
+        return f"{title}{TITLE_SEP}{label}" if label else title
 
     def _prose_live(self, page: Page) -> bool:
         artifact_id = page.topic.get("artifact_id")
