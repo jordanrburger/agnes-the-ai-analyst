@@ -892,11 +892,12 @@ def run(corpus: Path, engine: str, out: Path, lang: str, match: str, resume: boo
             text = "\n".join(t for page in readers[code].predict(str(source)) for t in page["rec_texts"])
         else:
             text = engine_tesseract(corpus, item, lang or TESS_LANG.get(item["lang"], "ces+eng"))
+        (out / f"{item['id']}.txt").write_text(text, encoding="utf-8")
         if not cleared:
             for other in manifest["items"]:
-                (out / f"{other['id']}.txt").unlink(missing_ok=True)
+                if other["id"] != item["id"]:
+                    (out / f"{other['id']}.txt").unlink(missing_ok=True)
             cleared = True
-        (out / f"{item['id']}.txt").write_text(text, encoding="utf-8")
     print(f"{engine}: {len(manifest['items'])} pages in {time.time() - started:.0f} s", file=sys.stderr)
     return 0
 
