@@ -582,6 +582,7 @@ class CopilotBridge:
         self.parked: dict[str, dict] = {}
         self.approved_keys: set[str] = set()
         self.resumed_calls: set[str] = set()
+        self.reopened_calls: set[str] = set()
         self.idle_seen = asyncio.Event()
 
     def provider_config(self) -> dict:
@@ -1202,7 +1203,8 @@ class CopilotBridge:
             self.tools[tool_id] = entry.get("tool") or "unknown"
             if entry.get("call_input"):
                 self.call_inputs[tool_id] = entry["call_input"]
-            self.claimed_calls.add(tool_id)
+            if tool_id not in self.reopened_calls:
+                self.claimed_calls.add(tool_id)
             self.resumed_calls.add(tool_id)
             self.emit(
                 {
@@ -1253,6 +1255,7 @@ class CopilotBridge:
                 self.approved_calls.discard(tool_id)
             raise
         self.parked.pop(request_id, None)
+        self.reopened_calls.discard(tool_id)
         self.save_parked()
         if not allowed:
             self.record_denial(req.tool_name, "approval_denied")
@@ -1343,6 +1346,9 @@ class CopilotBridge:
         except Exception:
             logging.getLogger(__name__).warning("Copilot pending approvals could not be listed", exc_info=True)
             self.load_parked(None)
+        self.reopened_calls = {
+            str(entry.get("tool_call_id")) for entry in self.parked.values() if entry.get("tool_call_id")
+        }
         with suppress(Exception):
             tools = await session.rpc.tools.list_pending_requests()
             for item in tools.items:

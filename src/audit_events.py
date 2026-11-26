@@ -3956,6 +3956,18 @@ CATALOG: dict[str, AuditEvent] = {
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
     ),
+    "data_app.signals_published": AuditEvent(
+        "data_app.signals_published",
+        "mutation",
+        "A hosted data app, or its owner, published the signals that need a person. Params carry the credential "
+        "it came through and the counts of open, added, changed and resolved signals, never their text.",
+    ),
+    "data_app.signals_follow_changed": AuditEvent(
+        "data_app.signals_follow_changed",
+        "mutation",
+        "A person chose which kinds of a hosted data app's signals reach their Inbox and Home. Params carry the "
+        "chosen kinds.",
+    ),
     "data_app.agent_ui_command": AuditEvent(
         "data_app.agent_ui_command",
         "mutation",

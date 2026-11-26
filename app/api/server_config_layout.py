@@ -3858,7 +3858,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Semantic layer",
         "tier": "advanced",
         "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. Off by default.",
+        "instead of naming a server environment variable. On by default.",
         "control": "toggle",
     },
     "features.data_app_autoscaling_enabled": {
@@ -4425,7 +4425,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Processes up to 32 stored telemetry batches at a time instead of one, so the background worker "
-        "keeps up with many more clients. The stored sessions are the same. Off by default.",
+        "keeps up with many more clients. The stored sessions are the same. On by default.",
         "control": "toggle",
     },
     "features.table_retirement": {
@@ -4444,7 +4444,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
         "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
+        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
         "control": "toggle",
     },
     "features.data_request_source_hints": {

@@ -154388,6 +154388,60 @@
         "title": "SignalCount",
         "type": "object"
       },
+      "SignalIn": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "id": {
+            "description": "The app's own stable id for the signal; the same id keeps one Inbox item.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "A kind declared under `signals` in `agnes-config/views.json`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "severity": {
+            "default": "warning",
+            "description": "`info`, `warning` or `critical`.",
+            "title": "Severity",
+            "type": "string"
+          },
+          "tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tab declared in `agnes-config/views.json` to open.",
+            "title": "Tab"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "title": "SignalIn",
+        "type": "object"
+      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -154410,6 +154464,171 @@
           "by_origin"
         ],
         "title": "SignalVolumeOut",
+        "type": "object"
+      },
+      "SignalsFollowBody": {
+        "properties": {
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kinds to show in your Inbox and on Home; null follows every declared kind.",
+            "title": "Kinds"
+          }
+        },
+        "title": "SignalsFollowBody",
+        "type": "object"
+      },
+      "SignalsPublishBody": {
+        "properties": {
+          "signals": {
+            "description": "Every signal that needs a person right now. Open signals missing from it are resolved.",
+            "items": {
+              "$ref": "#/components/schemas/SignalIn"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals"
+        ],
+        "title": "SignalsPublishBody",
+        "type": "object"
+      },
+      "SignalsPublishOut": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "open",
+          "added",
+          "changed",
+          "resolved"
+        ],
+        "title": "SignalsPublishOut",
+        "type": "object"
+      },
+      "SignalsStateOut": {
+        "additionalProperties": true,
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "app_deployed": {
+            "default": false,
+            "description": "Whether the app has a deployed version to start.",
+            "title": "App Deployed",
+            "type": "boolean"
+          },
+          "app_state": {
+            "default": "",
+            "description": "`running`, `sleeping`, `stopped`, `error`, `created` and so on.",
+            "title": "App State",
+            "type": "string"
+          },
+          "can_start": {
+            "default": false,
+            "description": "Whether the caller may deploy or restart the app.",
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "following": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Following",
+            "type": "array"
+          },
+          "follows_all": {
+            "default": false,
+            "title": "Follows All",
+            "type": "boolean"
+          },
+          "kinds": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "last_reported_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the app last reported its signals, whether or not anything changed.",
+            "title": "Last Reported At"
+          },
+          "last_reported_via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`publish` or `refresh`.",
+            "title": "Last Reported Via"
+          },
+          "signals": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "declared"
+        ],
+        "title": "SignalsStateOut",
         "type": "object"
       },
       "SiteIn": {
@@ -186550,7 +186769,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -263993,6 +264212,280 @@
           }
         },
         "summary": "Set Data App Secret",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/signals": {
+      "get": {
+        "operationId": "get_data_app_signals_api_data_apps__slug__signals_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Signals",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "publish_data_app_signals_api_data_apps__slug__signals_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignalsPublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsPublishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Data App Signals",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/signals/follow": {
+      "put": {
+        "operationId": "set_data_app_signals_follow_api_data_apps__slug__signals_follow_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignalsFollowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Signals Follow",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/signals/snapshots": {
+      "post": {
+        "operationId": "refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsPublishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Data App Signals",
         "tags": [
           "data-apps"
         ]

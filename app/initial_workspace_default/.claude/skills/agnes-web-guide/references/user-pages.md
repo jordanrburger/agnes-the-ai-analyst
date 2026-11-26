@@ -293,8 +293,8 @@ user sees there, and when to send them.
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
   tokens used (then prompts, then active days) with per-team
-  tokens and participation; it never shows anyone's prompt text. When the
-  admin has also turned on `activity_skills`, it adds a Skills section: the
+  tokens and participation; it never shows anyone's prompt text. Unless the
+  admin turned off `activity_skills`, it adds a Skills section: the
   most used skills with their author (only skills at least 3 people used in
   the period), and new and updated skills per week with the top contributors.
 - `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are on, the `chat_admin_writes` switch): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.

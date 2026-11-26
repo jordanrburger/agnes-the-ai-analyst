@@ -457,7 +457,7 @@ class LiveDataService:
             if over_fetches:
                 cached = self._with_fetched(artifact, viewer, cached)
             if over_inputs:
-                cached = self._with_inputs(artifact, viewer, cached)
+                cached = self._with_inputs(artifact, viewer, cached, only=name)
             result = ((cached or {}).get("results") or {}).get(name)
             if result is None and viewer is not None and over_fetches:
                 from src.artifacts import fetch_live
@@ -2730,15 +2730,17 @@ class LiveDataService:
         catalog = self._viewer_cached_catalog(artifact, viewer)
         return self._with_inputs(artifact, viewer, self._with_fetched(artifact, viewer, catalog))
 
-    def _with_inputs(self, artifact: dict, viewer: dict | None, cached: dict | None) -> dict | None:
+    def _with_inputs(
+        self, artifact: dict, viewer: dict | None, cached: dict | None, *, only: str | None = None
+    ) -> dict | None:
         if not viewer or (artifact.get("data_mode") or "none") != "viewer":
             return cached
         manifest = self.manifest(artifact)
-        names = certified_input_live.names(manifest)
+        names = certified_input_live.names(manifest, only=only)
         if not names:
             return cached
         with _viewer_cache_reachable():
-            found = certified_input_live.cached(self, artifact, manifest, viewer)
+            found = certified_input_live.cached(self, artifact, manifest, viewer, only=only)
         if cached is None and not found:
             return None
         base = cached or {"refreshed_at": None}

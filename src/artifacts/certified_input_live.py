@@ -52,12 +52,13 @@ _KINDS = {
 }
 
 
-def input_queries(manifest: Any) -> list[Any]:
-    return [q for q in getattr(manifest, "queries", ()) if certified_entries.reads_inputs(q)]
+def input_queries(manifest: Any, *, only: str | None = None) -> list[Any]:
+    queries = [q for q in getattr(manifest, "queries", ()) if only is None or q.name == only]
+    return [q for q in queries if certified_entries.reads_inputs(q)]
 
 
-def names(manifest: Any) -> set[str]:
-    return {q.name for q in input_queries(manifest)}
+def names(manifest: Any, *, only: str | None = None) -> set[str]:
+    return {q.name for q in input_queries(manifest, only=only)}
 
 
 def person_id(viewer: Any) -> str | None:
@@ -239,10 +240,10 @@ def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: A
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
 
 
-def cached(live: Any, artifact: dict, manifest: Any, viewer: Any) -> dict[str, dict]:
+def cached(live: Any, artifact: dict, manifest: Any, viewer: Any, *, only: str | None = None) -> dict[str, dict]:
     if person_id(viewer) is None:
         return {}
-    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in input_queries(manifest)}
+    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in input_queries(manifest, only=only)}
     return {name: entry for name, entry in found.items() if entry is not None}
 
 

@@ -88,8 +88,8 @@ managed and synced, and appear in analysts' catalogs. That keeps sync time,
 storage and the catalog under control.
 
 Synced copies are stored as files on the instance's data disk. There is no
-per-table or per-source quota: the limit is the free space on that disk. When
-the `admin_server_resources` switch is on, the [admin dashboard](/admin) shows
+per-table or per-source quota: the limit is the free space on that disk. Unless
+the `admin_server_resources` switch is turned off, the [admin dashboard](/admin) shows
 a **Server resources** card with the data disk (used and free), the size of the
 synced copies per source, memory and CPU. The disk is graded the way the
 disk guard grades it, against its free-space floor:
@@ -1524,7 +1524,7 @@ or unassigned.
 
 Normally a received batch is processed while the client waits, and when that
 is slow the client gives up and the batch is lost. With the `otlp_store_first`
-switch on in [Instance settings](/admin/server-config), {{ brand }} instead
+switch on (the default; [Instance settings](/admin/server-config)), {{ brand }} instead
 stores each batch first, answers the client at once and processes the batch
 within seconds in the background. The place where a batch waits is the
 telemetry inbox.
@@ -1550,7 +1550,7 @@ telemetry inbox.
 - Turning the switch off sends requests back to processing while the client
   waits; batches still in the inbox are processed anyway, so nothing is
   left behind.
-- With the `otlp_grouped_drain` switch also on, the background worker
+- With the `otlp_grouped_drain` switch also on (the default), the background worker
   processes up to 32 waiting batches at a time instead of one, so it keeps up
   with many more clients. The sessions it stores are the same; a group that
   fails is tried again or processed one batch at a time.
@@ -1560,7 +1560,7 @@ telemetry inbox.
 A person can run `agnes telemetry enable`, see it succeed, and still send
 nothing, for example when the helper that adds their token to Claude Code's
 requests cannot start on their machine. With the `quiet_telemetry` switch on
-in [Instance settings](/admin/server-config), the
+(the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
 Claude Code or Codex session uploaded within it and from whom no telemetry
@@ -1576,7 +1576,7 @@ same. Use the list to ask, not to conclude.
 
 ### Is session telemetry arriving?
 
-With the `telemetry_health` switch on, the menu of the
+With the `telemetry_health` switch on (the default), the menu of the
 [Telemetry](/admin/telemetry) page opens **Telemetry health**: whether the
 receiver refused requests, how close it is to its limit, how far the usage
 reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30

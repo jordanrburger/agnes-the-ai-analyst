@@ -1,5 +1,7 @@
 import { Checkbox, Link, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
+import { AppLink } from '../../patterns/AppLink'
+import { startLastWorking } from './lastWorking'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -13,8 +15,7 @@ import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
-import { canOpenApp } from '../artifacts-filters/appRows'
-import { isIsolatedOrigin } from '../data-app-view/model'
+import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -31,12 +32,14 @@ export type DataAppActionTarget = Pick<
   DataAppDetail,
   | 'is_draft'
   | 'kind'
+  | 'can_author'
   | 'my_role'
   | 'name'
   | 'parent_slug'
   | 'reachable'
   | 'slug'
   | 'state'
+  | 'deployed_sha'
   | 'trashed_at'
   | 'url'
 >
@@ -83,6 +86,14 @@ export function useDataAppHeaderActions(
     mutationFn: (draft: boolean) => client.deploy(slug, draft),
     onSuccess: () => {
       toast('Deployed', 'success')
+      return invalidate()
+    },
+    onError: (e: unknown) => toast.error(errMessage(e)),
+  })
+  const startApp = useMutation({
+    mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
+    onSuccess: () => {
+      toast('Starting the version that was live', 'success')
       return invalidate()
     },
     onError: (e: unknown) => toast.error(errMessage(e)),
@@ -158,19 +169,24 @@ export function useDataAppHeaderActions(
       ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
       : null
 
-  const viewItems: OverflowMenuItem[] =
-    inAgnesView &&
-    app.kind === 'hosted' &&
-    !app.is_draft &&
-    canOpenApp(app) &&
-    (isIsolatedOrigin(app.url) || app.my_role === 'owner')
-      ? [{ label: 'Open in Agnes', href: `/apps/view/${encodeURIComponent(app.slug)}` }]
+  const opensInAgnes =
+    inAgnesView && app.kind === 'hosted' && !app.is_draft && !needsStandaloneOpen(app)
+  const openInAgnesButton = opensInAgnes ? (
+    <IconButton asChild variant="primary" label={`Open ${app.name} inside Agnes`}>
+      <AppLink href={`/apps/view/${encodeURIComponent(app.slug)}`}>Open</AppLink>
+    </IconButton>
+  ) : undefined
+  const newTabItems: OverflowMenuItem[] =
+    opensInAgnes && canOpenApp(app)
+      ? [{ label: 'Open in a new tab', href: app.url, external: true }]
       : []
 
   if (!canManage)
-    return lookNext
-      ? { primaryAction: openButton('primary'), menu: [...viewItems, copyLinkItem], dialog: null }
-      : { secondaryAction, menu: [...viewItems, copyLinkItem], dialog: null }
+    return opensInAgnes
+      ? { primaryAction: openInAgnesButton, menu: [...newTabItems, copyLinkItem], dialog: null }
+      : lookNext
+        ? { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
+        : { secondaryAction, menu: [copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const permanentDialog = (
@@ -266,20 +282,58 @@ export function useDataAppHeaderActions(
     }
   }
 
-  const primaryAction = (
+  const canDeploy = app.can_author !== false
+  const canStart = canDeploy && app.state === 'stopped' && Boolean(app.deployed_sha)
+  const deployLabel = startApp.isPending
+    ? 'Starting…'
+    : deploy.isPending
+      ? 'Working…'
+      : canStart
+        ? 'Start'
+        : app.state === 'running'
+          ? 'Redeploy'
+          : 'Deploy'
+  const neverDeployed = app.state === 'created'
+  const deployButton = (
     <IconButton
       variant="primary"
-      disabled={deploy.isPending}
-      label={
-        app.state === 'running'
-          ? 'Deploy the latest code again'
-          : 'Deploy the latest code and start the app'
+      disabled={deploy.isPending || startApp.isPending}
+      disabledReason={
+        canDeploy
+          ? undefined
+          : 'Starting or deploying needs the Build apps permission. Ask the owner.'
       }
-      onClick={() => deploy.mutate(app.is_draft === true)}
+      label={
+        canStart
+          ? 'Start the app on the version that was live'
+          : app.state === 'running'
+            ? 'Deploy the latest code again'
+            : 'Deploy the latest code and start the app'
+      }
+      onClick={() => (canStart ? startApp.mutate() : deploy.mutate(app.is_draft === true))}
     >
-      {deploy.isPending ? 'Working…' : app.state === 'running' ? 'Redeploy' : 'Deploy'}
+      {deployLabel}
     </IconButton>
   )
+  const primaryAction =
+    opensInAgnes && !neverDeployed && !canStart ? openInAgnesButton : deployButton
+  const deployItems: OverflowMenuItem[] = canStart
+    ? [
+        {
+          label: 'Deploy the latest code',
+          disabled: deploy.isPending,
+          onSelect: () => deploy.mutate(false),
+        },
+      ]
+    : primaryAction === deployButton
+      ? []
+      : [
+          {
+            label: deployLabel,
+            disabled: deploy.isPending,
+            onSelect: () => deploy.mutate(app.is_draft === true),
+          },
+        ]
   const dialog = (
     <>
       <ConfirmAction
@@ -311,10 +365,11 @@ export function useDataAppHeaderActions(
   )
   return {
     primaryAction,
-    secondaryAction,
+    secondaryAction: opensInAgnes ? undefined : secondaryAction,
     openShare,
     menu: [
-      ...viewItems,
+      ...deployItems,
+      ...newTabItems,
       ...(discussItem ? [discussItem] : []),
       shareItem,
       copyLinkItem,
