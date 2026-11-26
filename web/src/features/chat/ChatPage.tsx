@@ -6,7 +6,7 @@ import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { readBootstrap } from '../../bootstrap'
+import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
 import { PageTitledContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
@@ -361,6 +361,7 @@ export const ChatPage = ({
   onClearAgent,
   onNewChat,
 }: ChatPageProps) => {
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const client = useMemo(() => chatApi(api), [api])
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
@@ -1667,7 +1668,7 @@ export const ChatPage = ({
               open={sidePane.isOpen('artifact')}
               onHide={discuss.hideDock}
               api={api}
-              nearbyOn={readBootstrap().switches?.better_search === true}
+              nearbyOn={nearbyEnabled}
             />
             {chatId && lookNext && !panelInParent && (
               <ConversationFilesPanel

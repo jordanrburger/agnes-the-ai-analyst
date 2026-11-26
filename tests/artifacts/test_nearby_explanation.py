@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unicodedata
 
+import pytest
+
 from src.artifacts.nearby_common_terms import COMMON_TERM_SHARE, common_terms_of, common_terms_of_rows, sampled_rows
 from src.artifacts.nearby_explanation import excluded_words, explanation, sentence, shared_terms, term_counts
 
@@ -216,16 +218,21 @@ def test_a_line_repeated_in_many_sections_of_one_artifact_counts_once():
     assert "confluence" not in common_terms_of_rows(_footer_rows("Migrated from Confluence.", 5, repeats=10))
 
 
-def test_a_single_term_line_is_not_boilerplate():
-    assert "kafka" not in common_terms_of_rows(_footer_rows("Kafka", 6))
+@pytest.mark.parametrize(
+    ("term", "line", "artifacts"),
+    [
+        ("kafka", "Kafka", 6),
+        ("kafka", "Kafka Kafka", 6),
+        ("kafka", "Kafka: notes{w}", 30),
+        ("confluence", "Migrated from Confluence: page{w}", 4),
+    ],
+)
+def test_a_line_too_thin_to_be_boilerplate_is_not_common(term, line, artifacts):
+    assert term not in common_terms_of_rows(_footer_rows(line, artifacts))
 
 
 def test_boilerplate_terms_keep_the_tokenizer_form_of_the_original_line():
     assert "sharepoint2019" in common_terms_of_rows(_footer_rows("Migrated from SharePoint2019.", 30))
-
-
-def test_a_repeated_single_word_line_is_not_boilerplate():
-    assert "kafka" not in common_terms_of_rows(_footer_rows("Kafka Kafka", 6))
 
 
 def test_boilerplate_terms_are_the_union_over_every_original_line_of_a_key():
@@ -249,14 +256,6 @@ def test_real_migration_footers_with_titles_and_urls_make_their_labels_common():
         common = common_terms_of_rows(_footer_rows(line, 30))
         assert expected <= common
         assert not {term for term in common if term.startswith(("topic", "report", "notes", "page"))}
-
-
-def test_a_single_word_label_is_not_boilerplate():
-    assert "kafka" not in common_terms_of_rows(_footer_rows("Kafka: notes{w}", 30))
-
-
-def test_a_label_in_only_four_artifacts_is_not_boilerplate():
-    assert "confluence" not in common_terms_of_rows(_footer_rows("Migrated from Confluence: page{w}", 4))
 
 
 def test_boilerplate_terms_are_flattened_exactly_once():
