@@ -312,9 +312,11 @@ def _is_launcher(proc: _Proc) -> bool:
     return name in _VENV_LAUNCHER_NAMES and bool(venv) and os.path.isfile(os.path.join(venv, "pyvenv.cfg"))
 
 
-def _staging_chain(pid: int) -> list[_Proc]:
+def _staging_chain(pid: int, not_after: int | None) -> list[_Proc]:
     table = _process_table(ancestors_of=pid)
     chain = [table.get(pid) or _Proc(pid, 0, None, None, None)]
+    if chain[0].created is not None and not_after is not None and chain[0].created > not_after:
+        return []
     seen = {pid}
     while (up := table.get(chain[-1].ppid)) is not None and up.pid not in seen:
         if not (_started_after(chain[-1], up) and _is_launcher(up)):
@@ -329,10 +331,9 @@ def _open_staging(k32: Any, proc: _Proc, not_after: int | None) -> tuple[bool, A
     if not h:
         return _last_error() == _ERROR_INVALID_PARAMETER, None
     created = _created_at(k32, h)
-    if proc.created is not None:
-        reused = created is not None and created != proc.created
-    else:
-        reused = created is not None and not_after is not None and created > not_after
+    reused = created is not None and (
+        (proc.created is not None and created != proc.created) or (not_after is not None and created > not_after)
+    )
     if reused:
         k32.CloseHandle(h)
         return True, None
@@ -346,7 +347,7 @@ def _wait_for_exit(pid: int, timeout_s: float, interval_s: float = 1.0) -> str:
     except (OSError, AttributeError):
         return _UNCHECKED
     end = time.monotonic() + timeout_s
-    for proc in _staging_chain(pid):
+    for proc in _staging_chain(pid, not_after):
         while True:
             gone, h = _open_staging(k32, proc, not_after)
             if h:

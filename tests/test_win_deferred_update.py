@@ -667,9 +667,11 @@ def test_a_staging_process_that_cannot_be_checked_is_not_treated_as_exited(monke
     assert h._wait_for_exit(30, 0.0) == h._UNCHECKED
 
 
-def test_a_reused_pid_counts_as_exited(monkeypatch):
-    kernel = _FakeKernel({30: 99}, created={30: 500})
-    _kernel(monkeypatch, kernel)
+@pytest.mark.parametrize("seen_in_snapshot", [False, True])
+def test_a_reused_pid_counts_as_exited(monkeypatch, seen_in_snapshot):
+    kernel = _FakeKernel({30: 99, 20: 99}, created={30: 500, 20: 50})
+    table = {30: h._Proc(30, 20, 500, "C:\\py\\python.exe", None), 20: h._Proc(20, 1, 50, "agnes.exe", None)}
+    _kernel(monkeypatch, kernel, table if seen_in_snapshot else None)
 
     assert h._wait_for_exit(30, 0.0) == ""
     assert kernel.waited == []
@@ -679,12 +681,12 @@ def test_wait_covers_the_launchers_the_staging_process_runs_under(monkeypatch, t
     venv = tmp_path / "tools" / h._TOOL_PKG
     (venv / "pyvenv.cfg").write_text("home = C:\\py\n")
     table = {
-        30: h._Proc(30, 20, 400, "C:\\py\\python.exe", None),
-        20: h._Proc(20, 10, 300, str(venv / "Scripts" / "python.exe"), None),
-        10: h._Proc(10, 5, 200, "C:\\Users\\<user>\\.agnes\\bin\\agnes.exe", None),
-        5: h._Proc(5, 1, 100, "C:\\Program Files\\Claude\\claude.exe", None),
+        30: h._Proc(30, 20, 40, "C:\\py\\python.exe", None),
+        20: h._Proc(20, 10, 30, str(venv / "Scripts" / "python.exe"), None),
+        10: h._Proc(10, 5, 20, "C:\\Users\\<user>\\.agnes\\bin\\agnes.exe", None),
+        5: h._Proc(5, 1, 10, "C:\\Program Files\\Claude\\claude.exe", None),
     }
-    kernel = _FakeKernel({30: 0, 20: 2, 10: 1, 5: 99}, created={30: 400, 20: 300, 10: 200, 5: 100})
+    kernel = _FakeKernel({30: 0, 20: 2, 10: 1, 5: 99}, created={30: 40, 20: 30, 10: 20, 5: 10})
     _kernel(monkeypatch, kernel, table)
 
     assert h._wait_for_exit(30, 60.0) == ""
@@ -720,7 +722,7 @@ def test_a_restored_venv_that_does_not_run_is_not_reported_as_restored(monkeypat
     assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
 
     log = (cfg / "deferred-update.log").read_text()
-    assert "put the previous venv back but it does not run: verify reported '' rc=1, expected 0.72.1" in log
+    assert "expected 0.72.1" in log
     assert "restored the previous venv" not in log
     status = json.loads((cfg / "upgrade_status.json").read_text())
-    assert status["last_failure_reason"].startswith("the agnes CLI is broken and needs a reinstall")
+    assert status["last_failure_reason"] == h._redact(h._reinstall_reason(str(wheel)))

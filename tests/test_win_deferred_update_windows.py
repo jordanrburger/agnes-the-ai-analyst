@@ -73,7 +73,7 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
     )
     try:
         staging = int(holder.stdout.readline())
-        chain = h._staging_chain(staging)
+        chain = h._staging_chain(staging, None)
         assert [p.pid for p in chain][::2] == [staging, holder.pid]
         assert [os.path.basename(p.exe).lower() for p in chain] == ["python.exe", "python.exe", "agnes.exe"]
         assert h._wait_for_exit(staging, 1.0) == h._STILL_RUNNING
