@@ -26,7 +26,6 @@ from src.corporate_memory.policy import (
     DEFINED_TERMS_KEY,
     SCOPE_HELD_KEY,
     already_known,
-    fair_scoring,
     may_auto_apply,
     widened_scope,
 )
@@ -238,15 +237,11 @@ def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> s
 
 
 def _withdrawn_at(conn: Connection, proposal_id: str) -> datetime | None:
-    if not fair_scoring(get_memory_config()):
-        return None
     reader = MemoryReader.organisation()
     return improvement_proposals_repo().evidence_withdrawn_at([proposal_id], reader=reader, conn=conn).get(proposal_id)
 
 
 def _neighbour_held(proposal_id: str) -> bool:
-    if not fair_scoring(get_memory_config()):
-        return False
     latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     return neighbour_hold(latest) is not None
 
@@ -837,6 +832,8 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
 
 
 def sweep_verified() -> dict[str, int]:
+    from src.corporate_memory.team_pick import pick_team
+
     stats = {"considered": 0, "applied": 0}
     if not may_auto_apply(get_memory_config()):
         return stats
@@ -852,6 +849,7 @@ def sweep_verified() -> dict[str, int]:
         _sweep_cursor["after"] = position
         stats["considered"] += 1
         try:
+            pick_team(position[1])
             applied = auto_apply_if_allowed(position[1])
         except Exception:
             logger.exception("memory auto-apply sweep: proposal %s failed; it waits for the next pass", position[1])
@@ -865,15 +863,13 @@ def sweep_verified() -> dict[str, int]:
 
 
 def evidence_withdrawn(proposal_id: str) -> bool:
-    if not fair_scoring(get_memory_config()):
-        return False
     reader = MemoryReader.organisation()
     return proposal_id in improvement_proposals_repo().evidence_withdrawn_at([proposal_id], reader=reader)
 
 
 def close_evidence_withdrawn(now: datetime | None = None) -> int:
     config = get_memory_config()
-    if not fair_scoring(config) or (config or {}).get("approval_policy") != "auto":
+    if (config or {}).get("approval_policy") != "auto":
         return 0
     moment = now or datetime.now(UTC)
     waiting = improvement_proposals_repo().open_with_withdrawn_evidence(

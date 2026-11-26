@@ -147,6 +147,16 @@ def enqueue_check(certification_id: str) -> dict[str, Any]:
     return job or {}
 
 
+def enqueue_check_after_certify(query_id: str, certification_id: str) -> None:
+    from src.repositories import certified_queries_repo
+
+    try:
+        if query_id in certified_queries_repo().swept_query_ids():
+            enqueue_check(certification_id)
+    except Exception:
+        logger.warning("could not enqueue the check of certification %s", certification_id, exc_info=True)
+
+
 def _error(reason: str, **extra: Any) -> tuple[str, dict[str, Any]]:
     return STATUS_ERROR, {"reason": reason, **extra}
 
@@ -186,7 +196,8 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
         try:
             fetched = query_inputs.fetch(query, specs, bound.values, owner, query_inputs.RUN_CHECK)
         except CertifiedQueryError as exc:
-            return _error(exc.code, message=exc.message, **{k: exc.extra.get(k) for k in _INPUT_FAILURE_KEYS})
+            named = {k: exc.extra[k] for k in ("column", "columns") if k in exc.extra}
+            return _error(exc.code, message=exc.message, **{k: exc.extra.get(k) for k in _INPUT_FAILURE_KEYS}, **named)
     try:
         outcome = run_catalog_query(
             bound.sql,
@@ -213,7 +224,7 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
         comparison = results.compare(expected, actual, ordered=template.ordered, tolerance=tolerance)
     except CertifiedQueryError as exc:
         return _error("invalid_result", code=exc.code)
-    read = {"inputs": fetched.detail} if fetched is not None else {}
+    read = {"inputs": query_inputs.check_detail(fetched, cert.get("input_fingerprints"))} if fetched is not None else {}
     if comparison.match:
         return STATUS_OK, read or None
     diff = comparison.diff or {}

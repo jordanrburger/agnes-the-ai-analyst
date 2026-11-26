@@ -8,6 +8,7 @@ from app.resource_types import ResourceType
 from src.corporate_memory.delivery import delivery_enabled
 from src.repositories import resource_grants_repo
 from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
+from src.request_memo import memoized_read
 
 
 def curated_domain_ids(user: dict) -> set[str] | None:
@@ -18,8 +19,11 @@ def curated_domain_ids(user: dict) -> set[str] | None:
 
 def explicit_curated_domain_ids(user: dict) -> set[str]:
     return set(
-        resource_grants_repo().list_resource_ids_for_user(
-            user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
+        memoized_read(
+            ("curated_domain_ids", user["id"]),
+            lambda: resource_grants_repo().list_resource_ids_for_user(
+                user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
+            ),
         )
     )
 

@@ -426,7 +426,7 @@ A Store Item's automated review that has not started because no LLM provider was
 _Avoid_: Stuck review, paused review
 
 **Review gate**:
-One of the three reasons a Store Item's automated review can block it, named to the submitter: the **security check** (the review found a risk, confirmed by a second review on a stronger model), **too large to review in full** (the review could not read the whole submission, so an admin reviews it; nothing to fix) and the **content-quality check** (a description is too vague; a rewrite that follows the reviewer's earlier suggestion passes). Shown only while the `store_review_gates` rollout switch is on.
+One of the three reasons a Store Item's automated review can block it, named to the submitter: the **security check** (the review found a risk, confirmed by a second review on a stronger model), **too large to review in full** (the review could not read the whole submission, so an admin reviews it; nothing to fix) and the **content-quality check** (a description is too vague; a rewrite that follows the reviewer's earlier suggestion passes).
 _Avoid_: Held for an admin, size block, guardrail failure
 
 **Marketplace Token**:
@@ -494,8 +494,8 @@ The owner's setting on a Composed artifact that refuses every new version whose 
 _Avoid_: freeze, final (a final artifact refuses every change)
 
 **Data approval**:
-What a named person still needs before they get an Artifact's live data when its Service account may not serve them; until then they are left out of the sharing that would add them. A group, Everyone or a public link the account may not serve is refused instead.
-_Avoid_: Data access, data permission
+An admin's decision that one named person may see the live data of one Artifact although its Service account may not serve them. It covers the tables and views the Artifact read when it was decided, counts only in that person's own browser, lasts as long as the share (or until its end date) and ends when the Artifact reads another table or its account, data mode or owner changes. A person who needs one and has none is left out of the sharing that would add them, or reads the document without the numbers. A group, Everyone or a public link the account may not serve is refused instead.
+_Avoid_: Data access, data permission, exception
 
 **Static dataset**:
 A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
@@ -562,7 +562,7 @@ One load of an Artifact's document or Page by any reader, recorded with its time
 _Avoid_: Session, pageview, read (for this record)
 
 **Recently opened**:
-A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
+A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, or in the Agnes app for iPhone with a connection, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count, and an older version of the iPhone app does not record its opens. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
 _Avoid_: History (unqualified), recents, recently viewed
 
 **Live cursors**:
@@ -621,6 +621,10 @@ _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not c
 A signed-in person's request to an Artifact's owner for access, sent from a link they cannot open. The person only asks to read it and never picks a role. The owner, or an Admin, shares it as Reader, Commenter or Editor (Reader only while quick sharing is not rolled out), or declines it.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Package access request**:
+A reader's request, sent from a Data package page or its chat card, for access to tables of the package that are restricted for them, or for a package not shared with them. {{ brand }} only sends it to the destination the operator configured (a web address or a signed webhook) and shows its state to the reader: requested, opened, or declined with the operator's note. It never decides or grants access; the request clears once the reader can read the table.
+_Avoid_: Access request (that one is for an Artifact), permission request, approval
+
 **Guest**:
 A person outside the organization invited by email to one Artifact, as a Reader or a Commenter, until a set date. A Guest signs in on the Artifact's reader with a code or link sent to that email and is never an Agnes account, a member or a Group member; the invitation covers that one Artifact only. Removing a Guest ends their access at once and keeps their name on what they wrote.
 _Avoid_: External user, visitor (an anonymous public-link reader), external member, collaborator
@@ -673,6 +677,10 @@ _Avoid_: Certified number, trusted number, validated number
 One query of an Artifact's current version that is bound to an Approved Metric or a certified query. The list counts these bound queries (two entries on one metric are two), not metrics, rendered numbers or returned cells. It says a number can be verified, not that it currently is: that is a *Verified number*, judged on every read.
 _Avoid_: Verified number (that is the judged state), certified number
 
+**Version lock**:
+An Editor's choice to keep one certified query entry of an Artifact on the version of the query that was certified at that moment, instead of following each new certification. Once a newer version exists its numbers stay visible but are not a *Verified number*; revoking the locked certification hides them. Unlocking follows the newest version again, with no way back to the earlier one.
+_Avoid_: artifact lock, Lock the look (that one is about a Composed artifact's design), pin, freeze
+
 **Report**:
 An Artifact whose current version contains at least one Verifiable number. It is a kind of Artifact: the list's Kind filter offers it next to Artifact, Space and App, and a report also counts as an Artifact. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
 _Avoid_: Verified report, dashboard (as the name)
@@ -704,6 +712,10 @@ _Avoid_: Connector query, tool query, MCP query, sync
 **Certified query input**:
 A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in: the owner when the query is certified and in its daily check, the caller in a Certified Query Run. Its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
 _Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
+
+**Input fingerprint**:
+What a certification remembers about each Certified query input it was made on: how many rows the input returned, a hash of those rows that does not depend on their order, and when they were read. A Certified Query Check that reads all its inputs compares its own rows with it and names the inputs that changed; a changed input alone never fails the check, only the result does. A check that stops on an input error compares nothing, and for a certification made before fingerprints were stored there is nothing to compare with, so no input is named. It holds no row values.
+_Avoid_: Input hash, row hash, checksum, snapshot
 
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
@@ -889,6 +901,10 @@ _Avoid_: Vector search, AI search, smart search
 The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
 _Avoid_: Valid until, expiry, expiration, revoke date
 
+**Read aloud**:
+Hearing an Artifact version spoken by a voice that runs on the instance, from the speaker button on the Artifact page: the text a reader sees, in the Artifact's detected language or one the reader picks, in the reader's chosen **voice** and speed. It starts at the top, or at a selected sentence through **Read from here** in the selection menu, and moves back and forward a paragraph at a time. The audio is prepared in parts when a version is published, and each part plays as soon as it is ready. The text is never sent to an outside service.
+_Avoid_: Text to speech (in user-facing copy), narration, audio version, listen mode
+
 ## Apps
 
 **App**:
@@ -938,6 +954,10 @@ _Avoid_: Data app table, app database, form table
 **View** (of an App):
 A read-only, named question an App declares in its deployed `agnes-config/views.json`, with optional typed parameters, a row limit and either one SELECT statement or a table. An agent reads an App through its Views and sees only what the App would show whoever the agent acts as, narrowed by the agent's own scope. Not a database view, and not the App's own page.
 _Avoid_: Query (alone), report, endpoint, saved query
+
+**UI target** (of an App):
+A named step on screen an App declares under `ui` in its deployed `agnes-config/views.json`: go to a page, open a record, fill a field or press a button, with typed parameters. An agent asks for one by name, never by selector, and it runs in the person's open view of the App only; a destructive one waits for the person's Allow. Not a View or an action, which run on the server.
+_Avoid_: Selector, DOM command, UI action, screen script
 
 **Agent access** (of an App):
 The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
@@ -1011,6 +1031,10 @@ _Avoid_: Area, category, subject (as in a graph Entity)
 The Brain list of organizational Memory Items: what Agnes picked up and people reviewed. Each item says who it applies to: the company or one group. A person's own Memory Notes stay in Settings › Memory.
 _Avoid_: Memory (as the Brain list name), facts
 
+**Brain definitions used and accepted**:
+The share of analyzed conversations with a Brain definition that applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found, was cited or was given) where the answer used one without a problem shown, the task succeeded and the user did not react negatively. Shown on Admin › Session analysis behind the `brain_use_metric` switch.
+_Avoid_: Fact use rate, memory hit rate, Brain accuracy
+
 **Ready Answer**:
 How Brain shows a certified query: a reviewed SQL answer an agent can reuse as is.
 _Avoid_: Saved query, snippet
@@ -1031,6 +1055,10 @@ _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose, and so is the general version of an active Memory Note its owner suggests for everyone; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
+**Fast Path**:
+The route that analyses a conversation at once, without the quiet period, when a classifier on the server scores one of the person's messages as a correction or a taught fact. Session analysis still decides whether there is a Memory Signal, and approval is unchanged. Behind the `brain_fast_path` switch.
+_Avoid_: Priority lane, express capture, fast capture
+
 **Approved Upstream**:
 The mark on a Memory Signal or Improvement Proposal whose knowledge an external knowledge base's own reviewers have already approved. By default a person still reviews it; an instance may opt in to trusting it, and then only once memory checks have verified it.
 _Avoid_: Pre-approved
@@ -1048,7 +1076,7 @@ Who a memory item is kept for and delivered to: everyone, one group, one person,
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Audience Hint**:
-Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or waits for a person to choose when the author is in several; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or, when the author is in several, to the one of them granted the proposal's memory domain, waiting for a person to choose when no single group fits; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
 _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
@@ -1092,7 +1120,7 @@ The card the web chat shows under an answer the agent could not give: one senten
 _Avoid_: Can't-Answer Report (that is the filed report), refusal card
 
 **Data Request**:
-A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. Session analysis also adds a conversation the assistant could not answer for lack of data when no report was filed in it; such a report reads *Found by session analysis*, counts its person among the people without listing or telling them, and brings the request to the admins' Inbox only once a person reports it too or two conversations hold it. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
@@ -1214,6 +1242,18 @@ _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not
 **Decision Rights**:
 The grant that makes a group's members Decision Owners for one Memory Domain.
 _Avoid_: Decision permission, curation (a different grant)
+
+## Data Packages
+
+How a package of tables is described to the people who use it.
+
+**Data Package**:
+A named, described set of tables that is shared as one unit: a Group reaches tables through a Grant of a Data Package that holds them, never one table at a time. A table can be in several packages, and a package may also list the tools that fit its work.
+_Avoid_: Dataset (a semantic model's word for one modelled table), data product, table bundle
+
+**Quality Report**:
+One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").
+_Avoid_: Quality score (that is one number in it), health, data quality check, certification
 
 ## Source Access
 
@@ -1497,6 +1537,10 @@ _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 The latest Session Analysis run of one corpus that the AI provider refused for every conversation, because it does not serve the model asked for, rejects the credentials or reports the budget spent. It names the corpus, the model and when it happened, and clears once a later run of that corpus succeeds. A conversation that fails on its own is not one.
 _Avoid_: error (alone), outage, provider error (it is the provider's answer, not a fault in it)
 
+**Verdict Provenance**:
+The two stamps on a conversation's success-or-failure verdict that say what decided it: the version of the rules that turn the AI's reading and the person's feedback into a verdict (`reconcile_version`), and the Agnes release that ran them (`agnes_release`). A verdict kept from an earlier run keeps its stamps; a Correct Refusal label leaves them as they are. Conversations analysed before the stamps existed have none.
+_Avoid_: version (alone), build, model version (the AI model is recorded separately)
+
 **User Sentiment**:
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
@@ -1623,6 +1667,10 @@ _Avoid_: Notification inbox, notifications page, activity feed, notification cen
 The tab of the Inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an item waiting in an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
 _Avoid_: To-do, action items, tasks, inbox (for this part alone)
 
+**Badge count**:
+The number on the iPhone app's icon: the Needs you items that arrived or came back since the person last looked at their Inbox, one each. A single request in an admin queue counts; the one row that sums up a whole admin queue does not.
+_Avoid_: Unread count, notification count
+
 **Update**:
 A Notification that asks nothing of its recipient, such as a mention, a share or a Handled notification. Updates sit below Needs you, grouped by day, and an unread one shows as a dot on the bell, never as its number.
 _Avoid_: FYI, activity, feed item
@@ -1641,11 +1689,15 @@ An App job started by a Service Workflow shares the workflow's failure notificat
 _Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
-A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent, a fixed line and the conversation's title, which may be the start of the person's first message, never the agent's answers, questions or commands; a conversation that read a Personal Knowledge Repository shows the fixed line alone. It is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
+A short message Agnes sends to a person's registered iPhone when an answer is ready, an approval or question is waiting for them or a Notification arrives in their Inbox. For a chat it names the agent, a fixed line and the conversation's title, which may be the start of the person's first message, never the agent's answers, questions or commands; a conversation that read a Personal Knowledge Repository shows the fixed line alone. It is not sent while the person has that chat open on a screen that can answer it. For a Notification it names the agent or area, a fixed line and the title of an artifact or workflow the person can open, never the Notification's own text. It is not itself a Notification: sending one keeps nothing in the Inbox.
 _Avoid_: Alert, push alert, push message
 
+**Opened push notification**:
+A Push notification its recipient tapped, as their iPhone reported it. It says the notification was tapped, not that the card behind it was read.
+_Avoid_: Read push, seen push
+
 **Push device**:
-An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
+An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account. It receives Everything or Only what needs me, as its owner chose.
 _Avoid_: Registration, device token (alone), endpoint
 
 **Server**:
@@ -1681,7 +1733,7 @@ A curated plugin in a person's stack that the served marketplace does not delive
 _Avoid_: Orphan subscription, phantom install
 
 **Ops Tables**:
-The instance-wide operating numbers the Ops Export sends: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. They are not queryable through chat, an agent, `agnes query` or a Data Package.
+The instance-wide operating numbers the Ops Export sends: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. The account id of a person appears only in the spend per person, the per-call list and the daily spend cap refusals; no table has an e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. They are not queryable through chat, an agent, `agnes query` or a Data Package.
 _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 
 **Membership Mode**:
@@ -1712,20 +1764,24 @@ _Avoid_: Group ID (the internal id is a different value), group slug, group hand
 The name a group carries in the directory a Group Source mirrors it from. Agnes shows a mirrored Group by it, with the Group Source's prefix left off as for Google groups, and picks it from lists by it, while everything that refers to the Group keeps its Group Key.
 _Avoid_: Display name, label, group description
 
+**Admin elevation**:
+An admin's override of ordinary sharing and grants being in effect. A browser session has it unless the admin paused it. A CLI sign-in does not have it, but an admin can add a short-lived credential that has it, after which the CLI goes back to the sign-in. A chat or agent sandbox and a Claude connector never have it.
+_Avoid_: Sudo, god mode, full-surface token (the token kind, not the state)
+
 **Admin Group**:
 The one directory group per Group Source, chosen by its own ID (for Google Workspace, its group email) and never by its display name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
 _Avoid_: Admin mapping, admin sync group, super-admin group
 
 **Content admin**:
-The role of the people who run an instance day to day: it reaches all data and every admin action except those reserved for a Super admin, and it includes neither Transcript access nor Audit log access. It is the group stored as Admin, so existing grants and directory mappings keep working; while super admin mode is off the role is still shown as Admin and holds everything, both rights included. Elsewhere in this glossary, "admin" means a Content admin or a Super admin.
+The role of the people who run an instance day to day: it reaches all data and every admin action except those reserved for a Super admin, and it includes none of Transcript access, Audit log access and Full data access (without Full data access it is filtered by row policies and reads documents by its own SharePoint permissions). It is the group stored as Admin, so existing grants and directory mappings keep working; while super admin mode is off the role is still shown as Admin and holds everything, all three rights included. Elsewhere in this glossary, "admin" means a Content admin or a Super admin.
 _Avoid_: Admin (for this role, while super admin mode is on), limited admin, standard admin
 
 **Super admin mode**:
-The state of an instance in which the Admin role is split into Content admin and Super admin, and Transcript access and Audit log access are rights a Super admin grants. The operator turns it on in the instance configuration file and names at least one Super admin there; it applies only on an instance that keeps its state in Postgres. While it is off, every admin is as before.
+The state of an instance in which the Admin role is split into Content admin and Super admin, and Transcript access, Audit log access and Full data access are rights a Super admin grants. The operator turns it on in the instance configuration file and names at least one Super admin there; it applies only on an instance that keeps its state in Postgres. While it is off, every admin is as before.
 _Avoid_: Super admin feature, role split, strict admin mode
 
 **Super admin**:
-A person who does everything a Content admin does and also decides who is a Content admin or a Super admin, grants and revokes Transcript access and Audit log access, changes Instance settings and system secrets, and manages Protected accounts; they hold both rights without being granted them. The operator names the first Super admins in the instance configuration file and a Super admin adds others; a directory group never confers the role. Super admins exist only while super admin mode is on, which the operator turns on in that file; while it is off, every admin is as before.
+A person who does everything a Content admin does and also decides who is a Content admin or a Super admin, grants and revokes Transcript access, Audit log access and Full data access, changes Instance settings and system secrets, and manages Protected accounts; they hold the first two rights without being granted them, and Full data access only when granted. The operator names the first Super admins in the instance configuration file and a Super admin adds others; a directory group never confers the role. Super admins exist only while super admin mode is on, which the operator turns on in that file; while it is off, every admin is as before.
 _Avoid_: Root, superuser, owner
 
 **Transcript access**:
@@ -1736,8 +1792,12 @@ _Avoid_: Conversation access, session access, content access
 The right to read the audit trail of everyone: who did what and when, in the activity feed, the observability views and the audit table. It is granted and held like Transcript access. Everyone still reads their own audit rows, and usage figures (sessions, tokens, cost, tools) stay with every admin.
 _Avoid_: Audit access, activity access, log access
 
+**Full data access**:
+The right to read every row of a table that has a row policy and every document, whatever the policy or the SharePoint permission says. It applies only while super admin mode is on: then a Content admin without it reads like any other person, filtered by row policies and by their own SharePoint permissions, while still seeing and managing every table and collection. Only a Super admin grants it, to a group whose members an admin chose (never a directory or synced group), and nobody holds it without a grant, a Super admin included; it adds nothing for someone who is not an admin; a Super admin may grant it to themselves, and the grant is the record. Every read that uses it is marked in the audit log. While super admin mode is off, every admin reads past both as before, and that is marked too.
+_Avoid_: Row policy bypass, god mode, unfiltered access, data override
+
 **Protected account**:
-A Super admin, or anyone who holds Transcript access or Audit log access, directly or through a group. Only a Super admin may reset its password, delete, deactivate or take it over, revoke its tokens or mint one for it (a service account), open Agnes as it or move what it owns away from it, and only a Super admin changes the members of the groups that confer these roles.
+A Super admin, or anyone who holds Transcript access, Audit log access or Full data access, directly or through a group. Only a Super admin may reset its password, delete, deactivate or take it over, revoke its tokens or mint one for it (a service account), open Agnes as it or move what it owns away from it, and only a Super admin changes the members of the groups that confer these roles.
 _Avoid_: Privileged account, admin account (a Content admin is not protected)
 
 **External SSO Sign-in**:
@@ -1985,7 +2045,7 @@ An MCP Source whose tools run with each person's own credential instead of one s
 _Avoid_: personal source, user-scoped connection
 
 **Connection access request**:
-A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it.
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card.
 _Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
@@ -2028,13 +2088,29 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
 _Avoid_: KPI card, answer tile, business mode
 
+**Chat card**:
+An approval or a question an agent raises in a conversation that waits for a person. Its outcome is what closed it: a person's answer, a timeout, a cancellation or the end of the conversation.
+_Avoid_: Prompt, request (alone)
+
+**Chat card report**:
+The admin report of how Chat cards were answered: counts per outcome and answering client, the time people took, and Push notifications sent to phones still registered and opened. Holds no content of a card.
+_Avoid_: Card analytics, approval dashboard
+
 **Approval Level**:
-How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*.
+How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*. The instance admin sets the highest level people may choose (`features.approval_level_limit`, *Everything except critical* by default); a level above it counts as the limit.
 _Avoid_: YOLO mode, trust this chat, auto-approve setting
 
 **Chat Sandbox**:
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
+
+**Chat Admin Rights**:
+The admin rights a chat acts with, which can be fewer than its person's: an admin's chat acts without them unless the instance lets it use them. A chat without them says the person is an admin and the chat is not acting as one, never that the person is not an admin.
+_Avoid_: admin chat, chat role, chat is admin
+
+**Admin Reads in Chat**:
+Letting a person's own web chat read with their admin rights, through its tools and its command line alike, while it still changes nothing as an admin. It covers only a conversation the person has themselves in the web app, never a shared, delegated, agent or channel conversation. An instance turns it on; it is off by default.
+_Avoid_: admin chat mode, chat god mode, read-only admin chat
 
 **Foreground Executor**:
 The execution environment handling the interactive part of a Private Conversation while separately admitted Background Runs can continue. Its readiness and verified shutdown are tracked independently of those runs.
@@ -2115,10 +2191,6 @@ _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definit
 **Agent look**:
 The small bot that stands for one named agent wherever it appears: a body colour and shape that tell agents apart. Agnes chooses it from the agent's purpose and keeps it distinct from the owner's other agents; the owner can choose it by hand or let Agnes choose again. Not the agent's name or its Agent Panel.
 _Avoid_: Avatar on its own (a person has an avatar too), icon, mascot
-
-**Today digest**:
-The list on the Agents page of what a person's own agents did since the start of their day: every run of an agent they own, whatever started it except a chat turn, newest first. Read only; what still waits on the person is in the Inbox.
-_Avoid_: Activity feed, run log, daily report
 
 **Autonomous Agent**:
 An agent used as a colleague that works without anyone typing to it: it starts from a schedule or a trigger, reports into the Agent Conversation or an Agent Topic of the person it works for, and, where the instance allows it, also sends that person one Slack direct message carrying only the conversation title and a link. It is not a separate kind of agent: any agent can run unattended, and the word describes how a run was started. Not the Personal Agent that watches a person's artifacts and wakes on its own batches of events (that one has its own settings and its own owner). Exists only where autonomous agents are turned on.
@@ -2634,6 +2706,10 @@ _Avoid_: Desktop client, Mac client, Agnes Desktop (as the user-facing name), in
 The native Agnes app for an iPhone: chat with your agents. It signs in through the same browser approval as the `agnes` command-line tool and holds its own personal access token, which it can revoke itself.
 _Avoid_: iOS client, mobile client, Agnes Mobile (as the user-facing name)
 
+**Saved copy** (in the iPhone app):
+An Artifact on a person's iPhone to read without a connection: **saved by you** when they saved it, with all its Pages (a Space that opens on its list: that list, its artifacts being saved copies of their own), or **recently read** when the app kept it by itself because they opened it on the web (their Recently opened list) or on this phone: the whole Artifact, or on mobile data only the Page they read. A recently read one is kept 14 days after that last opening and, once removed by the person, comes back only after a later opening; one saved by you stays. It carries the comments of its Pages to read; a comment the person sends without a connection waits on the phone and is posted by the app once it is open and online. It belongs to one Server and one person, is checked with the Server, locks when it could not be checked for 14 days and is removed on sign-out; it is never a second place to edit or share the Artifact.
+_Avoid_: download, export, offline artifact, cached artifact
+
 **Light version** (of the macOS app):
 The macOS app download without its own copy of the `agnes` command-line tool, for a Mac where that tool is already installed; it uses the installed one. One download for Apple Silicon and Intel.
 _Avoid_: Slim app, thin client, light edition (`lite` stays only as the `--lite` flag and the API variant id)
@@ -2753,6 +2829,10 @@ _Avoid_: Escalate (in the web label), hand off, talk to a human
 **Automated answer**:
 The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).
 _Avoid_: Bot answer, auto-reply, deflection
+
+**Follow-up answer**:
+A later answer from the answer-first connector to a report it already answered with a body, stored like the automated answer and marked automated; it carries no verdict.
+_Avoid_: Second answer, re-answer, bot reply
 
 ## Issue Triage
 

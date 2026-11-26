@@ -371,18 +371,24 @@ const WORD_TAIL = /(?:[\p{L}\p{N}\p{M}]+['\u2019])*[\p{L}\p{N}\p{M}]+$/u
 const WORD_HEAD = /^[\p{L}\p{N}\p{M}]+(?:['\u2019][\p{L}\p{N}\p{M}]+)*/u
 const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u
 
-export function wholeWords(
-  passage: FramePassage,
-  edges: readonly [boolean, boolean] = [false, false],
-): FramePassage {
+interface WordReach {
+  before: number
+  after: number
+}
+
+function reachOf(value: unknown): number {
+  return typeof value === 'number' && value >= 0 ? Math.floor(value) : PASSAGE_MAX
+}
+
+export function wholeWords(passage: FramePassage, reach: WordReach): FramePassage {
   let { exact, prefix, suffix } = passage
-  if (!edges[0] && WORD_CHAR.test(exact.charAt(0))) {
-    const tail = WORD_TAIL.exec(prefix)?.[0] ?? ''
+  if (WORD_CHAR.test(exact.charAt(0))) {
+    const tail = WORD_TAIL.exec(prefix.slice(Math.max(0, prefix.length - reach.before)))?.[0] ?? ''
     exact = tail + exact
     prefix = prefix.slice(0, prefix.length - tail.length)
   }
-  if (!edges[1] && WORD_CHAR.test(exact.charAt(exact.length - 1))) {
-    const head = WORD_HEAD.exec(suffix)?.[0] ?? ''
+  if (WORD_CHAR.test(exact.charAt(exact.length - 1))) {
+    const head = WORD_HEAD.exec(suffix.slice(0, reach.after))?.[0] ?? ''
     exact += head
     suffix = suffix.slice(head.length)
   }
@@ -396,15 +402,14 @@ export function framePassage(msg: FrameMessage): FramePassage | null {
   if (!exact || exact.length > PASSAGE_MAX) return null
   const prefix = typeof msg.prefix === 'string' ? msg.prefix : ''
   const suffix = typeof msg.suffix === 'string' ? msg.suffix : ''
-  const edges = Array.isArray(msg.edges) ? msg.edges : []
+  const trail = raw.length - lead - exact.length
   const snapped = wholeWords(
     {
       exact,
       prefix: lead ? `${prefix}${raw.slice(0, lead)}` : prefix,
-      suffix:
-        raw.length - lead - exact.length ? `${raw.slice(lead + exact.length)}${suffix}` : suffix,
+      suffix: trail ? `${raw.slice(lead + exact.length)}${suffix}` : suffix,
     },
-    [edges[0] === true && !lead, edges[1] === true && raw.length - lead === exact.length],
+    { before: reachOf(msg.before) + lead, after: reachOf(msg.after) + trail },
   )
   if (snapped.exact.length > PASSAGE_MAX) return null
   return {

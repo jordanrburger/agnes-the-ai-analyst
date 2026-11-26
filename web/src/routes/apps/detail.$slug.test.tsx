@@ -94,7 +94,7 @@ function mount(
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PILOT,
     routes: [{ path: '/apps/detail/{slug}', spa: true }],
-    switches: { plugins_destination: false, agents_inbox_next: false, data_app_discuss_chat: true },
+    switches: { plugins_destination: false },
     ...bootstrapOverrides,
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
@@ -520,16 +520,6 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
     expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
-  })
-
-  it('hides Discuss in Agnes when its rollout switch is off', async () => {
-    const user = userEvent.setup()
-    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
-    mount({}, 'user_1', { switches: { plugins_destination: false, agents_inbox_next: false } })
-    await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
-    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 

@@ -1583,7 +1583,7 @@ def _run_locked(
                     # resolves against always agree.
                     conn.execute(
                         f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
-                        f"SELECT * FROM {remote_alias}.{quote_ident(bucket)}.{quote_ident(source_table)}"
+                        f"SELECT * FROM {remote_alias}.{quote_ident(bucket)}.{quote_ident(source_table)} OFFSET 0"
                     )
                 except Exception as view_err:
                     logger.warning(

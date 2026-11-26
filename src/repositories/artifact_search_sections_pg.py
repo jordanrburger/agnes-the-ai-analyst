@@ -426,10 +426,13 @@ class ArtifactSearchSectionsPgRepository:
             )
 
     @staticmethod
-    def _newer_than(conn: sa.Connection, artifact_id: str, generation: int) -> bool:
+    def _newer_than(conn: sa.Connection, artifact_id: str, generation: int, ignore: str | None = None) -> bool:
         stored = conn.execute(
-            sa.text("SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :id"),
-            {"id": artifact_id},
+            sa.text(
+                "SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :id "
+                "AND (CAST(:ignore AS text) IS NULL OR model_fingerprint <> CAST(:ignore AS text))"
+            ),
+            {"id": artifact_id, "ignore": ignore},
         ).scalar()
         return stored is not None and int(stored) > generation
 
@@ -438,11 +441,22 @@ class ArtifactSearchSectionsPgRepository:
         stamp = conn.execute(
             sa.text(
                 "SELECT index_stamp FROM artifact_search_sections "
-                "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+                "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0 ORDER BY generation DESC LIMIT 1"
             ),
             {"id": artifact_id},
         ).scalar()
         return stamp_format(stamp) > INDEX_FORMAT
+
+    def vectors_by_text(self, artifact_id: str, fingerprint: str) -> dict[str, list[float]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT text, CAST(embedding AS text) FROM artifact_search_sections "
+                    "WHERE artifact_id = :id AND model_fingerprint = :fp AND embedding IS NOT NULL AND text <> ''"
+                ),
+                {"id": artifact_id, "fp": fingerprint},
+            ).all()
+        return {text: [float(v) for v in literal[1:-1].split(",")] for text, literal in rows if len(literal) > 2}
 
     def replace(
         self,
@@ -454,11 +468,15 @@ class ArtifactSearchSectionsPgRepository:
         sections: Sequence[SectionRow],
         stamp: str,
         current_fingerprint: Callable[[], str | None],
+        keep_fingerprint: str | None = None,
+        ignore_fingerprint: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             if not self._lock(conn, artifact_id):
                 return False
-            if self._newer_than(conn, artifact_id, generation - 1) or self._newer_format(conn, artifact_id):
+            if self._newer_than(conn, artifact_id, generation - 1, ignore_fingerprint) or self._newer_format(
+                conn, artifact_id
+            ):
                 return False
             head = conn.execute(
                 sa.text(
@@ -472,7 +490,13 @@ class ArtifactSearchSectionsPgRepository:
                 return False
             if current_fingerprint() != fingerprint:
                 return False
-            conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
+            conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_search_sections WHERE artifact_id = :id "
+                    "AND (CAST(:keep AS text) IS NULL OR model_fingerprint <> CAST(:keep AS text))"
+                ),
+                {"id": artifact_id, "keep": keep_fingerprint},
+            )
             as_vector = _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
             render = vector_literal if as_vector else array_literal
             rows = [
@@ -536,7 +560,7 @@ class ArtifactSearchSectionsPgRepository:
             stored = conn.execute(
                 sa.text(
                     "SELECT index_stamp FROM artifact_search_sections "
-                    "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+                    "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0 ORDER BY generation DESC LIMIT 1"
                 ),
                 {"id": artifact_id},
             ).scalar()
@@ -565,6 +589,36 @@ class ArtifactSearchSectionsPgRepository:
                     {"id": artifact_id, "gen": generation, "stamp": cleared},
                 )
         return True
+
+    def has_missing_embeddings(self, model: str) -> bool:
+        from app.artifacts.knowledge import enabled
+        from app.switches import switch_value
+        from src.artifacts.search_models import builtin_config_for
+
+        config = builtin_config_for(model) if switch_value("better_search") else None
+        return config is not None and bool(self.stale_ids(config.fingerprint, 1, pages=bool(enabled())))
+
+    def stored_models(self) -> set[str]:
+        from src.artifacts.search_models import builtin_key_of_fingerprint
+
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT model_fingerprint FROM artifact_search_sections "
+                    "WHERE embedding IS NOT NULL AND model_fingerprint LIKE '%|builtin|%'"
+                )
+            ).all()
+        return {key for key in (builtin_key_of_fingerprint(r[0]) for r in rows) if key}
+
+    def drop_other_fingerprints(self, keep_fingerprint: str, limit: int) -> int:
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_search_sections WHERE ctid IN (SELECT ctid FROM artifact_search_sections "
+                    "WHERE model_fingerprint NOT IN ('', :fp) LIMIT :limit)"
+                ),
+                {"fp": keep_fingerprint, "limit": int(limit)},
+            ).rowcount
 
     def stale_ids(
         self, fingerprint: str, limit: int, exclude: Collection[str] = (), *, pages: bool = False

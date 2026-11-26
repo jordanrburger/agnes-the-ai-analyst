@@ -1818,6 +1818,48 @@ class TestReap:
         assert row["state"] == "error"
         assert "running" in row["state_detail"]
 
+    def test_reap_idle_puts_an_app_whose_container_is_gone_to_sleep(
+        self, admin_client, fake_runner, running_dead_container_app
+    ):
+        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        from src.repositories import data_apps_repo
+
+        fake_runner._status = {"container": "absent", "ready": False}
+        assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == []
+        self._age_out("crash1")
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["gone"] == ["crash1"]
+        assert body["reconciled"] == []
+        row = data_apps_repo().get_by_slug("crash1")
+        assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
+
+    def test_reap_idle_wakes_apps_left_in_error_by_a_gone_container(
+        self, admin_client, fake_runner, running_dead_container_app
+    ):
+        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        from src.repositories import data_apps_repo
+
+        repo = data_apps_repo()
+        crashed = repo.get_by_slug("crash1")["id"]
+        repo.record_deploy(crashed, "abc")
+        repo.set_state(crashed, "error", "container absent while state=running")
+        paused = repo.create(slug="paused1", name="Paused1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(paused, "")
+        repo.set_state(paused, "error", "absent")
+        broken = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
+        repo.record_deploy(broken, "abc")
+        repo.set_state(broken, "error", "deploy failed")
+        never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
+        repo.set_state(never, "error", "container absent")
+
+        fake_runner._status = {"container": "absent", "ready": False}
+        assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == ["crash1", "paused1"]
+        for slug in ("crash1", "paused1"):
+            row = repo.get_by_slug(slug)
+            assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
+        assert repo.get_by_slug("broke1")["state"] == "error"
+        assert repo.get_by_slug("never1")["state"] == "error"
+
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
         self, admin_client, fake_runner, running_dead_container_app
     ):
@@ -3104,6 +3146,13 @@ CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="nati
 
 
 class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.fixture(autouse=True)
+    def _chat_session(self, api_env):
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(user_email="owner@test.local", surface=Surface.WEB, session_id="s1")
+
     @pytest.mark.parametrize("claims", CHAT_CLAIMS)
     def test_create_draft_mints_nothing_and_returns_relay_url(
         self, api_env, seeded_repo_with_commit, monkeypatch, claims

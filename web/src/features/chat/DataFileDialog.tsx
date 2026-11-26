@@ -5,7 +5,7 @@ import { toast } from '../../patterns/toast'
 import { MAX_UPLOAD_BYTES } from './attachments'
 import type { ComposerAttachments } from './useComposerAttachments'
 import { UploadDropZone } from './UploadDropZone'
-import { DATA_ACCEPT, dataUploadError, tableNameFromFile } from './uploadCopy'
+import { DATA_ACCEPT, TABLE_ACCEPT, dataUploadError, tableNameFromFile } from './uploadCopy'
 
 export const DataFileDialog = ({
   brand,
@@ -17,13 +17,20 @@ export const DataFileDialog = ({
   onClose: () => void
 }) => {
   const [file, setFile] = useState<File | null>(null)
-  const [register, setRegister] = useState(false)
+  const [register, setRegister] = useState(true)
   const [tableName, setTableName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const legacyExcel = register && file !== null && file.name.toLowerCase().endsWith('.xls')
+  const blocked = !file
+    ? 'Choose a file first.'
+    : legacyExcel
+      ? "Old .xls files can't be saved as a table. Save it as .xlsx or .csv, or untick Save as queryable table."
+      : undefined
+
   const submit = async () => {
-    if (!file) return
+    if (!file || legacyExcel) return
     setError('')
     setBusy(true)
     try {
@@ -51,20 +58,16 @@ export const DataFileDialog = ({
   return (
     <DialogShell
       open
-      title="Upload a data file"
+      title="Add data as a table"
       onDismiss={onClose}
       error={error}
       body={
         <>
           <p>
-            CSV, Parquet, or Excel files land in your chat workspace so {brand} can read them in the
-            next session. Optionally register the file as a queryable table (workspace-local, no
-            admin required). Max 20 MB.
+            Add a CSV, Parquet or Excel file as a table {brand} can query in this conversation. Only
+            you and this conversation see it. Max 20 MB.
           </p>
-          <p>
-            This file is only available in this conversation. To reuse a file you already uploaded
-            elsewhere, pick it from your previous uploads instead of uploading it again.
-          </p>
+          <p>Already uploaded it in another chat? Use + › From another chat instead.</p>
         </>
       }
       actions={
@@ -75,7 +78,7 @@ export const DataFileDialog = ({
           <Button
             type="button"
             disabled={busy}
-            disabledReason={file ? undefined : 'Choose a file first.'}
+            disabledReason={blocked}
             onClick={() => void submit()}
           >
             {busy ? 'Uploading…' : 'Upload'}
@@ -85,7 +88,7 @@ export const DataFileDialog = ({
     >
       <UploadDropZone
         id="chat-data-file"
-        accept={DATA_ACCEPT}
+        accept={register ? TABLE_ACCEPT : DATA_ACCEPT}
         maxSize={MAX_UPLOAD_BYTES}
         file={file}
         hint="CSV · Parquet · Excel · Max 20 MB"
@@ -100,7 +103,7 @@ export const DataFileDialog = ({
       <Checkbox
         checked={register}
         onCheckedChange={(on) => setRegister(on === true)}
-        description="Registers the file so agnes query can reach it in-session (workspace-local, not the admin registry)."
+        description="Untick to just attach the file."
       >
         Save as queryable table
       </Checkbox>

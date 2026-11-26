@@ -182,14 +182,14 @@ No @mentions or mode chips exist on the Jinja page.
 ### "+" menu and upload dialogs
 
 - [x] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu` (decided: the design-system trigger is named "Add to message"; Artifact shows when `GET /api/artifacts` answers)
-- [x] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
+- [x] Menu items, one line with an icon, in two groups: Upload files (direct file picker, routed like a drop), From another chat, Artifact (when artifacts are on) | Spreadsheet to query, Skill, agent or plugin, Connections (when connections are on) — `#chat-plus-menu` (changed 2026-11: grouped one-line items; Data file + Image / Document merged into Upload files)
 - [x] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
 - [x] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
 - [x] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
 - [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
 - [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
 - [x] Store options: "Save to your Library" (locked on; named after where it lands, Plugins when that destination is on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button (same naming); error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
-- [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field)
+- [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field; since 2026-11 the + menu uploads directly with that accept list, and the dialog only opens from an older Home handoff)
 - [x] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
 - [x] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
 - [x] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
@@ -491,7 +491,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
 - [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners
 
-- [x] One process line above the answer instead of a step row between sentences and a second "How I got this" list: every tool step of the answer in one AIKit `InlineStepGroup`, live while it streams
+- [x] No step list in the answer: while the agent works, one status line in its own words names the running step (`liveStatus`); a finished answer lists no steps (superseded the one `InlineStepGroup` process line, TEAG-2864)
 - [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
 - [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
 - [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
@@ -499,7 +499,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 ## Decided changes from the chat audit (Evgeniia, 30 Oct)
 
 - [x] Before the first words the thinking orb and a quiet activity line show instead of the plain spinner (`ChatThinking`)
-- [x] A finished answer's step line drops its status mark; a failed or declined run keeps it (AIKit `InlineStepGroup statusMark`)
+- [x] A finished answer shows a step line only when its run ended on a failed step or a step came back with a definition warning (`ProgressLine`; superseded the `InlineStepGroup statusMark` line, TEAG-2864)
 - [x] Sources and assumptions are one quiet line, "N sources · N not checked · N assumptions"; the list shows on hover, focus, click or tap, grouped into used, named, named but not checked, and assumptions; a source opens its detail in the side panel, which stays for details only (`ChatFootHover`, `ChatSourceList`; AIKit `AnswerSources` stays for the classic look)
 - [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 

@@ -67,6 +67,14 @@ class NotEligible(WorkflowError):
     code = "not_eligible"
 
 
+class OwnerFixed(WorkflowError):
+    code = "instance_workflow_owner_fixed"
+
+
+class OwnerNotPerson(WorkflowError):
+    code = "workflow_owner_not_person"
+
+
 class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 

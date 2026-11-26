@@ -1,5 +1,4 @@
 .record-bar {
-  --record-bar-height: 48px;
   view-transition-name: record-bar;
   display: flex;
   flex: none;

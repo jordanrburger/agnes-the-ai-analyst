@@ -1,19 +1,24 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from scripts.ci.actions_cost import (
+    LATEST_REPORT_FILE,
+    PRICING_VERSION,
     JobCache,
     JobCost,
     Run,
     aggregate,
     allocate_slots,
     billable_minutes,
+    iso,
     job_cost,
     pick_sample,
     run_rate,
     runner_rate,
     slack_payload,
+    stored_previous,
     suite_minutes_summary,
 )
 
@@ -50,6 +55,9 @@ def test_runner_rate_follows_the_labels():
     assert queued.self_hosted and queued.dollars == 0.0
     hosted = job_cost({**job, "labels": ["ubuntu-latest"], "runner_group_name": "GitHub Actions"})
     assert (hosted.dollars, hosted.self_hosted) == (11 * 0.006, False)
+    xcode = job_cost({**job, "labels": ["xcode-27"], "runner_group_name": "GitHub Actions"})
+    assert (xcode.dollars, xcode.self_hosted) == (11 * 0.062, False)
+    assert not job_cost({**job, "labels": ["xcode-27"]}).self_hosted
 
 
 def test_run_rate_scales_the_window_to_thirty_days():
@@ -98,6 +106,17 @@ def test_cached_runs_cost_no_requests_and_keep_full_weight(tmp_path):
     assert cached_ids <= {run.id for run in kept}
     assert len(kept) - 25 == 5
     assert weights[runs[0].stratum] == 5.0
+
+
+def test_figures_priced_under_older_rules_are_recomputed(tmp_path):
+    (tmp_path / "1-1.json").write_text('[["t", 10, 0.006, false]]', encoding="utf-8")
+    assert JobCache(tmp_path).get(1, 1) is None
+    stored = {"ended": iso(NOW), "days": 1, "dollars": 9.0, "runs": 1, "merged_prs": 1, "quality": {}, "sampled": False}
+    path = tmp_path / LATEST_REPORT_FILE.format(days=1)
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    assert stored_previous(tmp_path, 1, NOW) is None
+    path.write_text(json.dumps({**stored, "pricing_version": PRICING_VERSION}), encoding="utf-8")
+    assert stored_previous(tmp_path, 1, NOW)["dollars"] == 9.0
 
 
 def test_slack_message_is_red_over_budget_and_withheld_details_drop_job_names():

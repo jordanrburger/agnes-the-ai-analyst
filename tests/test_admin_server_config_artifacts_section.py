@@ -78,6 +78,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "follows",
         "engagement",
         "live_cursors",
+        "read_aloud",
         "handover",
         "mcp_fetch_tools",
         "readable_link",

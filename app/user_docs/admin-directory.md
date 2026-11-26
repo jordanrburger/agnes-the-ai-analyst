@@ -324,12 +324,12 @@ make the plan again.
 ### Refresh from a job
 
 A scheduled job refreshes one source with a token that can do nothing else. An
-admin mints a token for a [service account](/documentation/service-accounts)
-with the scope `directory-import:hr`:
-
-```bash
-agnes admin service-account token SERVICE_ACCOUNT --name nightly --scope directory-import:hr
-```
+admin mints a token for a [service account](/documentation/service-accounts) in
+its **Mint token** dialog: the kind **Directory import** and the source `hr`,
+picked from the sources the directory imports or typed as a new name. The token
+gets the scope `directory-import:hr`. The kind is there with
+`features.service_accounts_v2` on, and a token is minted only from your
+signed-in session in the browser, not from the CLI.
 
 The job runs, with that token:
 
@@ -595,7 +595,7 @@ carries in the import. Then grant the group access like any other group.
   so you can see who is missing.
 - A service account is never a member, even when it is paired with a person.
 - A unit group can't hold a right only a super admin grants: transcript
-  access, audit log access or memory domain curation. Who is in it is decided
+  access, audit log access, full data access or memory domain curation. Who is in it is decided
   by whoever edits the directory, so such a right would reach people no super
   admin chose. {{ brand }} refuses the grant with `unit_group_protected_right`,
   for super admins too; grant it to a group whose members you choose.

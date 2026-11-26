@@ -9,7 +9,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   override init() {
     super.init()
     AgnesAPI.removeStaleShareFiles()
+    Task { [drafts = model.commentDrafts] in drafts.prune() }
     UNUserNotificationCenter.current().delegate = self
+    UNUserNotificationCenter.current().setNotificationCategories(PushCategory.all)
   }
 
   func application(
@@ -34,20 +36,40 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   }
 
   nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
-    guard let payload = PushPayload(userInfo: notification.request.content.userInfo) else { return [] }
-    let shows = await MainActor.run { model.presentAlert(payload) }
-    return shows ? [.banner, .list, .sound] : []
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let payload = PushPayload(userInfo: notification.request.content.userInfo)
+    onMain {
+      let shows = payload.map { self.model.presentAlert($0) } ?? false
+      completionHandler(shows ? [.banner, .list, .sound] : [])
+    }
   }
 
   nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-  ) async {
-    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-      let payload = PushPayload(userInfo: response.notification.request.content.userInfo)
-    else { return }
-    await model.handleTap(payload)
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let content = response.notification.request.content
+    let deliveredAt = response.notification.date
+    let action = PushAction(identifier: response.actionIdentifier)
+    let payload = PushPayload(userInfo: content.userInfo)
+    onMain {
+      guard let action, let payload else { return completionHandler() }
+      if action == .remind {
+        Task { @MainActor in
+          await self.model.remind(payload, content: content, deliveredAt: deliveredAt)
+          completionHandler()
+        }
+      } else {
+        Task { @MainActor in await self.model.handleTap(payload, action: action) }
+        completionHandler()
+      }
+    }
+  }
+
+  private nonisolated func onMain(_ work: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async { MainActor.assumeIsolated(work) }
   }
 }
 
@@ -59,10 +81,13 @@ struct AgnesPhoneApp: App {
   var body: some Scene {
     WindowGroup {
       RootView()
+        .modifier(UniversalLinkHandling())
         .environment(delegate.model)
         .task { await delegate.model.restore() }
         .onChange(of: scenePhase, initial: true) { _, phase in
           delegate.model.sceneActive = phase == .active
+          if phase == .active { delegate.model.offline.enterForeground() }
+          if phase == .background { delegate.model.offline.enterBackground() }
         }
         .onChange(of: scenePhase) { _, phase in
           if phase == .active { Task { await delegate.model.didBecomeActive() } }

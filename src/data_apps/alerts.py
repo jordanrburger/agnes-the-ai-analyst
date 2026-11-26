@@ -92,9 +92,9 @@ def reason_key_of(detail: str) -> str:
 
 
 def enabled() -> bool:
-    from app.instance_config import get_data_app_owner_alerts_enabled
+    from src.repositories import use_pg
 
-    return get_data_app_owner_alerts_enabled()
+    return use_pg()
 
 
 def _repo() -> Any:

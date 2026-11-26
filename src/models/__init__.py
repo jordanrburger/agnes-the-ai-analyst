@@ -109,6 +109,7 @@ from src.models.chat_channels import (
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_card_facts import ChatCardFact
 from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -166,6 +167,7 @@ from src.models.graph_merge import (
     NodeMatchKeySource,
 )
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.fast_path_decisions import FastPathDecision
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
@@ -192,6 +194,7 @@ from src.models.source_access import (
 )
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
+from src.models.data_package_quality_reports import DataPackageQualityReport
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.monitoring import (
@@ -274,10 +277,12 @@ from src.models.misc import (
     TelegramLink,
 )
 from src.models.certified_queries import (
+    ArtifactCertifiedLock,
     ArtifactCertifiedQueryUsage,
     CertifiedQuery,
     CertifiedQueryCertification,
     CertifiedQueryCheck,
+    CertifiedQueryRecertificationNotice,
 )
 from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
@@ -340,6 +345,8 @@ from src.models.session_topics import (
 )
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
+from src.models.package_access_requests import PackageAccessRequest
+from src.models.embedding_serving import CorpusChunkVector, EmbeddingServing, KnowledgeRepositoryChunkVector
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import (
     SharepointConnectionState,
@@ -375,6 +382,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
+from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
@@ -665,6 +673,7 @@ __all__ = [
     "IssueComment",
     "IssueCommentAttachment",
     "HomeLayout",
+    "DataPackageQualityReport",
     "HomePin",
     "NavPin",
     "MonitoringDeliveryReceipt",
@@ -761,10 +770,12 @@ __all__ = [
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
+    "ArtifactCertifiedLock",
     "ArtifactCertifiedQueryUsage",
     "CertifiedQuery",
     "CertifiedQueryCertification",
     "CertifiedQueryCheck",
+    "CertifiedQueryRecertificationNotice",
     "MetricApproval",
     "MetricExecutionPolicy",
     "MetricOwner",
@@ -795,6 +806,10 @@ __all__ = [
     "SetupToken",
     "ShareRequest",
     "ConnectionAccessRequest",
+    "PackageAccessRequest",
+    "CorpusChunkVector",
+    "EmbeddingServing",
+    "KnowledgeRepositoryChunkVector",
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SharepointFactsDoc",
@@ -847,6 +862,8 @@ __all__ = [
     "WorkerLoadMinute",
     "WorkerRouteMinute",
     "ProductEventsState",
+    "ChatCardFact",
+    "FastPathDecision",
     "PushDelivery",
     "PushDevice",
     "AgentInstructionArtifact",
@@ -854,6 +871,7 @@ __all__ = [
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
     "UserAgentApprovalLevel",
+    "UserAgentListing",
     "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",

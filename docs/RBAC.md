@@ -142,7 +142,7 @@ table for the visibility half, and forks in two for the row half:
   make queryable — see
   [`observability.md`](observability.md#self-service-usage-data-the-agnes-usage-package).
 - **Full-surface admins** (a browser session, a regular PAT,
-  `agnes init --as-admin`) need no grant (god-mode short-circuit), so admin
+  `agnes init --as-admin`, the short-lived token `agnes auth elevate` adds) need no grant (god-mode short-circuit), so admin
   usage dashboards are unaffected.
 - **A narrowed admin credential** (`surface='stack'`: the PAT `agnes init` /
   `agnes login` mint by default, the web-chat sandbox, a Claude Desktop or
@@ -648,25 +648,20 @@ reach there; `get_accessible_ids`, the plugin leg and decision rights pass
 the user id and consult membership alone, as before) and the pause. Memory delivery
 (`src/corporate_memory/delivery.py::audience_for`), `StackResolver.stack`
 and the memory overview ask it as is, so a paused admin receives, browses
-and counts only their groups' memory domains, as since #4720. The paths the
-`admin_pause_covers_reads` rollout switch
-(`features.admin_pause_covers_reads`, off by default) still gates ask it
-with `rolling_out=True`, where the pause applies only while the switch is
-on: the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
+and counts only their groups' memory domains, as since #4720. So do the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
 `app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
 `_caller_is_unrestricted_admin`), the SharePoint document read scope, table
 visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
 then returns the stack-resolved list instead of the admin sentinel, and
 `get_accessible_ids`), the marketplace plugins knowledge search searches,
 decision rights (`src/company_decisions/rights.py::user_holds_rights`) and
-the owner-or-admin checks on collections. A paused admin is then filtered by
-every [table access policy](table-access-policies.md#the-admin-bypass) like
+the owner-or-admin checks on collections all ask it, so a paused admin is
+filtered by every [table access policy](table-access-policies.md#the-admin-bypass) like
 an analyst, the same way a `surface='stack'` PAT already is, sees only the
 tables, plugins and collections their groups reach, reads the usage tables
 and hidden data packages only as their groups allow, and
 `GET /api/me/effective-access` shows them that stack-resolved, filtered
-view. With the switch off those paths follow Admin membership and the
-credential surface alone, as before. `tests/test_admin_elevation.py`
+view. `tests/test_admin_elevation.py`
 ratchets the direct `is_user_admin` and `is_admin_bypass` calls under
 `app/` and `src/` to the modules that hold them today (`require_admin`,
 curation, the pause toggle, admin pages and actions), so a new read path
@@ -728,8 +723,7 @@ In collection mode `GET /api/me/effective-access` still names a file shared
 with the caller on its own, outside any collection they can open. Complete grant management needs
 a full-surface credential: a browser session (the `/admin/access` page), a
 regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
-reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
-on, or an admin who is not a super admin while super-admin mode is on) gets
+reach is narrowed anyway (a paused admin, or an admin who is not a super admin while super-admin mode is on) gets
 the same partial lists.
 
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
@@ -776,6 +770,46 @@ resource the admin holds no explicit grant for emits a deduplicated
 `god_mode_bypass` log line — the observability data for deciding where
 explicit grants should replace god-mode reliance.
 
+### Admin rights in a chat
+
+A chat sandbox's own credential (the replay identity the broker mints for the
+`agnes` CLI, and the token the `agnes-foundation` tools call the API with)
+carries the `admin_gate_closed` claim for a person's solo chat, so the chat
+acts without that person's admin rights: `require_admin` refuses it and the
+Admin god-mode on grants does not apply (ADR
+[0012](adr/0012-native-sandbox-foundation-mcp.md)). The one existing opening
+is a read-only admin route the broker replays under `chat_broker_admin_reads`.
+Co-sessions (participant intersection), agent sessions (`AgentPrincipal`) and
+channel threads never carry an admin identity at all. The embedded kai
+engine's tool token (`app/auth/run_identity.py`, `KAI_ENGINE`) carries no such
+claim, so a kai-engine chat's tools already act with the person's admin rights
+on the `stack` surface; nothing below changes that.
+
+The person's admin status is reported separately from the chat's: `GET
+/api/me` (`whoami`) and `server_info` carry `person_is_admin` beside
+`is_admin`, and a refusal of a chat credential whose person is an admin says
+the chat acts without their admin rights (`require_admin`, and
+`access_denied_detail` for a grant check such as Build apps) instead of "not
+enabled for your account".
+
+With the `chat_admin_reads` rollout switch on (needs `chat_broker_admin_reads`),
+`app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
+when all hold: the method is GET or HEAD; the token is a plain identity token
+(`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
+that session is the person's own single-person web chat (surface `web`, not a
+co-session, no channel thread, not delegated, not an action-mode or workflow
+step, its user is the token's subject, and no agent or the person's own
+unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
+this one function, so the CLI's replays and the tools' calls agree, and the
+`agnes-foundation` listing shows the admin tools marked read-only. The data
+surface stays `stack`. Any other method keeps the closure, so changes that need
+admin rights, including a grant check that only admin god-mode satisfies, are
+refused from a chat in every case: the chat's approval card is decided inside
+the sandbox, and a process the agent starts can reach the broker without it,
+so the card is not a server-side guarantee for an admin write. Each tool call
+writes `mcp.tool_call` with `params.chat_session_id`; a brokered CLI read
+writes its rows with `client_kind` `broker` and `params.broker_session_id`.
+
 ---
 
 ## Super admin mode
@@ -793,6 +827,9 @@ typed into it. Two things change, and nothing more:
    rights that only a super admin hands out. A content admin keeps seeing
    Agnes usage: sessions, turns, tokens, cost, tools, adoption, the
    leaderboard and issue reports.
+3. **Full data access** (reading past a table's row policy and a document's
+   SharePoint permission) is a third right a super admin hands out, and
+   nobody holds it without a grant. See [Full data access](#full-data-access).
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
@@ -881,6 +918,57 @@ open to every signed-in person with their own session or personal access
 token; an agent, a service account or a chat or MCP credential is refused. The
 `super_admin_required` refusals on the artifact routes carry a `hint` that
 points there.
+
+### Full data access
+
+`full_data_access` is a third `ResourceType` of the same kind as the two rights
+below (family *capability*, `offered_on_access=False`, a singleton), granted
+only by a super admin through `guard_right_grant`, and it makes its holders
+protected accounts like the other two. It differs in one way: **a super admin
+does not hold it implicitly**. A super admin can grant it, also to themselves;
+the grant row is the record, and granting is audited like the other rights.
+
+With super admin mode on, the row-policy and document bypass holds only for a
+person with the right (`app/auth/super_admin.py::holds_full_data_access`, read
+by `src/access_policy.py::is_admin_bypass`, which also decides the SharePoint
+document read scope). Every other admin is filtered by [table access
+policies](table-access-policies.md#the-admin-bypass) and by their own
+SharePoint permissions, like any user. The grant bypass is a separate decision
+and stays: through `admin_reach`, an admin still sees and manages every table
+and collection without a package grant, and still edits a policy. The paths
+that read rows past a policy need the right too: the five policy preview
+routes (`app/api/admin.py`), `POST /api/query/hybrid`, and the direct `bq.`,
+`sf.`, `kbc.` and `dbx.` paths of `/api/query`, where an admin without the
+right is refused a policied target with the `*_path_policied` reason, exactly
+like an analyst. The routes refuse with `403 full_data_access_required`
+(`app/auth/access.py::require_full_data_access`). With super admin mode off
+nothing changes: `Admin` keeps the bypass. Every audit row written while a
+request reads past a policy or a document permission carries
+`params.admin_bypass` naming the tables or collections
+(`src/audit_context.py::note_admin_bypass`), in either mode: the policied
+tables of a query, a direct `bq.`, `sf.`, `kbc.` or `dbx.` path, `POST
+/api/query/hybrid` and the five preview routes, and the collections a
+SharePoint document read, a tiered collection's audience classes or a file
+preview passed. A read with no request has no audit row to carry the mark: a
+workflow run owned by an admin reads past a policy unmarked, because
+`src/workflows/data_sources.py` runs the query outside a request. The catalog
+profile route (`GET /api/catalog/profile/{table}`) does not use the bypass: it
+withholds the statistics of a policied table from an admin as from anyone. The
+hard boundary needs super admin mode.
+
+`full_data_access` is held only through a group whose members an admin chose.
+`holds_full_data_access` counts a membership only when its `source` is `admin`,
+`super_admin` or `cli_break_glass`; a member a directory sync, a Keboola or
+Okta sync, an owned group's owner or provisioning wrote does not hold it, and a
+grant to a group that has an owner or such a member is refused with `409
+unit_group_protected_right` (`refuse_full_data_access_on_unchosen_group`). An
+everyone-scoped grant does not count. The two older rights are unchanged. A
+holder who is not an admin gets nothing from the right: the bypass needs
+`admin_reach` as well.
+
+An admin writes row policies, so an admin can widen their own slice; that is an
+explicit change with a revision and an audit row. For SharePoint in document
+mode the boundary is hard, since Agnes cannot change SharePoint permissions.
 
 ### The two rights
 

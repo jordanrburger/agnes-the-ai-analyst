@@ -68,6 +68,16 @@ struct MainTabView: View {
       }
     }
     .animation(.easeOut(duration: 0.2), value: app.notice)
+    .alert(
+      PhoneText.deviceCheckTitle,
+      isPresented: Binding(get: { app.blockedTap != nil }, set: { if !$0 { app.dismissBlockedTap() } }),
+      presenting: app.blockedTap
+    ) { tap in
+      Button(PhoneText.tryAgain) { Task { await app.retryBlockedTap(tap) } }
+      Button(PhoneText.cancel, role: .cancel) {}
+    } message: { _ in
+      Text(PhoneText.deviceCheckRefused)
+    }
     .sheet(isPresented: .constant(app.push.explainerVisible)) {
       PushExplainerView()
         .interactiveDismissDisabled()
@@ -76,13 +86,18 @@ struct MainTabView: View {
       SignInView(notice: nil, adding: true)
     }
     .task { await probe() }
+    .onServerReturn {
+      loader?.serverReturned()
+      app.outbox.reconnected()
+      Task { await probe() }
+    }
   }
 
   private func probe() async {
     guard let api = app.api else { return }
     if loader == nil { loader = CoverLoader(api: api) }
     async let artifactState = FeatureState.probe {
-      _ = try await api.artifacts(scope: .all, query: "", offset: 0, limit: 1)
+      _ = try await api.artifacts(ArtifactQuery(), offset: 0, limit: 1)
     }
     async let appState = FeatureState.probe {
       _ = try await api.dataApps(scope: .mine, query: "")

@@ -1,5 +1,5 @@
 import type { JsonValue } from '../../api/chatFrames'
-import { textingStyleOn, writtenStatus } from './textingStyle'
+import { writtenStatus } from './textingStyle'
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   Bash: 'Running a command',
@@ -24,7 +24,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   fact_neighbors: 'Following related topics',
   fact_edges: 'Following related topics',
   fact_claims: 'Reading the evidence',
-  delegate_to_agent: 'Handing this to another agent',
+  delegate_to_agent: 'Asking another agent',
 }
 
 const BASH_COMMAND_LABELS: readonly (readonly [string, string])[] = [
@@ -55,6 +55,7 @@ const STEP_PAST: Readonly<Record<string, string>> = {
   Sampling: 'Sampled',
   Copying: 'Copied',
   Handing: 'Handed',
+  Asking: 'Asked',
   Buying: 'Bought',
   Browsing: 'Browsed',
   Syncing: 'Synced',
@@ -271,10 +272,7 @@ export const stepLabels = (tool: string, args: Record<string, JsonValue>): StepL
   const definition = DEFINITION_LOOKUPS[bareName(tool)]
   if (definition) return definition
   const settled = settledLabels(tool, args)
-  const written =
-    DESCRIBED_TOOLS.has(plainToolName(tool)) && textingStyleOn()
-      ? writtenStatus(args['description'])
-      : ''
+  const written = DESCRIBED_TOOLS.has(plainToolName(tool)) ? writtenStatus(args['description']) : ''
   return written ? { ...settled, present: written } : settled
 }
 

@@ -1096,6 +1096,15 @@ the instance last pulled changes and the last error (cleared by the next
 success), and warns while that error stands; the support bundle and
 `agnes doctor` carry the same.
 
+Every call this instance makes to the support intake, the `changes` pull
+included, carries `X-Agnes-Build: <build_tag>`, the value `/api/version`
+reports as `build_tag`, so the support intake knows which build an instance it
+cannot reach runs. The header is left out when the tag is empty, `unknown` or
+not a plain tag (up to 100 letters, digits, `.`, `_` or `-`, starting with a
+letter or digit). It is a header rather than a
+field so that a support intake that does not read it ignores it, and
+`contract_version` stays 1.
+
 ## Issue connectors
 
 An Issue Connector files reports and comments from a chat or ticketing tool's
@@ -1184,6 +1193,10 @@ waiting on its reporter, the hold stays active (state `solved`, with an
 for your reply**. With `escalate`, the hold ends and routes the report, and a
 body reaches them as **New reply**. While held, a connector sees `responder`
 null and the held responder under `answer`.
+
+The connector can add follow-up answers to a report it answered with a body
+(`POST /followups`). Each is stored like the first answer and, while the hold
+is `solved`, restarts the seven working days below.
 
 While a hold is `solved`, the reporter's or a participant's reply decides, in
 the comment's own transaction. A reply through a connector with a `verdict`

@@ -23,6 +23,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatSession, Surface, validate_chat_session_id
+from src.repositories.ticket_pg import _insert_ticket, _revoke_session_tickets
 
 
 class RunnerOwnerClaim:
@@ -49,6 +50,27 @@ class RunnerOwnerClaim:
         if found and retirement:
             self._retiring_ref = (session_id, expected)
         return found
+
+    def issue_tickets(
+        self, session_id: str, expected: tuple[str, int, int], scopes: dict[str, str], *, replace: bool
+    ) -> dict[str, str] | None:
+        if not self.lock_ref(session_id, expected):
+            return None
+        owner = self._conn.execute(
+            sa.text(
+                "SELECT 1 FROM chat_owner WHERE chat_id = :id AND owner_gateway = :owner "
+                "AND generation = :generation AND lease_expires_at > clock_timestamp() "
+                "AND quiesce_generation IS NULL"
+            ),
+            {"id": session_id, "owner": self._owner_gateway, "generation": self._owner_generation},
+        ).first()
+        if owner is None:
+            return None
+        if replace:
+            _revoke_session_tickets(self._conn, session_id)
+        tickets = {key: _insert_ticket(self._conn, session_id, scope) for key, scope in scopes.items()}
+        self._transaction.commit()
+        return tickets
 
     def commit_retirement_intent(self) -> bool:
         if self._retiring_ref is None:
@@ -901,6 +923,16 @@ class ChatSessionPgRepository:
                 sa.text(
                     "SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND knowledge_repository_touched_at IS NOT NULL"
                 ),
+                {"ids": list(chat_ids)},
+            ).all()
+        return {row[0] for row in rows}
+
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if not chat_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND private_since IS NOT NULL"),
                 {"ids": list(chat_ids)},
             ).all()
         return {row[0] for row in rows}

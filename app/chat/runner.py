@@ -40,7 +40,8 @@ import sys
 import time
 import traceback
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, astuple, dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -207,11 +208,14 @@ APPROVAL_DECISIONS = ("allow", "allow_session", "deny")
 #: Denies like a timeout but carries an actionable message instead of
 #: "the user denied this action".
 UNATTENDED = "unattended"
+SUPERSEDED = "superseded"
 
 #: Total budget for winding the stream down after the idle watchdog
 #: interrupts a wedged turn. Bounds how long the user waits before their
 #: next message is served.
 _WEDGE_DRAIN_SECONDS = 5.0
+
+_CLI_MESSAGE_MAX_BYTES = 64 * 1024 * 1024
 
 # ── MCP tool approval routing ────────────────────────────────────────────
 #
@@ -278,6 +282,8 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_logs",
         "data_app_query_cost",
         "data_app_view_read",
+        "data_app_action_read",
+        "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
         "data_app_readiness",
@@ -310,6 +316,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
         "connection_offer",
+        "package_access_offer",
         "connections_list",
         "workflow_run_offer",
         "agent_settings_get",
@@ -428,6 +435,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_logs",
         "data_app_query_cost",
         "data_app_view_read",
+        "data_app_action_read",
+        "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
         "data_app_readiness",
@@ -568,17 +577,66 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
 
 _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
+_OUTSIDE_TEXT_ENV = "AGNES_OUTSIDE_TEXT"
+_OUTSIDE_TEXT_REFUSAL = (
+    "This run was started by text from outside Agnes (a webhook or an artifact watch), so it can read and "
+    "report to its owner but cannot do this. Tell the owner in your report what you wanted to do and why."
+)
+_OUTSIDE_TEXT_WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
+_OUTSIDE_TEXT_REFUSED_BUILTINS = frozenset(
+    {
+        "PushNotification",
+        "SendMessage",
+        "DesignSync",
+        "Workflow",
+        "CronCreate",
+        "CronDelete",
+    }
+)
+_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES = ("wallet_", "apify_")
+_OUTSIDE_TEXT_EGRESS_TOOLS = frozenset({"my_secret_test"})
+_OUTSIDE_TEXT_REPORTING_TOOLS = frozenset(
+    {"post_to_conversation", "task_continue", "task_wait", "agent_task_list", "ask_contact"}
+)
+
+
+def _outside_text_active() -> bool:
+    return os.environ.get(_OUTSIDE_TEXT_ENV, "").strip() == "1"
+
+
+def _outside_text_may_run_unasked(tool_name: str) -> bool:
+    bare = tool_name.rsplit("__", 1)[-1]
+    if bare in _OUTSIDE_TEXT_REPORTING_TOOLS:
+        return True
+    if bare.startswith(_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES) or bare in _OUTSIDE_TEXT_EGRESS_TOOLS:
+        return False
+    return bare.endswith(("_get", "_list"))
+
+
+def _outside_text_refuses(tool_name: str) -> bool:
+    if not _outside_text_active():
+        return False
+    if tool_name in _OUTSIDE_TEXT_WEB_TOOLS or tool_name in _OUTSIDE_TEXT_REFUSED_BUILTINS:
+        return True
+    parts = tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp":
+        return False
+    server = parts[1]
+    if server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME):
+        return False
+    return True
+
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset(
-        {
-            _AGNES_MCP_SERVER_NAME,
-            _FOUNDATION_MCP_SERVER_NAME,
-            "agnes-delegation",
-            _WALLET_MCP_SERVER_NAME,
-            _BROWSER_MCP_SERVER_NAME,
-        }
-    )
+    names = {
+        _AGNES_MCP_SERVER_NAME,
+        _FOUNDATION_MCP_SERVER_NAME,
+        "agnes-delegation",
+        _WALLET_MCP_SERVER_NAME,
+    }
+    if _browser_active():
+        names.add(_BROWSER_MCP_SERVER_NAME)
+    return frozenset(names)
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:
@@ -733,8 +791,6 @@ _BROWSER_HELD_MESSAGE = (
 
 
 async def _browser_held() -> bool:
-    if _screens_active():
-        return False
     computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
     server = os.environ.get("AGNES_SERVER", "").strip()
     if not computer_id or not server:
@@ -751,9 +807,14 @@ async def _browser_held() -> bool:
     if resp.status_code != 200:
         return False
     try:
-        return bool(resp.json().get("held"))
+        body = resp.json()
     except ValueError:
         return False
+    if not body.get("held"):
+        return False
+    if _screens_active():
+        return body.get("held_profile") == _profile_key()
+    return True
 
 
 def _browser_active() -> bool:
@@ -958,7 +1019,7 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     closed here: the gate is the only thing standing between the model and
     a write it decided to make on its own.
     """
-    if _AUTO_APPROVAL_SHADOWED_BY:
+    if _AUTO_APPROVAL_SHADOWED_BY or _outside_text_refuses(tool_name):
         return False
     if tool_name in _NATIVE_READ_ONLY_WALLET_TOOLS:
         return True
@@ -1006,7 +1067,7 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+    return not _AUTO_APPROVAL_SHADOWED_BY and not _outside_text_active() and tool_name in _MANDATE_AUTHORIZED_TOOLS
 
 
 _POSTING_TOOLS = frozenset(
@@ -1047,7 +1108,9 @@ _POSTING_TOOLS = frozenset(
 
 
 def _posting_tool_ungated(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
+    if _AUTO_APPROVAL_SHADOWED_BY or tool_name not in _POSTING_TOOLS:
+        return False
+    return not _outside_text_active() or _outside_text_may_run_unasked(tool_name)
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -1733,6 +1796,21 @@ class _ApprovalRequest:
     arguments: dict | None = None
 
 
+def _approval_copies() -> dict[str, _ApprovalCopy]:
+    return {"command": _COMMAND_COPY, "mcp": _MCP_COPY, "unknown": _UNKNOWN_COPY, "plan": _PLAN_COPY}
+
+
+def approval_record(req: _ApprovalRequest) -> dict:
+    copy = next((name for name, value in _approval_copies().items() if astuple(value) == astuple(req.copy)), "unknown")
+    return {**asdict(req), "copy": copy}
+
+
+def approval_from_record(record: dict) -> _ApprovalRequest:
+    copies = _approval_copies()
+    fields = {key: record[key] for key in _ApprovalRequest.__dataclass_fields__ if key in record and key != "copy"}
+    return _ApprovalRequest(**fields, copy=copies.get(str(record.get("copy")), _UNKNOWN_COPY))
+
+
 class ApprovalGate:
     """In-process PreToolUse gate that makes the workspace hook's ``ask``
     verdicts real in cloud chat.
@@ -1801,6 +1879,7 @@ class ApprovalGate:
         self._changes: dict[str, str] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
+        self.defer: Callable[[_ApprovalRequest, dict], None] | None = None
 
     def run_file_hook(self, payload: dict) -> dict:
         """Run the workspace PreToolUse hook; ``{}`` (no opinion) on any
@@ -1919,6 +1998,8 @@ class ApprovalGate:
         is short because every arm is one class's whole policy; the shared
         parts (the file hook, the round-trip) are the two helpers below.
         """
+        if _outside_text_refuses(tool_name):
+            return _hook_output("deny", _OUTSIDE_TEXT_REFUSAL)
         gate = classify_tool(tool_name)
         match gate:
             case ToolGate.UNGATED | ToolGate.ELSEWHERE:
@@ -2170,12 +2251,7 @@ class ApprovalGate:
             return _hook_output("allow", "approved by user for this session")
         # Every outcome template sees the same fields, so a new class
         # cannot find one of them missing.
-        fields = {
-            "reason": req.reason,
-            "prefix": f"{req.reason} — " if req.reason else "",
-            "seconds": int(self.timeout_seconds),
-            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
-        }
+        fields = self._fields(req)
         if not self._enabled:
             # No longer reachable via the surface: the gate is armed
             # everywhere and "nobody can answer this" is decided per
@@ -2224,6 +2300,11 @@ class ApprovalGate:
         for optional in ("command_cut", "plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
+        if self.defer is not None:
+            del frame["timeout_seconds"]
+            frame["durable"] = True
+            self.defer(req, frame)
+            return _hook_output("ask", req.reason)
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
         # what makes the request answerable: once it leaves this process the
         # answer can come back at any moment, and `resolve()` drops a decision
@@ -2263,6 +2344,32 @@ class ApprovalGate:
             # fires again, so a genuinely stuck tool hangs the session for
             # good (review finding on #1145).
             self._pending.pop(request_id, None)
+        return self._settle(req, request_id, outcome)
+
+    def _fields(self, req: _ApprovalRequest) -> dict:
+        return {
+            "reason": req.reason,
+            "prefix": f"{req.reason} — " if req.reason else "",
+            "seconds": int(self.timeout_seconds),
+            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
+        }
+
+    def settle(
+        self,
+        req: _ApprovalRequest,
+        request_id: str,
+        decision: str,
+        change: str = "",
+        *,
+        resolved: list[dict] | None = None,
+    ) -> dict:
+        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED, "timeout") else "deny"
+        if outcome == "deny" and change.strip():
+            self._changes[request_id] = change.strip()[:PLAN_CHANGE_MAX_CHARS]
+        return self._settle(req, request_id, outcome, resolved)
+
+    def _settle(self, req: _ApprovalRequest, request_id: str, outcome: str, resolved: list[dict] | None = None) -> dict:
+        fields = self._fields(req)
         if outcome == "allow_session" and not req.session_key:
             # This class remembers nothing (a plan sets no key), so
             # "allowed for session" would be a promise about the next call
@@ -2271,7 +2378,11 @@ class ApprovalGate:
             # happened, before the frame clients render and the transcript's
             # tool row is stamped from (Devin review on #2724).
             outcome = "allow"
-        self._emit(_resolved_frame(request_id, outcome, req.tool_use_id))
+        resolution = _resolved_frame(request_id, outcome, req.tool_use_id)
+        if resolved is None:
+            self._emit(resolution)
+        else:
+            resolved.append(resolution)
         if outcome in ("allow", "allow_session"):
             if self.stop_signal is not None:
                 self.stop_signal.record_human_response()
@@ -3028,7 +3139,8 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
 
     import httpx
 
-    url = f"{server.rstrip('/')}/api/v1/agents/{urllib.parse.quote(agent_slug, safe='')}/delegate"
+    segment = urllib.parse.quote(agent_slug.replace("/", "-"), safe="")
+    url = f"{server.rstrip('/')}/api/v1/agents/{segment}/delegate"
     # Bound generously under `_DELEGATION_TIMEOUT_S` (`app/chat/manager.py`,
     # 180s) — the manager's own wait for B's turn is the tighter,
     # authoritative bound, so this client timeout only needs to comfortably
@@ -3038,7 +3150,7 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
     timeout = httpx.Timeout(connect=15.0, read=200.0, write=30.0, pool=15.0)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json={"message": message})
+            resp = await client.post(url, json={"message": message, "agent": agent_slug})
         resp.raise_for_status()
         result = resp.json()
         return result if isinstance(result, dict) else {"status": "denied", "reason": "bad_response"}
@@ -3054,7 +3166,9 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
 
 _DELEGATE_TO_AGENT_DESCRIPTION = (
     "Delegate this request to another Agnes agent you are permitted to run, "
-    "identified by its slug. The delegate answers under YOUR CALLER's own "
+    "named in `agent_slug` by its name, slug or id. When no single agent matches, "
+    "the answer lists the agents you can use in `candidates` and the attempt does "
+    "not count: delegate again with one of their ids. The delegate answers under YOUR CALLER's own "
     "data access (never yours) and returns control to you once it answers. "
     "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
     "at most once per turn."
@@ -4706,6 +4820,14 @@ async def _real_agent_loop(
     }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
+    if _outside_text_active():
+        options_kwargs["disallowed_tools"] = sorted(
+            {
+                *options_kwargs.get("disallowed_tools", []),
+                *_OUTSIDE_TEXT_WEB_TOOLS,
+                *_OUTSIDE_TEXT_REFUSED_BUILTINS,
+            }
+        )
     spawn_model = os.environ.get(RUNNER_MODEL_ENV, "").strip() or None
     if spawn_model is not None:
         options_kwargs["model"] = spawn_model
@@ -4799,6 +4921,9 @@ async def _real_agent_loop(
 
     if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
         options_kwargs["extra_args"] = {"name": "Agnes chat"}
+
+    if "max_buffer_size" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["max_buffer_size"] = _CLI_MESSAGE_MAX_BYTES
 
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded
@@ -6031,7 +6156,14 @@ async def amain() -> None:
                 ),
             )
         except Exception as exc:
-            _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})
+            _emit(
+                {
+                    "type": "error",
+                    "kind": "runner_exception",
+                    "message": str(exc),
+                    "exception_type": type(exc).__name__,
+                }
+            )
             raise
 
 

@@ -262,15 +262,8 @@ def test_an_update_of_an_existing_item_targets_it(store):
     assert items.get("mem_1", reader=MemoryReader.organisation())["revision"] == 1
 
 
-@pytest.mark.parametrize("recovery", [False, True])
-def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, recovery):
-    from app import switches
-
+def test_an_update_that_repeats_the_item_is_not_proposed(store):
     signals, proposals, items = store
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: recovery if name == "memory_check_recovery" else real(name)
-    )
     items.create_item(
         item_id="mem_1",
         title="definition of bench",
@@ -297,7 +290,7 @@ def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, rec
         )
     )
     filed = proposals.list(reader=MemoryReader.organisation())
-    assert (len(filed), stats["same_as_item"]) == ((0, 1) if recovery else (1, 0))
+    assert (len(filed), stats["same_as_item"]) == (0, 1)
 
 
 def test_a_hallucinated_target_becomes_a_reviewable_create(store):
@@ -859,6 +852,9 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
     from src.corporate_memory.overlay import build_overlay
     from src.corporate_memory.scope import MemoryReader as Reader
 
+    from src.repositories import users_repo
+
+    users_repo().create(id="alpha_user", email="alpha_user@test.com", name="alpha_user")
     scope = f"group:{two_groups['Alpha']}"
     item = {"id": "mem_a", "status": "active", "scope": scope, "domain_ids": ["md_alpha"]}
     audience = check_audience({"scope": scope, "domain_ids": ["md_alpha"]}, domain_ids=frozenset({"md_alpha"}))
@@ -882,14 +878,6 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
     assert wanted <= {row["id"] for row in select_items(audience, overlay=overlay)}
     other = DeliveryAudience(reader=Reader.member((two_groups["Beta"],)), domain_ids=domains)
     assert not wanted & {row["id"] for row in select_items(other, overlay=overlay)}
-
-
-def test_a_group_scoped_proposal_stays_uncheckable_while_the_switch_is_off(store):
-    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, check_audience, not_checkable_reason
-
-    payload = {"scope": "group:g1", "domain_ids": ["md_finance"]}
-    assert check_audience(payload, domain_ids=frozenset({"md_finance"})) is None
-    assert not_checkable_reason(payload) == AUDIENCE_NOT_CHECKABLE
 
 
 def test_a_group_author_cannot_automatically_change_what_everyone_receives(store, two_groups):
@@ -971,9 +959,9 @@ def test_each_group_finds_its_own_open_proposal_of_the_same_statement(store, two
 
 
 def test_a_deleted_group_is_no_longer_checkable(store, two_groups):
-    from src.corporate_memory.check_sessions import AUDIENCE_NOT_CHECKABLE, not_checkable_reason
+    from src.corporate_memory.check_sessions import AUDIENCE_GROUP_UNAVAILABLE, not_checkable_reason
 
-    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_NOT_CHECKABLE
+    assert not_checkable_reason({"scope": "group:no_such_group"}) == AUDIENCE_GROUP_UNAVAILABLE
 
 
 def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(store, two_groups):
@@ -1058,17 +1046,24 @@ def test_a_team_lesson_reaches_only_its_authors_one_group(store, team_groups):
     assert not admits(DeliveryAudience(reader=Reader.member((team_groups["Support"],)), domain_ids=domains), item)
 
 
-def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automatic_approval(store, team_groups):
-    from src.corporate_memory.policy import policy_decision
+def test_a_team_lesson_from_an_author_in_several_groups_waits_unless_one_group_holds_its_domain(
+    store, team_groups, pg_engine_with_schema, monkeypatch
+):
+    import sqlalchemy as sa
 
-    signals, proposals, _ = store
-    several, alone = "Escalations go to the duty lead.", "Tickets close after a week."
+    from src.corporate_memory import review
+    from src.corporate_memory.policy import policy_decision
+    from src.repositories import resource_grants_repo
+
+    signals, proposals, items = store
+    several, alone, picked = "Escalations go to the duty lead.", "Tickets close after a week.", "Quotes need sign-off."
     _capture(signals, "c1", [_team(0, several, "multi_user")])
     _capture(signals, "c2", [_team(0, alone, "lone_user")])
-    _run(Scripted(_create(several), _create(alone)))
+    _capture(signals, "c3", [_team(0, picked, "multi_user")])
+    _run(Scripted(_create(several), _create(alone), {**_create(picked), "domain_ids": ["md_sales"]}))
 
     lessons = _lessons(proposals)
-    held, everyone = lessons[several]["payload"], lessons[alone]["payload"]
+    held, everyone, kept = lessons[several]["payload"], lessons[alone]["payload"], lessons[picked]["payload"]
     assert held["scope"] == everyone["scope"] == "all"
     assert held["scope_held"] is True
     assert held["team_hint_choices"] == [
@@ -1076,9 +1071,29 @@ def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automat
         {"id": team_groups["Support"], "name": "Support"},
     ]
     assert not {"scope_held", "team_hint_choices", "team_hint_group"} & set(everyone)
+    assert kept["scope"] == f"group:{team_groups['Sales']}" and "scope_held" not in kept
+    assert kept["team_hint_group"]["rule"] == "domain_group" and kept["team_hint_group"]["reason"]
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
     assert policy_decision({**lessons[several], "status": "verified", "support_distinct_users": 5}, config) == "review"
     assert policy_decision({**lessons[alone], "status": "verified", "support_distinct_users": 5}, config) == "auto"
+    assert policy_decision({**lessons[picked], "status": "verified"}, config) == "auto"
+    _capture(signals, "c4", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["attached"] == 1
+    review.decide(lessons[picked]["id"], decision="reject", actor_id=None, note="not ours")
+    _capture(signals, "c5", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["matched_rejected"] == 1
+
+    resource_grants_repo().ensure_grant(team_groups["Support"], "memory_domain", "md_finance")
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET status = 'verified' WHERE id = :id"),
+            {"id": lessons[several]["id"]},
+        )
+    monkeypatch.setattr(review, "get_memory_config", lambda: {"enabled": True, **config})
+    monkeypatch.setitem(review._sweep_cursor, "after", None)
+    assert review.sweep_verified()["applied"] == 0
+    rechecked = proposals.get(lessons[several]["id"], reader=MemoryReader.organisation())
+    assert rechecked["status"] == "drafted" and rechecked["payload"]["scope"] == f"group:{team_groups['Support']}"
 
 
 def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(store, team_groups):
@@ -1115,6 +1130,7 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     assert lesson["payload"]["scope"] == "all" and "scope_held" not in lesson["payload"]
     assert lesson["payload"]["team_hinted_evidence"] == [["chat", "c2"]]
     assert (lesson["support_distinct_users"], counted_support(lesson)) == (2, 1)
+    assert counted_support({**lesson, "payload": {**lesson["payload"], "scope": "group:g"}}) == 2
     assert policy_decision({**lesson, "status": "verified"}, config) == "review"
     withdrawn = {**lesson, "evidence": [{**e, "withdrawn_at": T0} for e in lesson["evidence"]]}
     assert counted_support(withdrawn) == 0
@@ -1249,3 +1265,13 @@ def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, 
     assert lesson["payload"]["defined_terms"] == [DEFINITIONS_UNREADABLE]
     config = {"approval_policy": "auto", "min_distinct_users": 1}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+
+
+def test_one_improvement_run_at_a_time_holds_a_conversation(store):
+    signals, _proposals, _items = store
+    with signals.conversation_claim(source="chat", thread_id="t1") as first:
+        with signals.conversation_claim(source="chat", thread_id="t1") as second:
+            with signals.conversation_claim(source="chat", thread_id="t2") as other:
+                assert (first, second, other) == (True, False, True)
+    with signals.conversation_claim(source="chat", thread_id="t1") as again:
+        assert again

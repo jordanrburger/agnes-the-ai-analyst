@@ -13,13 +13,9 @@ from src.content_systems.render import MAX_SKILL_MD_BYTES
 from src.store_guardrails.content_system_check import carries_payload
 
 
-# 50 KB total payload cap. Larger bundles are truncated with a marker so
-# the model knows it didn't see everything.
-MAX_REVIEW_BYTES = 50 * 1024
-PER_FILE_HEAD_BYTES = 8 * 1024
+MAX_REVIEW_BYTES = 256 * 1024
+PER_FILE_HEAD_BYTES = 64 * 1024
 CONTENT_SYSTEM_FILE_HEAD_BYTES = MAX_SKILL_MD_BYTES
-LARGE_MAX_REVIEW_BYTES = 256 * 1024
-LARGE_PER_FILE_HEAD_BYTES = 64 * 1024
 MAX_REVIEWED_FILE_BYTES = 256 * 1024
 
 # Marker the pipeline inserts wherever it clipped oversized content.
@@ -298,7 +294,6 @@ def build_review_payload(
     name: str,
     version: str,
     description: str | None,
-    large: bool = False,
     platform_tools: list[tuple[str, str]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Assemble the user-content prompt sent alongside SYSTEM_PROMPT.
@@ -338,9 +333,10 @@ def build_review_payload(
 
     parts: List[str] = list(header)
     used = sum(len(p) for p in parts)
-    budget = LARGE_MAX_REVIEW_BYTES if large else MAX_REVIEW_BYTES
-    file_head = LARGE_PER_FILE_HEAD_BYTES if large else PER_FILE_HEAD_BYTES
-    head_bytes = max(CONTENT_SYSTEM_FILE_HEAD_BYTES, file_head) if carries_payload(plugin_dir) else file_head
+    budget = MAX_REVIEW_BYTES
+    head_bytes = (
+        max(CONTENT_SYSTEM_FILE_HEAD_BYTES, PER_FILE_HEAD_BYTES) if carries_payload(plugin_dir) else PER_FILE_HEAD_BYTES
+    )
     truncated = False
     files, oversized = _ranked_text_files(plugin_dir)
     coverage: dict[str, Any] = {
@@ -378,18 +374,11 @@ def build_review_payload(
         if len(body) > head_bytes:
             coverage["clipped_files"].append(rel)
 
-    if truncated and large:
+    if truncated:
         parts.append(
             f"\n{PIPELINE_TRUNCATION_PREFIX} {len(files) - index} more files "
             "omitted by the review pipeline to fit the review budget. This is "
             "not a finding and does not raise risk_level.]\n"
-        )
-    elif truncated:
-        parts.append(
-            f"\n{PIPELINE_TRUNCATION_PREFIX} additional files omitted by the "
-            "review pipeline to fit the review budget. If a file you need to "
-            "inspect was not shown, return risk_level=medium and call out "
-            "which area you couldn't fully review.]\n"
         )
 
     parts.append("\n</bundle>\n")

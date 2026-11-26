@@ -28,6 +28,8 @@ GUARDED: dict[str, tuple[str, str]] = {
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
     "finalize_version": (SERVICE, "ArtifactsService._write_version"),
+    "put_certified_lock": (SERVICE, "ArtifactsService._apply_certified_locks"),
+    "delete_certified_locks": (SERVICE, "ArtifactsService._apply_certified_locks"),
 }
 
 

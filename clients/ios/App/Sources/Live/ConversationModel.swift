@@ -28,7 +28,10 @@ final class ConversationModel {
   let readTarget: AgentThreadTarget
 
   private(set) var items: [TranscriptItem] = []
-  private(set) var connection: Connection = .idle
+  private(set) var connection: Connection = .idle {
+    didSet { if connection == .connected { patience.answered() } }
+  }
+  private(set) var patience = ServerPatience()
   private(set) var turnRunning = false
   private(set) var nextCursor: String?
   private(set) var loadingEarlier = false
@@ -50,6 +53,7 @@ final class ConversationModel {
   @ObservationIgnored private let onRead: (String, Int) -> Void
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
   @ObservationIgnored private let drafts: DraftStore?
+  @ObservationIgnored private let pause: @Sendable (TimeInterval) async -> Void
   @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
@@ -60,6 +64,7 @@ final class ConversationModel {
   @ObservationIgnored private var flushTask: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var failedAttempts = 0
+  @ObservationIgnored private var awayFor: TimeInterval?
   @ObservationIgnored private var active = false
   @ObservationIgnored private var reconcileOnIdleReady = false
   @ObservationIgnored private var turnOpID: String?
@@ -72,8 +77,10 @@ final class ConversationModel {
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
-    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil
+    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil,
+    pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
   ) {
+    self.pause = pause
     self.sessionID = sessionID
     self.readTarget = readTarget
     self.api = api
@@ -247,6 +254,81 @@ final class ConversationModel {
       frame: .object([
         "type": .string("question_answer"), "request_id": .string(requestID), "dismissed": .bool(true),
       ]))
+  }
+
+  enum CardSearch: Equatable, Sendable {
+    case found
+    case missing
+    case unknown
+  }
+
+  static let maxSearchPages = 10
+  static let searchTicks = 100
+  static let retryTicks = 30
+  static let maxRetryTicks = 600
+  static let replayTicks = 15
+
+  func locateCard(
+    _ requestID: String,
+    tick: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 100_000_000) }
+  ) async -> CardSearch {
+    func present() -> Bool { items.card(requestID: requestID) != nil }
+    return await Self.locate(
+      present: present, ready: { self.loaded && self.connection == .connected },
+      search: {
+        await Self.searchPages(
+          present: present, cursor: { self.nextCursor },
+          load: {
+            var waited = 0
+            while self.loadingEarlier, waited < Self.searchTicks {
+              waited += 1
+              await tick()
+            }
+            await self.loadEarlier()
+          })
+      }, tick: tick)
+  }
+
+  static func locate(
+    present: () -> Bool, ready: () -> Bool, search: () async -> CardSearch, tick: () async -> Void
+  ) async -> CardSearch {
+    var pause = retryTicks
+    while !Task.isCancelled {
+      if present() { return .found }
+      guard ready() else {
+        pause = retryTicks
+        await tick()
+        continue
+      }
+      var waited = 0
+      while !present(), ready(), waited < replayTicks, !Task.isCancelled {
+        waited += 1
+        await tick()
+      }
+      guard present() || ready() else { continue }
+      let outcome = await search()
+      if outcome == .found || (outcome == .missing && ready()) { return outcome }
+      waited = 0
+      while !present(), ready(), waited < pause, !Task.isCancelled {
+        waited += 1
+        await tick()
+      }
+      pause = min(pause * 2, maxRetryTicks)
+    }
+    return .unknown
+  }
+
+  static func searchPages(
+    present: () -> Bool, cursor: () -> String?, load: () async -> Void
+  ) async -> CardSearch {
+    var pages = 0
+    while !present(), let before = cursor(), pages < maxSearchPages {
+      guard !Task.isCancelled else { return .unknown }
+      await load()
+      pages += 1
+      if !present(), cursor() == before { return .unknown }
+    }
+    return present() ? .found : .missing
   }
 
   func loadEarlier() async {
@@ -583,11 +665,25 @@ final class ConversationModel {
     failedAttempts += 1
     connection = failedAttempts > Self.reconnectDelays.count ? .offline : .reconnecting
     let delay = immediate ? 0 : Self.reconnectDelays[min(failedAttempts - 1, Self.reconnectDelays.count - 1)]
+    let away = awayFor
+    awayFor = nil
     reconnectTask = Task {
-      if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+      if let away {
+        await pause(away)
+      } else if delay > 0 {
+        try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+      }
       guard !Task.isCancelled, current == generation, active else { return }
+      if let away { patience.waited(away) }
       await recover()
     }
+  }
+
+  func serverReturned() {
+    guard active, !halted, reconnectTask != nil else { return }
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    Task { await recover() }
   }
 
   private func closeSocket() {
@@ -638,8 +734,10 @@ final class ConversationModel {
 
   @discardableResult
   private func handleFailure(_ error: Error) -> Bool {
-    guard let apiError = error as? APIError else {
-      loadError = APIError.transport(error.localizedDescription).userMessage
+    let apiError = error as? APIError ?? .transport(error.localizedDescription)
+    awayFor = halted ? nil : patience.refused(apiError)
+    guard error is APIError else {
+      loadError = apiError.userMessage
       return true
     }
     switch apiError {

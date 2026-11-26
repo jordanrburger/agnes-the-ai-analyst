@@ -293,7 +293,7 @@ title 200 characters, note 500 characters.
 |---|---|---|---|
 | `artifact_data` | `agnes artifact data ID` | `GET /api/artifacts/{id}/data` | readers (SQL shown to Editors) |
 | `artifact_refresh` | `agnes artifact data ID --refresh` | `POST /api/artifacts/{id}/data/refresh` | Editors, `shared` mode |
-| `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
+| `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot] [--lock NAME] [--unlock NAME]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
 | `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |
 
 How to use them: the `artifact-live-data` skill.
@@ -364,6 +364,7 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
 | `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
 | `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |
+| `admin_artifacts_data_approvals` | `agnes admin artifacts data-approvals [--artifact ID] [--user USER] [--state valid\|not_valid]` | `GET /api/admin/artifact-data-approvals` |
 | `admin_artifacts_reassign` | `agnes admin artifacts reassign --from USER --to USER [--artifact ID ...]` | `POST /api/admin/artifacts/reassign` |
 | `admin_artifacts_audience` | `agnes admin artifacts audience SERVICE_ACCOUNT_ID [--groups a,b \| --clear]` | `GET` / `PUT /api/admin/service-accounts/{id}/artifact-audience` |
 | `admin_artifacts_code_review` | `agnes admin artifacts code-review ARTIFACT_ID --approve\|--revoke --reason TEXT` | `POST /api/admin/artifacts/{id}/code-review` |

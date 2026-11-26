@@ -266,11 +266,6 @@
       "count": 2,
       "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
     },
-    "features/agents-list/AgentDetail.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
-    },
     "features/agents-list/AgentLookDialog.tsx": {
       "kind": "debt",
       "count": 2,
@@ -1595,6 +1590,10 @@
       "kind": "not-a-page",
       "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
     },
+    "features/agents-list/SharedAgentsDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside the Shared with you dialog; it ends when the dialog closes."
+    },
     "features/agents-list/TopicTree.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1812,6 +1811,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/workflows/editor/BindingsSection.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the recipients of one field inside the workflow step's side panel; the term ends when the panel closes, and the workflow page keeps its own URL."
     },
     "routes/admin/adoption.tsx": {
       "kind": "debt",

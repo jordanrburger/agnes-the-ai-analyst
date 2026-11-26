@@ -66,6 +66,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true
 - [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
 - [`workflows.md`](workflows.md) — declarative workflows stored as Artifacts: the language, the action contracts, the validator, and the data-model rules (identity, approvals, receipts, budget, lifecycle) behind the `agent_workflows` switch
+- [`document-sources.md`](document-sources.md) — the contract for a connector that hands over documents (Confluence, a wiki, a file share): what it implements, what the shared runner does, and what stays open
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`sharepoint-purview-labels.md`](sharepoint-purview-labels.md) — keeping SharePoint files out by Purview sensitivity label: settings, the audit-first pilot, and the command or query that proves each acceptance criterion
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md) — empirical reference: what the Graph delta feeds (drive, folder, list, sites) report for every content and permission action, what they hide, how to reconcile, and the SharePoint permission model (principals, roles, layers)
@@ -83,6 +84,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-group-sources.md`](auth-group-sources.md) — Okta and Microsoft Entra ID group sources: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md) — uploading files vs. registering a live source
+- [`admin/better-search-setup.md`](admin/better-search-setup.md) — set up better search on an instance: model server host, `search.*` settings, the API key, the switch, how to check it and turn it off
 - [`agents.md`](agents.md) — running agents unattended: inbound webhook triggers (GitHub, Linear, signed scripts)
 - [`agent-recipes/announcement-drafting-agent.md`](agent-recipes/announcement-drafting-agent.md) — recipe: a Slack-routed, CMS-drafting autonomous agent from Agnes primitives
 - [`agent-recipes/autonomous-coding-agent.md`](agent-recipes/autonomous-coding-agent.md) — recipe: a ticket-to-pull-request coding agent with its own credentials, signed tracker triggers, unattended approvals and an execution profile

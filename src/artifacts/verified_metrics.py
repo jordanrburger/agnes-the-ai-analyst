@@ -229,6 +229,7 @@ def _projection(
         "certified_by_email": None,
         "check_health": None,
         "last_check_at": None,
+        "missing_columns": None,
         "data_as_of": evidence.get("data_as_of"),
         "expires_at": evidence.get("expires_at"),
         "checked_at": now.isoformat(),
@@ -245,7 +246,7 @@ def evaluate(
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
-    verification = _evaluate(query, row=row, has_object=has_object, now=now, loaded=loaded)
+    verification = _evaluate(query, mode=mode, row=row, has_object=has_object, now=now, loaded=loaded)
     verification["data_mode"] = mode
     return verification
 
@@ -253,13 +254,14 @@ def evaluate(
 def _evaluate(
     query: Query | None,
     *,
+    mode: str,
     row: dict[str, Any] | None,
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     if query is not None and query.certified is not None:
-        return certified_entries.evaluate(query, row=row, has_object=has_object, now=now)
+        return certified_entries.evaluate(query, row=row, has_object=has_object, now=now, mode=mode)
     if query is None or query.metric is None:
         return _projection(query, "unverified", SQL_ENTRY, now)
     row = row or {}

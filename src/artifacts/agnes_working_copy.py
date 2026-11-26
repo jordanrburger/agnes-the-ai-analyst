@@ -49,6 +49,16 @@ class AgnesWorkingCopies:
             actor=actor, artifact_id=artifact_id, revision=revision, content=content
         )
 
+    def has_changes(self, *, actor: Any, artifact_id: str) -> bool:
+        from src.repositories import artifact_html_working_copies_repo
+
+        copies = artifact_html_working_copies_repo()
+        html = copies.get(artifact_id, self.html._owner(actor))
+        if html is not None:
+            return html_copies.differs_from_start(html, copies.list_revisions(html["id"]))
+        markdown = self.markdown.pending(actor, artifact_id)
+        return markdown is not None and self.markdown.markdown_at(markdown, 0) != str(markdown["markdown"])
+
     def apply(self, *, actor: Any, artifact_id: str, **kwargs: Any) -> dict:
         return self.backend(actor, artifact_id).apply(actor=actor, artifact_id=artifact_id, **kwargs)
 

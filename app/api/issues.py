@@ -533,7 +533,8 @@ class IssueComment(BaseModel):
     pending_attachments: list[IssueAttachmentRef] = []
     via: IssueCommentVia | None = Field(default=None, description="Set when an Issue Connector posted the comment.")
     automated: bool = Field(
-        default=False, description="True for the answer-first connector's automated answer to the report."
+        default=False,
+        description="True for the answer-first connector's automated answer to the report or a follow-up answer.",
     )
 
 
@@ -861,12 +862,12 @@ def _surface(request: Request) -> str:
 
 def _public_base_url(request: Request) -> str:
     try:
-        from app.instance_config import get_value
+        from app.instance_config import get_public_link_base
 
-        configured = str(get_value("server", "public_url", default="") or "").strip()
+        configured = get_public_link_base()
     except Exception:  # noqa: BLE001 - a missing/broken config must not fail the mirror
         configured = ""
-    return configured.rstrip("/") or str(request.base_url).rstrip("/")
+    return configured or str(request.base_url).rstrip("/")
 
 
 def _reporter(user: Any) -> tuple[str, str | None]:
@@ -896,10 +897,12 @@ def _reporter(user: Any) -> tuple[str, str | None]:
             raise _err(403, "reporter_unidentified", "This credential has no user identity to file a report under.")
         return uid, user.get("email")
 
-    from app.auth.session_principal import AgentPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return (user.caller_user_id or user.owner_user_id, user.caller_email or user.owner_email)
+    if isinstance(user, ChannelAnswerPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
     raise _err(
         403,
         "reporter_unidentified",
@@ -1435,10 +1438,11 @@ async def create_issue(
     page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     screenshot = await _chat_screenshot(request, user, body.screenshot_file) if body.screenshot_file else None
+    base_url = await run_in_threadpool(_public_base_url, request)
     row = file_report(
         repo,
         background,
-        base_url=_public_base_url(request),
+        base_url=base_url,
         expect_screenshot=bool(body.expect_screenshot),
         title=title,
         body=_clean(body.body),

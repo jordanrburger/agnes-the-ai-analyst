@@ -140,6 +140,7 @@ class _Breaker:
 @dataclass(frozen=True)
 class _Guard:
     breaker: _Breaker
+    endpoint: str
     threshold: int
     pause: float
     counts_timeouts: bool
@@ -271,6 +272,7 @@ class _Call:
         self._worker: _Worker | None = None
         self._guard = guard
         self._recorded = False
+        self._counted = False
         self.closed = False
         self.started_at = time.monotonic()
         self.finished_at: float | None = None
@@ -290,17 +292,27 @@ class _Call:
 
     def failed(self, error: str, *, timeout: bool = False) -> None:
         guard = self._guard
-        if guard is None or (timeout and not guard.counts_timeouts):
+        if guard is None:
             return
+        clipped = timeout and not guard.counts_timeouts
         with self._lock:
-            if self._recorded:
-                return
-            self._recorded = True
-        guard.breaker.failed(error, guard.threshold, guard.pause)
+            count = guard.closes and not self._counted
+            self._counted = self._counted or count
+            record = not clipped and not self._recorded
+            self._recorded = self._recorded or record
+        if record:
+            guard.breaker.failed(error, guard.threshold, guard.pause)
+        if count:
+            _count_call(guard.endpoint, "timeout" if timeout else "error")
 
     def succeeded(self) -> None:
         if self._guard is not None and self._guard.closes:
             self._guard.breaker.ok(self.finished_at, self._guard.threshold)
+            _count_call(self._guard.endpoint, "ok")
+
+    def rejected(self) -> None:
+        if self._guard is not None and self._guard.closes:
+            _count_call(self._guard.endpoint, "error")
 
     def release_claim(self) -> None:
         guard = self._guard
@@ -420,19 +432,44 @@ def _positive_int(default: int, *keys: str) -> int:
     return value if value > 0 else default
 
 
-def _builtin_config() -> EmbeddingsConfig | None:
-    from src.ingest.embeddings import EMBED_DIM, embedding_extra_installed, embedding_model_name
+def builtin_config_for(model_key: str) -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import BUILTIN_MODELS, embedding_extra_installed
 
     if not embedding_extra_installed():
         return None
+    name, dimensions = BUILTIN_MODELS[model_key]
     return EmbeddingsConfig(
         url="",
-        model=embedding_model_name(),
-        dimensions=EMBED_DIM,
+        model=name,
+        dimensions=dimensions,
         timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
         batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
         revision=_text("embeddings", "model_revision"),
     )
+
+
+def _builtin_config() -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import builtin_model_key
+
+    return builtin_config_for(builtin_model_key())
+
+
+def target_builtin_config() -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import serving_model_key, target_model_key, transition_enabled
+
+    if not transition_enabled():
+        return None
+    target = target_model_key()
+    return None if target == serving_model_key() else builtin_config_for(target)
+
+
+def builtin_key_of_fingerprint(fingerprint: str) -> str | None:
+    from src.ingest.embeddings import BUILTIN_MODELS
+
+    parts = fingerprint.split("|")
+    if len(parts) < 3 or parts[2] != BUILTIN:
+        return None
+    return next((key for key, (name, _) in BUILTIN_MODELS.items() if name == parts[0]), None)
 
 
 def half_set(part: str) -> bool:
@@ -440,9 +477,13 @@ def half_set(part: str) -> bool:
 
 
 def embeddings_config() -> EmbeddingsConfig | None:
-    url, model = _text("embeddings", "url"), _text("embeddings", "model")
-    if not url and not model:
+    if not _text("embeddings", "url") and not _text("embeddings", "model"):
         return _builtin_config()
+    return endpoint_embeddings_config()
+
+
+def endpoint_embeddings_config() -> EmbeddingsConfig | None:
+    url, model = _text("embeddings", "url"), _text("embeddings", "model")
     if not url or not model:
         return None
     return EmbeddingsConfig(
@@ -596,6 +637,9 @@ class PendingCall:
     def succeeded(self) -> None:
         self._call.succeeded()
 
+    def rejected(self) -> None:
+        self._call.rejected()
+
     def cancel(self) -> None:
         if self._cancelled or self._future.done():
             self._call.close()
@@ -642,23 +686,39 @@ def breaker_close(url: str) -> None:
     _breaker(url).ok()
 
 
-def _guard(url: str, deadline: float, mode: str, allowance: float | None) -> _Guard | None:
+def _count_call(endpoint: str, result: str) -> None:
+    from app.observability.metrics import record_search_model_call
+
+    record_search_model_call(endpoint, result)
+
+
+def _guard(url: str, deadline: float, mode: str, allowance: float | None, endpoint: str) -> _Guard | None:
     if mode == INDEX:
         return None
     breaker = _breaker(url)
     pause = float(breaker_pause_seconds())
-    claimed = breaker.admit(pause) if mode == SEARCH else None
+    try:
+        claimed = breaker.admit(pause) if mode == SEARCH else None
+    except SearchModelUnavailable:
+        if mode == SEARCH:
+            _count_call(endpoint, "paused")
+        raise
     counts = allowance is None or deadline - time.monotonic() >= BREAKER_UNCLIPPED * allowance
-    return _Guard(breaker, breaker_failures(), pause, counts, mode == SEARCH, claimed)
+    return _Guard(breaker, endpoint, breaker_failures(), pause, counts, mode == SEARCH, claimed)
 
 
 def _start(
-    url: str, body: dict[str, Any], deadline: float, mode: str = INDEX, allowance: float | None = None
+    url: str,
+    body: dict[str, Any],
+    deadline: float,
+    mode: str = INDEX,
+    allowance: float | None = None,
+    endpoint: str = "",
 ) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
     _require_allowed(url)
-    guard = _guard(url, deadline, mode, allowance)
+    guard = _guard(url, deadline, mode, allowance, endpoint)
     try:
         headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
         key = _api_key()
@@ -681,10 +741,16 @@ def _checked(
     deadline: float,
     mode: str,
     allowance: float,
+    endpoint: str,
     parse: Callable[[Any], Any],
 ) -> Any:
-    pending = _start(url, body, deadline, mode, allowance)
-    value = parse(pending.result(deadline))
+    pending = _start(url, body, deadline, mode, allowance, endpoint)
+    payload = pending.result(deadline)
+    try:
+        value = parse(payload)
+    except SearchModelError:
+        pending.rejected()
+        raise
     pending.succeeded()
     return value
 
@@ -709,10 +775,11 @@ def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[fl
     return vectors
 
 
-def _builtin_vectors(texts: list[str]) -> list[list[float]]:
-    from src.ingest.embeddings import embed_texts
+def _builtin_vectors(texts: list[str], model_name: str | None = None) -> list[list[float]]:
+    from src.ingest.embeddings import BUILTIN_MODELS, embed_builtin_texts
 
-    vectors = embed_texts(texts)
+    key = next((k for k, (name, _) in BUILTIN_MODELS.items() if name == model_name), None)
+    vectors = embed_builtin_texts(texts, key)
     if vectors is None:
         raise SearchModelError("the built-in embedding model is unavailable")
     return vectors
@@ -726,7 +793,7 @@ def embed(
     for start in range(0, len(texts), config.batch):
         batch = texts[start : start + config.batch]
         if config.builtin:
-            payload: Any = _builtin_vectors(batch)
+            payload: Any = _builtin_vectors(batch, config.model)
         else:
             end = time.monotonic() + budget
             payload = _post(
@@ -738,13 +805,14 @@ def embed(
 
 def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) -> list[float]:
     if config.builtin:
-        return _builtin_vectors([text])[0]
+        return _builtin_vectors([text], config.model)[0]
     return _checked(
         config.url,
         {"model": config.model, "input": [text]},
         time.monotonic() + timeout_s,
         PROBE,
         timeout_s,
+        "embeddings",
         lambda payload: _parse(payload, 1)[0],
     )
 
@@ -756,7 +824,12 @@ class PendingEmbedding:
         self._deadline = deadline
 
     def result(self) -> list[float]:
-        [vector] = _vectors(self._config, self._call.result(self._deadline), 1)
+        payload = self._call.result(self._deadline)
+        try:
+            [vector] = _vectors(self._config, payload, 1)
+        except SearchModelError:
+            self._call.rejected()
+            raise
         self._call.succeeded()
         return vector
 
@@ -808,7 +881,9 @@ def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) 
     end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
     if config.builtin:
         return PendingEmbedding(config, _start_builtin(text, end), end)
-    pending = _start(config.url, {"model": config.model, "input": [text]}, end, SEARCH, config.timeout_ms / 1000)
+    pending = _start(
+        config.url, {"model": config.model, "input": [text]}, end, SEARCH, config.timeout_ms / 1000, "embeddings"
+    )
     return PendingEmbedding(config, pending, end)
 
 
@@ -826,6 +901,7 @@ def rerank(
         min(deadline, time.monotonic() + config.timeout_ms / 1000),
         PROBE if probe else SEARCH,
         config.timeout_ms / 1000,
+        "reranker",
         lambda payload: _scores(payload, len(documents)),
     )
 

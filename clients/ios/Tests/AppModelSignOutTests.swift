@@ -52,17 +52,32 @@ final class FakePendingStore: PendingUnregisterStoring {
 }
 
 final class HangingTeardown: @unchecked Sendable {
-  private(set) var calls = 0
+  private let lock = NSLock()
+  private var started = 0
   private var continuation: CheckedContinuation<Bool, Never>?
+  private var early: Bool?
+
+  var calls: Int { lock.withLock { started } }
 
   func run() async -> Bool {
-    calls += 1
-    return await withCheckedContinuation { continuation = $0 }
+    await withCheckedContinuation { waiting in
+      let answer = lock.withLock { () -> Bool? in
+        started += 1
+        defer { early = nil }
+        if early == nil { continuation = waiting }
+        return early
+      }
+      if let answer { waiting.resume(returning: answer) }
+    }
   }
 
   func finish(_ confirmed: Bool) {
-    continuation?.resume(returning: confirmed)
-    continuation = nil
+    let waiting = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+      if continuation == nil { early = confirmed }
+      defer { continuation = nil }
+      return continuation
+    }
+    waiting?.resume(returning: confirmed)
   }
 }
 

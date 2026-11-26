@@ -18,11 +18,17 @@ Open **Settings → Notifications** and find **Agent approvals**. There are thre
 - **Everything.** No cards, including for runs nobody is
   watching.
 
+Your admin sets the highest of these that people may choose on your instance. By default it is
+**Everything except critical**, so **Everything** is offered only where the admin allows it. Settings
+shows only the choices your admin allows. If you chose a level that is now above the limit, the limit
+applies instead, and your choice comes back if the admin raises the limit again.
+
 Some actions always ask, whatever you choose:
 
 - deleting an agent,
 - sharing something with everyone, or making it public,
 - removing the password from a public link,
+- sending or scheduling a Slack message through a Slack connection,
 - plans the agent wants you to approve before it starts.
 
 Only a person answers a card. An agent, or a script it runs, cannot answer its own cards: the card
@@ -31,6 +37,11 @@ waits for you.
 Agnes checks the first two on the server too. If an agent tries to share with everyone or make
 something public from a script, without your OK on a card for that step, Agnes refuses it and the
 agent has to ask you. Your own sharing in the web app is not affected.
+
+The server also checks Slack sends and scheduled messages. Each one needs your approval
+in the active chat for the exact text and destination. A saved tool approval cannot
+replace that decision. Agnes sends using your own Slack connection. If the full text
+and destination do not fit on the card, shorten the message and try again.
 
 Spending more than an agent's wallet budget is refused by the wallet itself. Raise the budget
 first if you want the purchase to go through.

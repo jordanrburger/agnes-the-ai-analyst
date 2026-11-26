@@ -184,8 +184,10 @@ def _start_version_test(
     definition = version.get("definition") or {}
     test_input = _test_input(definition, input_value, False)
     report = readiness(artifact_id, version_number, probe=True)
-    if report.blocking_count or not report.checks or report.digest is None or report.authority_epoch is None:
-        count = report.blocking_count or 1
+    simulated = sum(1 for check in report.checks if check.code == "app_not_runnable" and check.status == "red")
+    blocking = report.blocking_count - simulated
+    if blocking or not report.checks or report.digest is None or report.authority_epoch is None:
+        count = blocking or 1
         raise RunRefused(
             "not_ready",
             f"version {version_number} is not ready to test: its readiness check lists {count} "

@@ -53,8 +53,8 @@ def _corpora(rows: Sequence[dict]) -> list[dict]:
     return corpora
 
 
-def _in_scope(rows: Sequence[dict], interactive_only: bool) -> list[dict]:
-    return [r for r in rows if r["interactive"]] if interactive_only else list(rows)
+def _in_scope(rows: Sequence[dict]) -> list[dict]:
+    return [r for r in rows if r["interactive"]]
 
 
 def _counted(rows: Sequence[dict], corpora: Sequence[dict]) -> list[dict]:
@@ -114,10 +114,9 @@ def _impact_by_node(rows: Sequence[dict], level: str) -> dict[str, dict]:
     return by_node
 
 
-def node_impact(*, since: datetime, until: datetime, interactive_only: bool = False) -> dict[str, dict]:
+def node_impact(*, since: datetime, until: datetime) -> dict[str, dict]:
     rows = _in_scope(
-        session_taxonomy_repo().conversation_outcomes(since=since, until=until, window_on="conversation_start"),
-        interactive_only,
+        session_taxonomy_repo().conversation_outcomes(since=since, until=until, window_on="conversation_start")
     )
     counted = _counted(rows, _corpora(rows))
     return {node_id: entry for level in LEVELS for node_id, entry in _impact_by_node(counted, level).items()}
@@ -210,21 +209,19 @@ def _honest(body: dict, rows: Sequence[dict], *, findings_on: bool) -> dict:
     return body
 
 
-def compute_impact(
-    days: int, now: datetime, *, honest: bool = False, findings_on: bool = False, interactive_only: bool = False
-) -> dict:
+def compute_impact(days: int, now: datetime, *, findings_on: bool = False) -> dict:
     since = now - timedelta(days=days)
     counts = improvement_proposals_repo().impact_counts(since=since, until=now, reader=MemoryReader.organisation())
     has_topics = session_topics_repo().active_run() is not None
     taxonomy = session_taxonomy_repo()
-    every = _in_scope(taxonomy.conversation_outcomes(since=since, until=now), interactive_only)
+    every = _in_scope(taxonomy.conversation_outcomes(since=since, until=now))
     corpora = _corpora(every)
     rows = _counted(every, corpora)
     attributed = [r for r in rows if r["attributed"]]
     nodes = {n["id"]: n for n in taxonomy.nodes(statuses=LIVE_STATUSES)}
     body = {
         "days": days,
-        "interactive_only": interactive_only,
+        "interactive_only": True,
         "corpora": corpora,
         "proposals_created": counts["created"],
         "proposals_open": counts["open"],
@@ -246,4 +243,4 @@ def compute_impact(
         "categories": _ranked(rows, "category", nodes),
         "themes": _ranked(rows, "theme", nodes),
     }
-    return _honest(body, rows, findings_on=findings_on) if honest else body
+    return _honest(body, rows, findings_on=findings_on)

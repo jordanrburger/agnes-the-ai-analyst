@@ -213,6 +213,211 @@ class TestDataAppSecretsSmoke:
 
 
 @pytest.mark.pg_only
+class TestDataPackageQualityReportSmoke:
+    def test_report_is_stored_shown_and_removed(self, seeded_app_both, registered_table_both, monkeypatch):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        table_id = registered_table_both["table_id"]
+        pkg = c.post("/api/admin/data-packages", json={"slug": "quality-smoke", "name": "Quality"}, headers=h)
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        assert c.post(f"/api/admin/data-packages/{pkg_id}/tables", json={"table_id": table_id}, headers=h).is_success
+        doc = {
+            "schema": "quality-report/v1",
+            "source": {"name": "Example Score", "url": "javascript:alert(1)"},
+            "score": {"value": 87.6, "max": 100},
+            "grade": {"label": "Good", "tone": "good"},
+            "notices": [{"severity": "warning", "label": "Held", "text": "No glossary"}],
+            "tables": [{"table_id": table_id, "score": {"value": 94, "max": 100}}, {"table_id": "not-in-package"}],
+            "findings": [{"text": "Docs disagree with the data", "link": "https://example.org/f"}],
+            "measured_at": "2026-11-05T06:00:00Z",
+        }
+        url = f"/api/admin/data-packages/{pkg_id}/quality-report"
+        put = c.put(url, json=doc, headers=h)
+        assert put.status_code == 200, put.text
+        stored = put.json()["quality_report"]
+        assert stored["source"]["url"] is None
+        assert [t["table_id"] for t in stored["tables"]] == [table_id]
+        assert stored["findings"] == [{"text": "Docs disagree with the data", "link": "https://example.org/f"}]
+        older = c.put(url, json={**doc, "measured_at": "2026-11-01T06:00:00Z"}, headers=h)
+        assert older.status_code == 409
+        bad = c.put(url, json={k: v for k, v in doc.items() if k != "schema"}, headers=h)
+        assert bad.status_code == 422 and "schema" in bad.text
+        assert c.put(url, json=doc, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        assert c.put(url, json={**doc, "findings": ["plain text"]}, headers=h).status_code == 422
+        nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
+        assert nan.status_code == 422 and "score" in nan.text
+        assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
+        from app import switches
+        from app.api.stack_views import package_detail_payload
+
+        hidden = c.get("/api/data-packages/quality-smoke/detail", headers=h).json()
+        assert hidden["quality_report"] is None and hidden["quality_reports_shown"] is False
+        assert package_detail_payload(pkg_id)["quality"] is None
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "package_quality_report" or real(name))
+        detail = c.get("/api/data-packages/quality-smoke/detail", headers=h)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}
+        assert detail.json()["quality_reports_shown"] is True
+        assert package_detail_payload(pkg_id)["quality"]["notice"]["label"] == "Held"
+        assert c.delete(url, headers=h).status_code == 204
+        assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
+
+
+@pytest.mark.pg_only
+class TestPackageAccessRequestsSmoke:
+    def _setup(self, s, registered_table_both, destination, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from src.repositories import table_registry_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        c, h = s["client"], _admin_headers(s)
+        table_id = registered_table_both["table_id"]
+        policy = "SELECT * FROM smoke_orders WHERE list_contains($user_groups, 'finance')"
+        table_registry_repo().set_access_policy(table_id, policy, None, "admin1")
+        pkg = c.post("/api/admin/data-packages", json={"slug": "orders-pkg", "name": "Orders"}, headers=h).json()
+        assert c.post(f"/api/admin/data-packages/{pkg['id']}/tables", json={"table_id": table_id}, headers=h).is_success
+        readers = c.post("/api/admin/groups", json={"name": "readers"}, headers=h).json()["id"]
+        assert c.post(f"/api/admin/groups/{readers}/members", json={"email": "analyst@test.com"}, headers=h).is_success
+        grant = {"group_id": readers, "resource_type": "data_package", "resource_id": pkg["id"]}
+        assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 201
+        sections = {
+            "features": {"package_access_requests": True},
+            "access_policies": {"enabled": True},
+            "access_requests": {
+                "destination": destination,
+                "url_template": "https://tickets.example.org/new?package={package}&slug={package_slug}&table={table}&who={user_email}&why={reason}",
+                "webhook_url": "https://hooks.example.org/access",
+            },
+        }
+        assert c.post("/api/admin/server-config", json={"sections": sections}, headers=h).status_code == 200
+        monkeypatch.setattr("app.services.package_access_requests.time.sleep", lambda _s: None)
+        return c, h, pkg, table_id
+
+    def _detail(self, c, s):
+        r = c.get("/api/data-packages/orders-pkg/detail", headers=_analyst_headers(s))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_url_destination_opens_the_filled_https_address(self, seeded_app_both, registered_table_both, monkeypatch):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "url", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        assert self._detail(c, seeded_app_both)["tables"][0]["access"]["state"] == "no_access"
+        url = "/api/data-packages/orders-pkg/access-requests"
+        assert c.post(url, json={"tables": ["not-a-table"]}, headers=a).status_code == 422
+        made = c.post(url, json={"tables": [table_id], "reason": "need it & more"}, headers=a)
+        assert made.status_code == 200, made.text
+        body = made.json()
+        assert body["created"] is True and body["request"]["status"] == "opened"
+        assert body["url"] == (
+            "https://tickets.example.org/new?package=Orders&slug=orders-pkg&table="
+            f"{table_id}&who=analyst%40test.com&why=need%20it%20%26%20more"
+        )
+        pat = c.post("/auth/tokens", json={"name": "cli"}, headers=a)
+        assert pat.status_code in (200, 201), pat.text
+        token_headers = {"Authorization": f"Bearer {pat.json()['token']}"}
+        assert c.post(url, json={"tables": [table_id]}, headers=token_headers).status_code == 403
+        again = c.post(url, json={"tables": [table_id]}, headers=a).json()
+        assert again["created"] is False and again["request"]["id"] == body["request"]["id"]
+        assert self._detail(c, seeded_app_both)["tables"][0]["access_request"]["status"] == "opened"
+        bad = {"access_requests": {"url_template": "http://tickets.example.org/{table}"}}
+        assert c.post("/api/admin/server-config", json={"sections": bad}, headers=h).status_code == 422
+
+    def test_webhook_destination_signs_retries_and_decision_never_grants(
+        self, seeded_app_both, registered_table_both, monkeypatch
+    ):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "webhook", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        url = "/api/data-packages/orders-pkg/access-requests"
+        assert (
+            c.put("/api/admin/access-requests/webhook-secret", json={"value": "s" * 24}, headers=h).status_code == 204
+        )
+        sent = []
+
+        def fake_post(target, secret, payload, timeout_s=None):
+            sent.append((target, secret, payload))
+            if len(sent) < 3:
+                raise OSError("down")
+            return 200, b'{"request_id": "REQ-7", "status_url": "https://tickets.example.org/REQ-7"}'
+
+        monkeypatch.setattr("app.chat.webhook_delivery.post_signed_for_answer", fake_post)
+        made = c.post(url, json={"tables": [table_id], "reason": "quarter close"}, headers=a)
+        assert made.status_code == 200, made.text
+        assert len(sent) == 3 and sent[0][0] == "https://hooks.example.org/access" and sent[0][1] == "s" * 24
+        assert set(sent[0][2]) == {"package_id", "tables", "user", "reason", "requested_at"}
+        assert sent[0][2]["user"] == "analyst@test.com" and sent[0][2]["tables"] == [table_id]
+        assert made.json()["request"]["receiver_request_id"] == "REQ-7"
+        assert made.json()["request"]["status_url"] == "https://tickets.example.org/REQ-7"
+        shown = self._detail(c, seeded_app_both)["tables"][0]["access_request"]
+        assert shown["status"] == "pending" and shown["receiver_request_id"] == "REQ-7"
+
+        decision = "/api/admin/data-packages/access-requests/decision"
+        assert c.post(decision, json={"request_id": "REQ-7", "decision": "declined"}, headers=a).status_code == 403
+        done = c.post(decision, json={"request_id": "REQ-7", "decision": "declined", "note": "Ask finance"}, headers=h)
+        assert done.status_code == 200, done.text
+        detail = self._detail(c, seeded_app_both)["tables"][0]
+        assert detail["access"]["state"] == "no_access"
+        assert (
+            detail["access_request"]["status"] == "declined"
+            and detail["access_request"]["decision_note"] == "Ask finance"
+        )
+        assert c.post(decision, json={"request_id": "REQ-7", "decision": "approved"}, headers=h).status_code == 409
+        again = c.post(url, json={"tables": [table_id]}, headers=a)
+        assert again.status_code == 200, again.text
+        assert again.json()["created"] is True and len(again.json()["requests"]) == 1
+
+    def test_failed_delivery_is_readable_and_access_clears_the_request(
+        self, seeded_app_both, registered_table_both, monkeypatch
+    ):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "webhook", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        c.put("/api/admin/access-requests/webhook-secret", json={"value": "s" * 24}, headers=h)
+        url = "/api/data-packages/orders-pkg/access-requests"
+
+        def refused(target, secret, payload, timeout_s=None):
+            raise ValueError("refused")
+
+        monkeypatch.setattr("app.chat.webhook_delivery.post_signed_for_answer", refused)
+        failed = c.post(url, json={"tables": [table_id]}, headers=a)
+        assert failed.status_code == 502 and failed.json()["detail"]["code"] == "access_request_delivery_failed"
+        assert self._detail(c, seeded_app_both)["tables"][0]["access_request"] is None
+
+        monkeypatch.setattr(
+            "app.chat.webhook_delivery.post_signed_for_answer", lambda *args, **kw: (200, b'{"request_id": "R-1"}')
+        )
+        assert c.post(url, json={"tables": [table_id]}, headers=a).status_code == 200
+        group = c.post("/api/admin/groups", json={"name": "finance"}, headers=h).json()["id"]
+        member = c.post(f"/api/admin/groups/{group}/members", json={"email": "analyst@test.com"}, headers=h)
+        assert member.status_code == 201, member.text
+        cleared = self._detail(c, seeded_app_both)["tables"][0]
+        assert cleared["access"] is None and cleared["access_request"] is None
+
+    def test_off_shows_nothing_and_the_right_is_refused_for_everyone(
+        self, seeded_app_both, registered_table_both, monkeypatch
+    ):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "off", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        detail = self._detail(c, seeded_app_both)
+        assert detail["request_access"] is None and detail["tables"][0]["access_request"] is None
+        off = c.post("/api/data-packages/orders-pkg/access-requests", json={"tables": [table_id]}, headers=a)
+        assert off.status_code == 404 and off.json()["detail"]["code"] == "access_requests_off"
+        everyone = next(g["id"] for g in c.get("/api/admin/groups", headers=h).json() if g["name"] == "Everyone")
+        grant = {
+            "group_id": everyone,
+            "resource_type": "data_package_access_decision",
+            "resource_id": "data_package_access_decision",
+        }
+        assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 422
+        own = c.post("/api/admin/groups", json={"name": "approvers"}, headers=h).json()["id"]
+        assert c.post("/api/admin/grants", json={**grant, "group_id": own}, headers=h).status_code == 201
+        assert (
+            c.post("/api/admin/grants", json={**grant, "group_id": own, "scope": "everyone"}, headers=h).status_code
+            == 422
+        )
+
+
+@pytest.mark.pg_only
 class TestDataAppLabelsSmoke:
     def test_label_round_trip_and_filter(self, seeded_app_both, monkeypatch):
         from app import instance_config
@@ -220,7 +425,6 @@ class TestDataAppLabelsSmoke:
 
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         instance_config._instance_config = None
-        monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: True)
         try:
             data_apps_repo().create(slug="labelled", name="Labelled", owner_user_id="admin1")
             data_apps_repo().create(slug="plain", name="Plain", owner_user_id="admin1")
@@ -239,10 +443,6 @@ class TestDataAppLabelsSmoke:
             assert listed["plain"]["my_labels"] == []
             only = c.get("/api/data-apps", params={"label": "OPS"}, headers=h).json()
             assert [a["slug"] for a in only] == ["labelled"]
-            monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: False)
-            off = c.put("/api/data-apps/labelled/labels", json={"add": ["a"]}, headers=h)
-            assert off.status_code == 404 and off.json()["detail"] == "data_app_labels_disabled"
-            assert all(a.get("my_labels") is None for a in c.get("/api/data-apps", headers=h).json())
         finally:
             instance_config._instance_config = None
 
@@ -372,7 +572,6 @@ class TestDataAppTrashSmoke:
 
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         instance_config._instance_config = None
-        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         try:
             binned = data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
             data_apps_repo().create_draft(parent_app_id=binned, slug="binned--zs", branch="zs", owner_user_id="admin1")
@@ -403,15 +602,10 @@ class TestDataAppTrashSmoke:
             taken = c.post("/api/data-apps", json={"slug": "binned", "name": "Other"}, headers=admin)
             assert taken.status_code == 409 and taken.json()["detail"] == "slug_in_trash"
 
-            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
             restored = c.post("/api/data-apps/binned/restore", headers=admin)
             assert restored.status_code == 200 and restored.json()["trashed_at"] is None
             assert c.post("/api/data-apps/binned/restore", headers=admin).status_code == 409
-            off = c.post("/api/data-apps/binned/trash", headers=admin)
-            assert off.status_code == 404 and off.json()["detail"] == "data_app_trash_disabled"
-            assert c.get("/api/data-apps/binned", headers=admin).json()["trashed_at"] is None
 
-            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
             assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
             assert c.delete("/api/data-apps/binned", headers=admin).status_code == 204
             assert c.get("/api/data-apps/binned", headers=admin).status_code == 404
@@ -428,7 +622,6 @@ class TestDataAppAlertsSmoke:
 
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         instance_config._instance_config = None
-        monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: True)
         try:
             data_apps_repo().create(slug="alerted", name="Alerted", owner_user_id="admin1")
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
@@ -452,9 +645,6 @@ class TestDataAppAlertsSmoke:
                 assert hook.status_code == 422, bad_url
             assert c.delete("/api/data-apps/alerted/alerts/slack-channels/C0123ABCDEF", headers=h).status_code == 204
             assert c.get("/api/data-apps/alerted/alerts/deliveries", headers=h).json()["data"] == []
-            monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: False)
-            off = c.get("/api/data-apps/alerted/alerts", headers=h)
-            assert off.status_code == 404 and off.json()["detail"] == "data_app_owner_alerts_disabled"
         finally:
             instance_config._instance_config = None
 
@@ -783,9 +973,10 @@ class TestApprovalLevelSmoke:
         if seeded_app_both["backend"] == "duckdb":
             assert read.status_code == 501
             return
-        assert read.json() == {"level": "ask"}
+        assert read.json() == {"level": "ask", "limit": "except_critical", "effective": "ask"}
         write = c.put("/api/me/preferences/approval-level", json={"level": "except_critical"}, headers=h)
-        assert write.json() == {"level": "except_critical"}
+        assert write.json() == {"level": "except_critical", "limit": "except_critical", "effective": "except_critical"}
+        assert c.put("/api/me/preferences/approval-level", json={"level": "everything"}, headers=h).status_code == 400
         assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
         missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
         assert missing.status_code == 404
@@ -2116,7 +2307,8 @@ class TestCliAuthRescopeSmoke:
         )
         return jwt
 
-    def test_admin_pat_rescopes_to_full_surface(self, seeded_app_both):
+    def test_admin_pat_rescopes_to_full_surface(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.cli_auth.elevation_mode", lambda: "self")
         pat = self._mint_pat("admin1", "admin@test.com", surface="stack")
         r = seeded_app_both["client"].post(
             "/cli/auth/rescope-surface",
@@ -2474,6 +2666,9 @@ class TestIssueConnectorsSmoke:
         answer = {"thread_ref": "T1", "verdict": "escalate"}
         unheld = client.post("/api/issue-connector/v1/answer", json=answer, headers=token)
         assert unheld.status_code == 409 and unheld.json()["detail"]["error"] == "not_held", unheld.text
+        followup = {"thread_ref": "T1", "message_id": "M4", "body": "Also try Y."}
+        unanswered = client.post("/api/issue-connector/v1/followups", json=followup, headers=token)
+        assert unanswered.status_code == 409 and unanswered.json()["detail"]["error"] == "not_answered", unanswered.text
         feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
         assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
         acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}
@@ -5189,13 +5384,22 @@ class TestAgentSessionAnswerRoutesSmoke:
                 by_person=False,
                 by_agent=False,
                 idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
+                self,
+                chat_id,
+                request_id,
+                *,
+                answers=None,
+                dismissed=False,
+                sender_email=None,
+                idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6908,7 +7112,7 @@ class TestCantAnswerReportsSmoke:
         monkeypatch.setattr(
             switches,
             "switch_value",
-            lambda name: name in ("cant_answer_reports", "data_request_source_hints") or real(name),
+            lambda name: name == "data_request_source_hints" or real(name),
         )
         filed = c.post(
             "/api/cant-answer-reports",
@@ -6969,20 +7173,22 @@ class TestNotificationInboxSmoke:
         count = c.get("/api/notifications/unread-count", headers=h)
         read_all = c.post("/api/notifications/read-all", headers=h)
         seen = c.post("/api/notifications/seen", headers=h)
+        one = c.get("/api/notifications/nope", headers=h)
         read_one = c.post("/api/notifications/nope/read", headers=h)
         unread_one = c.post("/api/notifications/nope/unread", headers=h)
         delete_one = c.delete("/api/notifications/nope", headers=h)
         delete_read = c.delete("/api/notifications", params={"section": "updates", "read": "true"}, headers=h)
         if s["backend"] != "pg":
-            for r in (listing, count, read_all, seen, read_one, unread_one, delete_one, delete_read):
+            for r in (listing, count, one, read_all, seen, read_one, unread_one, delete_one, delete_read):
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         counts = count.json()
         assert isinstance(counts.pop("needs_you_new_as_of"), int)
-        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0, "agents_need_you": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
+        assert one.status_code == 404
         assert read_one.status_code == 404
         assert unread_one.status_code == 404 and delete_one.status_code == 404
         assert delete_read.json() == {"deleted": 0}
@@ -7013,6 +7219,72 @@ class TestAgentSharePreviewSmoke:
             "/api/admin/agents/nope/share-preview?group_id=everyone", headers=_analyst_headers(seeded_app_both)
         )
         assert r.status_code == 403, r.text
+
+
+class TestAgentListingSmoke:
+    def test_shared_agent_is_opt_in_until_used_and_own_agent_refuses(self, seeded_app_both):
+        import uuid as _uuid
+
+        from app.chat.types import Surface
+        from src.repositories import (
+            agents_repo,
+            chat_message_repo,
+            chat_session_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        env = seeded_app_both
+        shared_id, used_id, greeted_id, thread_id, own_id = (str(_uuid.uuid4()) for _ in range(5))
+        group = user_groups_repo().create(name="smoke-listing", description="listing", created_by="test")
+        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+        for agent_id, slug in (
+            (shared_id, "listing-shared"),
+            (used_id, "listing-used"),
+            (greeted_id, "listing-greeted"),
+            (thread_id, "listing-thread"),
+        ):
+            agents_repo().create(id=agent_id, owner_user_id="admin1", name=slug, slug=slug)
+            agents_repo().update(agent_id, status="ready")
+            resource_grants_repo().create(group["id"], "agent", agent_id, assigned_by="test")
+        agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
+        for agent_id, role, surface in (
+            (used_id, "user", Surface.WEB),
+            (greeted_id, "assistant", Surface.WEB),
+            (thread_id, "user", Surface.SLACK_THREAD),
+        ):
+            session = chat_session_repo().create_session(
+                user_email="analyst@test.com", surface=surface, agent_id=agent_id
+            )
+            chat_message_repo().append_message(session_id=session.id, role=role, content="hello")
+        analyst = _analyst_headers(env)
+
+        def listed() -> dict[str, bool]:
+            r = env["client"].get("/api/v1/agents/index", headers=analyst)
+            assert r.status_code == 200, r.text
+            return {a["id"]: a["listed"] for a in r.json()["agents"]}
+
+        pg = env["backend"] == "pg"
+        before = listed()
+        assert before[own_id] is True
+        assert before[used_id] is True
+        assert before[shared_id] is not pg
+        assert before[greeted_id] is not pg
+        assert before[thread_id] is not pg
+        added = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": True}, headers=analyst)
+        if not pg:
+            assert added.status_code == 501, added.text
+            return
+        assert added.status_code == 200 and added.json() == {"agent_id": shared_id, "listed": True}
+        assert listed()[shared_id] is True
+        removed = env["client"].put(f"/api/v1/agents/{used_id}/listing", json={"listed": False}, headers=analyst)
+        assert removed.status_code == 200, removed.text
+        assert listed()[used_id] is False
+        own = env["client"].put(f"/api/v1/agents/{own_id}/listing", json={"listed": False}, headers=analyst)
+        assert own.status_code == 403, own.text
+        unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
+        assert unknown.status_code == 403, unknown.text
 
 
 class TestAgentInstructionRevisionsSmoke:

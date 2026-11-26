@@ -53,6 +53,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_switch_gated,
 )
+from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -513,6 +514,11 @@ def _identity_for_audit(user) -> tuple:
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
+        from src.audit_helpers import _channel_mentioner
+
+        named = _channel_mentioner(user)
+        if named is not None:
+            return named
         return (
             getattr(user, "viewer_user_id", None)
             or getattr(user, "owner_user_id", None)
@@ -822,6 +828,18 @@ def _enforce_non_admin_sql_rbac(
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
 
 
+def _refuse_large_keboola_remote_scan(sql: str, allowed, analytics) -> None:
+    from app.keboola_remote_scan import scan_refusal
+
+    try:
+        default_catalog = str(analytics.execute("SELECT current_database()").fetchone()[0]).lower()
+    except Exception:  # noqa: BLE001
+        default_catalog = "analytics"
+    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"), allowed, default_catalog)
+    if detail is not None:
+        raise HTTPException(status_code=400, detail=detail)
+
+
 def _default_remote_query_cap_bytes() -> int:
     """5 GiB default cap on /api/query BQ-touching scans. Configurable via
     `data_source.bigquery.bq_max_scan_bytes` in /admin/server-config —
@@ -1096,6 +1114,22 @@ def internal_transcript_derived_withheld(user, conn) -> bool:
 
 def internal_reads_transcripts(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
+
+
+def internal_scope_revision(user, table_id: str, conn) -> str:
+    from app.auth.view_as import active_target_user_id
+    from src.source_access.principal import is_view_as, read_actor
+
+    viewed = read_actor(user) is not None or (isinstance(user, dict) and active_target_user_id() == user.get("id"))
+    facts = {
+        "unscoped": internal_rows_unscoped(user, table_id, conn),
+        "shared": internal_rows_shared(user, table_id, conn),
+        "withheld": internal_transcript_derived_withheld(user, conn),
+        "derived": reads_transcript_derived(user, conn),
+        "transcripts": internal_reads_transcripts(user, conn),
+        "view_as": viewed and is_view_as(user),
+    }
+    return "internal:" + ",".join(name for name, held in facts.items() if held)
 
 
 def _usage_visible_to(user) -> bool:
@@ -2652,6 +2686,7 @@ def run_catalog_query(
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
+    _bq_referenced: list = []
     # Databricks counterparts of `_dry_run_set`: the plan (None unless this
     # statement runs on a warehouse) and the result bytes it reported. Bound
     # here so the response/audit tail below sees them on every path, including
@@ -2746,7 +2781,6 @@ def run_catalog_query(
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # ---- #160 BQ remote-row guardrail + RBAC patch -------------------
-        _bq_referenced: list = []
         dry_run_set, name_lookups, blocked_bq_path = (
             ([], [], None)
             if _dbx_plan is not None
@@ -2788,6 +2822,8 @@ def run_catalog_query(
         )
         if blocked_kbc_path is not None:
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
+
+        _refuse_large_keboola_remote_scan(request.sql, allowed, analytics)
 
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
@@ -3071,7 +3107,9 @@ def run_catalog_query(
             truncated=truncated,
             bytes_scanned=_bytes_scanned,
             bytes_scanned_basis=_bytes_scanned_basis,
-            row_scope=row_scope_payload(policied_table_ids),
+            row_scope=row_scope_payload(
+                policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
+            ),
         )
         # Soft-enforce semantic check (consumption loop): the statement ran
         # and the rows are already in `response`, so nothing below can change
@@ -3134,6 +3172,12 @@ def run_catalog_query(
             logger.exception("audit_log write failed for %s; continuing", _action)
         return QueryResult.of(response, _t0)
     except SourceAccessRefusal as refusal:
+        if refusal.reason == "protected_in_source":
+            from app.services.restricted_tables import annotate_source_refusal
+
+            annotate_source_refusal(
+                refusal, user, [str(r['id']) for r in _bigquery_rows_in(_bq_referenced)], conn
+            )
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:
@@ -3517,11 +3561,11 @@ def _allowed_tables_for_gates(user, conn):
     allowed = get_accessible_tables(user, conn)
     if allowed is not None or not isinstance(user, dict):
         return allowed
-    from app.auth.elevation import admin_bypass_paused
+    from app.auth.elevation import elevation_paused
     from src.rbac import _hidden_derived_ids
 
     user_id = user.get("id") or ""
-    if not user_id or not admin_bypass_paused(user_id):
+    if not user_id or not elevation_paused(user_id):
         return allowed
     rows = table_registry_repo().list_all()
     hidden = _hidden_derived_ids(user_id, rows)
@@ -3671,7 +3715,7 @@ def _bq_guardrail_inputs(
     # invariant, not an audit-identity question — do not route this through
     # _identity_for_audit). Mirrors the same PRINCIPAL_TYPES guard in
     # _run_internal_query / v2_sample.py.
-    is_admin = _bq_path_admin(user, sys_conn)
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
     data_project, billing_project = _bq_guardrail_projects()
     # Comment-masked, for the reason spelled out in `_kbc_guardrail_inputs`:
     # a comment between segments is whitespace to DuckDB but invisible to
@@ -3764,6 +3808,8 @@ def _bq_guardrail_inputs(
                 policied = _bq_policied_target(bq_rows, accessible_set, proj, ds, tbl, data_project)
                 if policied is not None:
                     return [], [], _bq_path_policied(f"`{proj}.{ds}.{tbl}`", policied, "the direct path")
+            else:
+                _note_bypassed_policy(r for r in bq_rows if _bq_row_reached(r, proj, ds, tbl, data_project))
             if referenced is not None:
                 referenced.append(row)
             bucket = row["bucket"]
@@ -3816,6 +3862,9 @@ def _bq_path_resolution(
             ),
         }
     if is_admin:
+        _note_bypassed_policy(
+            r for r in rows if _bq_row_reached(r, data_project, bucket_raw, source_table_raw, data_project)
+        )
         return row, None
     granted_ids = accessible_set or set()
     row = _bq_granted_row_reaching(rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project)
@@ -3993,6 +4042,12 @@ def _bq_policied_target(
     ) or _bq_granted_row_reaching(reached, granted, project, dataset, table, data_project)
 
 
+def _note_bypassed_policy(rows) -> None:
+    from src.audit_context import note_admin_bypass
+
+    note_admin_bypass(tables=[str(r["id"]) for r in rows if r and r.get("access_policy_sql") and r.get("id")])
+
+
 def _bq_path_policied(path: str, row: dict, spelled_as: str) -> dict:
     return {
         "reason": "bq_path_policied",
@@ -4066,6 +4121,19 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     gate cannot drift from the BigQuery one.
     """
     return is_unrestricted_admin(user, sys_conn)
+
+
+def _direct_path_caller(user, sys_conn, allowed) -> tuple[bool, set | None]:
+    from app.auth.super_admin import holds_full_data_access
+
+    accessible = set(allowed) if allowed is not None else None
+    if not _caller_is_unrestricted_admin(user, sys_conn):
+        return False, accessible
+    if holds_full_data_access(str(user.get("id") or "")):
+        return True, accessible
+    from src.repositories import table_registry_repo
+
+    return False, {row["id"] for row in table_registry_repo().list_all()}
 
 
 def _policied_row_over_physical_source(
@@ -4158,8 +4226,7 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> d
     from src.repositories import table_registry_repo
 
     repo = table_registry_repo()
-    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
-    accessible_set = set(allowed) if allowed is not None else None
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
 
     # Comment-masked, for the reason spelled out in `_kbc_guardrail_inputs`:
     # a comment between segments is whitespace to DuckDB but invisible to the
@@ -4192,14 +4259,15 @@ def _sf_path_refusal(schema_raw: str, table_raw: str, *, rows, repo, is_admin: b
                 "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
             ),
         }
-    if is_admin:
-        return None
     policied = _policied_row_over_physical_source(
         repo,
         source_type="snowflake",
         bucket=schema_raw,
         source_table=table_raw,
     )
+    if is_admin:
+        _note_bypassed_policy([policied])
+        return None
     if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
         return {
             "reason": "sf_path_access_denied",
@@ -4250,8 +4318,7 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
         return None
 
     repo = table_registry_repo()
-    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
-    accessible_set = set(allowed) if allowed is not None else None
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
     rows = repo.list_by_source("keboola")
 
     for m in KBC_PATH.finditer(scan_sql):
@@ -4281,12 +4348,13 @@ def _kbc_path_refusal(bucket_raw: str, table_raw: str, *, rows, repo, is_admin: 
                 "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
             ),
         }
-    if is_admin:
-        return None
     policied = next(
         (r for r in rows if r.get("access_policy_sql") and _kbc_row_matches_path(r, bucket_l, table_l)),
         None,
     )
+    if is_admin:
+        _note_bypassed_policy([policied])
+        return None
     if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
         return {
             "reason": "kbc_path_access_denied",
@@ -4354,8 +4422,7 @@ def _source_path_refusal_for(user, sys_conn, allowed):
     from src.sql_gate import Refusal
     from src.sql_gate.authorization import _EXTRACT_CATALOG_MESSAGE
 
-    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
-    accessible_set = set(allowed) if allowed is not None else None
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
     engines = {
         "sf": ("snowflake", _sf_path_refusal),
         "kbc": ("keboola", _kbc_path_refusal),
@@ -4393,12 +4460,15 @@ def _gate_principal(user, sys_conn, allowed):
     from src.sql_gate import GatePrincipal
 
     registry_rows = table_registry_repo().list_all()
-    is_admin = allowed is None
+    from src.access_policy import is_admin_bypass
+
+    reads_all = allowed is None
+    is_admin = reads_all and is_admin_bypass(user)
     allowed_ids = set(allowed or ())
     readable = frozenset(
         view_name_for_registry_row(r).lower()
         for r in registry_rows
-        if r.get("name") and (is_admin or r.get("id") in allowed_ids) and not is_internal_table(r.get("id") or "")
+        if r.get("name") and (reads_all or r.get("id") in allowed_ids) and not is_internal_table(r.get("id") or "")
     )
 
     def internal_readable(name: str) -> bool:
@@ -4641,12 +4711,14 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
         )
 
     default_catalog = str(settings.get("catalog") or "")
+    dbx_admin, dbx_accessible = _direct_path_caller(user, sys_conn, allowed)
+    dbx_allowed = list(dbx_accessible) if dbx_accessible is not None else None
     try:
         name_lookups, blocked = guardrail_inputs(
             sql,
             sql_lower,
-            allowed=allowed,
-            is_admin=_caller_is_unrestricted_admin(user, sys_conn),
+            allowed=dbx_allowed,
+            is_admin=dbx_admin,
             default_catalog=default_catalog,
         )
         if blocked is not None:

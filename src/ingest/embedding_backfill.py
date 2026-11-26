@@ -2,9 +2,19 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from functools import partial
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.ingest.embeddings import embed_texts, embedding_extra_installed
+from src.ingest.embeddings import (
+    background_rest_seconds,
+    embed_texts,
+    embeds_on_cpu,
+    embedding_source_available,
+    promote_if_complete,
+    target_model_key,
+    transition_enabled,
+)
 from src.repositories import corpus_chunks_repo, jobs_repo
 
 
@@ -14,6 +24,7 @@ class EmbeddingBackfillFailed(RuntimeError):
 
 KIND = "corpus-chunks-embed"
 BATCH_SIZE = 64
+CPU_BATCH_SIZE = 8
 TIME_BUDGET_SECONDS = 60.0
 CONTINUATION_PRIORITY = -1
 
@@ -21,19 +32,31 @@ CONTINUATION_PRIORITY = -1
 def backfill_missing_embeddings(
     *,
     after_id: str | None = None,
-    batch_size: int = BATCH_SIZE,
+    batch_size: int | None = None,
     time_budget_seconds: float = TIME_BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    if not embedding_extra_installed():
-        return {"status": "skipped", "reason": "the agnes[embeddings] extra is not installed", "embedded": 0}
+    if not embedding_source_available():
+        return {
+            "status": "skipped",
+            "reason": "no embedding source: the agnes[embeddings] extra is not installed and no embedding endpoint is set",
+            "embedded": 0,
+        }
     repo = corpus_chunks_repo()
-    deadline = clock() + time_budget_seconds
+    target = target_model_key() if transition_enabled() else None
+    for_model = {} if target is None else {"model": target}
+    embed = embed_texts if target is None else partial(embed_texts, model_key=target)
+    on_cpu = embeds_on_cpu()
+    if batch_size is None:
+        batch_size = CPU_BATCH_SIZE if on_cpu else BATCH_SIZE
+    started = clock()
+    deadline = started + time_budget_seconds
     started_mid_table = after_id is not None
     embedded = 0
     while clock() < deadline:
-        rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size)
+        rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size, **for_model)
         if not rows:
+            promote_if_complete()
             return {
                 "status": "ok",
                 "reason": None,
@@ -41,15 +64,23 @@ def backfill_missing_embeddings(
                 "remaining": started_mid_table,
                 "after_id": None,
             }
-        vectors = embed_texts([row["text"] for row in rows])
+        vectors = embed([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):
             raise EmbeddingBackfillFailed(
                 f"embedder_degraded: the embedding model would not load or encode after {embedded} chunk(s); "
                 "restart the worker to recover"
             )
-        embedded += repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(rows, vectors)})
+        embedded += repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(rows, vectors)}, **for_model)
         after_id = rows[-1]["id"]
-    return {"status": "ok", "reason": None, "embedded": embedded, "remaining": True, "after_id": after_id}
+    rest_seconds = background_rest_seconds(clock() - started) if on_cpu else 0.0
+    return {
+        "status": "ok",
+        "reason": None,
+        "embedded": embedded,
+        "remaining": True,
+        "after_id": after_id,
+        "rest_seconds": rest_seconds,
+    }
 
 
 def continue_backfill(result: dict[str, Any] | None) -> bool:
@@ -58,10 +89,12 @@ def continue_backfill(result: dict[str, Any] | None) -> bool:
     after_id = result.get("after_id")
     if after_id is not None and not result.get("embedded"):
         return False
+    rest = result.get("rest_seconds") or 0
     row = jobs_repo().enqueue(
         KIND,
         {} if after_id is None else {"after_id": after_id},
         priority=CONTINUATION_PRIORITY,
         idempotency_key=KIND,
+        run_after=datetime.now(UTC) + timedelta(seconds=rest) if rest else None,
     )
     return bool(row) and not row.get("deduped")

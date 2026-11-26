@@ -3,7 +3,7 @@ import { storeSavedCopy } from './uploadCopy'
 import { storeHomeLabel } from './useStoreHome'
 
 const switches = (plugins_destination: boolean, named_browse_destinations: boolean) => ({
-  switches: { plugins_destination, named_browse_destinations, agents_inbox_next: false },
+  switches: { plugins_destination, named_browse_destinations },
 })
 
 describe('store upload copy', () => {

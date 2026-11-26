@@ -153,6 +153,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "views": [],
             "tabs": [],
             "actions": [],
+            "ui_targets": [],
             "allowed_agents": None,
             "_sha": None,
             "_declaration": None,
@@ -199,6 +200,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "views": [v.public() for v in declaration.views] if declaration else [],
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
+        "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
         "_sha": sha,
         "_declaration": declaration,
@@ -294,6 +296,7 @@ def list_views(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[st
         "views": [v.public() for v in declaration.views],
         "tabs": [t.public() for t in declaration.tabs],
         "actions": [a.public() for a in declaration.actions],
+        "ui_targets": [t.public() for t in declaration.ui_targets],
         "untrusted_data": True,
         "notice": UNTRUSTED_NOTICE,
     }
@@ -442,12 +445,15 @@ def run_action(
     caller: Any,
     *,
     declaration: ViewsDeclaration,
+    require_read_only: bool = False,
 ) -> tuple[dict[str, Any], ActingIdentity]:
     from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
     action = declaration.get_action(action_name)
     if action is None:
         raise ViewAccessError("action_not_found", 404, {"action": action_name})
+    if require_read_only and not action.read_only:
+        raise ViewAccessError("action_not_read_only", 409, {"action": action_name})
     path, payload = bind_action(action, parameters)
     if row.get("state") != "running":
         raise ViewAccessError("app_not_running", 409, {"state": row.get("state")})
@@ -569,3 +575,26 @@ def run_view(
         },
         identity,
     )
+
+
+def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent_id: str, app_slug: str) -> list[str]:
+    from src.repositories import data_apps_repo
+
+    if source_agent_id == target_agent_id:
+        return []
+    row = data_apps_repo().get_by_slug(app_slug)
+    if not row or row.get("trashed_at") or unsupported_row(row):
+        return []
+    stored = _repo().get(str(row["id"]))
+    if not stored or not stored.get("enabled"):
+        return []
+    allowed = {str(i) for i in stored.get("allowed_agent_ids") or []}
+    if source_agent_id not in allowed or target_agent_id not in allowed:
+        return []
+    slugs: list[str] = []
+    try:
+        if caller_can_reach_app(user, row):
+            slugs.append(str(row["slug"]))
+    except ViewAccessError:
+        pass
+    return slugs

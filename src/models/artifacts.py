@@ -608,6 +608,7 @@ class ArtifactDataSnapshot(Base):
     source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    source_tables: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
 
 class ArtifactMetricUsage(Base):
@@ -1054,7 +1055,7 @@ class ArtifactSearchSection(Base):
     heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     section_text: Mapped[str] = mapped_column("text", Text, nullable=False)
     embedding: Mapped[Any] = mapped_column(SectionEmbedding(), nullable=True)
-    model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    model_fingerprint: Mapped[str] = mapped_column(Text, primary_key=True)
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
@@ -1901,6 +1902,45 @@ class ArtifactAccessEnd(Base):
     ended_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ArtifactDataApproval(Base):
+    __tablename__ = "artifact_data_approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'declined', 'revoked', 'lapsed', 'withdrawn')",
+            name="ck_artifact_data_approvals_status",
+        ),
+        CheckConstraint("jsonb_typeof(tables) = 'array'", name="ck_artifact_data_approvals_tables"),
+        Index(
+            "uq_artifact_data_approvals_open",
+            "artifact_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'approved')"),
+        ),
+        Index("ix_artifact_data_approvals_user", "user_id"),
+        Index("ix_artifact_data_approvals_identity", "identity_user_id"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    identity_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    tables: Mapped[list] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    lapse_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
 
 
 class ArtifactRecentOpen(Base):

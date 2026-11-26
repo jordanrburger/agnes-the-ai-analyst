@@ -4,8 +4,12 @@ Self-hosted, OPTIONAL: when the model isn't importable, ``embed_texts``
 returns ``None`` and retrieval falls back to lexical (BM25/term) search only.
 Install with ``agnes[embeddings]`` to enable semantic search.
 
-Dimension is fixed at 384 (``bge-small-en-v1.5``) — the ``corpus_chunks.embedding``
-column is ``FLOAT[384]`` on DuckDB; the PG side validates length at write time.
+One built-in model is active per instance, chosen by ``search.embeddings.builtin_model``
+(``bge-small``, 384 dimensions, or ``bge-m3``, 1024 dimensions; unset, ``bge-small`` until the
+rollout switch ``bge_m3_default`` is on). The PG
+``embedding`` columns are unbounded ``real[]``; callers validate the length against
+``embedding_dimension()`` and ignore stored vectors of another length. The frozen
+DuckDB backend keeps ``FLOAT[384]`` columns and so always uses ``bge-small``.
 """
 
 from __future__ import annotations
@@ -14,54 +18,221 @@ import importlib.util
 import logging
 import os
 import threading
+import time
 from contextlib import nullcontext
 from pathlib import Path
 
+from src.ingest.builtin_models import BUILTIN_MODELS
+
 logger = logging.getLogger(__name__)
 
-EMBED_DIM = 384
-_MODEL_NAME = os.environ.get("AGNES_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+DEFAULT_BUILTIN = "bge-m3"
+MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
+LEGACY_BUILTIN = "bge-small"
+CPU_PERCENT_DEFAULT = 25
+TRANSITION_READY = False
+SERVING_TTL_S = 30.0
+MAX_SEQ_LENGTH = 1024
+INDEX_TIMEOUT_S = 30.0
 _MAX_ENCODE_THREADS = 4
 _CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 
 _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
+_model_name = None
 _model_lock = threading.Lock()
 _mps_encode_lock = threading.Lock()
+_serving_cache: tuple[float, str] | None = None
 
 
-def _load_model():
+def _m3_default_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("bge_m3_default"))
+
+
+def background_cpu_percent() -> int:
+    try:
+        from app.instance_config import get_value
+
+        percent = int(get_value("search", "embeddings", "background_cpu_percent", default=CPU_PERCENT_DEFAULT))
+    except Exception:
+        return CPU_PERCENT_DEFAULT
+    return min(100, max(1, percent))
+
+
+def background_rest_seconds(busy_seconds: float) -> float:
+    cpu_seconds = busy_seconds * encode_threads()
+    return max(0.0, cpu_seconds * 100 / background_cpu_percent() - busy_seconds)
+
+
+def transition_enabled() -> bool:
+    if not TRANSITION_READY or _endpoint_config() is not None:
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def reset_serving_cache() -> None:
+    global _serving_cache
+    _serving_cache = None
+
+
+def _source_repos() -> list:
+    from src.repositories import (
+        artifact_search_sections_repo,
+        corpus_chunks_repo,
+        session_facet_embeddings_repo,
+    )
+    from src.knowledge_repository.indexer import VectorSource
+
+    return [
+        corpus_chunks_repo(),
+        VectorSource(),
+        artifact_search_sections_repo(),
+        session_facet_embeddings_repo(),
+    ]
+
+
+def _stored_serving(target: str) -> str:
+    from src.repositories import embedding_serving_repo
+
+    repo = embedding_serving_repo()
+    model = repo.get()
+    if model in BUILTIN_MODELS:
+        return model
+    stored: set[str] = set()
+    for source in _source_repos():
+        stored |= source.stored_models()
+    chosen = LEGACY_BUILTIN if LEGACY_BUILTIN in stored else (next(iter(sorted(stored)), None) or target)
+    return repo.ensure(chosen)
+
+
+def serving_model_key() -> str:
+    global _serving_cache
+    target = target_model_key()
+    if not transition_enabled():
+        return target
+    cached = _serving_cache
+    if cached is not None and time.monotonic() - cached[0] < SERVING_TTL_S:
+        return cached[1]
+    try:
+        key = _stored_serving(target)
+    except Exception as exc:
+        logger.warning("embeddings: serving model unreadable, using the last known one: %s", exc)
+        return cached[1] if cached is not None else target
+    _serving_cache = (time.monotonic(), key)
+    return key
+
+
+def vector_model_key() -> str | None:
+    return serving_model_key() if transition_enabled() else None
+
+
+def promote_if_complete() -> bool:
+    if not transition_enabled():
+        return False
+    target = target_model_key()
+    if serving_model_key() == target:
+        return False
+    from src.repositories import embedding_serving_repo
+
+    if any(source.has_missing_embeddings(target) for source in _source_repos()):
+        return False
+    embedding_serving_repo().set(target)
+    reset_serving_cache()
+    logger.info("embeddings: every source has %s vectors, queries now use it", target)
+    return True
+
+
+def builtin_model_key() -> str:
+    return serving_model_key()
+
+
+def target_model_key() -> str:
+    """The configured built-in model key (``bge-m3`` or ``bge-small``)."""
+    try:
+        from app.instance_config import get_value
+
+        raw = get_value("search", "embeddings", "builtin_model", default=None)
+    except Exception:
+        raw = None
+    key = str(raw).strip().lower() if raw is not None else ""
+    if key not in BUILTIN_MODELS:
+        key = DEFAULT_BUILTIN if _m3_default_on() else LEGACY_BUILTIN
+    if key != LEGACY_BUILTIN:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return LEGACY_BUILTIN
+    return key
+
+
+def builtin_min_cosine() -> float:
+    return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
+def default_min_cosine() -> float:
+    config = _endpoint_config()
+    if config is not None:
+        return MIN_COSINE_DEFAULT["bge-small" if "bge-small" in config.model.lower() else "bge-m3"]
+    return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
+def embeds_on_cpu() -> bool:
+    return _endpoint_config() is None
+
+
+def embedding_dimension(model_key: str | None = None) -> int:
+    config = _endpoint_config()
+    return config.dimensions if config is not None else BUILTIN_MODELS[model_key or builtin_model_key()][1]
+
+
+def _loaded_for_other_model(key: str) -> bool:
+    return _model_name is not None and _model_name != key
+
+
+def _load_model(model_key: str | None = None):
     """Return a cached embedding model, or None if the extra isn't installed."""
-    if _model is not None:
+    key = model_key or builtin_model_key()
+    if _model is not None and not _loaded_for_other_model(key):
         return _model or None
     with _model_lock:
-        return _load_model_once()
+        return _load_model_once(key)
 
 
-def _load_model_once():
-    global _model
-    if _model is not None:
+def _load_model_once(key: str):
+    global _model, _model_name
+    if _model is not None and not _loaded_for_other_model(key):
         return _model or None
+    _model = None
     try:
         from sentence_transformers import SentenceTransformer  # type: ignore
     except Exception:
         logger.info("embeddings: sentence-transformers not installed — lexical-only retrieval")
         _model = False
+        _model_name = key
         return None
+    hf_id = BUILTIN_MODELS[key][0]
     try:
-        _model = _construct_model(SentenceTransformer)
+        _model = _construct_model(SentenceTransformer, hf_id)
+        _model_name = key
         _apply_encode_threads()
         return _model
     except Exception as exc:  # pragma: no cover - model-download/runtime issues
-        logger.warning("embeddings: failed to load model %s: %s", _MODEL_NAME, exc)
+        logger.warning("embeddings: failed to load model %s: %s", hf_id, exc)
         _model = False
+        _model_name = key
         return None
 
 
-def _construct_model(sentence_transformer):
+def _construct_model(sentence_transformer, hf_id: str):
     try:
-        return sentence_transformer(_MODEL_NAME, local_files_only=True)
+        model = sentence_transformer(hf_id, local_files_only=True)
     except Exception:
-        return sentence_transformer(_MODEL_NAME)
+        model = sentence_transformer(hf_id)
+    model.max_seq_length = min(getattr(model, "max_seq_length", MAX_SEQ_LENGTH) or MAX_SEQ_LENGTH, MAX_SEQ_LENGTH)
+    return model
 
 
 def _cgroup_cpus() -> float | None:
@@ -87,8 +258,30 @@ def _apply_encode_threads() -> None:
 
 
 def embedding_available() -> bool:
-    """True when an embedding model is loadable (the ``embeddings`` extra is in)."""
+    """True when an embedding endpoint is configured or the built-in model is loadable."""
+    if _endpoint_half_set():
+        return False
+    if _endpoint_config() is not None:
+        return True
     return _load_model() is not None
+
+
+def builtin_model_name() -> str:
+    return BUILTIN_MODELS[builtin_model_key()][0]
+
+
+def builtin_dimension() -> int:
+    return BUILTIN_MODELS[builtin_model_key()][1]
+
+
+def builtin_available() -> bool:
+    return _load_model() is not None
+
+
+def builtin_capability() -> bool:
+    if _model is not None:
+        return bool(_model)
+    return importlib.util.find_spec("sentence_transformers") is not None
 
 
 def embedding_capability() -> bool:
@@ -102,11 +295,13 @@ def embedding_capability() -> bool:
     being importable is what separates hybrid from lexical-only deployments.
     The one edge this can mislabel is an importable extra whose model fails to
     load at runtime — the first real embed call resolves ``_model`` to False
-    and subsequent labels self-correct.
+    and subsequent labels self-correct. A configured endpoint answers True.
     """
-    if _model is not None:
-        return bool(_model)
-    return importlib.util.find_spec("sentence_transformers") is not None
+    if _endpoint_half_set():
+        return False
+    if _endpoint_config() is not None:
+        return True
+    return builtin_capability()
 
 
 def embedding_extra_installed() -> bool:
@@ -133,11 +328,77 @@ def embedding_model_name() -> str:
     Recorded on every topic run so a later reader can tell which model's
     vector space that run's centroids live in.
     """
-    return _MODEL_NAME
+    config = _endpoint_config()
+    if config is not None:
+        revision = f"@{config.revision}" if config.revision else ""
+        return f"{config.model}{revision}#{config.dimensions}"
+    return builtin_model_name()
 
 
-def embed_texts(texts: list[str]) -> list[list[float]] | None:
-    """Embed texts → list of 384-float vectors, or None when unavailable.
+def _endpoint_config():
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    from src.artifacts import search_models
+
+    return search_models.endpoint_embeddings_config()
+
+
+def _endpoint_half_set() -> bool:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return False
+    from src.artifacts import search_models
+
+    return search_models.half_set("embeddings")
+
+
+def _embed_endpoint(config, texts: list[str], timeout_s: float) -> list[list[float]] | None:
+    from src.artifacts import search_models
+
+    try:
+        vectors = search_models.embed(config, texts, timeout_s=timeout_s)
+    except search_models.SearchModelError as exc:
+        logger.warning("embeddings: the embedding endpoint did not answer — lexical-only for this call: %s", exc)
+        return None
+    return [_unit(vector) for vector in vectors]
+
+
+def _unit(vector: list[float]) -> list[float]:
+    norm = sum(x * x for x in vector) ** 0.5
+    return [x / norm for x in vector] if norm > 0 else vector
+
+
+def embedding_source_available() -> bool:
+    """True when something can embed: a configured endpoint, or the built-in extra."""
+    if _endpoint_half_set():
+        return False
+    return _endpoint_config() is not None or embedding_extra_installed()
+
+
+def embed_texts(texts: list[str], model_key: str | None = None) -> list[list[float]] | None:
+    """Embed texts with the configured endpoint, else with the built-in model.
+
+    ``search.embeddings.url`` and ``.model`` both set send the texts to that
+    endpoint for every caller (Collections, artifacts, corporate memory,
+    session analysis); both empty uses the built-in model. An endpoint that
+    does not answer, or answers with the wrong vector length, degrades exactly
+    like a missing model: ``None``, never an exception.
+    """
+    if not texts:
+        return []
+    if _endpoint_half_set():
+        return None
+    config = _endpoint_config()
+    if config is not None:
+        return _embed_endpoint(config, list(texts), INDEX_TIMEOUT_S)
+    return embed_builtin_texts(texts, model_key)
+
+
+def embed_builtin_texts(texts: list[str], model_key: str | None = None) -> list[list[float]] | None:
+    """Embed texts → list of ``embedding_dimension()``-float vectors, or None when unavailable.
 
     Returning None (not raising) is deliberate: callers treat "no embeddings"
     as "lexical-only", never as an error.
@@ -164,7 +425,7 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
     """
     if not texts:
         return []
-    model = _load_model()
+    model = _load_model(model_key)
     if model is None:
         return None
     try:
@@ -183,8 +444,23 @@ def _encode(model, texts: list[str]):
         return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
 
 
+def embed_builtin_query(text: str) -> list[float] | None:
+    out = embed_builtin_texts([text])
+    return out[0] if out else None
+
+
 def embed_query(text: str) -> list[float] | None:
     """Embed a single query string, or None when unavailable."""
+    config = _endpoint_config()
+    if config is not None and not _endpoint_half_set():
+        from src.artifacts import search_models
+
+        try:
+            deadline = time.monotonic() + search_models.deadline_ms() / 1000
+            return _unit(search_models.start_query_embedding(config, text, deadline).result())
+        except search_models.SearchModelError as exc:
+            logger.warning("embeddings: the embedding endpoint did not answer a query — words only: %s", exc)
+            return None
     out = embed_texts([text])
     if not out:
         return None

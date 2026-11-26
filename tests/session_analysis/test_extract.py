@@ -211,6 +211,7 @@ def test_to_row_keys_are_stable():
         "tool_call_count",
         "total_tokens",
         "total_cost",
+        "brain_definitions",
     }
     assert set(row) == expected
 

@@ -136,6 +136,7 @@ server = [
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
     "soxr>=0.5",
+    "soundfile>=0.12",
     "resvg-py>=0.5.0",
     "ironcalc==0.9.1+agnes.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "websockets>=13",
@@ -543,4 +544,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "1b07a73ae4eb46640cccf24c90a7cdac622ce8d378352c24a0f352e9b7abb506"
+released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"

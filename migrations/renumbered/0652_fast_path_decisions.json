@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0652_package_access_requests",
+    "0653_embedding_serving",
+    "0654_issue_comment_automated",
+    "0655_knowledge_vectors"
+  ],
+  "stamp": "0656_fast_path_decisions"
+}

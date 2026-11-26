@@ -83,12 +83,6 @@ def _gate_data_apps() -> bool:
     return data_apps_nav_enabled()
 
 
-def _gate_claude_enterprise_analytics() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("claude_enterprise_analytics"))
-
-
 def _gate_monitored_indicators() -> bool:
     from app.switches import switch_value
 
@@ -167,12 +161,6 @@ def _gate_agent_chat_setup() -> bool:
 
 def _gate_plain_approval_cards() -> bool:
     from app.chat.approval_plain import enabled
-
-    return enabled()
-
-
-def _gate_approval_ask_again() -> bool:
-    from app.chat.approval_timeout import enabled
 
     return enabled()
 
@@ -476,6 +464,12 @@ def _gate_mcp_edge_identity() -> bool:
     return bool(switch_value("mcp_edge_identity"))
 
 
+def _gate_artifact_read_aloud() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_read_aloud"))
+
+
 def _gate_artifact_live_cursors() -> bool:
     from app.artifacts.presence import switch_on
 
@@ -511,13 +505,13 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
+    "artifact_read_aloud": _gate_artifact_read_aloud,
     "artifact_recently_opened": _gate_artifact_recently_opened,
     "artifact_guests": _gate_artifact_guests,
     "artifact_sheets": _gate_artifact_sheets,
     "better_search": _gate_better_search,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
-    "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
     "issue_reports": _gate_issue_reports,
     "issue_triage": _gate_issue_triage,
     "responder_queues": _gate_responder_queues,
@@ -551,7 +545,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "approval_levels": _gate_approval_levels,
     "chat_artifact_sharing": _gate_chat_artifact_sharing,
     "plain_approval_cards": _gate_plain_approval_cards,
-    "approval_ask_again": _gate_approval_ask_again,
     "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,

@@ -35,6 +35,11 @@ protocol AccountStoring {
   func save(_ account: Account) -> Bool
   func remove(origin: String)
   func select(_ origin: String?)
+  var answered: Bool { get }
+}
+
+extension AccountStoring {
+  var answered: Bool { true }
 }
 
 enum KeychainRead: Equatable, Sendable {
@@ -45,6 +50,7 @@ enum KeychainRead: Equatable, Sendable {
 
 enum KeychainList: Equatable, Sendable {
   case items([String: Data])
+  case unreadable
   case unavailable
 }
 
@@ -97,7 +103,8 @@ struct KeychainItems: SecureItems {
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     if status == errSecInteractionNotAllowed { return .unavailable }
-    guard status == errSecSuccess, let rows = result as? [[String: Any]] else { return .items([:]) }
+    if status == errSecItemNotFound { return .items([:]) }
+    guard status == errSecSuccess, let rows = result as? [[String: Any]] else { return .unreadable }
     var items: [String: Data] = [:]
     for row in rows {
       guard let account = row[kSecAttrAccount as String] as? String, let data = row[kSecValueData as String] as? Data
@@ -143,6 +150,7 @@ final class AccountStore: AccountStoring {
   private let items: SecureItems
   private let defaults: UserDefaults
   private var legacyOrigin: String?
+  private(set) var answered = false
 
   init(items: SecureItems = KeychainItems(), defaults: UserDefaults = .standard) {
     self.items = items
@@ -150,7 +158,18 @@ final class AccountStore: AccountStoring {
   }
 
   func load() -> AccountsLoad {
-    guard case .items(let stored) = items.readAll(service: KeychainLayout.accountService) else { return .unavailable }
+    let stored: [String: Data]
+    switch items.readAll(service: KeychainLayout.accountService) {
+    case .items(let found):
+      stored = found
+      answered = true
+    case .unreadable:
+      stored = [:]
+      answered = false
+    case .unavailable:
+      answered = false
+      return .unavailable
+    }
     var accounts = stored.compactMap { origin, data -> Account? in
       guard let account = try? JSONDecoder().decode(Account.self, from: data), account.origin == origin else {
         return nil
@@ -295,14 +314,17 @@ struct LegacyItems {
 struct PendingUnregister: Codable, Equatable, Sendable {
   static let baseDelay: TimeInterval = 30
   static let maxDelay: TimeInterval = 3600
+  static let maxAge: TimeInterval = 90 * 86_400
 
   let session: AuthSession
-  let binding: PushBinding
+  let binding: PushBinding?
   var attempts = 0
   var nextAttempt: Date?
+  var pushesStopped: Bool?
+  var firstFailed: Date?
 
   var origin: String { session.origin }
-  var key: String { Self.key(origin: session.origin, registrationID: binding.id, tokenID: session.tokenID) }
+  var key: String { Self.key(origin: session.origin, registrationID: binding?.id ?? "", tokenID: session.tokenID) }
 
   static func key(origin: String, registrationID: String, tokenID: String) -> String {
     "\(origin)|\(registrationID)|\(tokenID)"
@@ -312,9 +334,17 @@ struct PendingUnregister: Codable, Equatable, Sendable {
     nextAttempt.map { $0 <= now } ?? true
   }
 
+  func abandoned(at now: Date) -> Bool {
+    firstFailed.map { now.timeIntervalSince($0) >= Self.maxAge } ?? false
+  }
+
+  var liveBinding: PushBinding? { pushesStopped == true ? nil : binding }
+
   func retried(after result: TeardownResult, at now: Date) -> PendingUnregister {
     var next = self
     next.attempts += 1
+    next.firstFailed = firstFailed ?? now
+    if result.stopsPushes { next.pushesStopped = true }
     next.nextAttempt = now.addingTimeInterval(Self.delay(attempt: next.attempts, retryAfter: result.retryAfter))
     return next
   }

@@ -91,9 +91,7 @@ export const PreviousUploadsDialog = ({
       {list.isPending && <StateView state="loading" message="Loading…" />}
       {list.isSuccess && all.length > 0 && rows.length === 0 && <p>No uploads match that.</p>}
       {list.isSuccess && all.length === 0 && (
-        <p>
-          No uploads from other conversations yet. Use "Data file" or "Image / Document" instead.
-        </p>
+        <p>No uploads from other conversations yet. Use "Upload files" instead.</p>
       )}
       <ul className="tw:flex tw:flex-col tw:gap-2">
         {rows.map((row) => {

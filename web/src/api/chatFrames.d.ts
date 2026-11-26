@@ -36,12 +36,19 @@ export interface components {
             request_id: string;
             type: "approval_decision";
         };
+        ApprovalDecisionRefusedFrame: {
+            reason: string;
+            request_id: string;
+            type: "approval_decision_refused";
+        };
         ApprovalRequestFrame: {
             allow_session?: boolean | null;
             attended?: boolean | null;
             command: string;
             command_cut?: boolean | null;
+            durable?: boolean | null;
             id?: string | null;
+            parked?: boolean | null;
             plan?: string | null;
             preview?: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -49,14 +56,14 @@ export interface components {
             reason: string;
             request_id: string;
             seq?: number | null;
-            timeout_seconds: number;
+            timeout_seconds?: number | null;
             tool: string;
             tool_use_id?: string | null;
             turn_id?: string | null;
             type: "approval_request";
         };
         ApprovalResolvedFrame: {
-            decision: "allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended";
+            decision: "allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended" | "superseded";
             id?: string | null;
             reason?: string | null;
             remembered?: boolean | null;
@@ -298,7 +305,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["ApprovalDecisionRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
         SessionRenamedFrame: {
             chat_id: string;
             id?: string | null;
@@ -310,6 +317,7 @@ export interface components {
             at: string;
             chat_id: string;
             outcome?: ("completed" | "error" | "budget" | "cancelled") | null;
+            parked?: boolean | null;
             state: "idle" | "running" | "awaiting_approval" | "awaiting_answer";
             turn_id?: string | null;
             type: "session_status";
@@ -387,7 +395,7 @@ export interface components {
             type: "token";
         };
         ToolCallFrame: {
-            approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended") | null;
+            approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended" | "superseded") | null;
             approval_action?: string | null;
             args: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -468,6 +476,7 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
             text?: string;
+            timezone?: string | null;
             type: "user_msg";
             working_copy?: components["schemas"]["WorkingCopy"] | null;
         };
@@ -503,6 +512,7 @@ export type AdmissionReadyFrame = components['schemas']['AdmissionReadyFrame'];
 export type AnswerCard = components['schemas']['AnswerCard'];
 export type AnswerSources = components['schemas']['AnswerSources'];
 export type ApprovalDecisionFrame = components['schemas']['ApprovalDecisionFrame'];
+export type ApprovalDecisionRefusedFrame = components['schemas']['ApprovalDecisionRefusedFrame'];
 export type ApprovalRequestFrame = components['schemas']['ApprovalRequestFrame'];
 export type ApprovalResolvedFrame = components['schemas']['ApprovalResolvedFrame'];
 export type ArtifactAttachment = components['schemas']['ArtifactAttachment'];

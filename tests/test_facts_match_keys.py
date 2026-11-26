@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from src.facts.match_keys import (
     IDENT,
     INITIAL_FORM,
@@ -12,6 +14,7 @@ from src.facts.match_keys import (
     identity_from_mapping,
     identity_from_models,
     match_keys,
+    tokens,
 )
 from src.repositories.graph_resolution_pg import _merge_components
 
@@ -242,3 +245,63 @@ def test_a_suggestion_unlocked_by_another_follows_it_and_counts_initials_from_th
         identity_from_mapping({"person": {"legal_name": "person_name"}}),
     )
     assert [(s["attr"], s["initial_only_joins"]) for s in found] == [("name", 0)]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Petr Šimeček", ["petr", "simecek"]),
+        ("Gabriel García Márquez", ["gabriel", "garcia", "marquez"]),
+        ("Zürich GmbH", ["zurich", "gmbh"]),
+        ("Łukasz Østergaard", ["lukasz", "ostergaard"]),
+        ("Иван Петров", ["иван", "петров"]),
+        ("Андрей", ["андрей"]),
+        ("Ελένη Παπαδοπούλου", ["ελενη", "παπαδοπουλου"]),
+        ("王 小明", ["王", "小明"]),
+        ("王小明", ["王小明"]),
+        ("สวัสดี ครับ", ["สวัสดี", "ครับ"]),
+        ("O'Brien", ["o", "brien"]),
+        ("Jean-Luc Picard", ["jean", "luc", "picard"]),
+        ("AACH-5126001", ["aach", "5126001"]),
+    ],
+)
+def test_names_in_any_script_keep_their_letters_and_fold_accents_only_where_it_is_safe(name, expected):
+    assert tokens(name) == expected
+
+
+def test_an_accented_and_a_plain_spelling_share_a_key_and_distinct_names_no_longer_collide():
+    assert _values("person:dvořák-petr") == _values("person:dvorak-petr")
+    assert _values("supplier:müller-gmbh").isdisjoint(_values("supplier:möller-gmbh"))
+    assert _values("person:иван-петров")
+    assert _values("person:иван-петров").isdisjoint(_values("person:пётр-иванов"))
+
+
+def test_a_dense_script_name_needs_two_characters_for_a_key_where_latin_needs_three():
+    assert _values("supplier:王小")
+    assert not _values("supplier:王")
+    assert not _values("supplier:ab")
+    assert _values("supplier:abc")
+
+
+def test_identifiers_stay_letter_for_letter_while_names_fold_and_symbols_do_not_spell_tm():
+    ident = identity_from_mapping({"product": {"sku": True}})["product"]
+
+    def idents(sku: str) -> set[str]:
+        return {
+            k.value
+            for k in match_keys("product:widget", "product", {"sku": sku}, ident)
+            if k.kind == IDENT and "123" in k.value
+        }
+
+    assert idents("MØ-123").isdisjoint(idents("MO-123"))
+    assert idents("MO-123") == idents("mo-123")
+    assert _values("supplier:orchard-pack™") == _values("supplier:orchard-pack")
+    assert idents("AB™123").isdisjoint(idents("AB123"))
+
+
+def test_full_names_in_a_dense_script_are_never_read_as_initials():
+    keys = match_keys("person:欧-小明", "person", {}, IDENTITY["person"])
+    assert {k.kind for k in keys} == {NAME, PERSON}
+    assert _values("person:欧-小明", kind=INITIAL_INDEX) == set()
+    assert _values("person:欧-小明", kind=INITIAL_FORM) == set()
+    assert _values("person:欧阳-小明", kind=INITIAL_INDEX) == set()
