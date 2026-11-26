@@ -1,0 +1,441 @@
+import { Button, Checkbox, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
+import { useId, useState } from 'react'
+import { ConfirmAction, DialogShell, FactList, StatusMark } from '../../patterns'
+import type { FormPageSection } from '../../patterns/FormPage'
+import { pluralize } from '../../patterns/pluralize'
+import { toast } from '../../patterns/toast'
+import { edgeTypes, nodeTypes, type Draft, type DraftUpdate } from './api'
+import type { StepDeps } from './deps'
+import {
+  ACCEPTED_KEY,
+  allowedValues,
+  attributeSummary,
+  attrsToText,
+  dropType,
+  exampleOf,
+  isAccepted,
+  mergeTypes,
+  restoreTypes,
+  saveType,
+  synonymsOf,
+  textToAttrs,
+  typeDescription,
+  type TypeKind,
+  type Types,
+} from './model'
+import { errorDetail } from './status'
+
+const KIND_WORD: Record<TypeKind, string> = {
+  entity: 'entity type',
+  relationship: 'relationship type',
+}
+
+function typesOf(draft: Draft): Types {
+  return { nodes: nodeTypes(draft), edges: edgeTypes(draft) }
+}
+
+function changed(types: Types): DraftUpdate {
+  return { node_types: types.nodes, edge_types: types.edges, dry_run_results: {} }
+}
+
+async function applyChange(deps: StepDeps, change: (types: Types) => Types, failure: string) {
+  try {
+    await deps.write((draft) => changed(change(typesOf(draft))))
+    return true
+  } catch (error) {
+    toast(errorDetail(error, failure), 'error')
+    return false
+  }
+}
+
+interface TypeForm {
+  name: string
+  description: string
+  attributes: string
+  synonyms: string
+  src: string
+  dst: string
+  evidence: boolean
+}
+
+function formOf(name: string, spec: Record<string, unknown>): TypeForm {
+  return {
+    name,
+    description: typeDescription(spec),
+    attributes: attrsToText(spec.attrs),
+    synonyms: synonymsOf(spec).join(', '),
+    src: String(spec.src ?? ''),
+    dst: String(spec.dst ?? ''),
+    evidence: spec.evidence_required !== false,
+  }
+}
+
+function specOf(
+  kind: TypeKind,
+  form: TypeForm,
+  previous: Record<string, unknown>,
+): Record<string, unknown> {
+  const spec: Record<string, unknown> = { ...previous, description: form.description.trim() }
+  const attrs = textToAttrs(form.attributes, previous.attrs)
+  if (Object.keys(attrs).length > 0 || previous.attrs !== undefined) spec.attrs = attrs
+  if (kind === 'entity') {
+    const synonyms = form.synonyms
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (synonyms.length > 0 || previous.synonyms !== undefined) spec.synonyms = synonyms
+  } else {
+    spec.src = form.src.trim()
+    spec.dst = form.dst.trim()
+    spec.evidence_required = form.evidence
+  }
+  return spec
+}
+
+function TypeDialog({
+  deps,
+  kind,
+  name,
+  onClose,
+}: {
+  deps: StepDeps
+  kind: TypeKind
+  name: string | null
+  onClose: () => void
+}) {
+  const id = useId()
+  const defs = kind === 'entity' ? nodeTypes(deps.draft) : edgeTypes(deps.draft)
+  const previous = name === null ? {} : (defs[name] ?? {})
+  const [initial] = useState(() => formOf(name ?? '', previous))
+  const [form, setForm] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const set = (patch: Partial<TypeForm>) => setForm((current) => ({ ...current, ...patch }))
+
+  const submit = async () => {
+    const next = form.name.trim()
+    if (!next) {
+      setError('Enter a name.')
+      return
+    }
+    if (next !== name && Object.hasOwn(defs, next)) {
+      setError(`There is already a ${KIND_WORD[kind]} called "${next}". Use Merge instead.`)
+      return
+    }
+    setBusy(true)
+    setError(undefined)
+    try {
+      await deps.write((draft) => {
+        const types = typesOf(draft)
+        const current = (kind === 'entity' ? types.nodes : types.edges)[name ?? ''] ?? previous
+        return changed(saveType(types, kind, name, next, specOf(kind, form, current)))
+      })
+      onClose()
+    } catch (failure) {
+      setError(errorDetail(failure, 'Could not save. Try again.'))
+      setBusy(false)
+    }
+  }
+
+  const text = (key: 'name' | 'attributes' | 'synonyms' | 'src' | 'dst', label: string) => (
+    <FormGroup>
+      <Label htmlFor={`${id}-${key}`}>{label}</Label>
+      <TextInput
+        id={`${id}-${key}`}
+        value={form[key]}
+        onValueChange={(value: string) => set({ [key]: value })}
+      />
+    </FormGroup>
+  )
+
+  return (
+    <DialogShell
+      open
+      size="large"
+      title={name === null ? `Add ${KIND_WORD[kind]}` : `Edit ${name}`}
+      onDismiss={onClose}
+      dirty={JSON.stringify(form) !== JSON.stringify(initial)}
+      error={error}
+      initialFocusId={`${id}-name`}
+      actions={
+        <>
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" variant="primary" disabled={busy} onClick={() => void submit()}>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      {text('name', 'Name')}
+      <FormGroup>
+        <Label htmlFor={`${id}-description`}>Description in plain words</Label>
+        <Textarea
+          id={`${id}-description`}
+          value={form.description}
+          onChange={(event) => set({ description: event.target.value })}
+        />
+      </FormGroup>
+      {text('attributes', 'What we store about it (name:type, separated by commas)')}
+      {kind === 'entity' ? (
+        text('synonyms', 'Also called (separated by commas)')
+      ) : (
+        <>
+          {text('src', 'From entity type')}
+          {text('dst', 'To entity type')}
+          <Checkbox
+            checked={form.evidence}
+            onCheckedChange={(on) => set({ evidence: on === true })}
+          >
+            A quote from the document is required as evidence
+          </Checkbox>
+        </>
+      )}
+    </DialogShell>
+  )
+}
+
+function MergeDialog({
+  deps,
+  kind,
+  name,
+  others,
+  onClose,
+}: {
+  deps: StepDeps
+  kind: TypeKind
+  name: string
+  others: string[]
+  onClose: () => void
+}) {
+  const id = useId()
+  const [into, setInto] = useState('')
+  const [busy, setBusy] = useState(false)
+  const merge = async () => {
+    setBusy(true)
+    const done = await applyChange(
+      deps,
+      (types) => mergeTypes(types, kind, name, into),
+      'Could not merge. Try again.',
+    )
+    if (done) onClose()
+    else setBusy(false)
+  }
+  return (
+    <ConfirmAction
+      open
+      tone="primary"
+      title={`Merge ${name} into another ${KIND_WORD[kind]}`}
+      body={
+        kind === 'entity'
+          ? `${name} disappears. Its attributes and other names move to the type you pick, ${name} becomes one of that type’s other names, and relationship types point there instead.`
+          : `${name} disappears and its attributes move to the type you pick, which keeps its own endpoints and description.`
+      }
+      confirmLabel="Merge"
+      busy={busy}
+      confirmDisabled={!into}
+      confirmDisabledReason="Pick the type to merge into"
+      onCancel={onClose}
+      onConfirm={() => void merge()}
+    >
+      <FormGroup>
+        <Label htmlFor={id}>Merge into</Label>
+        <Select
+          id={id}
+          items={others.map((other) => ({ value: other, label: other }))}
+          value={into}
+          onValueChange={(value) => setInto(String(value ?? ''))}
+        />
+      </FormGroup>
+    </ConfirmAction>
+  )
+}
+
+function typeFacts(kind: TypeKind, spec: Record<string, unknown>) {
+  const example = exampleOf(spec)
+  const values = allowedValues(spec)
+  return [
+    { label: 'In plain words', value: typeDescription(spec) || 'No description yet.' },
+    {
+      label: 'Example from your documents',
+      value: example ? `“${example.quote}” (${example.document})` : 'None recorded.',
+    },
+    ...(kind === 'relationship'
+      ? [
+          { label: 'Connects', value: `${String(spec.src || '?')} → ${String(spec.dst || '?')}` },
+          {
+            label: 'Quote required as evidence',
+            value: spec.evidence_required === false ? 'No' : 'Yes',
+          },
+        ]
+      : [{ label: 'Also called', value: synonymsOf(spec).join(', ') || 'No other names.' }]),
+    {
+      label: 'What we store about it',
+      value: attributeSummary(spec) || 'Nothing beyond its name.',
+    },
+    ...(values.length ? [{ label: 'Allowed values', value: values.join('; ') }] : []),
+  ]
+}
+
+function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: string }) {
+  const [dialog, setDialog] = useState<'edit' | 'merge' | null>(null)
+  const defs = kind === 'entity' ? nodeTypes(deps.draft) : edgeTypes(deps.draft)
+  const spec = defs[name] ?? {}
+  const others = Object.keys(defs).filter((other) => other !== name)
+  const accepted = isAccepted(spec)
+
+  const setAccepted = async () => {
+    try {
+      await deps.write((draft) => {
+        const types = typesOf(draft)
+        const current = (kind === 'entity' ? types.nodes : types.edges)[name] ?? {}
+        const next = saveType(types, kind, name, name, { ...current, [ACCEPTED_KEY]: !accepted })
+        return kind === 'entity' ? { node_types: next.nodes } : { edge_types: next.edges }
+      })
+    } catch (error) {
+      toast(errorDetail(error, 'Could not save. Try again.'), 'error')
+    }
+  }
+
+  const drop = async () => {
+    const { removed } = dropType(typesOf(deps.draft), kind, name)
+    const done = await applyChange(
+      deps,
+      (types) => dropType(types, kind, name).types,
+      'Could not drop the type. Try again.',
+    )
+    if (!done) return
+    const dependants = kind === 'entity' ? Object.keys(removed.edges).length : 0
+    toast(
+      dependants
+        ? `Dropped ${name} and ${pluralize(dependants, 'relationship type')} that used it`
+        : `Dropped ${name}`,
+      'success',
+      {
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            void applyChange(
+              deps,
+              (types) => restoreTypes(types, removed),
+              'Could not restore the type.',
+            ),
+        },
+      },
+    )
+  }
+
+  return (
+    <>
+      <FactList facts={typeFacts(kind, spec)} layout="properties" wrapLabels />
+      <div className="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+        <Button
+          type="button"
+          variant="danger"
+          aria-label={`Drop ${name}`}
+          onClick={() => void drop()}
+        >
+          Drop
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          aria-label={`Merge ${name}`}
+          disabled={others.length === 0}
+          disabledReason={
+            others.length === 0 ? `There is no other ${KIND_WORD[kind]} to merge into` : undefined
+          }
+          onClick={() => setDialog('merge')}
+        >
+          Merge
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          aria-label={`Rename or edit ${name}`}
+          onClick={() => setDialog('edit')}
+        >
+          Rename or edit
+        </Button>
+        <Button
+          type="button"
+          variant={accepted ? 'secondary' : 'primary'}
+          aria-label={accepted ? `Mark ${name} to review` : `Accept ${name}`}
+          onClick={() => void setAccepted()}
+        >
+          {accepted ? 'Mark to review' : 'Accept'}
+        </Button>
+      </div>
+      {dialog === 'edit' && (
+        <TypeDialog deps={deps} kind={kind} name={name} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'merge' && (
+        <MergeDialog
+          deps={deps}
+          kind={kind}
+          name={name}
+          others={others}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </>
+  )
+}
+
+function AddTypes({ deps }: { deps: StepDeps }) {
+  const [adding, setAdding] = useState<TypeKind | null>(null)
+  return (
+    <>
+      <div className="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+        <Button type="button" variant="secondary" onClick={() => setAdding('entity')}>
+          + Add entity type
+        </Button>
+        <Button type="button" variant="secondary" onClick={() => setAdding('relationship')}>
+          + Add relationship type
+        </Button>
+      </div>
+      {adding && (
+        <TypeDialog deps={deps} kind={adding} name={null} onClose={() => setAdding(null)} />
+      )}
+    </>
+  )
+}
+
+export function unreviewedCount(draft: Draft): number {
+  return [...Object.values(nodeTypes(draft)), ...Object.values(edgeTypes(draft))].filter(
+    (spec) => !isAccepted(spec ?? {}),
+  ).length
+}
+
+export function reviewSections(deps: StepDeps): FormPageSection[] {
+  const card = (kind: TypeKind, name: string, spec: Record<string, unknown>): FormPageSection => ({
+    id: `type-${kind}-${name}`,
+    title: name,
+    description: kind === 'entity' ? 'Entity type' : 'Relationship type',
+    badges: isAccepted(spec) ? undefined : <StatusMark tone="needs-you" label="To review" />,
+    body: () => <TypeCard deps={deps} kind={kind} name={name} />,
+  })
+  const entities = Object.entries(nodeTypes(deps.draft))
+  const relationships = Object.entries(edgeTypes(deps.draft))
+  return [
+    {
+      id: 'review-types',
+      title: '4. Review: keep only what your questions need',
+      description:
+        'Accept, rename, merge or drop each type. Every change is saved to the draft at once and costs nothing. An attribute is a value stored about a thing; allowed values are the only answers it takes. Keep relationship types few and specific.',
+      body: () => (
+        <>
+          <p>
+            {pluralize(entities.length, 'entity type')},{' '}
+            {pluralize(relationships.length, 'relationship type')}, {unreviewedCount(deps.draft)}{' '}
+            still to review.
+          </p>
+          <AddTypes deps={deps} />
+        </>
+      ),
+    },
+    ...entities.map(([name, spec]) => card('entity', name, spec ?? {})),
+    ...relationships.map(([name, spec]) => card('relationship', name, spec ?? {})),
+  ]
+}

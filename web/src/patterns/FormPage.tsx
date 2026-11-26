@@ -194,6 +194,7 @@ export interface FormSection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
@@ -214,6 +215,7 @@ export interface FormBodySection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
 }
@@ -1328,6 +1330,7 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.description}
+      collapsible={section.collapsible}
     >
       <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>

@@ -835,3 +835,32 @@ export const InlineSave: Story = {
     await expect(contact.getByRole('button', { name: 'Save' })).toBeEnabled()
   },
 }
+
+function CollapsedSectionPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      sections={() => [
+        {
+          id: 'advanced',
+          title: 'Advanced',
+          collapsible: 'closed',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  )
+}
+
+export const CollapsedSection: Story = {
+  render: () => <CollapsedSectionPage />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: 'Advanced' }))
+    await expect(page.getByRole('textbox', { name: /^Table prefix/ })).toBeVisible()
+  },
+}
