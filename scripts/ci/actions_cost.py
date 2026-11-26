@@ -52,7 +52,8 @@ BUCKET_ORDER = ("pr", "merge_queue", "post_merge")
 MATRIX_SUFFIX = re.compile(r"\s*\(.*\)$")
 CORES = re.compile(r"(\d+)[- ]?cores?", re.IGNORECASE)
 HOSTED_RUNNER_GROUP = "GitHub Actions"
-HOSTED_LABEL = re.compile(r"^(ubuntu|windows|macos)-", re.IGNORECASE)
+HOSTED_LABEL = re.compile(r"^(ubuntu|windows|macos|xcode)-", re.IGNORECASE)
+MACOS_LABEL = re.compile(r"^(macos|xcode)-", re.IGNORECASE)
 
 
 COUNTER_LOCK = threading.Lock()
@@ -121,7 +122,7 @@ def runner_rate(labels: list[str]) -> float:
     if "self-hosted" in lowered:
         return 0.0
     joined = " ".join(lowered)
-    if "macos" in joined:
+    if "macos" in joined or any(MACOS_LABEL.match(label) for label in lowered):
         return MACOS_RATE
     if "windows" in joined:
         return WINDOWS_RATE

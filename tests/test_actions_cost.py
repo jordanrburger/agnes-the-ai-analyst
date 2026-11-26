@@ -50,6 +50,9 @@ def test_runner_rate_follows_the_labels():
     assert queued.self_hosted and queued.dollars == 0.0
     hosted = job_cost({**job, "labels": ["ubuntu-latest"], "runner_group_name": "GitHub Actions"})
     assert (hosted.dollars, hosted.self_hosted) == (11 * 0.006, False)
+    xcode = job_cost({**job, "labels": ["xcode-27"], "runner_group_name": "GitHub Actions"})
+    assert (xcode.dollars, xcode.self_hosted) == (11 * 0.062, False)
+    assert not job_cost({**job, "labels": ["xcode-27"]}).self_hosted
 
 
 def test_run_rate_scales_the_window_to_thirty_days():
