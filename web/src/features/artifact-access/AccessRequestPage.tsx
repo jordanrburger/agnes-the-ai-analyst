@@ -9,6 +9,7 @@ import type { components } from '../../api/schema'
 import { FactList, PersonAvatar, Timestamp, ViewerPage, type Fact } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { artifactAccessApi, KEYS } from './api'
+import { CUT_LINK_HINT } from './cutLink'
 
 type AccessContext = components['schemas']['AccessRequestContext']
 type Mine = components['schemas']['AccessRequestMine']
@@ -287,7 +288,7 @@ export function AccessRequestPage({ client, share, email, brand }: AccessRequest
         message={
           share === ''
             ? 'This page could not be found.'
-            : 'This page could not be found. A link copied from a chat or an editor may have lost a trailing _ or -.'
+            : `This page could not be found. ${CUT_LINK_HINT}`
         }
       />
     )

@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { PageError } from '../../bootstrap'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 import { ErrorPage } from './ErrorPage'
 
 vi.mock('../../patterns/AppLink', () => ({
@@ -57,9 +58,7 @@ describe('ErrorPage', () => {
         }}
       />,
     )
-    expect(container.textContent).toContain(
-      'A link copied from a chat or an editor may have lost a trailing _ or -.',
-    )
+    expect(container.textContent).toContain(CUT_LINK_HINT)
     expect(screen.getByRole('link', { name: 'Request access' }).getAttribute('href')).toBe(
       '/artifacts-access?share=Zz9NoSuchArtifact000000',
     )
