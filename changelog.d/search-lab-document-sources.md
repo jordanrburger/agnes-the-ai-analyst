@@ -14,6 +14,7 @@
 - Searches scoped to pilot document Collections include readable ontology aliases when embedding the question.
 
 ### Changed
+- The offline Docling batch planner checks byte limits for both original PDFs and extracted raster pages.
 - SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.
 - When enabled, SharePoint documents can be indexed in a separate pilot Collection with access verified against each reader's linked Microsoft Entra account.
 - The SharePoint reader pilot can select confirmed folders from an existing connection while the ordinary crawler is disabled.

@@ -389,7 +389,8 @@ network access. The CPU bundle includes the pinned CPU binary.
 ### First PDF OCR batch
 
 The offline runner can process selected raster pages in 64 PDFs in one
-Docling invocation, up to 200 pages and 200 MiB of PDF originals. Put the
+Docling invocation, up to 200 pages. Each batch may contain up to 200 MiB of
+PDF originals and up to 200 MiB of individually extracted PDF pages. Put the
 approved originals directly in an existing staging directory owned by the
 runner UID with mode `0700`. Use lowercase `.pdf` extensions and basenames
 that start with an ASCII letter or digit and contain only ASCII letters,
@@ -406,10 +407,11 @@ one copy of each original SHA-256 and page set. It writes `manifest-0001.json`
 and further numbered manifests as needed. The summary counts PDFs without
 OCR pages, including text-only PDFs, and duplicate originals. Zero manifests
 means there are no batches to run. A malformed or oversized PDF stops planning
-before publication. Correct the input and retry in the same directory if there
-are no manifests. Keep staged originals unchanged and use one planner per
-directory. Use a fresh directory for another plan after publication or after
-a filesystem write failure.
+before publication. Each original must fit with its full selected page set even
+when raster images shared by several pages are copied into separate page PDFs.
+Correct the input and retry in the same directory if there are no manifests.
+Keep staged originals unchanged and use one planner per directory. Use a fresh
+directory to replan after publication or a filesystem write failure.
 
 The runner also accepts a hand-authored manifest with `version: 1` and
 items containing `id`, `file` (the local PDF basename), `sha256` of the

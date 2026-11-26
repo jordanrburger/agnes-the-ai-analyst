@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from src.ingest.docling_ocr import MODEL_FILES, DoclingOcr
 from src.ingest.docling_batch import (
     STAGED_RESULT_DIR,
     STAGED_RESULT_NAME,
@@ -17,6 +16,7 @@ from src.ingest.docling_batch import (
     STAGED_RESULTS_INDEX,
     main,
 )
+from src.ingest.docling_ocr import MODEL_FILES, DoclingOcr, _stage_pages
 from src.ingest.scan_ocr import ScanOcrUnavailable
 
 
@@ -255,6 +255,48 @@ def test_docling_plan_preserves_exact_page_sets_in_bounded_manifests(planning_pd
         for source, pages in ((scan, [0]), (mixed, [1, 3]))
     ]
     assert len({entry["id"] for entry in entries}) == 2
+
+
+@pytest.mark.parametrize("fits_individually", [True, False], ids=["split-batch", "reject-pdf"])
+def test_docling_plan_budgets_repeated_rasters_after_page_isolation(tmp_path, monkeypatch, capsys, fits_individually):
+    pytest.importorskip("pypdfium2")
+    image_module = pytest.importorskip("PIL.Image")
+    pypdf = pytest.importorskip("pypdf")
+    stage = tmp_path.resolve() / "input"
+    stage.mkdir(mode=0o700)
+    documents = [(stage / "a-scan.pdf", [0, 1]), (stage / "b-scan.pdf", [0, 1, 2, 3])]
+    staged_sizes = []
+    for (source, pages), color in zip(documents, ("blue", "green"), strict=True):
+        raster = io.BytesIO()
+        with image_module.new("RGB", (100, 100), color) as image:
+            image.save(raster, format="PDF")
+        original = pypdf.PdfReader(raster)
+        repeated = pypdf.PdfWriter()
+        for _ in pages:
+            repeated.add_page(original.pages[0])
+        repeated.write(source)
+        staged_sizes.append(sum(path.stat().st_size for path in _stage_pages(source, pages, tmp_path)))
+
+    original_bytes = sum(source.stat().st_size for source, _ in documents)
+    limit = max(original_bytes, *staged_sizes) if fits_individually else max(original_bytes, staged_sizes[0])
+    assert original_bytes <= limit < sum(staged_sizes)
+    monkeypatch.setattr("src.ingest.docling_batch.MAX_STAGED_BYTES", limit)
+    monkeypatch.setattr("src.ingest.docling_batch._linux_offline", lambda: True)
+    args = ["plan", "--input-directory", str(stage)]
+
+    if not fits_individually:
+        assert staged_sizes[0] <= limit < staged_sizes[1]
+        with pytest.raises(SystemExit) as error:
+            main(args)
+        assert error.value.code == 1
+        assert "exceeds the staged PDF size limit: b-scan.pdf" in capsys.readouterr().err
+        assert not list(stage.glob("manifest-*.json"))
+        return
+
+    assert main(args) == 0
+    manifests = [json.loads(path.read_text()) for path in sorted(stage.glob("manifest-*.json"))]
+    selections = [[(item["file"], item["pages"]) for item in manifest["items"]] for manifest in manifests]
+    assert selections == [[(source.name, pages)] for source, pages in documents]
 
 
 @pytest.mark.parametrize(

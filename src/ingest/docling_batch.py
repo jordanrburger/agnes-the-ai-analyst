@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from src.ingest.docling_ocr import DOCLING_VERSION, MAX_MARKDOWN_BYTES, MAX_STAGED_BYTES, DoclingOcr
+from src.ingest.docling_ocr import DOCLING_VERSION, MAX_MARKDOWN_BYTES, MAX_STAGED_BYTES, DoclingOcr, _stage_pages
 from src.ingest.document_preparation import DOCLING_RUNTIME, OCRDevice
 from src.ingest.scan_ocr import MAX_PAGES_CEILING, ScanOcrUnavailable
 
@@ -299,7 +299,7 @@ def _publish(directory: int, name: str, output: BatchManifest | BatchResult) -> 
         os.unlink(temporary, dir_fd=directory)
 
 
-def _planned_pdf(directory: int, name: str, copy: Path) -> tuple[BatchItem | None, int]:
+def _planned_pdf(directory: int, name: str, copy: Path) -> tuple[BatchItem | None, int, int]:
     from pypdfium2 import PdfiumError  # type: ignore[import-untyped]
 
     from src.ingest.pdf_structure import reconstruct_pdf
@@ -326,9 +326,17 @@ def _planned_pdf(directory: int, name: str, copy: Path) -> tuple[BatchItem | Non
     if len(pages) > MAX_PAGES_CEILING:
         raise InvalidBatch(f"Staged PDF exceeds the selected page limit: {name}")
     if not pages:
-        return None, total
+        return None, total, 0
+    try:
+        with TemporaryDirectory(dir=copy.parent) as staging, PDFIUM_LOCK:
+            selected = _stage_pages(copy, pages, Path(staging), max_bytes=MAX_STAGED_BYTES)
+            selected_bytes = sum(path.stat().st_size for path in selected)
+    except ScanOcrUnavailable as exc:
+        raise InvalidBatch(f"{exc}: {name}") from exc
+    except OSError as exc:
+        raise InvalidBatch(f"Staged PDF could not be prepared in temporary storage: {name}") from exc
     identifier = _indexed_result_name(digest, pages).removesuffix(".json")
-    return BatchItem(id=identifier, file=name, sha256=digest, pages=pages), total
+    return BatchItem(id=identifier, file=name, sha256=digest, pages=pages), total, selected_bytes
 
 
 def _planning_inputs(directory: int) -> list[str]:
@@ -348,9 +356,10 @@ def plan_batches(input_path: Path) -> dict[str, int]:
         manifests: list[BatchManifest] = []
         batch: list[BatchItem] = []
         seen: set[tuple[str, tuple[int, ...]]] = set()
-        batch_pages = batch_bytes = skipped_no_ocr_pages = skipped_duplicates = 0
+        batch_pages = batch_original_bytes = batch_selected_bytes = 0
+        skipped_no_ocr_pages = skipped_duplicates = 0
         for name in files:
-            item, size = _planned_pdf(source, name, copy)
+            item, original_bytes, selected_bytes = _planned_pdf(source, name, copy)
             if item is None:
                 skipped_no_ocr_pages += 1
                 continue
@@ -362,13 +371,16 @@ def plan_batches(input_path: Path) -> dict[str, int]:
             if (
                 len(batch) >= MAX_DOCUMENTS
                 or batch_pages + len(item.pages) > MAX_PAGES_CEILING
-                or batch_bytes + size > MAX_STAGED_BYTES
+                or batch_original_bytes + original_bytes > MAX_STAGED_BYTES
+                or batch_selected_bytes + selected_bytes > MAX_STAGED_BYTES
             ):
                 manifests.append(BatchManifest(version=1, items=batch))
-                batch, batch_pages, batch_bytes = [], 0, 0
+                batch = []
+                batch_pages = batch_original_bytes = batch_selected_bytes = 0
             batch.append(item)
             batch_pages += len(item.pages)
-            batch_bytes += size
+            batch_original_bytes += original_bytes
+            batch_selected_bytes += selected_bytes
         if batch:
             manifests.append(BatchManifest(version=1, items=batch))
         if _planning_inputs(source) != files:
