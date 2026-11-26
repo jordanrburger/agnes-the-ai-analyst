@@ -1244,9 +1244,10 @@ graph in **Server configuration**, save an ontology, then run
 `agnes admin graph collection extract <collection-id>`. Only documents that are
 new or changed since the last run are read, a plain upload counts as a document,
 and the daily spend cap still applies. A Collection that a SharePoint connection
-feeds is refused: use `agnes admin sharepoint facts-extract` for it. The job runs in the extraction lane, so it stays queued unless the
-`extraction-worker` service runs (it needs Redis coordination) or a single-process
-instance has `extraction` in `AGNES_WORKER_LANES`. The command needs a
+feeds is refused: use `agnes admin sharepoint facts-extract` for it. The job runs in the extraction lane, so it stays queued unless a worker serves
+that lane: the `extraction-worker` service, or a worker with `extraction` in
+`AGNES_WORKER_LANES`. A worker split from the app has more requirements, listed in
+the multi-process section of the deployment guide. The command needs a
 full admin credential: the token a plain `agnes login` issues is refused. Use a
 full-surface personal access token, or run `agnes init --as-admin --server-url <url>`
 (add `--force` in a workspace that is already set up).
