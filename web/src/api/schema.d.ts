@@ -51062,6 +51062,9 @@ export interface components {
         };
         SignalsStateOut: {
             app: string;
+            app_deployed: boolean;
+            app_state: string;
+            can_start: boolean;
             declared: boolean;
             following?: string[];
             follows_all: boolean;

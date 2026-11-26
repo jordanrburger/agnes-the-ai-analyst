@@ -206,8 +206,13 @@ def state_for(row: Mapping[str, Any], declaration: ViewsDeclaration | None, user
     follow = repo.get_follow(user_id, row["id"])
     reported = repo.last_reported(row["id"])
     following = sorted(followed_kinds(row, user_id, follow, declared))
+    from app.auth.data_app_viewer import can_manage_data_app
+
     return {
         "app": row["slug"],
+        "app_state": row.get("state") or "",
+        "app_deployed": bool(row.get("deployed_sha")),
+        "can_start": can_manage_data_app(user_id, row),
         "declared": bool(kinds),
         "source": declaration.signals_source if declaration else "",
         "last_reported_at": reported["reported_at"].isoformat() if reported else None,

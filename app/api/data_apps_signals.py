@@ -50,6 +50,9 @@ class SignalsStateOut(BaseModel):
     app: str
     declared: bool
     source: str = ""
+    app_state: str = Field(default="", description="`running`, `sleeping`, `stopped`, `error`, `created` and so on.")
+    app_deployed: bool = Field(default=False, description="Whether the app has a deployed version to start.")
+    can_start: bool = Field(default=False, description="Whether the caller may deploy or restart the app.")
     last_reported_at: str | None = Field(
         default=None, description="When the app last reported its signals, whether or not anything changed."
     )

@@ -153624,6 +153624,24 @@
             "title": "App",
             "type": "string"
           },
+          "app_deployed": {
+            "default": false,
+            "description": "Whether the app has a deployed version to start.",
+            "title": "App Deployed",
+            "type": "boolean"
+          },
+          "app_state": {
+            "default": "",
+            "description": "`running`, `sleeping`, `stopped`, `error`, `created` and so on.",
+            "title": "App State",
+            "type": "string"
+          },
+          "can_start": {
+            "default": false,
+            "description": "Whether the caller may deploy or restart the app.",
+            "title": "Can Start",
+            "type": "boolean"
+          },
           "declared": {
             "title": "Declared",
             "type": "boolean"
