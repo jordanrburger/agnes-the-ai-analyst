@@ -215,6 +215,13 @@ export function GoogleDrivePanel({
         await client.storeSecret(saved.connectionId, typedKey, 'storage')
         setProgress((p) => ({ ...p, keyStored: true }))
       } catch (error) {
+        if (editId !== null && stored)
+          await client
+            .updateConnection(editId, {
+              name: stored.name,
+              config: typeof stored.config === 'object' ? stored.config : undefined,
+            })
+            .catch(() => undefined)
         return driveErrorText(error)
       } finally {
         set({ key: '' })

@@ -113,10 +113,10 @@ Collection. Delete them from the Collection if you do not want them.
 
 - Google Docs only, as text. Nothing is read from Sheets, Slides or PDFs.
 - A Doc that Google cannot export (for example, one over Google's export size
-  limit) comes back empty and is skipped without an error; it keeps the text it
-  had at its last good run.
+  limit) keeps the text it had at its last good run, and the sync reports it
+  as an error that names the first such Doc.
 - Every run exports every Doc again, so a very large folder is slow and uses the
   project's Drive API quota; use a longer schedule for it.
-- The knowledge graph does not read these documents yet; search does.
+- The documents are searchable. The knowledge graph does not read them.
 - A document moved between two folders of the same connection keeps its
   place; one moved out of the folder is removed.

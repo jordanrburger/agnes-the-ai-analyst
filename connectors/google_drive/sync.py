@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from connectors.google_drive.loader import (
+    DriveFolderInvalid,
     DriveFolderLoader,
     DriveListingIncomplete,
     ServiceAccountInvalid,
@@ -164,7 +165,13 @@ def _sync_connection(row: dict[str, Any], *, force: bool, job_id: Any) -> tuple[
         error = _failure_text(result.failed) or _unreadable_text(loader)
     except UnsafeDeletion as exc:
         error = f"{exc}. {DELETION_REFUSED}. Check that the folder is still shared, then confirm the removal."
-    except (SyncUnavailable, ServiceAccountMissing, ServiceAccountInvalid, DriveListingIncomplete) as exc:
+    except (
+        SyncUnavailable,
+        ServiceAccountMissing,
+        ServiceAccountInvalid,
+        DriveListingIncomplete,
+        DriveFolderInvalid,
+    ) as exc:
         error = str(exc)
     except Exception as exc:
         logger.warning("document source sync: connection %s failed", connection_id, exc_info=True)

@@ -93,16 +93,17 @@ class _Request:
 
 
 class _Files:
-    def __init__(self, pages, exports):
+    def __init__(self, pages, exports, folder=None):
+        self.folder = folder or {"id": "root1", "mimeType": "application/vnd.google-apps.folder"}
         self.pages = list(pages)
         self.exports = exports
         self.listed = []
 
     def get(self, **kwargs):
-        return _Request({"id": kwargs["fileId"]})
+        return _Request(self.folder)
 
     def list(self, **kwargs):
-        self.listed.append((kwargs["q"], kwargs["pageToken"]))
+        self.listed.append((kwargs["q"], kwargs["pageToken"], kwargs["corpora"], kwargs.get("driveId")))
         return _Request(self.pages.pop(0))
 
     def export(self, fileId, mimeType):
@@ -156,8 +157,23 @@ def test_loader_pages_the_folder_exports_each_doc_keeps_unreadable_ones_empty_an
         ("https://docs.google.com/document/d/d2", "Two", ""),
         ("https://docs.google.com/document/d/d3", "Three", "text three"),
     ]
-    assert [token for _, token in files.listed] == [None, "t2", None]
+    assert [token for _, token, _, _ in files.listed] == [None, "t2", None]
+    assert {(corpora, drive) for _, _, corpora, drive in files.listed} == {("user", None)}
     assert len(loader.unreadable) == 1 and loader.unreadable[0].startswith("Two: ")
+
+    shared = _Files(
+        [{"files": []}],
+        {},
+        {"id": "root1", "mimeType": "application/vnd.google-apps.folder", "driveId": "drv1"},
+    )
+    monkeypatch.setattr(drive, "build_drive_service", lambda credentials: _Service(shared))
+    assert list(drive.DriveFolderLoader({}, "root1").lazy_load()) == []
+    assert [(corpora, drive_id) for _, _, corpora, drive_id in shared.listed] == [("drive", "drv1")]
+
+    not_a_folder = _Files([], {}, {"id": "root1", "mimeType": "application/vnd.google-apps.document"})
+    monkeypatch.setattr(drive, "build_drive_service", lambda credentials: _Service(not_a_folder))
+    with pytest.raises(drive.DriveFolderInvalid):
+        list(drive.DriveFolderLoader({}, "root1").lazy_load())
 
     incomplete = _Files([{"files": [_doc("d1", "One")], "incompleteSearch": True}], {})
     monkeypatch.setattr(drive, "build_drive_service", lambda credentials: _Service(incomplete))

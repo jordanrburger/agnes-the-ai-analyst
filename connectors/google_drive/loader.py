@@ -39,6 +39,10 @@ class DriveListingIncomplete(RuntimeError):
     pass
 
 
+class DriveFolderInvalid(RuntimeError):
+    pass
+
+
 @dataclass
 class DriveDocument:
     page_content: str
@@ -129,13 +133,19 @@ class DriveFolderLoader:
         self._folder_id = folder_id
         self._recursive = recursive
         self.unreadable: list[str] = []
+        self._drive_id: str | None = None
 
     def lazy_load(self) -> Iterator[DriveDocument]:
         self.unreadable = []
         service = build_drive_service(build_credentials(self._info))
-        service.files().get(fileId=self._folder_id, fields="id", supportsAllDrives=True).execute(
-            num_retries=API_RETRIES
+        folder = (
+            service.files()
+            .get(fileId=self._folder_id, fields="id,mimeType,driveId", supportsAllDrives=True)
+            .execute(num_retries=API_RETRIES)
         )
+        if folder.get("mimeType") != FOLDER_MIME:
+            raise DriveFolderInvalid("the configured id is not a folder")
+        self._drive_id = folder.get("driveId")
         for entry in self._list_documents(service):
             yield DriveDocument(
                 self._export(service, entry),
@@ -180,12 +190,12 @@ class DriveFolderLoader:
                 service.files()
                 .list(
                     q=f"'{parent}' in parents and trashed=false",
-                    corpora="allDrives",
                     supportsAllDrives=True,
                     includeItemsFromAllDrives=True,
                     pageSize=LIST_PAGE_SIZE,
                     pageToken=token,
                     fields="nextPageToken, incompleteSearch, files(id,name,mimeType,modifiedTime)",
+                    **({"corpora": "drive", "driveId": self._drive_id} if self._drive_id else {"corpora": "user"}),
                 )
                 .execute(num_retries=API_RETRIES)
             )
