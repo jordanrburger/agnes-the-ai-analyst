@@ -4792,6 +4792,19 @@ the artifact gets the same `404` as for an unknown share id). A bare token
 could be either (ids and share ids have the same shape), so it is tried as a
 share id and used as the id when that lookup finds nothing.
 
+**Id shape.** An artifact id, a share id and the token after `ds_` in a
+design-system id come from `new_id` (`src/artifacts/ids.py`):
+`secrets.token_urlsafe(18)`, 24 base64url characters, redrawn while it starts
+with `-` (a CLI would read it as an option) or ends with `_` or `-` (chat and
+editor auto-linkers leave a trailing one out of the link). About 3 draws in 64
+are redrawn. Ids minted before this rule keep their trailing character, so
+every not-found message for an id or a link (the CLI hint for
+`artifact_not_found`, the MCP artifact resolver, the reader host's 404 page,
+the SPA's artifact and sheet pages) adds that a link copied from a chat or an
+editor may have lost a trailing `_` or `-`. The words
+are the same for an id that does not exist and one the caller cannot read, so
+the existence non-leak holds.
+
 **Audit.** `artifact.comment.create` (thread id, kind, version, size —
 never the body, quote or title), `artifact.comment.reply`,
 `artifact.comment.status` (thread id, new status, version) and

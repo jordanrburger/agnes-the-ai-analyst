@@ -17306,7 +17306,10 @@ def register_foundation_tools(
             return found
         if kind == "share":
             _raise_for_status_with_detail(r)
-            raise ValueError(f"no artifact you can read behind {ref}")
+            raise ValueError(
+                f"no artifact you can read behind {ref}; a link copied from a chat or an editor "
+                "may have lost a trailing _ or -"
+            )
         return token
 
     async def _by_link_words(ref: str, words: str) -> dict:

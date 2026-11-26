@@ -884,6 +884,10 @@ know, `https://<reader address>/p/<share id>`, keeps working.
   in a moment".
 - Add `?lang=en` (any language code) to the readable link or the reader link to
   open a document written in two languages in that language.
+- A reader link ends in a letter or a digit, never in `_` or `-`, because chat
+  apps and editors often leave a trailing `_` or `-` out of a link they make
+  clickable. Older links can still end in one: if a pasted
+  link says it opens nothing for you, compare its end with the original.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
