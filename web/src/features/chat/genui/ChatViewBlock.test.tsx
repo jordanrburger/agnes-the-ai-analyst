@@ -165,6 +165,27 @@ describe('ChatViewBlock', () => {
     expect(screen.getByText("This part of the answer couldn't be drawn.")).toBeInTheDocument()
   })
 
+  it('keeps a narrow table as a table instead of phone cards', () => {
+    show(
+      source([
+        {
+          type: 'table',
+          title: 'Regions',
+          columns: [
+            { key: 'region', label: 'Region' },
+            { key: 'revenue', label: 'Revenue', kind: 'number' },
+          ],
+          rows: [
+            { region: 'CZ', revenue: 471000 },
+            { region: 'DE', revenue: 318000 },
+          ],
+        },
+      ]),
+    )
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Regions' })).not.toBeInTheDocument()
+  })
+
   it('shows an empty table without search or export', () => {
     show(
       source([

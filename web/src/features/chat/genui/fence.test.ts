@@ -19,6 +19,11 @@ describe('view fences', () => {
     expect(streaming.map((piece) => piece.kind)).toEqual(['prose', 'view'])
     expect(streaming[1]?.text.startsWith('```agnes-view')).toBe(true)
     expect(answerPieces('Just prose.').map((piece) => piece.kind)).toEqual(['prose'])
+    const trailer = `${answer.replace('After.', '')}\`\`\`next_actions\n- Next\n\`\`\``
+    expect(answerPieces(trailer).map((piece) => piece.kind)).toEqual(['prose', 'view'])
+    expect(answerPieces('Lead.\n\n```next_actions\n- half').map((piece) => piece.kind)).toEqual([
+      'prose',
+    ])
   })
 
   it('knows when a drawn view shows figures', () => {

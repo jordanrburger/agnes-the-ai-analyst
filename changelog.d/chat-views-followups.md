@@ -12,3 +12,6 @@
   edge), a table's column headers line up with their values, the picked option in a comparison on a phone keeps
   its content aligned with the others (its marker sits in the gutter), a one-row table on a phone has no Sort by
   control, and when the figures don't fill the last row of their grid, the last one stretches to fill it.
+- **Summary-card answers use the same chat bubble as other answers**, with any view beside it at full width, and the
+  card's change chip shows its arrow once.
+- **A table with three columns or fewer stays a table on a phone** instead of turning into long cards.

@@ -37,7 +37,14 @@ export interface AnswerPiece {
   text: string
 }
 
-export const answerPieces = (text: string): AnswerPiece[] => {
+const HIDDEN_BLOCK = /(^|\n)```(?:next_actions|sources|run_report)[^\n]*\n[\s\S]*?(\n```|$)/g
+
+const shownProse = (text: string) => text.replace(HIDDEN_BLOCK, '').trim() !== ''
+
+export const answerPieces = (text: string): AnswerPiece[] =>
+  rawPieces(text).filter((piece) => piece.kind === 'view' || shownProse(piece.text))
+
+const rawPieces = (text: string): AnswerPiece[] => {
   const pieces: AnswerPiece[] = []
   let at = 0
   for (const match of text.matchAll(ANY)) {

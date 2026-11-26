@@ -1668,7 +1668,7 @@ thead .chat-compare__cell {
 }
 
 @container (max-width: 560px) {
-  .chat-view .chat-view-frame .chat-data__body {
+  .chat-view .chat-view-frame .chat-data__body:not(.chat-data__body--keep) {
     display: none;
   }
 
