@@ -364,7 +364,7 @@ _CLEAN_EXIT_CODES = frozenset({0, 143})
 
 
 def _stopped_cleanly(container) -> bool:
-    state = (getattr(container, "attrs", None) or {}).get("State") or {}
+    state = (container.attrs or {}).get("State") or {}
     return container.status == "exited" and not state.get("OOMKilled") and state.get("ExitCode") in _CLEAN_EXIT_CODES
 
 

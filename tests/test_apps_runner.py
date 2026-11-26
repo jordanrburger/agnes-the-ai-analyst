@@ -390,16 +390,16 @@ def test_status_paused(client):
 
 
 @pytest.mark.parametrize(
-    ("docker_status", "state", "clean"),
+    ("state", "clean"),
     [
-        ("exited", {"ExitCode": 0, "OOMKilled": False}, True),
-        ("exited", {"ExitCode": 1, "OOMKilled": False}, False),
-        ("exited", {"ExitCode": 0, "OOMKilled": True}, False),
+        ({"ExitCode": 0, "OOMKilled": False}, True),
+        ({"ExitCode": 1, "OOMKilled": False}, False),
+        ({"ExitCode": 0, "OOMKilled": True}, False),
     ],
 )
-def test_status_maps_exited_to_stopped(client, docker_status, state, clean):
+def test_status_maps_exited_to_stopped(client, state, clean):
     c, fake, _ = client
-    fake.by_name["agnes-dataapp-s"] = FakeContainer("agnes-dataapp-s", status=docker_status, attrs={"State": state})
+    fake.by_name["agnes-dataapp-s"] = FakeContainer("agnes-dataapp-s", status="exited", attrs={"State": state})
     r = c.get("/apps/s/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
     assert r.status_code == 200
     assert r.json() == {"container": "stopped", "ready": False, "stopped_cleanly": clean}

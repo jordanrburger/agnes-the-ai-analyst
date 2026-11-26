@@ -1843,23 +1843,18 @@ class TestReap:
         assert (row["state"], row["state_detail"]) == ("sleeping", detail)
 
     @pytest.mark.parametrize(
-        ("status", "woken", "detail"),
+        ("status", "detail"),
         [
-            (
-                {"container": "absent", "ready": False},
-                ["crash1", "paused1", "stopped1"],
-                "container gone; the app starts again on its next visit",
-            ),
+            ({"container": "absent", "ready": False}, "container gone; the app starts again on its next visit"),
             (
                 {"container": "stopped", "ready": False, "stopped_cleanly": True},
-                ["crash1", "paused1", "stopped1"],
                 "container stopped; the app starts again on its next visit",
             ),
-            ({"container": "stopped", "ready": False, "stopped_cleanly": False}, [], None),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": False}, None),
         ],
     )
     def test_reap_idle_wakes_apps_left_in_error_by_a_down_container(
-        self, admin_client, fake_runner, running_dead_container_app, status, woken, detail
+        self, admin_client, fake_runner, running_dead_container_app, status, detail
     ):
         from src.repositories import data_apps_repo
 
@@ -1879,6 +1874,7 @@ class TestReap:
         never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
         repo.set_state(never, "error", "container absent")
 
+        woken = ["crash1", "paused1", "stopped1"] if detail else []
         fake_runner._status = status
         assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == woken
         for slug in woken:
