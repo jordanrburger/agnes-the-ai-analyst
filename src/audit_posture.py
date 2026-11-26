@@ -3984,6 +3984,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_query_cost": "data_app.query_cost_read",
     "data_app_views_list": "exempt:ui_support",
     "data_app_agent_info": "exempt:ui_support",
+    "data_app_agent_access_set": "data_app.agent_access_set",
+    "data_app_agent_access_sync": "data_app.agent_access_synced",
     "data_app_view_read": "data_app.agent_view_read",
     "data_app_action_call": "data_app.agent_action_call",
     "data_app_ui_command": "data_app.agent_ui_command",

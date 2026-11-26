@@ -139,12 +139,34 @@ def _problem_detail(exc: ViewsError) -> str:
     return ", ".join(parts)
 
 
+_SYNC_HOW = (
+    "data_app_agent_access_sync, `agnes app agent-access {slug} --sync` or Sync description in the app's Agents section"
+)
+_NEXT_STEPS = {
+    "off": "Agent access is off. The app's owner or an Admin turns it on with data_app_agent_access_set, "
+    "`agnes app agent-access {slug} --on` or the app's Agents section.",
+    "needs_description": "Fix agnes-config/views.json as `problems` says, deploy the app (the file is read from its "
+    "deployed version), then sync it with " + _SYNC_HOW + ".",
+    "needs_sync": "The deployed description changed since the last sync. Sync it with " + _SYNC_HOW + ".",
+    "ready": "",
+}
+_UNSUPPORTED_STEP = (
+    "Agent access works only for a deployed hosted app, not a draft or a linked app. Publish the draft and use the "
+    "app's own slug."
+)
+
+
+def next_step(slug: str, status: str) -> str:
+    return _NEXT_STEPS.get(status, "").format(slug=slug)
+
+
 def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
     if unsupported_row(row):
         return {
             "app": row["slug"],
             "enabled": False,
             "status": "off",
+            "next_step": _UNSUPPORTED_STEP,
             "problems": [],
             "synced_at": None,
             "about": "",
@@ -192,6 +214,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "app": row["slug"],
         "enabled": enabled,
         "status": status,
+        "next_step": next_step(str(row["slug"]), status),
         "problems": problems,
         "synced_at": synced_at.isoformat() if synced_at else None,
         "about": declaration.about if declaration else "",

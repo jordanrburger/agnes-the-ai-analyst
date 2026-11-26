@@ -405,6 +405,16 @@ outside the app (a webhook, a message, an export to another system) or
 redirect it to a test target, and say in the summary line that it was
 skipped.
 
+## 13. Letting agents read and use the app
+
+When the person wants agents to read the app or act through it, declare it in
+`agnes-config/views.json` and finish the setup yourself with tools:
+publish, `data_app_agent_access_set(slug, enabled=true)`,
+`data_app_agent_access_sync(slug)`, then `data_app_agent_info(slug)` until it
+answers `ready`. A failed sync lists its `problems`: fix them, deploy, sync
+again. Never ask the person to click anything for it, and never guess the
+file's format: read `references/agent-access.md` first.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -420,3 +430,6 @@ skipped.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
+- `references/agent-access.md` — the `agnes-config/views.json` format (views,
+  actions, identity headers, tabs, metrics) and the enable → sync → verify
+  flow by tool call.

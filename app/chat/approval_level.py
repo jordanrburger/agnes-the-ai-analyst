@@ -18,7 +18,9 @@ COMMAND_DISPLAY_LIMIT = 1990
 FILE_SCAN_LIMIT = 256_000
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
-_CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
+_CRITICAL_TOOLS = frozenset(
+    {"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode", "data_app_agent_access_set"}
+)
 _PASSWORD_TOOL = "artifact_password"
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)

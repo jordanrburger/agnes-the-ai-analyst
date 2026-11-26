@@ -6733,6 +6733,12 @@
             "title": "Metrics",
             "type": "array"
           },
+          "next_step": {
+            "default": "",
+            "description": "What to do to make the app readable by agents; empty once it is ready.",
+            "title": "Next Step",
+            "type": "string"
+          },
           "notice": {
             "anyOf": [
               {

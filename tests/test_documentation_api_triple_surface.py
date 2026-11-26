@@ -550,6 +550,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
+    "/api/data-apps/{slug}/agent-access/sync": ("app agent-access", "data_app_agent_access_sync"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -1763,10 +1764,6 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    "/api/data-apps/{slug}/agent-access/sync": (
-        "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
-        "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
-    ),
     "/api/workflows/{artifact_id}/edits/propose": (
         "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
         "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "

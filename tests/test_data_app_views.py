@@ -754,6 +754,7 @@ class TestAgentAccessRoutes:
         h = _auth("u1", "owner@test.com")
         off = api.get("/api/data-apps/demo/agent-access", headers=h).json()
         assert off["status"] == "off" and off["enabled"] is False and off["synced_at"] is None
+        assert "data_app_agent_access_set" in off["next_step"]
         on = api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).json()
         assert on["status"] == "needs_sync"
         synced = api.post("/api/data-apps/demo/agent-access/sync", headers=h).json()
@@ -763,6 +764,7 @@ class TestAgentAccessRoutes:
             "app",
             "enabled",
             "status",
+            "next_step",
             "problems",
             "synced_at",
             "about",

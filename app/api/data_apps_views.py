@@ -12,7 +12,12 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import _feature_gate, _get_row_or_404
 from app.auth.data_app_viewer import can_manage_data_app
-from app.auth.dependencies import get_current_user, reject_keboola_header_credential, require_person_credential
+from app.auth.dependencies import (
+    get_current_user,
+    reject_keboola_header_credential,
+    require_person_credential,
+    require_person_or_their_agent_surface,
+)
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 from src.audit_helpers import client_kind_from_user, log_safe
@@ -110,6 +115,9 @@ class AgentAccessStateOut(BaseModel):
     app: str
     enabled: bool
     status: str
+    next_step: str = Field(
+        default="", description="What to do to make the app readable by agents; empty once it is ready."
+    )
     problems: list[Any] = Field(default_factory=list)
     synced_at: str | None = None
     about: str = ""
@@ -728,6 +736,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
             "app": state["app"],
             "enabled": state["enabled"],
             "status": state["status"],
+            "next_step": "Only the app's owner or an Admin can make this app readable by agents; ask them to.",
             "problems": [],
             "synced_at": None,
             "about": "",
@@ -749,7 +758,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
     dependencies=[Depends(reject_keboola_header_credential)],
 )
 async def set_data_app_agent_access(
-    slug: str, payload: _AgentAccessBody, user: dict = Depends(require_person_credential)
+    slug: str, payload: _AgentAccessBody, user: dict = Depends(require_person_or_their_agent_surface)
 ):
     _gate()
     row = _get_row_or_404(slug, user=user)
@@ -791,7 +800,7 @@ async def set_data_app_agent_access(
     response_model_exclude_unset=True,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_person_credential)):
+async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_person_or_their_agent_surface)):
     _gate()
     row = _get_row_or_404(slug, user=user)
     actor = _authorize_manage(user, row)
