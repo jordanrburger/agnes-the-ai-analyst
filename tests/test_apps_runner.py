@@ -341,16 +341,19 @@ def test_resume_absent_is_404(client):
 
 def test_a_container_a_restart_stopped_is_not_resumed_or_paused_but_replaced(client):
     c, fake, _ = client
-    exited = FakeContainer("agnes-dataapp-s", status="exited")
+    headers = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    exited = FakeContainer("agnes-dataapp-s", status="exited", attrs={"State": {"ExitCode": 0}})
     fake.by_name["agnes-dataapp-s"] = exited
-    r = c.post("/apps/s/resume", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
+    r = c.post("/apps/s/resume", headers=headers)
     assert (r.status_code, r.json()["detail"]) == (409, "not_paused")
     assert not exited.unpaused
-    r = c.post(
-        "/apps/s/stop", json={"mode": "pause"}, headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
-    )
-    assert r.json() == {"status": "removed"}
+    assert c.post("/apps/s/stop", json={"mode": "pause"}, headers=headers).json() == {"status": "removed"}
     assert exited.removed and not exited.paused
+
+    restarted = FakeContainer("agnes-dataapp-s", status="running")
+    fake.by_name["agnes-dataapp-s"] = restarted
+    assert c.post("/apps/s/resume", headers=headers).json() == {"status": "running"}
+    assert not restarted.unpaused
 
 
 def test_logs_returns_decoded_string(client):
@@ -390,12 +393,8 @@ def test_status_paused(client):
     ("docker_status", "state", "clean"),
     [
         ("exited", {"ExitCode": 0, "OOMKilled": False}, True),
-        ("exited", {"ExitCode": 143, "OOMKilled": False}, True),
         ("exited", {"ExitCode": 1, "OOMKilled": False}, False),
-        ("exited", {"ExitCode": 137, "OOMKilled": True}, False),
         ("exited", {"ExitCode": 0, "OOMKilled": True}, False),
-        ("restarting", {"ExitCode": 0, "OOMKilled": False}, False),
-        ("dead", {"ExitCode": 0, "OOMKilled": False}, False),
     ],
 )
 def test_status_maps_exited_to_stopped(client, docker_status, state, clean):

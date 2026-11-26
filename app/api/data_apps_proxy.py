@@ -1136,12 +1136,6 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # unreachable` to every caller, until an unrelated redeploy
             # happened to reset it.
             #
-            # So ask the runner what is actually true before latching. A
-            # container that is up but not yet listening is *starting*, and
-            # the honest answer is the same "waking" page a sleeping app
-            # gets. Only a container that is genuinely gone or stopped is an
-            # error worth remembering.
-            #
             # The "starting" verdict is TIME-BOUNDED. The runner's status
             # contract is `running | paused | stopped | absent`, so a live
             # container whose app process died or wedged without exiting

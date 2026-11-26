@@ -1787,7 +1787,7 @@ class TestReap:
         sweep agrees. The first sighting leaves the row `running` with a pending
         note, because the runner folds Docker's `restarting` into "stopped" and a
         healthy app inside its restart backoff would otherwise be latched to
-        bounded `error` the ingress proxy never re-checks."""
+        `error` the ingress proxy never re-checks."""
         fake_runner._status = {"container": "stopped", "ready": False, "stopped_cleanly": False}
 
         r = admin_client.post("/api/data-apps/reap-idle")
@@ -1821,14 +1821,16 @@ class TestReap:
     @pytest.mark.parametrize(
         ("status", "detail"),
         [
-            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
-            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
+            ({"container": "absent", "ready": False}, "container gone; the app starts again on its next visit"),
+            (
+                {"container": "stopped", "ready": False, "stopped_cleanly": True},
+                "container stopped; the app starts again on its next visit",
+            ),
         ],
     )
     def test_reap_idle_puts_an_app_whose_container_is_down_to_sleep(
         self, admin_client, fake_runner, running_dead_container_app, status, detail
     ):
-        import app.api.data_apps as data_apps_api
         from src.repositories import data_apps_repo
 
         fake_runner._status = status
@@ -1838,20 +1840,27 @@ class TestReap:
         assert body["gone"] == ["crash1"]
         assert body["reconciled"] == []
         row = data_apps_repo().get_by_slug("crash1")
-        assert (row["state"], row["state_detail"]) == ("sleeping", getattr(data_apps_api, detail))
+        assert (row["state"], row["state_detail"]) == ("sleeping", detail)
 
     @pytest.mark.parametrize(
-        ("status", "woken"),
+        ("status", "woken", "detail"),
         [
-            ({"container": "absent", "ready": False}, ["crash1", "paused1", "stopped1"]),
-            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, ["crash1", "paused1", "stopped1"]),
-            ({"container": "stopped", "ready": False, "stopped_cleanly": False}, []),
+            (
+                {"container": "absent", "ready": False},
+                ["crash1", "paused1", "stopped1"],
+                "container gone; the app starts again on its next visit",
+            ),
+            (
+                {"container": "stopped", "ready": False, "stopped_cleanly": True},
+                ["crash1", "paused1", "stopped1"],
+                "container stopped; the app starts again on its next visit",
+            ),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": False}, [], None),
         ],
     )
     def test_reap_idle_wakes_apps_left_in_error_by_a_down_container(
-        self, admin_client, fake_runner, running_dead_container_app, status, woken
+        self, admin_client, fake_runner, running_dead_container_app, status, woken, detail
     ):
-        from app.api.data_apps import _down_detail
         from src.repositories import data_apps_repo
 
         repo = data_apps_repo()
@@ -1874,7 +1883,7 @@ class TestReap:
         assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == woken
         for slug in woken:
             row = repo.get_by_slug(slug)
-            assert (row["state"], row["state_detail"]) == ("sleeping", _down_detail(status))
+            assert (row["state"], row["state_detail"]) == ("sleeping", detail)
         for slug in {"crash1", "paused1", "stopped1", "broke1", "never1"} - set(woken):
             assert repo.get_by_slug(slug)["state"] == "error"
 

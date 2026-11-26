@@ -384,7 +384,7 @@ def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Head
         return {"status": "purged"}
     if c is None:
         return {"status": "absent"}
-    if payload.get("mode") == "pause" and c.status not in _SETTLED_STATES:
+    if payload.get("mode") == "pause" and not _stopped_cleanly(c):
         c.pause()
         _safe_report("data_app.container_stop", {"slug": slug, "mode": "pause"})
         return {"status": "paused"}
@@ -400,6 +400,8 @@ def resume(slug: str, x_runner_token: str | None = Header(default=None)):
     c = _container(f"agnes-dataapp-{slug}")
     if c is None:
         raise HTTPException(status_code=404, detail="absent")
+    if c.status == "running":
+        return {"status": "running"}
     if c.status in _SETTLED_STATES:
         raise HTTPException(status_code=409, detail="not_paused")
     c.unpause()

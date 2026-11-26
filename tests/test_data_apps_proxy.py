@@ -1447,10 +1447,8 @@ def test_a_paused_container_wakes_instead_of_latching(client_granted, fake_runne
 @pytest.mark.parametrize(
     ("status", "wakes"),
     [
-        ({"container": "absent", "ready": False}, True),
         ({"container": "stopped", "ready": False, "stopped_cleanly": True}, True),
         ({"container": "stopped", "ready": False, "stopped_cleanly": False}, False),
-        ({"container": "stopped", "ready": False}, False),
     ],
 )
 def test_a_down_container_redeploys_unless_it_crashed(

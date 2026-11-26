@@ -5240,25 +5240,6 @@ async def reap_idle_data_apps(
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
-    # Reconcile `running` rows whose container is actually dead. A first-deploy
-    # crash loop is written to `running` (not `deploying`, see deploy_data_app),
-    # so the stale-deploying scan above never catches it: readiness reports
-    # ready:false forever and nothing flips the row. Bounded by the same start
-    # grace as the deploying scan (`updated_at` older than _DEPLOY_STALE_TIMEOUT_S)
-    # so a container that only just started is never second-guessed — a healthy
-    # running container still reports "running" here regardless of age, so only a
-    # genuinely dead ("stopped"/"absent") container is flipped to error.
-    #
-    # This works under the runtime's bounded `on-failure` policy
-    # (`MaximumRetryCount: 3`, see `services/apps_runner/api.py::up`), which is
-    # what ships today: while the daemon is still spending that retry budget a
-    # crash-looping container alternates between Docker `running` and
-    # `restarting`, and the runner folds `restarting` into "stopped", so the
-    # loop is caught mid-flight; once the budget is exhausted the doomed
-    # container settles as `exited` and reads "stopped" for good. A single
-    # transient restart also reads dead either way, which is why a dead reading
-    # still has to be confirmed by a second sweep before `error` is written
-    # (below).
     reconciled: list[str] = []
     gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
