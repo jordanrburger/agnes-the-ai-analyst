@@ -1316,9 +1316,11 @@ as it runs, renewed every third of its lifetime of `2 × query_timeout_s +
 run the queries again: it waits for the running one to end, at most
 `3 × query_timeout_s`, and answers with the rows that run left
 (`refreshed: false`). If the running one fails instead, or its process dies,
-the waiting refresh runs the queries itself. A refresh that finds the lease
-free but a run of the same key finished after it was asked for answers with
-that run's rows too. A refresh that skips the fetches (the agent API reading
+and the lease frees up before that limit, the waiting refresh runs the
+queries itself; at the limit it answers with whatever rows are cached, also
+`refreshed: false`, while the running one goes on. A refresh that finds the
+lease free but a run of the same key finished after it was asked for answers
+with that run's rows too. A refresh that skips the fetches (the agent API reading
 one entry) never joins one that runs them, nor the reverse. Other readers and
 other reports are not affected. A lease left by a process that died expires
 on its own, and the next refresh runs. If the coordination backend is

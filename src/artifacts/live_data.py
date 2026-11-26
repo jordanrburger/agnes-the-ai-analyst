@@ -116,7 +116,7 @@ class _ViewerRunGuard:
         self.held = False
         self._stop = threading.Event()
 
-    def claim(self, *, wait_s: float, since: float) -> bool:
+    def claim(self, *, wait_s: float, seen: str | None) -> bool:
         from app.coordination.base import CoordinationUnavailable
 
         deadline = fetch_live._clock() + wait_s
@@ -125,7 +125,7 @@ class _ViewerRunGuard:
                 owner = self.cache.lease_owner(self.name)
                 if owner is not None:
                     fetch_live._wait_for(self.cache, self.name, owner, deadline)
-                    if self._finished_since(since):
+                    if self._finished_since(seen):
                         return False
                 if fetch_live._clock() >= deadline:
                     return False
@@ -133,31 +133,41 @@ class _ViewerRunGuard:
             log.warning("artifacts: viewer refresh %s runs unguarded, coordination is unavailable", self.name)
             return True
         self.held = True
-        if self._finished_since(since):
+        try:
+            if self._finished_since(seen):
+                self.release()
+                return False
+            threading.Thread(target=self._keep, name="artifact-viewer-run-lease", daemon=True).start()
+        except BaseException:
             self.release()
-            return False
-        threading.Thread(target=self._keep, name="artifact-viewer-run-lease", daemon=True).start()
+            raise
         return True
+
+    def last_finished(self) -> str | None:
+        try:
+            raw = self.cache.kv_get(self._finished_key())
+            run = json.loads(raw).get("run") if raw else ""
+        except Exception:
+            log.warning("artifacts: could not read the end of viewer refresh %s", self.name, exc_info=True)
+            return None
+        return run if isinstance(run, str) else None
 
     def finished(self) -> None:
         if not self.held:
             return
         try:
-            self.cache.kv_set(self._finished_key(), json.dumps({"finished_at": time.time()}), ttl_s=self.ttl_s)
+            self.cache.kv_set(self._finished_key(), json.dumps({"run": self.holder}), ttl_s=self.ttl_s)
         except Exception:
             log.warning("artifacts: could not record the end of viewer refresh %s", self.name, exc_info=True)
 
     def _finished_key(self) -> str:
         return f"{self.name}:finished"
 
-    def _finished_since(self, since: float) -> bool:
-        try:
-            raw = self.cache.kv_get(self._finished_key())
-            at = json.loads(raw).get("finished_at") if raw else None
-        except Exception:
-            log.warning("artifacts: could not read the end of viewer refresh %s", self.name, exc_info=True)
+    def _finished_since(self, seen: str | None) -> bool:
+        if seen is None:
             return False
-        return isinstance(at, int | float) and at >= since
+        current = self.last_finished()
+        return bool(current) and current != seen
 
     def _keep(self) -> None:
         from app.coordination.base import CoordinationUnavailable
@@ -1046,14 +1056,14 @@ class LiveDataService:
                 403,
                 "this report fetches its numbers with each person's own sign-in, so it needs a signed-in person",
             )
-        since = time.time()
-        pending = self.next_allowed_at(artifact, viewer)
-        if pending is not None:
-            return self._viewer_last_answer(artifact, manifest, viewer, pending)
         guard = _ViewerRunGuard(
             self.cache, self._viewer_run_lease(artifact, viewer, include_fetches), self._viewer_run_lease_ttl_s()
         )
-        if not guard.claim(wait_s=VIEWER_RUN_JOIN_TIMEOUTS * fetch_live._timeout_s(self), since=since):
+        seen = guard.last_finished()
+        pending = self.next_allowed_at(artifact, viewer)
+        if pending is not None:
+            return self._viewer_last_answer(artifact, manifest, viewer, pending)
+        if not guard.claim(wait_s=VIEWER_RUN_JOIN_TIMEOUTS * fetch_live._timeout_s(self), seen=seen):
             return self._viewer_last_answer(artifact, manifest, viewer, self.next_allowed_at(artifact, viewer))
         try:
             answer = self._run_viewer_refresh(

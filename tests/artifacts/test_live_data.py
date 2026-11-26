@@ -828,15 +828,19 @@ def test_a_second_refresh_by_the_same_reader_joins_the_running_one(svc, repos, l
         outs[label] = live.refresh_viewer(pub, viewer=VIEWER)
 
     first = threading.Thread(target=refresh, args=("first",), daemon=True)
-    first.start()
-    assert started.wait(30)
     second = threading.Thread(target=refresh, args=("second",), daemon=True)
-    second.start()
-    assert joined.wait(30)
-    outs["other"] = live.refresh_viewer(pub, viewer=other)
-    proceed.set()
-    first.join(60)
-    second.join(60)
+    try:
+        first.start()
+        assert started.wait(30)
+        second.start()
+        assert joined.wait(30)
+        outs["other"] = live.refresh_viewer(pub, viewer=other)
+    finally:
+        proceed.set()
+        first.join(60)
+        if second.ident is not None:
+            second.join(60)
+    assert not first.is_alive() and not second.is_alive()
     readers = [call["user"]["id"] for call in runner.calls]
     assert readers.count(VIEWER["id"]) == len(QUERIES)
     assert readers.count(other["id"]) == len(QUERIES)
@@ -879,14 +883,18 @@ def test_a_refresh_waiting_on_one_that_fails_runs_the_queries_itself(svc, repos,
             outs[label] = exc
 
     first = threading.Thread(target=refresh, args=("first",), daemon=True)
-    first.start()
-    assert started.wait(30)
     second = threading.Thread(target=refresh, args=("second",), daemon=True)
-    second.start()
-    assert joined.wait(30)
-    proceed.set()
-    first.join(60)
-    second.join(60)
+    try:
+        first.start()
+        assert started.wait(30)
+        second.start()
+        assert joined.wait(30)
+    finally:
+        proceed.set()
+        first.join(60)
+        if second.ident is not None:
+            second.join(60)
+    assert not first.is_alive() and not second.is_alive()
     assert isinstance(outs["first"], RuntimeError)
     assert isinstance(outs["second"], dict) and outs["second"]["refreshed"] is True
     assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * (2 * len(QUERIES))
