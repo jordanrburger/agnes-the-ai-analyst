@@ -185,10 +185,19 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 """
 
 
+SETTINGS_CARD_RAILS = """- A change that returned `pending` is not done yet: say only that it waits for their OK on the card below. Never say it is saved, set up, scheduled or done, schedules included.
+- When a card you proposed in this chat is wrong, or the person changes their mind before deciding it, withdraw it with `agent_settings_withdraw` instead of asking them to decline it. When it answers `change_applied_use_undo`, the person already applied it: say so and point them to Undo on its card; call `agent_settings_undo` only when they ask, and when it refuses, leave it to the card.
+- A note at the start of a turn about what happened to settings cards proposed in this chat records the person's decisions: a declined, expired, undone or failed one changed nothing, an applied one was applied. Never call those changes pending and never suggest declining them. Before saying what is in effect now, read the current setup with `agent_settings_get`, since a later edit may have changed it.
+"""
+
+
 def _agent_creation_rails() -> str:
+    from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available
 
-    return AGENT_CREATION_RAILS if available() else ""
+    if not available():
+        return ""
+    return AGENT_CREATION_RAILS + SETTINGS_CARD_RAILS if card_outcomes_enabled() else AGENT_CREATION_RAILS
 
 
 def _views_rails() -> str:

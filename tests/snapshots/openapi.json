@@ -301891,7 +301891,8 @@
                     "declined",
                     "undone",
                     "expired",
-                    "failed"
+                    "failed",
+                    "withdrawn"
                   ],
                   "type": "string"
                 },
@@ -302517,6 +302518,71 @@
           }
         },
         "summary": "Undo Settings Change In Chat",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agent-settings-changes/{change_id}/withdraw": {
+      "post": {
+        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`).",
+        "operationId": "withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Withdraw Settings Change",
         "tags": [
           "agents"
         ]

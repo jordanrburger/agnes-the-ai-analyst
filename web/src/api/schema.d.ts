@@ -21647,6 +21647,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-settings-changes/{change_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-tasks": {
         parameters: {
             query?: never;
@@ -127179,7 +127195,7 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
-                status?: ("pending" | "applied" | "declined" | "undone" | "expired" | "failed") | null;
+                status?: ("pending" | "applied" | "declined" | "undone" | "expired" | "failed" | "withdrawn") | null;
                 limit?: number;
                 cursor?: string | null;
             };
@@ -127527,6 +127543,49 @@ export interface operations {
         };
     };
     undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post: {
         parameters: {
             query?: never;
             header?: {

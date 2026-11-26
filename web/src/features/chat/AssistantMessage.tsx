@@ -34,7 +34,8 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
-import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { settingsChangeIdsOf, settingsChangeOf, withdrawnChangeOf } from './settingsChangeResult'
+import { WithdrawnChangeSync } from '../settings-changes/WithdrawnChangeSync'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
 import { SetupChoices } from './SetupChoices'
@@ -648,6 +649,13 @@ export const AssistantMessage = ({
                         changeId={changeId}
                       />,
                     ]
+                  : []
+              })}
+            {settingsChanges &&
+              steps.flatMap((part) => {
+                const changeId = withdrawnChangeOf(part)
+                return changeId
+                  ? [<WithdrawnChangeSync key={part.tool_use_id} changeId={changeId} />]
                   : []
               })}
             {fileChips && chipFiles.length > 0 && (

@@ -581,6 +581,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-settings-changes/{change_id}/undo-in-chat": "agent.settings_change.undo",
     "POST /api/v1/agent-settings-changes/{change_id}/confirm": "agent.settings_change.confirm",
     "POST /api/v1/agent-settings-changes/{change_id}/decline": "agent.settings_change.decline",
+    "POST /api/v1/agent-settings-changes/{change_id}/withdraw": "agent.settings_change.withdraw",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -3955,6 +3956,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_creation_undo": "agent.delete",
     "agent_settings_update": "agent.settings_change.apply",
     "agent_settings_undo": "agent.settings_change.undo",
+    "agent_settings_withdraw": "agent.settings_change.withdraw",
     "agent_responsibilities_propose": "agent.settings_change.apply",
     "capability_propose": "agent.settings_change.apply",
     "agent_settings_get": "exempt:self",
