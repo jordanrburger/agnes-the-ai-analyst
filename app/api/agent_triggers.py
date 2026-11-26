@@ -44,6 +44,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
@@ -562,6 +563,13 @@ def _reject(request: Request, trigger: dict[str, Any], reason: str) -> None:
     )
 
 
+def _refuse_deactivated_owner(request: Request, trigger: dict[str, Any], delivery_id: str, now: datetime) -> None:
+    repo = agent_triggers_repo()
+    repo.claim_delivery(trigger["id"], delivery_id, status="owner_deactivated", received_at=now)
+    repo.record_fire(trigger["id"], "owner_deactivated", at=now)
+    _reject(request, trigger, "agent_owner_deactivated")
+
+
 def _prune_old_deliveries(now: datetime) -> None:
     try:
         agent_triggers_repo().prune_deliveries(now - timedelta(days=core.DELIVERY_RETENTION_DAYS))
@@ -786,9 +794,7 @@ async def fire_trigger(trigger_id: str, request: Request):
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _not_found()
     if owner.get("active") is False:
-        repo.claim_delivery(trigger_id, delivery.delivery_id, status="owner_deactivated", received_at=now)
-        repo.record_fire(trigger_id, "owner_deactivated", at=now)
-        _reject(request, trigger, "agent_owner_deactivated")
+        await run_in_threadpool(_refuse_deactivated_owner, request, trigger, delivery.delivery_id, now)
         raise _err(403, "agent_owner_deactivated", "The agent is paused: its owner's account is deactivated")
 
     # Deterministic per delivery, so a retry of a delivery whose first attempt

@@ -701,9 +701,8 @@ def test_a_queued_webhook_is_not_sent_once_the_owner_is_deactivated(repo, queued
     from src.repositories.users_pg import UsersPgRepository
 
     payload, posted = queued_expiry_hook
-    monkeypatch.setattr(
-        _FakeArtifactWebhooksRepo, "get", lambda self, wid: {"id": wid, "artifact_id": "p1", "active": True}
-    )
+    sendable = _FakeArtifactWebhooksRepo().get("awh_1")
+    monkeypatch.setattr(_FakeArtifactWebhooksRepo, "get", lambda self, wid: {**sendable, "artifact_id": "p1"})
     monkeypatch.setattr("src.repositories.users_repo", lambda: UsersPgRepository(repo.engine))
     with repo.engine.begin() as conn:
         conn.execute(sa.text("UPDATE users SET active = false WHERE id = 'owner'"))

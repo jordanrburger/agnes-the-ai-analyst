@@ -10,7 +10,7 @@ requires: artifacts
 When a person is deactivated, the artifacts they own stay theirs. Nobody can
 change who an artifact is shared with until it has an active owner, a page
 whose live data ran as that person stops showing data, and the artifact's
-webhooks send nothing. An admin does an
+webhooks send no notices. An admin does an
 **artifact handover**: the artifacts move to another active person.
 
 ## In the web app
