@@ -16,7 +16,7 @@ import { ContextClearedDivider } from './ContextClearedDivider'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { questionBefore } from './answerHandoff'
+import { askedBefore, questionBefore } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import { openSetupIndex } from './openSetup'
@@ -358,6 +358,7 @@ export const Transcript = ({
             })()
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}

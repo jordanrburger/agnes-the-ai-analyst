@@ -576,6 +576,19 @@ class TestEmptyResultCountsCollectionsOnFirstSync:
         body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
         assert "still_indexing" not in body
 
+    def test_images_that_cannot_be_read_do_not_count_as_indexing(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Scans only", "alpha bravo charlie")
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            corpus_files_repo().set_status(
+                row["id"], status="pending", detail={"tier": 2, "kind": "image", "note": "disabled"}
+            )
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert "still_indexing" not in body
+
 
 class TestSearchSaysWhereItLooked:
     def test_hits_carry_their_path_and_the_response_names_the_collections(self, seeded_app):

@@ -9,7 +9,7 @@ import { unwrapped } from './toolText'
 export interface SearchedIn {
   count: number
   names: string[]
-  pathPrefix: string
+  folders: string[]
 }
 
 export interface DocumentSearch {
@@ -32,12 +32,19 @@ const searchedInOf = (part: ToolPart): SearchedIn | null => {
     names: Array.isArray(where.names)
       ? where.names.filter((name): name is string => typeof name === 'string' && name !== '')
       : [],
-    pathPrefix: typeof where.path_prefix === 'string' ? where.path_prefix : '',
+    folders:
+      typeof where.path_prefix === 'string' && where.path_prefix.trim()
+        ? [where.path_prefix.trim()]
+        : [],
   }
 }
 
 export const searchedInText = (where: SearchedIn): string => {
-  if (where.pathPrefix) return `Searched ${folderLabel(where.pathPrefix)}`
+  const folders = where.folders.map(folderLabel)
+  if (folders.length === 1) return `Searched ${folders[0]}`
+  if (folders.length === 2) return `Searched ${folders[0]} and ${folders[1]}`
+  if (folders.length > 2)
+    return `Searched ${folders[0]}, ${folders[1]} and ${folders.length - 2} more`
   if (where.names.length === 0) return `Searched ${pluralize(where.count, 'collection')}`
   if (where.count <= where.names.length) return `Searched ${where.names.join(', ')}`
   const shown = where.names.slice(0, 2)
@@ -45,14 +52,13 @@ export const searchedInText = (where: SearchedIn): string => {
 }
 
 const mergeSearchedIn = (all: readonly SearchedIn[]): SearchedIn | null => {
-  const first = all[0]
-  if (!first) return null
-  const prefixes = new Set(all.map((where) => where.pathPrefix))
+  if (all.length === 0) return null
   const names = [...new Set(all.flatMap((where) => where.names))].sort()
+  const scoped = all.every((where) => where.folders.length > 0)
   return {
     count: Math.max(...all.map((where) => where.count), names.length),
     names,
-    pathPrefix: prefixes.size === 1 ? first.pathPrefix : '',
+    folders: scoped ? [...new Set(all.flatMap((where) => where.folders))] : [],
   }
 }
 
@@ -65,7 +71,9 @@ export const documentSearchOf = (
   const documents = new Map<string, FoundDocument>()
   for (const part of searches) {
     for (const document of documentsOf(part)) {
-      if (!documents.has(document.key)) documents.set(document.key, document)
+      const previous = documents.get(document.key)
+      if (!previous || (previous.nameOnly && !document.nameOnly))
+        documents.set(document.key, document)
     }
   }
   const found = [...documents.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))

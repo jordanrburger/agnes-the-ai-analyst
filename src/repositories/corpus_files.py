@@ -25,6 +25,25 @@ def _readable_ids(scope: ReadScope | None) -> frozenset[str] | None:
     return None if scope is None else scope.accessible_collection_ids
 
 
+def _parked(status: str | None, detail: Any) -> bool:
+    if status not in (None, "pending") or not detail:
+        return False
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            return False
+    return isinstance(detail, dict) and detail.get("kind") == "image"
+
+
+def _in_flight_counts(rows) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for corpus_id, status, detail, n in rows:
+        if not _parked(status, detail):
+            out[corpus_id] = out.get(corpus_id, 0) + int(n)
+    return out
+
+
 class CorpusFilesRepository:
     """DuckDB twin for the ``corpus_files`` table."""
 
@@ -494,6 +513,19 @@ class CorpusFilesRepository:
         for corpus_id, status, n in rows:
             out.setdefault(corpus_id, {})[status or "pending"] = int(n)
         return out
+
+    def in_flight_counts_for_corpora(self, corpus_ids: list[str]) -> dict[str, int]:
+        if not corpus_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in corpus_ids)
+        rows = self.conn.execute(
+            f"SELECT corpus_id, processing_status, processing_detail, COUNT(*) FROM corpus_files "
+            f"WHERE corpus_id IN ({placeholders}) "
+            f"AND (processing_status IS NULL OR processing_status IN ('pending', 'processing')) "
+            f"GROUP BY corpus_id, processing_status, processing_detail",
+            list(corpus_ids),
+        ).fetchall()
+        return _in_flight_counts(rows)
 
     def top_folder_status_counts(self, corpus_id: str) -> dict[str, dict[str, int]]:
         """``{top_folder: {processing_status: count}}`` for one corpus, in ONE

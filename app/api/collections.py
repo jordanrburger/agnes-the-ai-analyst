@@ -698,7 +698,6 @@ async def search_collections(
     return payload
 
 
-_INDEXING_STATUSES = frozenset({"pending", "processing"})
 _SEARCHED_NAMES_SHOWN = 5
 
 
@@ -736,11 +735,11 @@ def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:
 
 
 def _collections_first_syncing(corpus_ids: list[str]) -> list[str]:
-    counts = corpus_files_repo().status_counts_for_corpora(list(corpus_ids))
+    repo = corpus_files_repo()
+    counts = repo.status_counts_for_corpora(list(corpus_ids))
+    in_flight = repo.in_flight_counts_for_corpora(list(corpus_ids))
     syncing = {
-        corpus_id
-        for corpus_id, statuses in counts.items()
-        if not statuses.get("indexed") and any(statuses.get(status) for status in _INDEXING_STATUSES)
+        corpus_id for corpus_id, statuses in counts.items() if not statuses.get("indexed") and in_flight.get(corpus_id)
     }
     if not syncing:
         return []

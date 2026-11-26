@@ -94,6 +94,7 @@ export interface Suggest {
   disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onResend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
   onFocus?: () => void
 }
@@ -114,6 +115,7 @@ export const AssistantMessage = ({
   onFeedback,
   onAskAgain,
   question,
+  asked: askedText = '',
   decisions,
   decisionHandlers,
   suggest,
@@ -144,6 +146,7 @@ export const AssistantMessage = ({
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
+  asked?: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
@@ -389,8 +392,8 @@ export const AssistantMessage = ({
                   search={extra.search}
                   onAskAbout={askAboutFiles}
                   onRetry={
-                    suggest?.onSend
-                      ? () => suggest.onSend?.(searchAgainMessage(question))
+                    suggest?.onResend
+                      ? () => suggest.onResend?.(searchAgainMessage(askedText))
                       : undefined
                   }
                   retryDisabledReason={

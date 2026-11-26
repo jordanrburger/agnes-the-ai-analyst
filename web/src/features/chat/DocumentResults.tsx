@@ -38,8 +38,7 @@ const breakable = (name: string) =>
     </Fragment>
   ))
 
-export const searchAgainMessage = (question: string) =>
-  question.trim() || 'Search my documents again.'
+export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
 
 export const documentSearchText = (search: DocumentSearch) => {
   if (search.outcome) {

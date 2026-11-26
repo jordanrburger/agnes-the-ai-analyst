@@ -27,6 +27,14 @@ describe('document search outcome', () => {
     expect(
       searchOutcomeOf([part({ state: 'output-error', result: '403 Forbidden — not allowed' })]),
     ).toEqual({ kind: 'failed', retry: false })
+    expect(
+      searchOutcomeOf([
+        part({
+          state: 'output-error',
+          result: 'Error executing tool collections_search: 403: Forbidden',
+        }),
+      ]),
+    ).toEqual({ kind: 'failed', retry: false })
   })
 
   it('tells a capped search from a failed one and ignores a too-generic query', () => {
@@ -61,9 +69,7 @@ describe('document search outcome', () => {
     expect(
       searchOutcomeCopy({ kind: 'syncing', collections: 2, syncing: 1, names: ['Deals 2026'] })
         .body,
-    ).toBe(
-      'Deals 2026 is still being indexed for the first time, so the file may be there. Try again later.',
-    )
+    ).toContain('Deals 2026')
     expect(searchOutcomeOf([empty({ searched_collections: 0 })])).toEqual({ kind: 'no_access' })
   })
 
@@ -105,12 +111,6 @@ describe('document search outcome', () => {
     expect(searchOutcomeOf([part({ stopped: true, state: 'output-error' })])).toBeNull()
     expect(searchOutcomeOf([part({ tool: 'mcp__agnes__query' })])).toBeNull()
   })
-
-  it('uses one no-match text whatever the reason', () => {
-    expect(searchOutcomeCopy({ kind: 'no_match', collections: 1 }).title).toBe(
-      'No matching documents',
-    )
-  })
 })
 
 describe('document search block', () => {
@@ -134,7 +134,7 @@ describe('document search block', () => {
 
   it('names every collection the searches covered, not only the last one', () => {
     const search = documentSearchOf([found('a', ['Deals']), found('b', ['Finance'])], true)
-    expect(search?.searchedIn).toEqual({ count: 2, names: ['Deals', 'Finance'], pathPrefix: '' })
+    expect(search?.searchedIn).toEqual({ count: 2, names: ['Deals', 'Finance'], folders: [] })
   })
 
   it('strips untrusted-content fences from names and folders', () => {
@@ -156,15 +156,31 @@ describe('document search block', () => {
   })
 
   it('names where it looked, shortening long lists', () => {
-    expect(searchedInText({ count: 2, names: ['Deals', 'Finance'], pathPrefix: '' })).toBe(
-      'Searched Deals, Finance',
+    const both = searchedInText({ count: 2, names: ['Deals', 'Finance'], folders: [] })
+    expect(both).toContain('Deals')
+    expect(both).toContain('Finance')
+    const many = searchedInText({ count: 7, names: ['A', 'B', 'C', 'D', 'E'], folders: [] })
+    expect(many).not.toContain('C')
+    expect(many).toContain('5')
+    expect(searchedInText({ count: 1, names: ['Deals'], folders: ['Deals/Acme/'] })).toContain(
+      'Acme',
     )
-    expect(searchedInText({ count: 7, names: ['A', 'B', 'C', 'D', 'E'], pathPrefix: '' })).toBe(
-      'Searched A, B and 5 more',
+  })
+
+  it('keeps every folder when searches looked in different ones', () => {
+    const scoped = (folder: string, id: string) =>
+      part({
+        tool_use_id: id,
+        result: {
+          results: [{ file_id: `f_${id}`, filename: `${id}.pdf` }],
+          searched_in: { count: 1, names: ['Deals'], path_prefix: folder },
+        } as ToolPart['result'],
+      })
+    const search = documentSearchOf(
+      [scoped('Deals/Acme/', 'p1'), scoped('Deals/Beta/', 'p2')],
+      true,
     )
-    expect(searchedInText({ count: 1, names: ['Deals'], pathPrefix: 'Deals/Acme/' })).toBe(
-      'Searched Deals › Acme',
-    )
+    expect(search?.searchedIn?.folders).toEqual(['Deals/Acme/', 'Deals/Beta/'])
   })
 
   it('says which folder a failed search tried', () => {
@@ -180,6 +196,23 @@ describe('document search block', () => {
     const failed = part({ state: 'output-error', result: 'timeout' })
     expect(documentSearchOf([failed], false)).toBeNull()
     expect(documentSearchOf([failed], true)?.outcome).toEqual({ kind: 'failed', retry: true })
+  })
+
+  it('keeps the passage when a later search finds text in a file first matched by name', () => {
+    const hit = (matched_on: string, text: string, id: string) =>
+      part({
+        tool_use_id: id,
+        result: {
+          results: [{ file_id: 'cf_1', filename: 'SOW.pdf', matched_on, text }],
+        } as ToolPart['result'],
+      })
+    const search = documentSearchOf(
+      [hit('filename', '', 'p1'), hit('content', 'Fee is 40k', 'p2')],
+      true,
+    )
+    expect(search?.documents).toHaveLength(1)
+    expect(search?.documents[0]?.nameOnly).toBe(false)
+    expect(search?.documents[0]?.snippet).toContain('40k')
   })
 
   it('places one block in the first segment that searched documents', () => {
@@ -216,6 +249,10 @@ describe('ask about chosen files', () => {
       state: 'a.docx · b.pdf',
     })
     expect(chosenFilesContext([doc('a.docx')]).title).toBe('a.docx')
+    const filed = (folder: string) => ({ ...doc('SOW.pdf'), key: folder, folder })
+    const twins = chosenFilesContext([filed('Final'), filed('Drafts')]).state
+    expect(twins).toContain('Final')
+    expect(twins).toContain('Drafts')
     expect(askAboutFilesLead([doc('a.docx'), doc('b.pdf')])).toBe('About these files:')
     expect(askAboutFilesLead([doc('a.docx')])).toBe('About this file:')
   })

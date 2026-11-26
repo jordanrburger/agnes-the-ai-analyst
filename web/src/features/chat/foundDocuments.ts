@@ -65,7 +65,10 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     const name = text(hit.filename)
     if (!name) continue
     const key = text(hit.file_id) || name
-    if (seen.has(key)) continue
+    const nameOnly =
+      hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename'
+    const previous = seen.get(key)
+    if (previous && !(previous.nameOnly && !nameOnly)) continue
     seen.set(key, {
       key,
       fileId: text(hit.file_id),
@@ -75,8 +78,7 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       folder: folderOf(hit.path, name),
       collectionSlug: text(hit.collection_slug),
       collection: text(hit.collection_name),
-      nameOnly:
-        hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename',
+      nameOnly,
     })
   }
   return [...seen.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
@@ -94,12 +96,15 @@ export const documentLinks = (documents: readonly FoundDocument[]) =>
     .map((document) => `- [${document.name}](${document.url})`)
     .join('\n')
 
+const chosenFileLabel = (document: FoundDocument) =>
+  [document.collection, document.folder, document.name].filter(Boolean).join(' › ')
+
 export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
   title:
     documents.length === 1
       ? (documents[0]?.name ?? 'Chosen file')
       : `${documents.length} chosen files`,
-  state: documents.map((document) => document.name).join(' · '),
+  state: documents.map(chosenFileLabel).join(' · '),
 })
 
 export const askAboutFilesLead = (documents: readonly FoundDocument[]) =>
@@ -112,7 +117,7 @@ export const askAboutFilesInChat = (documents: readonly FoundDocument[]) =>
     {
       kind: 'documents',
       title: chosenFilesContext(documents).title,
-      files: documents.map((document) => document.name),
+      files: documents.map(chosenFileLabel),
     },
     false,
     null,
