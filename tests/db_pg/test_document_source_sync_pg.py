@@ -473,6 +473,7 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
     site_status = 200
     inventory = {None: (200, [landing_id, "720"], "next"), "next": (200, ["591"], None)}
     blank_pages = {landing_id}
+    unavailable_pages: set[str] = set()
 
     def page(id_):
         content = "<p><br></p>" if id_ in blank_pages else f"<p>Pilot index marker for runbook {id_}</p>"
@@ -501,7 +502,10 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
             headers = {"Link": f'<{pages_path}?cursor={cursor}>; rel="next"'} if cursor else {}
             return httpx.Response(status, json={"results": [page(id_) for id_ in ids]}, headers=headers)
         assert path in (f"/wiki/api/v2/pages/{landing_id}", "/wiki/api/v2/pages/720", "/wiki/api/v2/pages/591")
-        return httpx.Response(200, json=page(path.rsplit("/", 1)[-1]))
+        page_id = path.rsplit("/", 1)[-1]
+        if page_id in unavailable_pages:
+            return httpx.Response(503)
+        return httpx.Response(200, json=page(page_id))
 
     monkeypatch.setattr(service, "SSRFGuardTransport", lambda **_: httpx.MockTransport(upstream))
     sources = repos.corpus_file_sources_repo()
@@ -555,8 +559,15 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
         assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [primary, secondary]
         assert files.get(primary)["processing_status"] == "indexed"
 
-    blank_pages.add("720")
     inventory = {None: (200, [landing_id, "720"], None)}
+    unavailable_pages.add("720")
+    partial = run_due(payload)
+    assert (partial["deleted"], partial["failed"]) == (0, 1)
+    assert "1 previously indexed page pending" in partial["errors"][0]["error"]
+    assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [primary, secondary]
+
+    unavailable_pages.clear()
+    blank_pages.add("720")
     removed = run_due(payload)
     assert (removed["deleted"], removed["failed"], removed["errors"]) == (2, 0, [])
     assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [None, None]

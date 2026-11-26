@@ -84,7 +84,16 @@ def _sync_space(connection_id: str, config: dict[str, Any], *, force: bool) -> t
                 )
                 result.deleted = removed.deleted
                 result.failed.update(removed.failed)
-    error = f"{len(result.failed)} Confluence pages could not be synchronized" if result.failed else None
+    error = None
+    if result.failed:
+        failed_count = len(result.failed)
+        error = f"Confluence could not synchronize {failed_count} {'page' if failed_count == 1 else 'pages'}."
+        kept = len(removals) - result.deleted
+        if kept:
+            error += (
+                f" The index is retaining {kept} previously indexed {'page' if kept == 1 else 'pages'} "
+                "pending a successful sync."
+            )
     return {
         "added": result.added,
         "updated": result.updated,

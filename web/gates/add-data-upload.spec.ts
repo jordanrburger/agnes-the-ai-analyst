@@ -289,7 +289,7 @@ test('Confluence setup retries a rejected token without duplicating its source o
   await gotoSettled(page, `${PATH}?confluence=new`, entry)
   const panel = page.getByRole('dialog', { name: 'Connect a Confluence space' })
   await panel.getByLabel('Connection name').fill('Team Confluence')
-  await panel.getByLabel('Confluence site URL').fill('https://example.atlassian.net')
+  await panel.getByLabel('Confluence site URL').fill('https://Example.atlassian.net')
   await panel.getByLabel('Atlassian Cloud ID').fill('12345678-abcd-1234-abcd-12345678abcd')
   await panel.getByLabel('Space ID').fill('42')
   await panel.getByLabel('Service account email').fill('service@example.com')

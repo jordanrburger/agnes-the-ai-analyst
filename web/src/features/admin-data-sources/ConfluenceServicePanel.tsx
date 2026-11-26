@@ -187,6 +187,7 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate, viewerId }: 
 
       const nativeConfig = {
         ...Object.fromEntries(Object.entries(scope).map(([key, value]) => [key, value.trim()])),
+        site_url: scope.site_url.trim().toLowerCase(),
         collection_id: destination.id,
         schedule,
       }
