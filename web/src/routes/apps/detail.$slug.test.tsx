@@ -326,9 +326,8 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () => json({ detail: 'boom' }, 500))
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     const dialog = await screen.findByRole('dialog')
-    const confirm = await within(dialog).findByRole('button', { name: /^Deploy/ })
-    await waitFor(() => expect(confirm).toBeEnabled())
-    await user.click(confirm)
+    await waitFor(() => expect(dialog.querySelector('[data-ship-plan="unchecked"]')).not.toBeNull())
+    await user.click(within(dialog).getByRole('button', { name: /^Deploy/ }))
     await waitFor(() => expect(body).toEqual({}))
   })
 

@@ -59,17 +59,19 @@ export function DeployConfirm({
       onCancel={onCancel}
       onConfirm={() => onConfirm(plan.sha)}
     >
-      {checking && <StateView state="loading" message="Checking what this ships…" />}
-      {!checking && plan.commits.length > 0 && (
-        <ul className="tw:m-0 tw:flex tw:flex-col tw:gap-1 tw:pl-5 tw:text-sm">
-          {plan.commits.map((commit) => (
-            <li key={commit.sha}>
-              <code>{shortSha(commit.sha)}</code> {firstLine(commit.message)}
-              <span className="tw:text-muted-foreground">{` · ${commit.author_name}`}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <div data-ship-plan={checking ? 'checking' : plan.kind}>
+        {checking && <StateView state="loading" message="Checking what this ships…" />}
+        {!checking && plan.commits.length > 0 && (
+          <ul className="tw:m-0 tw:flex tw:flex-col tw:gap-1 tw:pl-5 tw:text-sm">
+            {plan.commits.map((commit) => (
+              <li key={commit.sha}>
+                <code>{shortSha(commit.sha)}</code> {firstLine(commit.message)}
+                <span className="tw:text-muted-foreground">{` · ${commit.author_name}`}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </ConfirmAction>
   )
 }

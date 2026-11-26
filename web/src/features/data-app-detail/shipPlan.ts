@@ -8,6 +8,7 @@ export interface ShipCommit {
 }
 
 export interface ShipPlan {
+  kind: 'unchecked' | 'unpinned' | 'redeploy' | 'deploy'
   title: string
   body: string
   confirmLabel: string
@@ -26,8 +27,9 @@ export function shipPlan(input: {
   unchecked?: boolean
 }): ShipPlan {
   const { name, liveSha, headSha, newCommits, branch, unchecked } = input
-  if (unchecked)
+  if (unchecked && !headSha)
     return {
+      kind: 'unchecked',
       title: `Deploy the latest code to ${name}?`,
       body: `Couldn't check what this ships. Deploying anyway ships whatever is newest on main and replaces the version that's live. ${RESTART}`,
       confirmLabel: 'Deploy anyway',
@@ -36,6 +38,7 @@ export function shipPlan(input: {
     }
   if (!headSha)
     return {
+      kind: 'unpinned',
       title: `Deploy the latest code to ${name}?`,
       body: branch
         ? `It deploys whatever is on the ${branch} branch now and replaces the version that's live. ${RESTART}`
@@ -46,6 +49,7 @@ export function shipPlan(input: {
     }
   if (headSha === liveSha)
     return {
+      kind: 'redeploy',
       title: `Redeploy ${name}?`,
       body: `It ships ${shortSha(headSha)} again, the version that's live now. ${RESTART}`,
       confirmLabel: 'Redeploy',
@@ -56,6 +60,7 @@ export function shipPlan(input: {
     ? `${pluralize(newCommits.length, 'new commit')} since the live version ${shortSha(liveSha)}`
     : `in place of the live version ${shortSha(liveSha)}`
   return {
+    kind: 'deploy',
     title: `Deploy the latest code to ${name}?`,
     body: `It ships ${shortSha(headSha)}, ${since}. ${RESTART}`,
     confirmLabel: `Deploy ${shortSha(headSha)}`,

@@ -36,4 +36,16 @@ describe('shipPlan', () => {
     })
     expect(plan.sha).toBeNull()
   })
+
+  it('keeps the pin it showed when a later check fails', () => {
+    const plan = shipPlan({
+      name: 'X',
+      liveSha: 'e42166e3',
+      headSha: 'a1b2c3d4',
+      newCommits: [commit('a1b2c3d4')],
+      unchecked: true,
+    })
+    expect(plan.sha).toBe('a1b2c3d4')
+    expect(plan.kind).toBe('deploy')
+  })
 })
