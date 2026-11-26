@@ -205,7 +205,7 @@ export function BubbleToolbar({
             </Button>
             {on.block !== 'codeBlock' && (
               <>
-                <Separator orientation="vertical" style={{ marginInline: 2, height: 18 }} />
+                <Separator orientation="vertical" className="tw:mx-0.5 tw:h-4.5" />
                 <Mark
                   label="Bold"
                   active={on.bold}
@@ -252,7 +252,7 @@ export function BubbleToolbar({
                 {extra?.(() => switchTo('agnes'))}
                 {tail && (
                   <>
-                    <Separator orientation="vertical" style={{ marginInline: 2, height: 18 }} />
+                    <Separator orientation="vertical" className="tw:mx-0.5 tw:h-4.5" />
                     {tail}
                   </>
                 )}
