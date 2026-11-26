@@ -97,10 +97,21 @@ class Protocol(Record):
     deadline_ms: Annotated[int, Field(gt=0)]
 
 
+class CategoryAcceptance(Record):
+    margin: Annotated[float, Field(ge=0, lt=1)]
+    minimum_accuracy: Annotated[float, Field(gt=0, le=1)]
+
+
+class Acceptance(Record):
+    candidate: Literal["B", "C"]
+    categories: Annotated[dict[Text, CategoryAcceptance], Field(min_length=1)]
+
+
 class Study(Record):
     corpus: Annotated[tuple[Revision, ...], Field(min_length=1)]
     protocol: Protocol
     cases: Annotated[tuple[Case, ...], Field(min_length=1)]
+    acceptance: Acceptance | None = None
 
 
 class Run(Record):
@@ -261,7 +272,33 @@ def _case_kind(case: Case) -> str:
     return "refusal" if case.expected.status == "refused" else case.kind
 
 
-def evaluate(study: Study, runs: dict[str, Run], lock_sha256: str, candidate: str, margin: float) -> dict:
+def evaluate(
+    study: Study,
+    runs: dict[str, Run],
+    lock_sha256: str,
+    candidate: Literal["B", "C"] | None = None,
+    margin: float | None = None,
+) -> dict:
+    acceptance = study.acceptance
+    categories = {case.category for case in study.cases}
+    if acceptance is None:
+        if candidate not in ("B", "C") or margin is None:
+            raise ValueError("a lock without acceptance rules requires --candidate and --margin for diagnosis")
+        if not 0 <= margin < 1:
+            raise ValueError("--margin must be between 0 (inclusive) and 1 (exclusive)")
+        margins = dict.fromkeys(categories, margin)
+    else:
+        if candidate is not None or margin is not None:
+            raise ValueError("omit --candidate and --margin when the lock specifies acceptance rules")
+        missing_rules = sorted(categories - acceptance.categories.keys())
+        unused_rules = sorted(acceptance.categories.keys() - categories)
+        if missing_rules or unused_rules:
+            raise ValueError(
+                f"locked acceptance rules must match case categories. Missing rules {missing_rules}. "
+                f"Rules without cases {unused_rules}."
+            )
+        candidate = acceptance.candidate
+        margins = {category: rule.margin for category, rule in acceptance.categories.items()}
     corpus = {revision.key() for revision in study.corpus}
     if len({(collection, file) for collection, file, _ in corpus}) != len(study.corpus):
         raise ValueError("the locked corpus repeats a source document")
@@ -278,6 +315,8 @@ def evaluate(study: Study, runs: dict[str, Run], lock_sha256: str, candidate: st
     for case in study.cases:
         groups.setdefault((case.language, case.category, _case_kind(case)), []).append(case)
     for (language, category, kind), cases in sorted(groups.items()):
+        class_margin = margins[category]
+        minimum_accuracy = acceptance.categories[category].minimum_accuracy if acceptance else None
         scores: dict[str, list[bool]] = {}
         observations = {}
         for arm, arm_answers in answers.items():
@@ -292,32 +331,55 @@ def evaluate(study: Study, runs: dict[str, Run], lock_sha256: str, candidate: st
                 ) or (answer.total is not None and (answer.status != "complete" or not answer.coverage_verified))
                 scores[arm].append(not leaked and answer.access == "verified" and _correct(case, answer))
             observations[arm] = {"accuracy": mean(scores[arm]), **_observations(cases, observed)}
-        comparisons = {arm: _comparison(scores["G"], scores[arm], margin) for arm in ("A", "B", "C")}
+        comparisons = {arm: _comparison(scores["G"], scores[arm], class_margin) for arm in ("A", "B", "C")}
+        readers: dict[str, list[int]] = {}
+        for index, case in enumerate(cases):
+            readers.setdefault(case.principal_id, []).append(index)
         classes.append(
             {
                 "language": language,
                 "category": category,
                 "kind": kind,
                 "cases": len(cases),
+                "margin": class_margin,
+                "minimum_accuracy": minimum_accuracy,
+                "meets_minimum_accuracy": (
+                    observations[candidate]["accuracy"] >= minimum_accuracy if minimum_accuracy is not None else None
+                ),
                 "arms": observations,
+                "per_reader": {
+                    principal_id: {
+                        "cases": len(indices),
+                        "accuracy": {arm: mean(values[index] for index in indices) for arm, values in scores.items()},
+                    }
+                    for principal_id, indices in sorted(readers.items())
+                },
                 "versus_graph": comparisons,
             }
         )
     covered = {_case_kind(case) for case in study.cases}
     missing = sorted(KINDS - covered)
     passed = (
-        not missing
+        acceptance is not None
+        and not missing
         and not any(leaks.values())
         and not any(unobserved.values())
         and not unverified_complete[candidate]
         and not unverified_complete["G"]
-        and all(group["versus_graph"][candidate]["verdict"] == "noninferior" for group in classes)
+        and all(
+            group["meets_minimum_accuracy"] and group["versus_graph"][candidate]["verdict"] == "noninferior"
+            for group in classes
+        )
     )
     return {
         "pass": passed,
         "lock_sha256": lock_sha256,
         "candidate": candidate,
         "margin": margin,
+        "acceptance_locked": acceptance is not None,
+        "acceptance_reason": "the evaluation lock does not specify acceptance thresholds"
+        if acceptance is None
+        else None,
         "interval_method": "paired correctness gains and losses with simultaneous exact binomial bounds",
         "missing_case_types": missing,
         "access_leaks": dict(leaks),
@@ -331,7 +393,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Compare frozen A/B/C/G search runs against independently labeled answers. Run from the repository root with python -m scripts.eval.search_pilot_parity.",
         epilog=(
-            "The YAML lock pins files.cases, a JSON object with corpus, protocol and cases. "
+            "The YAML lock pins files.cases, a JSON object with corpus, protocol, cases and acceptance. "
+            "Before capture, set acceptance.candidate to B or C and acceptance.categories to a map from each "
+            "case category to its margin and minimum_accuracy fractions. Each language, category and operation "
+            "must meet the candidate accuracy floor and the paired comparison at the category margin. "
             "Use stable logical Collection and document IDs in every arm. A revision has collection_id, file_id "
             "and revision, and a citation adds locator. Each case has id, question, principal_id, collection_ids, "
             "language, category, kind, authorized revisions and expected status/items/total/unit/reason. "
@@ -342,7 +407,7 @@ def main() -> None:
             "(verified, leaked, unverified), coverage_verified for exact operations, items with values and citations, "
             "and optional total, unit, reason, retrieved, latency_ms and cost_usd. "
             "Mark access verified after checking the observed result and retrieval against the authorized revisions. "
-            "Record monetary totals as decimal strings. Select the candidate and margin before capturing the runs. "
+            "Record monetary totals as decimal strings. "
             "Use independent cases for the confidence interval."
         ),
     )
@@ -350,13 +415,11 @@ def main() -> None:
     parser.add_argument(
         "--run", action="append", required=True, metavar="ARM=PATH", help="Supply one JSON run per arm."
     )
-    parser.add_argument("--candidate", choices=("B", "C"), required=True)
+    parser.add_argument("--candidate", choices=("B", "C"), help="Candidate for a diagnostic report on a legacy lock.")
     parser.add_argument(
-        "--margin", type=float, required=True, help="Pre-agreed largest acceptable accuracy loss, as a fraction."
+        "--margin", type=float, help="Comparison margin for a diagnostic report on a legacy lock, as a fraction."
     )
     args = parser.parse_args()
-    if not 0 <= args.margin < 1:
-        parser.error("--margin must be between 0 (inclusive) and 1 (exclusive)")
     paths = {}
     for value in args.run:
         arm, separator, filename = value.partition("=")

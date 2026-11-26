@@ -565,8 +565,10 @@ python3 scripts/ops/prepare_docling_bundle.py prepare --arch amd64 --output "${D
 python3 scripts/ops/prepare_docling_bundle.py verify --arch amd64 --bundle "${DOCLING_BUNDLE}"
 ```
 
-Mount the verified bundle on the worker host. The CPU companion reads the
-mounted files locally.
+Install the verified bundle in a root-owned directory outside `/data`, such as
+`/opt/agnes-docling/2.86.14`. Keep the bundle and its parent directories
+read-only for the ingestion UID. Fleet mounts `/data` writable in Agnes
+services and assigns ownership of its application directories to that UID.
 
 ```bash
 docker run -d --name agnes-docling-cpu --restart unless-stopped --pull never \
@@ -579,10 +581,26 @@ docker run -d --name agnes-docling-cpu --restart unless-stopped --pull never \
   -m src.ingest.docling_cpu_worker --directory /ocr-share
 ```
 
-Docker restarts the companion after a host reboot. Recreate it after
-Fleet replaces the VM and before enabling CPU OCR for a pilot source.
-Verify a synthetic selected-page request over the socket with the actual
-ingest UID before admitting documents.
+Docker restarts a running companion after an ordinary host reboot. Fleet
+replacement preserves the data disk, including `/data/docling-offline`.
+The private image, installed bundle and companion container must be
+restored on the new VM.
+
+Before planned replacement, save the affected Docling source schedules,
+set them to `manual` and let their queued or active reader refreshes finish.
+After replacement, pull the approved application image by digest, install
+and verify the pinned native bundle and recreate the companion. Verify a
+synthetic selected-page OCR request over the socket as the ingest UID.
+The listener starts before the first request validates the runtime, so
+use the returned page text to establish readiness. Run a manual reader
+refresh and check its publication before restoring each saved schedule.
+
+Test a representative complete reader refresh within the pilot time
+limits. Delegated SharePoint allows 230 seconds for inventory, download,
+preparation and revalidation. All managed sources have a five-minute
+reader publication window. If CPU preparation cannot fit the window,
+stage an OCR result for the exact PDF revision using the first-batch
+procedure and rerun the refresh.
 
 ### Comparing with the graph reference
 
@@ -594,12 +612,18 @@ model definitions before any facts are published to the graph. Exact
 calculations still require verified source coverage.
 
 Capture A, B, C and G over the same frozen corpus, questions, principals,
-authorized source revisions and answer protocol. Lock independent answer
-labels before running the evaluation and specify the agreed tolerance for
-the selected graph-free variant. Run `python -m scripts.eval.search_pilot_parity
---help` for the file contract. The scorer checks paired correctness and
-confidence bounds separately by language, question category and operation.
-Refusals form their own groups. An observed unauthorized reference
+authorized source revisions and answer protocol. Before capturing the runs,
+agree the candidate, tolerance and minimum gold accuracy for each question
+category. Record these with the independent answer labels in the locked
+cases JSON. Set `acceptance.candidate` to B or C and give every category a
+`margin` and `minimum_accuracy` in `acceptance.categories`.
+
+Run `python -m scripts.eval.search_pilot_parity --help` for the file contract.
+The selected candidate must meet the minimum gold accuracy and the paired
+confidence bound separately by language, category and operation. The report
+includes accuracy and case counts per reader. Refusals form their own groups.
+Older locks support diagnostic scoring with `--candidate` and `--margin`.
+Formal acceptance requires locked thresholds. An observed unauthorized reference
 blocks the gate. An exact answer without coverage also blocks the gate when
 reported by the reference Graph run or the selected candidate. Exact answers
 require complete record sets, exact sums or joined records with evidence
