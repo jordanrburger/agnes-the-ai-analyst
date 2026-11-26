@@ -1668,12 +1668,12 @@ interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time. While a refresh is running, *Refresh data* says *Refreshing
-data…* and stays off until it finishes. Pressing it again, reloading the page
-or opening the report in a second tab waits for that refresh instead of
-starting another one. If it runs longer than the waiting limit (three minutes
-unless an admin changed the query time limit), the other tab stops waiting
-and shows the numbers it has so far; refresh it again once the first refresh
-is done.
+data…* and stays off until it finishes. A reload or a second tab that has no
+numbers yet waits for that refresh instead of starting another one; a tab
+that already has numbers shows those and does not wait. If the refresh runs
+longer than the waiting limit (three minutes unless an admin changed the
+query time limit), the waiting tab stops and shows the numbers it has so far;
+refresh it again once the first refresh is done.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's

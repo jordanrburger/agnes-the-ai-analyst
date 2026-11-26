@@ -1039,7 +1039,13 @@ class LiveDataService:
     @read_fresh
     @_answered_in_fresh_scope
     def refresh_viewer(
-        self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
+        self,
+        artifact: dict,
+        *,
+        viewer: dict,
+        http_request: Any = None,
+        include_fetches: bool = True,
+        join_running: bool = True,
     ) -> Callable[[], dict]:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
@@ -1056,13 +1062,29 @@ class LiveDataService:
                 403,
                 "this report fetches its numbers with each person's own sign-in, so it needs a signed-in person",
             )
-        guard = _ViewerRunGuard(
-            self.cache, self._viewer_run_lease(artifact, viewer, include_fetches), self._viewer_run_lease_ttl_s()
-        )
-        seen = guard.last_finished()
+        guard = None
+        if join_running:
+            fetch_part = fetch_live.current_key_part(self, artifact, manifest, viewer) if fetching else ""
+            guard = _ViewerRunGuard(
+                self.cache,
+                self._viewer_run_lease(artifact, viewer, include_fetches, fetch_part),
+                self._viewer_run_lease_ttl_s(),
+            )
+        seen = guard.last_finished() if guard is not None else None
         pending = self.next_allowed_at(artifact, viewer)
         if pending is not None:
             return self._viewer_last_answer(artifact, manifest, viewer, pending)
+        if guard is None:
+            return self._run_viewer_refresh(
+                artifact,
+                viewer,
+                manifest,
+                http_request=http_request,
+                include_fetches=include_fetches,
+                fetching=fetching,
+                input_names=input_names,
+                run_started=run_started,
+            )
         if not guard.claim(wait_s=VIEWER_RUN_JOIN_TIMEOUTS * fetch_live._timeout_s(self), seen=seen):
             return self._viewer_last_answer(artifact, manifest, viewer, self.next_allowed_at(artifact, viewer))
         try:
@@ -1096,8 +1118,11 @@ class LiveDataService:
 
         return last
 
-    def _viewer_run_lease(self, artifact: dict, viewer: dict, include_fetches: bool = True) -> str:
-        key = f"{self._viewer_cache_key(artifact, viewer)}:{'all' if include_fetches else 'catalog'}"
+    def _viewer_run_lease(
+        self, artifact: dict, viewer: dict, include_fetches: bool = True, fetch_part: str = ""
+    ) -> str:
+        kind = "all" if include_fetches else "catalog"
+        key = f"{self._viewer_cache_key(artifact, viewer)}:{kind}:{fetch_part}"
         return f"{VIEWER_RUN_LEASE_PREFIX}:{hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]}"
 
     def _viewer_run_lease_ttl_s(self) -> int:
