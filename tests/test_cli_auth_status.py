@@ -697,6 +697,10 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback(tmp_path, monkeyp
     (config_dir / "token.json").write_text(json.dumps({"access_token": token, "email": "a@example.com"}))
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("HOME", str(home_dir))
+    for name in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("cli.profile._explicit", None)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AGNES_SERVER", f"http://127.0.0.1:{port}")
     monkeypatch.setattr("cli.commands.auth.get_token", get_token)
     monkeypatch.setattr("cli.main.app", lambda: _fetch_me())
