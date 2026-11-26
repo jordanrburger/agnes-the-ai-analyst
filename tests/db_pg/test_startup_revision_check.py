@@ -1043,6 +1043,9 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0660_settings_change_withdrawn": "0659_mcp_oauth_rejected_at",
     "0661_settings_change_withdrawn": "0660_query_input_fingerprints",
     "0662_settings_change_withdrawn": "0661_agent_task_outside_origin",
+    "0663_settings_change_withdrawn": "0662_artifact_vectors",
+    "0664_settings_change_withdrawn": "0663_chat_admin_changes",
+    "0665_settings_change_withdrawn": "0664_revoke_orphan_credentials",
 }
 
 
