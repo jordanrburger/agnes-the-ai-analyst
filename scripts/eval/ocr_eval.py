@@ -865,13 +865,18 @@ def run(corpus: Path, engine: str, out: Path, lang: str, match: str, resume: boo
     manifest = load_manifest(corpus)
     manifest["items"] = [i for i in manifest["items"] if re.search(match, i["id"])]
     out.mkdir(parents=True, exist_ok=True)
-    if not resume:
-        for item in manifest["items"]:
-            (out / f"{item['id']}.txt").unlink(missing_ok=True)
     if engine == "instance":
         todo = [i for i in manifest["items"] if not (resume and (out / f"{i['id']}.txt").is_file())]
-        for item_id, text in engine_instance(corpus, todo, batch).items():
-            (out / f"{item_id}.txt").write_text(text, encoding="utf-8")
+        for item in todo:
+            scan = corpus / (item.get("file") or f"{item['id']}.pdf")
+            if not scan.is_file():
+                raise SystemExit(f"scan file not found: {scan}")
+        results = engine_instance(corpus, todo, batch)
+        for item in todo:
+            target = out / f"{item['id']}.txt"
+            target.unlink(missing_ok=True)
+            if item["id"] in results:
+                target.write_text(results[item["id"]], encoding="utf-8")
         return 0
     started = time.time()
     readers: dict[str, object] = {}
@@ -913,8 +918,8 @@ def main() -> int:
     scorer.add_argument("--hyp", type=Path, required=True)
     scorer.add_argument("--json", type=Path)
     args = parser.parse_args()
-    if args.cmd == "run" and args.batch < 1:
-        parser.error("--batch must be at least 1")
+    if args.cmd == "run" and not 1 <= args.batch <= 150:
+        parser.error("--batch must be between 1 and 150")
     if args.cmd == "corpus":
         manifest = generate(args.out, args.seed, args.degradations.split(","), args.kinds.split(","), args.real)
         print(f"{len(manifest['items'])} pages in {args.out}")
