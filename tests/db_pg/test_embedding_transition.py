@@ -180,14 +180,22 @@ def test_an_unreadable_serving_row_keeps_the_last_known_model_and_falls_back_to_
     assert emb.serving_model_key() == "bge-m3"
 
 
-def test_every_source_the_transition_asks_answers_the_two_questions_it_depends_on(pg_engine_at_head, monkeypatch):
+def test_only_the_active_sources_are_asked_and_each_answers_the_two_questions_it_depends_on(
+    pg_engine_at_head, monkeypatch
+):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
 
-    for source in emb._source_repos():
+    assert len(emb._source_repos()) == 2
+
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_session_analysis_clustering_config", lambda: {})
+    sources = emb._source_repos()
+    assert len(sources) == 4
+    for source in sources:
         assert isinstance(source.stored_models(), set), type(source).__name__
         assert isinstance(source.has_missing_embeddings("bge-m3"), bool), type(source).__name__
 
