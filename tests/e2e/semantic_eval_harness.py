@@ -380,6 +380,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # graph feature is off for both arms, same as an instance that hasn't
         # enabled it.
         "graph": {"enabled": False},
+        "ontology": {"terms": []},
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
