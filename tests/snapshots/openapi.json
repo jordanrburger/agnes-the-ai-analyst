@@ -124599,6 +124599,8 @@
                 "type": "null"
               }
             ],
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Share"
           },
           "value": {

@@ -167,7 +167,9 @@ def package_page_url(slug: str) -> str:
 def _package_url(slug: str) -> str:
     from app.instance_config import get_public_url
 
-    return f"{(get_public_url() or '').rstrip('/')}/catalog/p/{slug}"
+    from urllib.parse import quote
+
+    return f"{(get_public_url() or '').rstrip('/')}/catalog/p/{quote(slug, safe='')}"
 
 
 def _with_urls(packages: list[dict]) -> list[dict]:
