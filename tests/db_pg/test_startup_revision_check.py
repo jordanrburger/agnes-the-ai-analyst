@@ -1039,6 +1039,10 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0650_settings_change_withdrawn": "0649_ops_llm_user_daily_filter",
     "0651_settings_change_withdrawn": "0650_artifact_certified_locks",
     "0658_settings_change_withdrawn": "0657_claims_file_corpus_index",
+    "0659_settings_change_withdrawn": "0658_user_agent_listings",
+    "0660_settings_change_withdrawn": "0659_mcp_oauth_rejected_at",
+    "0661_settings_change_withdrawn": "0660_query_input_fingerprints",
+    "0662_settings_change_withdrawn": "0661_agent_task_outside_origin",
 }
 
 
