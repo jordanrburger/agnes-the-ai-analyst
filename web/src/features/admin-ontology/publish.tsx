@@ -105,7 +105,7 @@ function impactRows(impact: Impact): TextRow[] {
             ? 'How many were read could not be counted.'
             : read.documents === 0
               ? 'None has been read from a SharePoint source yet.'
-              : `${pluralize(read.documents, 'document')} read from SharePoint sources, including any it found nothing in. If all of them are due, re-reading them costs: ${costText(read)}`}{' '}
+              : `${pluralize(read.documents, 'document')} read from SharePoint sources, including any it found nothing in. The price of reading all of them again, if all are due, follows. ${costText(read)}`}{' '}
           Uploaded Collections cannot be re-read yet: any other document there gets the new ontology
           only after its content changes and an extraction runs. Uploads are not counted here.{' '}
           <AppLink href="/admin/data-sources">Open Sources</AppLink>
