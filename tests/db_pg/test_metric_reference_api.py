@@ -23,7 +23,7 @@ def reference_env(tmp_path, monkeypatch, pg_engine):
     from src.repositories import metric_repo, profile_repo, table_registry_repo
 
     table_registry_repo().register(id="subs_tbl", name="subs", source_type="local", query_mode="local")
-    profile_repo().save("subs", {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]})
+    profile_repo().save("subs_tbl", {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]})
     create_metric(metric_repo())
 
     import app.api.query as query_module
