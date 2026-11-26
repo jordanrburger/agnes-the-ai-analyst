@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
 from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
 
 _SETTABLE = frozenset(
@@ -344,7 +345,7 @@ class IssueConnectorsPgRepository:
     def assign_positions(self, limit: int) -> int:
         with self._engine.connect() as conn:
             waiting = conn.execute(
-                sa.text("SELECT EXISTS (SELECT 1 FROM issue_connector_events WHERE position IS NULL)")
+                sa.text(f"SELECT EXISTS (SELECT 1 {_SEQUENCEABLE})"), {"screenshot_wait": SCREENSHOT_WAIT_SECONDS}
             ).scalar()
         if not waiting:
             return 0
@@ -352,8 +353,8 @@ class IssueConnectorsPgRepository:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": _SEQUENCER_LOCK})
             ids = (
                 conn.execute(
-                    sa.text("SELECT id FROM issue_connector_events WHERE position IS NULL ORDER BY id LIMIT :n"),
-                    {"n": int(limit)},
+                    sa.text(f"SELECT e.id {_SEQUENCEABLE} ORDER BY e.id LIMIT :n"),
+                    {"n": int(limit), "screenshot_wait": SCREENSHOT_WAIT_SECONDS},
                 )
                 .scalars()
                 .all()
@@ -609,9 +610,11 @@ class IssueConnectorsPgRepository:
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
                     "LEFT JOIN issue_triage t ON t.issue_id = h.issue_id "
                     "LEFT JOIN issue_connector_links l ON l.issue_id = h.issue_id AND l.connector_id = :c "
-                    "WHERE h.connector_id = :c AND h.state = 'answering' ORDER BY h.answer_by, h.issue_id LIMIT :n"
+                    "WHERE h.connector_id = :c AND h.state = 'answering' "
+                    f"AND NOT {_awaiting_screenshot('h.connector_id', 'h.issue_id')} "
+                    "ORDER BY h.answer_by, h.issue_id LIMIT :n"
                 ),
-                {"c": connector_id, "n": limit},
+                {"c": connector_id, "n": limit, "screenshot_wait": SCREENSHOT_WAIT_SECONDS},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -692,6 +695,21 @@ def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any
 
 
 _SEQUENCER_LOCK = "issue_connector_events:sequencer"
+
+
+def _awaiting_screenshot(connector: str, issue: str) -> str:
+    return (
+        "EXISTS (SELECT 1 FROM issue_connector_events t JOIN issue_reports s ON s.id = t.issue_id "
+        f"WHERE t.connector_id = {connector} AND t.issue_id = {issue} AND t.kind = 'thread.requested' "
+        "AND t.position IS NULL AND s.screenshot_expected AND s.screenshot_path IS NULL "
+        "AND s.created_at > now() - make_interval(secs => :screenshot_wait))"
+    )
+
+
+_SEQUENCEABLE = (
+    "FROM issue_connector_events e WHERE e.position IS NULL "
+    f"AND NOT {_awaiting_screenshot('e.connector_id', 'e.issue_id')}"
+)
 
 _LIVE_REQUEST = (
     "e.kind = 'thread.requested' AND e.connector_id IS NOT NULL "

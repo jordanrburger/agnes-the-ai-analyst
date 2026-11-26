@@ -325,3 +325,48 @@ def test_a_thread_request_carries_what_the_new_issue_card_shows(env, monkeypatch
     (request,) = client.get(f"{API}/links", headers=env["token"]).json()["thread_requests"]
     for data in (event["data"], request["data"]):
         assert {key: data.get(key) for key in expected} == expected
+
+
+def test_a_thread_request_waits_for_a_promised_screenshot_and_its_answer_request_waits_with_it(env, monkeypatch):
+    from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+    from src.repositories import issue_connectors_repo
+
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
+    client, connector_id = env["client"], env["connector"]["id"]
+    cursor = _head(env)
+    body = {"title": "Charts blank", "expect_screenshot": True}
+    shot, late = (client.post("/api/issues", json=body, headers=env["analyst"]).json() for _ in range(2))
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_answer_holds (issue_id, connector_id, state, answer_by) "
+                "VALUES (:i, :c, 'answering', now() + interval '15 minutes')"
+            ),
+            {"i": shot["id"], "c": connector_id},
+        )
+        issue_connectors_repo().request_answer(conn, shot["id"], connector_id, datetime.now(UTC))
+
+    links = client.get(f"{API}/links", headers=env["token"]).json()
+    assert _read(env, cursor)[0] == []
+    assert links["thread_requests"] == [] and links["answer_requests"] == []
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    headers = {**env["analyst"], "Content-Type": "image/png"}
+    assert client.put(f"/api/issues/{shot['id']}/screenshot", content=png, headers=headers).status_code == 204
+    events, cursor = _read(env, cursor)
+    assert [(e["type"], e["report"]["id"]) for e in events] == [
+        ("thread.requested", shot["id"]),
+        ("answer.requested", shot["id"]),
+    ]
+    assert "screenshot_url" in events[0]["data"]
+    links = client.get(f"{API}/links", headers=env["token"]).json()
+    assert [r["report"]["id"] for r in links["thread_requests"]] == [shot["id"]]
+    assert [r["report"]["id"] for r in links["answer_requests"]] == [shot["id"]]
+
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET created_at = created_at - make_interval(secs => :s) WHERE id = :i"),
+            {"s": SCREENSHOT_WAIT_SECONDS, "i": late["id"]},
+        )
+    (event,), _cursor = _read(env, cursor)
+    assert event["report"]["id"] == late["id"] and "screenshot_url" not in event["data"]
