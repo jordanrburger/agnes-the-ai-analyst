@@ -4276,11 +4276,10 @@ SWITCHES: tuple[Switch, ...] = (
         name="mcp_fast_start_windows",
         purpose="rollout",
         introduced="2026-10-02",
-        default_on_since="2026-11-26",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",
         kind="bool",
-        default=True,
+        default=False,
         effect="live",
         category="product",
         editable=True,
@@ -5478,11 +5477,10 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5705,
         introduced="2026-10-27",
-        default_on_since="2026-11-26",
         config_keys=("features", "otlp_store_first"),
         env_var="",
         kind="bool",
-        default=True,
+        default=False,
         effect="live",
         category="product",
         editable=True,
@@ -5498,7 +5496,8 @@ SWITCHES: tuple[Switch, ...] = (
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
             "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
             "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
-            "worker lane, which is on by default. Postgres only. Read on every request."
+            "worker lane; deployments that select worker lanes explicitly must include `ingest` before enabling this. "
+            "Postgres only. Read on every request."
         ),
     ),
     Switch(

@@ -1,11 +1,11 @@
 ### Changed
-- **Fourteen finished features are on by default.** An instance that never set these switches
+- **Twelve finished features are on by default.** An instance that never set these switches
   gets them with this release; one that set a switch to `false` in `instance.yaml` or Server
   configuration keeps it off, and an admin turns any of them off there:
   - Telemetry gone quiet on the Telemetry page and in `agnes telemetry status`
     (`features.quiet_telemetry`), and the Telemetry health page (`features.telemetry_health`).
-  - Telemetry batches stored first and processed in the background, in groups of up to 32
-    (`features.otlp_store_first`, `features.otlp_grouped_drain`).
+  - Telemetry inbox batches processed in groups of up to 32 when store-first ingest is enabled
+    (`features.otlp_grouped_drain`).
   - Download of a session received over telemetry in the Activity center
     (`features.telemetry_session_download`).
   - `/agnes-private` in every folder, picked up on each person's next `agnes update`
@@ -21,6 +21,5 @@
     (`features.semantic_source_vault_token_enabled`).
   - Policy previews of a live BigQuery table run on BigQuery
     (`access_policies.native_preview_enabled`).
-  - The fast `agnes mcp` start on Windows (`features.mcp_fast_start_windows`).
   - Admin reads in an admin's own web chat, which still needs admin reads inside the chat sandbox
     (`features.chat_admin_reads`).

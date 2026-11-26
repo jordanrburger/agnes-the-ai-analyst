@@ -190,12 +190,12 @@ them; the session stays listed with its token counts, models, timing and which
 tools, skills and subagents it used. See
 [Privacy and your data](/documentation/privacy-and-your-data).
 
-When your administrator has turned on *Apply the workspace export policy to
-telemetry*, a session started in a workspace whose
-`"session_content_export"` is `false` is marked private the same way as it starts.
-Content sent in the seconds before the mark is erased by it, not prevented. This
-covers only that workspace, and sessions in other folders are unaffected:
-`agnes telemetry status` says what applies in the folder you run it from.
+When your workspace policy sets `"session_content_export"` to `false`, a
+session started there is marked private as it starts. Content sent in the
+seconds before the mark is erased by it, not prevented. This covers only that
+workspace, and sessions in other folders are unaffected: `agnes telemetry
+status` says what applies in the folder you run it from. Agnes servers support
+this policy; `agnes update` installs the workspace hook that applies it.
 
 ### Cowork
 
