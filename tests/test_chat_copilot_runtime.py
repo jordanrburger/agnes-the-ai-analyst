@@ -956,6 +956,8 @@ async def test_copilot_turn_parked_during_compaction_keeps_its_approval(tmp_path
     bridge.begin("turn", "claude-haiku-5-5", "low")
     bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "running"}})
     bridge.parked["request"] = {"key": "remember", "tool_call_id": "call"}
+    follow_up = {"frame": {"turn_id": "next"}, "prompt": "and the totals", "message_id": "queued", "state": "steered"}
+    bridge.follow_ups.append(follow_up)
     bridge.park("request")
     assert bridge.terminal and not bridge.finished.is_set()
     aborted = []
@@ -963,14 +965,22 @@ async def test_copilot_turn_parked_during_compaction_keeps_its_approval(tmp_path
     async def cancel():
         return SimpleNamespace(cancelled=cancelled)
 
+    async def withdraw_message(request):
+        return SimpleNamespace(removed=request.message_id == "queued")
+
     async def abort():
         aborted.append(True)
 
     session = SimpleNamespace(
-        rpc=SimpleNamespace(history=SimpleNamespace(cancel_background_compaction=cancel)), abort=abort
+        rpc=SimpleNamespace(
+            history=SimpleNamespace(cancel_background_compaction=cancel),
+            queue=SimpleNamespace(withdraw_message=withdraw_message),
+        ),
+        abort=abort,
     )
     assert await bridge.settle_parked(session)
     assert bridge.retired
+    assert follow_up["state"] == "withdrawn"
 
     async def stop():
         pass
