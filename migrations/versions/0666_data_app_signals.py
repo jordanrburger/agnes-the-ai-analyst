@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0664_data_app_signals"
-down_revision = "0663_chat_admin_changes"
+revision = "0666_data_app_signals"
+down_revision = "0665_table_profile_owner"
 branch_labels = None
 depends_on = None
 
