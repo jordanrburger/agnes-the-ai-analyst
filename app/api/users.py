@@ -940,7 +940,7 @@ async def delete_user(
         owned_groups.delete_all_for_owner(target["id"], user["id"])
     offer_ids = _pending_offer_ids(user_id)
     try:
-        repo.delete(user_id)
+        await run_in_threadpool(repo.delete, user_id)
     except sa_exc.IntegrityError:
         owned = _owned_content(target["id"])
         if not owned:
