@@ -154,6 +154,13 @@ export function dataAppDetailApi(api: ApiClient) {
           body: isDraft ? { mode: 'dev' } : {},
         }),
       ),
+    start: (slug: string, sha: string): Promise<DataAppDeployResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deploy', {
+          params: { path: { slug } },
+          body: { sha },
+        }),
+      ),
     stop: (slug: string): Promise<DataAppStopResult> =>
       unwrap(api.POST('/api/data-apps/{slug}/stop', { params: { path: { slug } } })),
     pushAddress: (slug: string): Promise<DataAppPushAddress> =>

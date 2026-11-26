@@ -35,6 +35,7 @@ export function appState(
     return { label: 'Starting', tone: 'running' }
   if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
   if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
+  if (app.state === 'created') return { label: NOT_PUBLISHED, tone: 'draft' }
   return { label: sentenceWord(app.state_label || app.state), tone: 'draft' }
 }
 

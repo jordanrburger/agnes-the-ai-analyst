@@ -3,14 +3,21 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { ViewerPage } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { humanError } from '../../api/errorMessages'
 import { KindTile } from '../../patterns/KindTile'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import { canOpenApp } from '../../features/artifacts-filters/appRows'
 import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
-import { appState } from '../../features/data-app-detail/present'
-import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
+import { startLastWorking } from '../../features/data-app-detail/lastWorking'
+import { appState, linkedBadge } from '../../features/data-app-detail/present'
+import { AppCanvas, LoadFailed } from '../../features/data-app-view/AppCanvas'
+import { AccessChip } from '../../features/data-app-view/AccessChip'
+import { accessChip } from '../../features/data-app-view/accessSummary'
+import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
+import { UnavailableState } from '../../features/data-app-view/UnavailableState'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
@@ -122,7 +129,14 @@ function DataAppViewRoute() {
   const notFound = <StateView size="page" state="not_found" message="This app no longer exists." />
 
   const declared = tabsOf(access.data?.tabs, app?.name ?? 'App')
-  const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? null
+  const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
+  const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
+  const waitingForTabs = running && agentAccessOn && access.isPending
+  const navigate = Route.useNavigate()
+  const startTabId = startTab?.id ?? null
+  useEffect(() => {
+    if (startTabId) void navigate({ search: { tab: startTabId }, replace: true })
+  }, [startTabId, navigate])
   const pinItems = usePinMenu({
     enabled: pinsOn && running,
     slug,
@@ -246,12 +260,20 @@ function DataAppViewRoute() {
       document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ??
       null,
   })
+  const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
+  const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
+  const start = useMutation({
+    mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
+    meta: { success: { inPlace: true } },
+    onSuccess: () => query.refetch(),
+    onError: (error: unknown) => toast.error(humanError(error)),
+  })
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,
     settingsHref: detailHref,
     brand,
-    canManage: app?.my_role === 'owner' || app?.my_role === 'admin',
+    canManage,
   })
 
   return (
@@ -265,42 +287,87 @@ function DataAppViewRoute() {
       bar={(entity) => {
         const state = appState(entity)
         return {
-          back: { href: detailHref, label: 'Back to the app' },
+          back: { href: '/apps', label: 'All apps' },
           lead: <KindTile kind="app" size={20} />,
           title: entity.name,
-          marks: <StatusMark tone={state.tone} label={state.label} quiet />,
+          marks:
+            entity.kind === 'linked' ? (
+              linkedBadge(entity)
+            ) : (
+              <StatusMark tone={state.tone} label={state.label} />
+            ),
+          secondaryAction:
+            entity.kind === 'hosted' && !entity.is_draft ? (
+              <AccessChip
+                chip={accessChip({
+                  visibility: entity.visibility,
+                  dataIdentity: entity.data_identity,
+                  serviceAccountName: entity.service_account?.name ?? null,
+                  ownerName: ownerLabel(entity.owner_name, entity.owner_email),
+                  isOwner: entity.my_role === 'owner',
+                  canManage: ownsAccess,
+                  agents: access.data
+                    ? {
+                        enabled: access.data.enabled,
+                        ready: access.data.status === 'ready',
+                        allowed: access.data.allowed_agents
+                          ? access.data.allowed_agents.length
+                          : null,
+                      }
+                    : null,
+                })}
+                href={
+                  ownsAccess
+                    ? `${detailHref}#${
+                        entity.visibility !== 'private' && entity.data_identity === 'owner'
+                          ? 'identity'
+                          : 'access'
+                      }`
+                    : null
+                }
+              />
+            ) : undefined,
           menu: [
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
               : []),
-            ...pinItems,
             { label: 'App settings', href: detailHref },
+            ...pinItems,
           ],
         }
       }}
       canvas={(entity) => {
-        if (!servable) {
+        const owner = ownerLabel(entity.owner_name, entity.owner_email)
+        const blocked = unavailableView({
+          name: entity.name,
+          kind: entity.kind,
+          state: entity.state,
+          stateDetail: entity.state_detail,
+          isDraft: entity.is_draft === true,
+          trashed: Boolean(entity.trashed_at),
+          servable,
+          canManage,
+          isOwner: entity.my_role === 'owner',
+          canStart: Boolean(entity.deployed_sha) && entity.can_author !== false,
+          ownerName: owner,
+          hasOwnerEmail: Boolean(entity.owner_email),
+        })
+        if (blocked) {
           return (
-            <SettingsBlocked
-              title="This app can't be shown here"
-              message={
-                entity.is_draft
-                  ? 'A draft is opened from its own page once it is deployed.'
-                  : 'Only a hosted app that is deployed can be shown inside Agnes.'
-              }
-              href={detailHref}
+            <UnavailableState
+              view={blocked}
+              appName={entity.name}
+              url={entity.url}
+              ownerName={owner}
+              ownerEmail={entity.owner_email}
+              settingsHref={detailHref}
+              starting={start.isPending}
+              onStart={() => start.mutate()}
             />
           )
         }
-        if (!running) {
-          return (
-            <SettingsBlocked
-              title="This app is not running"
-              message="A stopped or failed app does not start when it is opened. Its owner or an admin starts it again by deploying it from the app's page."
-              href={detailHref}
-            />
-          )
-        }
+        if (waitingForTabs)
+          return <StateView size="page" state="loading" message="Opening the app…" />
         const responderName =
           access.data?.allowed_agents?.find((agent) => agent.id === ask.agentId)?.name ?? brand
         const askBar = (

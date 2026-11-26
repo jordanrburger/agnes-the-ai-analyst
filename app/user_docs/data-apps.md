@@ -297,9 +297,13 @@ an admin, you get these sections below the app's header:
   It tells you when your admin has not set up file storage yet.
 - **Logs** shows the latest lines of the app's output.
 
-**Deploy** (or **Redeploy**) sits in the header; **Stop** and **Delete** (or
-**Move to trash**) are in its menu, and deleting permanently asks you to type
-the app's slug first. A section that needs the Postgres backend, or a file store
+**Open** sits in the header of a running app and shows it inside {{ brand }};
+**Redeploy**, **Open in a new tab**, **Stop** and **Delete** (or **Move to
+trash**) are in its menu. An app that is not running has **Deploy** in the
+header instead, and a stopped app has **Start**, which brings back the last
+version that ran without deploying newer code (if no version has run yet, it
+asks you to deploy). Starting or deploying needs the Build apps permission.
+Deleting permanently asks you to type the app's slug first. A section that needs the Postgres backend, or a file store
 your admin has not set up, says so instead of showing an error. Someone the app
 is only shared with sees the app's details but none of these sections, and a
 linked app (below) has none because nothing runs here.
@@ -342,10 +346,10 @@ owns, collaborates on or was given access to.
 
 ## Open an app inside {{ brand }}
 
-When your admin has turned it on, the **...** menu on a hosted app's page has
-**Open in Agnes** next to **Open**. **Open** still opens the app at its own
-address in a new tab. **Open in Agnes** shows the app inside the
-{{ brand }} page, with the left menu still there, so you can move on to other
+When your admin has turned it on, opening a hosted app anywhere in {{ brand }}
+(its card, the quick look, its page's **Open**, a pinned link) shows it inside
+the {{ brand }} page on its first tab, and **Open in a new tab** in the **...**
+menu opens it at its own address. Inside {{ brand }} the app keeps the left menu beside it, so you can move on to other
 pages without losing your place. The bar on top has a back arrow to the app's
 page, and its **...** menu has **Open in a new tab** and **App settings**. If the
 app declares tabs for agents (see below), they are not shown as a strip: the app
@@ -354,8 +358,9 @@ page, and a tab the app does not declare opens the app's start page. An
 app that was asleep starts first, and the page says so while it opens. A draft, a
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
-tab**. An app that has no address of its own opens inside {{ brand }} only for its
-owner, so **Open in Agnes** is not offered to anyone else.
+tab**. An app that has no address of its own shows inside {{ brand }} only for its
+owner; everyone else opens it at its address in a new tab, when the
+instance is set up to serve apps at its own address.
 
 ## Ask {{ brand }} about an app
 
