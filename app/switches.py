@@ -107,9 +107,9 @@ class Switch:
     runtime_view: str | None = None
 
 
-def _chat_admin_policy_switches() -> tuple["Switch", ...]:
-    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
+def _chat_admin_policy_switches() -> tuple[Switch, ...]:
     from src.chat_admin_policy import CATEGORIES as CHAT_ADMIN_CATEGORIES
+    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
 
     return tuple(
         Switch(
@@ -2005,6 +2005,28 @@ SWITCHES: tuple[Switch, ...] = (
             "`fast_path_decisions` and reported in memory loop health. Needs `session_analysis` and "
             "`corporate_memory_v2` on and a Postgres-backed instance. Off: nothing is scored or queued. Read on "
             "every turn."
+        ),
+    ),
+    Switch(
+        name="brain_autopilot",
+        purpose="rollout",
+        issue=8420,
+        introduced="2026-11-26",
+        config_keys=("features", "brain_autopilot"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain autopilot: company memory runs on its own. A conversation that yields company memory signals is "
+            "proposed at once; proposals carry no memory domains and reach everyone unless personal; no memory "
+            "checks run; one model call approves or rejects each create, update or retire proposal, and an "
+            "approved one is stored by Agnes with no person asked. A conflict with stored memory, an agreed "
+            "metric or glossary term, or widening an item still goes to people. Domains stay stored, so turning "
+            "it off restores them. Needs `corporate_memory_v2` on. Off: proposals, checks and review work as "
+            "before. Read on every call."
         ),
     ),
     Switch(

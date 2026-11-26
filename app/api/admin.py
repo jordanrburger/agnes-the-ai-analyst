@@ -13001,6 +13001,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the next turn."
             ),
         },
+        "brain_autopilot": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_autopilot", False),
+            "hint": (
+                "Company memory runs on its own: proposals carry no domains, no memory checks run, and Agnes "
+                "approves or rejects each proposal with one model call; conflicts still go to people. OFF by "
+                "default. Takes effect on the next proposal."
+            ),
+        },
         "agent_instruction_proposals": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_proposals", False),
