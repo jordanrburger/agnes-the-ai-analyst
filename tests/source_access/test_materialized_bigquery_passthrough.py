@@ -168,7 +168,7 @@ def test_materialize_pass_skips_bigquery_rows_in_passthrough(tmp_path, monkeypat
 def test_stored_profile_of_a_materialized_bigquery_table_is_refused(materialized, key):
     from src.repositories import profile_repo
 
-    profile_repo().save(key, {"columns": [{"name": "email", "sample_values": ["a@example.com"]}]})
+    profile_repo().save("bq.fin.mat", {"columns": [{"name": "email", "sample_values": ["a@example.com"]}]})
 
     r = materialized.client.get(f"/api/catalog/profile/{key}", headers=_auth(materialized.seeded["admin_token"]))
 
@@ -193,7 +193,7 @@ def test_reprofiling_a_materialized_bigquery_table_is_refused(materialized, monk
 def test_stored_profile_of_a_keboola_table_is_served_in_passthrough(materialized):
     from src.repositories import profile_repo
 
-    profile_repo().save("kb_orders", {"columns": [{"name": "n"}]})
+    profile_repo().save("kb.orders", {"columns": [{"name": "n"}]})
 
     r = materialized.client.get("/api/catalog/profile/kb_orders", headers=_auth(materialized.seeded["admin_token"]))
 
