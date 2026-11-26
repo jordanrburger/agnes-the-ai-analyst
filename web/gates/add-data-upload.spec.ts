@@ -32,44 +32,29 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
   let nativeDrive = true
   let nativeSharePoint = true
   let documentTypes = ['google_drive_documents', 'sharepoint_documents']
+  const overviewPath = '/api/admin/data-sources/overview'
   const writes: string[] = []
+  let sourcesDocumentLoads = 0
   page.on('request', (request) => {
-    if (
-      request.method() !== 'GET' &&
-      new URL(request.url()).pathname.startsWith('/api/admin/source-connections')
-    ) {
+    const path = new URL(request.url()).pathname
+    if (request.resourceType() === 'document' && path === PATH) sourcesDocumentLoads += 1
+    if (request.method() !== 'GET' && path.startsWith('/api/admin/source-connections')) {
       writes.push(request.method())
     }
   })
-  await page.route('**/api/admin/data-sources/overview', async (route) => {
+  await page.route(`**${overviewPath}`, async (route) => {
     const response = await route.fetch()
     await route.fulfill({
       response,
       json: {
         ...(await response.json()),
         google_drive_available: nativeDrive,
+        sharepoint_available: nativeSharePoint,
         available_document_source_types: documentTypes,
       },
     })
   })
-  await page.route(
-    (url) => url.pathname === PATH,
-    async (route) => {
-      const response = await route.fetch()
-      const body = (await response.text()).replace(
-        /(<script id="agnes-bootstrap" type="application\/json">)([\s\S]*?)(<\/script>)/,
-        (_, open: string, raw: string, close: string) => {
-          const bootstrap = JSON.parse(raw) as { flags: { guards: Record<string, boolean> } }
-          bootstrap.flags.guards.sharepoint = nativeSharePoint
-          return open + JSON.stringify(bootstrap).replaceAll('<', '\\u003c') + close
-        },
-      )
-      const headers = response.headers()
-      delete headers['content-encoding']
-      delete headers['content-length']
-      await route.fulfill({ response, headers, body })
-    },
-  )
+  const addSource = page.getByRole('link', { name: 'Add source', exact: true }).first()
   const picker = page.getByRole('dialog', { name: 'Add source' })
   const source = picker.getByRole('radiogroup', { name: 'Source', exact: true })
   const method = picker.getByRole('radiogroup', { name: 'Connection method' })
@@ -82,9 +67,19 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
   const sharePoint = /^SharePoint\b/
   const driveSetup = 'Connect a Google Drive folder'
   const sharePointSetup = 'Connect SharePoint'
+  const reopenPicker = async () => {
+    const overview = page.waitForResponse(
+      (response) => response.ok() && new URL(response.url()).pathname === overviewPath,
+    )
+    await picker.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(picker).toBeHidden()
+    await overview
+    await addSource.click()
+    await expect(source).toBeVisible()
+  }
 
   await gotoSettled(page, PATH, entry)
-  await page.getByRole('link', { name: 'Add source', exact: true }).first().click()
+  await addSource.click()
   await expect(source.getByRole('radio', { name: drive })).toHaveCount(1)
   await expect(source.getByRole('radio', { name: sharePoint })).toHaveCount(1)
 
@@ -136,9 +131,10 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
     await page.goto(`${PATH}?add=1`)
   }
 
+  const documentLoadsBeforeCapabilityChanges = sourcesDocumentLoads
   nativeDrive = false
   nativeSharePoint = false
-  await page.reload()
+  await reopenPicker()
   for (const { provider, field } of providers) {
     await source.getByRole('radio', { name: provider }).click()
     await next.click()
@@ -149,12 +145,12 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
 
   nativeDrive = true
   documentTypes = []
-  await page.reload()
-  await expect(source).toBeVisible()
+  await reopenPicker()
   await expect(source.getByRole('radio', { name: sharePoint })).toHaveCount(0)
   await source.getByRole('radio', { name: drive }).click()
   await next.click()
   await expect(page.getByRole('dialog', { name: driveSetup })).toBeVisible()
+  expect(sourcesDocumentLoads).toBe(documentLoadsBeforeCapabilityChanges)
 
   nativeSharePoint = true
   for (const [search, setup] of [
