@@ -64,6 +64,15 @@ def _ack(env, *acks: dict) -> dict:
     return r.json()
 
 
+CARD_LINKS_AND_CONTEXT = {"page_url", "chat_session_id", "admin_url", "screenshot_url"}
+
+
+def _admin_page(monkeypatch, available: bool) -> None:
+    from app.services import issue_notifier
+
+    monkeypatch.setattr(issue_notifier, "_issue_reporting_page_available", lambda: available)
+
+
 def _engine():
     from src.repositories import issue_connectors_repo
 
@@ -157,8 +166,10 @@ def test_a_late_committing_event_is_not_skipped(env):
     assert [e["data"]["comment_id"] for e in events] == ["isc_late"]
 
 
-def test_a_cursor_expires_after_a_resync_and_after_a_purge(env):
+def test_a_cursor_expires_after_a_resync_and_after_a_purge(env, monkeypatch):
     from src.issue_connector_feed import run_maintenance_job
+
+    _admin_page(monkeypatch, False)
 
     issue_id = _file(env)
     stale = _head(env)
@@ -190,12 +201,14 @@ def test_a_cursor_expires_after_a_resync_and_after_a_purge(env):
     assert [c["body"] for c in link["pending_comments"]] == ["b"]
     (request,) = links["thread_requests"]
     assert request["report"]["id"] == filed.json()["id"] and request["data"]["title"] == "Charts blank"
+    assert not CARD_LINKS_AND_CONTEXT & set(request["data"])
     acked = _ack(env, {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T7"})
     assert acked["acked"] == 1 and acked["links"][0]["status"] == "open"
     assert client.get(f"{API}/links", headers=token).json()["thread_requests"] == []
 
 
-def test_a_mirror_ack_returns_the_comments_written_before_it(env):
+def test_a_mirror_ack_returns_the_comments_written_before_it(env, monkeypatch):
+    _admin_page(monkeypatch, False)
     client = env["client"]
     cursor = _head(env)
     filed = client.post("/api/issues", json={"title": "Charts blank", "body": "Since today"}, headers=env["analyst"])
@@ -206,7 +219,12 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env):
 
     (request,), cursor = _read(env, cursor)
     assert request["type"] == "thread.requested" and request["thread_ref"] is None
-    assert request["data"] == {"title": "Charts blank", "body": "Since today", "reporter": {"name": "Analyst"}}
+    assert {k: request["data"][k] for k in ("title", "body", "reporter")} == {
+        "title": "Charts blank",
+        "body": "Since today",
+        "reporter": {"name": "Analyst"},
+    }
+    assert not CARD_LINKS_AND_CONTEXT & set(request["data"])
     missing = _ack(env, {"event_id": request["event_id"], "message_id": "R1"})
     assert missing["rejected"] == [{"index": 0, "error": "thread_ref_required"}]
     acked = _ack(env, {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9"})
@@ -275,3 +293,35 @@ def test_a_restricted_report_contributes_nothing(env):
     assert _event_count() == 1
     assert _read(env, cursor)[0] == []
     assert client.get(f"{API}/links", headers=env["token"]).json()["data"] == []
+
+
+def test_a_thread_request_carries_what_the_new_issue_card_shows(env, monkeypatch):
+    from app.version import APP_VERSION
+
+    _admin_page(monkeypatch, True)
+    client = env["client"]
+    cursor = _head(env)
+    filed = client.post("/api/issues", json={"title": "Charts blank", "page_url": "/catalog"}, headers=env["analyst"])
+    assert filed.status_code == 201, filed.text
+    issue = filed.json()
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE issue_reports SET screenshot_path = 'issues/x/screenshot.png', "
+                "context_json = context_json || CAST(:c AS jsonb) WHERE id = :i"
+            ),
+            {"c": '{"app_commit": "abc123", "chat_session_id": "chat_1"}', "i": issue["id"]},
+        )
+    base = "http://testserver"
+    expected = {
+        "page_url": "/catalog",
+        "app_version": APP_VERSION,
+        "app_commit": "abc123",
+        "chat_session_id": "chat_1",
+        "admin_url": f"{base}/admin/issues?report={issue['number']}",
+        "screenshot_url": f"{base}/api/issues/{issue['id']}/screenshot",
+    }
+    (event,), _cursor = _read(env, cursor)
+    (request,) = client.get(f"{API}/links", headers=env["token"]).json()["thread_requests"]
+    for data in (event["data"], request["data"]):
+        assert {key: data.get(key) for key in expected} == expected
