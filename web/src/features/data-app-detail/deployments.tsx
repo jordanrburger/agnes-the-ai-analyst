@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  ButtonInline,
   ClipboardButton,
   FormGroup,
   Label,
@@ -13,6 +14,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
+import { ApiError } from '../../api/errors'
 import {
   AppLink,
   CodeBlock,
@@ -21,6 +23,7 @@ import {
   FactList,
   IconButton,
   IndexBody,
+  Note,
   StateView,
   Timestamp,
   type Column,
@@ -154,15 +157,29 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
     ])
 
   const rollback = useMutation({
-    mutationFn: (deploymentId: string) => client.rollback(app.slug, deploymentId),
-    onSuccess: (_data, deploymentId) => {
-      toast('Rollback triggered', 'success')
+    meta: { errorShownInline: true },
+    mutationFn: async (d: DataAppDeployment) => {
+      let approving = !isApproved(d)
+      if (approving)
+        await client.approveDeployment(app.slug, d.id).catch((error: unknown) => {
+          if (!(error instanceof ApiError && error.detail === 'approve_target_already_final'))
+            throw error
+          approving = false
+        })
+      try {
+        return await client.rollback(app.slug, d.id)
+      } catch (error) {
+        if (approving) await client.unapproveDeployment(app.slug, d.id).catch(() => undefined)
+        throw error
+      }
+    },
+    onSuccess: (_data, d) => {
+      toast(`Rolling back to ${shortSha(d.sha)}`, 'success')
       return Promise.all([
-        refresh(deploymentId),
+        refresh(d.id),
         queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
       ])
     },
-    onError: (e: unknown) => toast.error(humanError(e)),
   })
   const approve = useMutation({
     mutationFn: (deploymentId: string) => client.approveDeployment(app.slug, deploymentId),
@@ -185,16 +202,139 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
 
 type DeploymentActions = ReturnType<typeof useDeploymentActions>
 
-function VersionActions({
+export function liveDeploymentId(
+  rows: DataAppDeployment[],
+  deployedSha: string | null | undefined,
+): string | null {
+  if (!deployedSha) return null
+  return (
+    rows.find((d) => d.mode === 'prod' && d.state === 'succeeded' && d.sha === deployedSha)?.id ??
+    null
+  )
+}
+
+export function canRollBackTo(
+  d: DataAppDeployment,
+  app: Pick<DataAppDetail, 'is_draft' | 'deployed_sha' | 'repo_mode'>,
+  liveId: string | null,
+): boolean {
+  return (
+    !app.is_draft &&
+    app.repo_mode !== 'external' &&
+    d.mode === 'prod' &&
+    isDeployed(d) &&
+    Boolean(d.sha) &&
+    d.id !== liveId &&
+    d.sha !== app.deployed_sha
+  )
+}
+
+function RollBackButton({
+  d,
+  withText = false,
+  onRollBack,
+}: {
+  d: DataAppDeployment
+  withText?: boolean
+  onRollBack: (d: DataAppDeployment) => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      size={withText ? undefined : 'small'}
+      aria-label={`Roll back to ${shortSha(d.sha)}`}
+      onClick={() => onRollBack(d)}
+    >
+      <Undo2 aria-hidden size={14} />
+      Roll back
+    </Button>
+  )
+}
+
+function RollBackDialog({
   d,
   app,
+  busy,
+  error,
+  alternative,
+  onCancel,
+  onConfirm,
+  onSwitch,
+}: {
+  d: DataAppDeployment | null
+  app: DataAppDetail
+  busy: boolean
+  error?: string
+  alternative: DataAppDeployment | null
+  onCancel: () => void
+  onConfirm: (d: DataAppDeployment) => void
+  onSwitch: (d: DataAppDeployment) => void
+}) {
+  const approved = d ? isApproved(d) : false
+  const flagged = Boolean(d?.note) && !approved
+  return (
+    <ConfirmAction
+      open={d !== null}
+      title={d ? `Roll back to ${shortSha(d.sha)}?` : 'Roll back'}
+      body={
+        d ? (
+          <>
+            {`${app.name} redeploys this version`}
+            {d.started_at ? (
+              <>
+                {' from '}
+                <Timestamp value={d.started_at} />
+              </>
+            ) : null}
+            {d.triggered_by ? `, deployed by ${d.triggered_by}` : ''}
+            {'. Everyone who opens the app gets that version.'}
+          </>
+        ) : undefined
+      }
+      confirmLabel={
+        approved ? 'Roll back' : flagged ? 'Approve and roll back anyway' : 'Approve and roll back'
+      }
+      busyLabel="Rolling back…"
+      busy={busy}
+      tone={flagged ? 'danger' : 'primary'}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={() => d && onConfirm(d)}
+    >
+      {d?.note && <Note tone="warn">{`Note on this version: ${d.note}`}</Note>}
+      {d && !approved && (
+        <Note tone="neutral">
+          {"This version isn't approved yet. Rolling back approves it as safe to go back to."}
+          {alternative && (
+            <>
+              {` ${shortSha(alternative.sha)} is already approved. `}
+              <ButtonInline
+                type="button"
+                color="link"
+                disabled={busy}
+                onClick={() => onSwitch(alternative)}
+              >
+                {`Roll back to ${shortSha(alternative.sha)} instead`}
+              </ButtonInline>
+            </>
+          )}
+        </Note>
+      )}
+    </ConfirmAction>
+  )
+}
+
+function VersionActions({
+  d,
   actions,
+  onApprove,
   onRevoke,
   withText = false,
 }: {
   d: DataAppDeployment
-  app: DataAppDetail
   actions: DeploymentActions
+  onApprove: (d: DataAppDeployment) => void
   onRevoke: (d: DataAppDeployment) => void
   withText?: boolean
 }) {
@@ -207,8 +347,8 @@ function VersionActions({
           variant="secondary"
           size={size}
           disabled={actions.approve.isPending}
-          label="Approve this version so it can be rolled back to"
-          onClick={() => actions.approve.mutate(d.id)}
+          label="Mark this version as safe to go back to"
+          onClick={() => onApprove(d)}
         >
           <Check aria-hidden size={14} />
           {withText && 'Approve'}
@@ -219,23 +359,11 @@ function VersionActions({
           variant="secondary"
           size={size}
           disabled={actions.unapprove.isPending}
-          label="Revoke approval so this version can no longer be rolled back to"
+          label="Stop marking this version as safe to go back to"
           onClick={() => onRevoke(d)}
         >
           <ShieldOff aria-hidden size={14} />
           {withText && 'Revoke approval'}
-        </IconButton>
-      )}
-      {!app.is_draft && deployed && isApproved(d) && (
-        <IconButton
-          variant="secondary"
-          size={size}
-          disabled={actions.rollback.isPending}
-          label="Roll back to this version (only approved versions)"
-          onClick={() => actions.rollback.mutate(d.id)}
-        >
-          <Undo2 aria-hidden size={14} />
-          {withText && 'Roll back'}
         </IconButton>
       )}
     </>
@@ -343,8 +471,11 @@ function DeploymentDetailDialog({
   canChat,
   shaOf,
   actions,
+  onApprove,
   onRevoke,
   onEditNote,
+  canRollBack,
+  onRollBack,
   onClose,
 }: {
   api: ApiClient
@@ -353,8 +484,11 @@ function DeploymentDetailDialog({
   canChat: boolean
   shaOf: (id: string) => string | undefined
   actions: DeploymentActions
+  onApprove: (d: DataAppDeployment) => void
   onRevoke: (d: DataAppDeployment) => void
   onEditNote: (d: DataAppDeployment) => void
+  canRollBack: (d: DataAppDeployment) => boolean
+  onRollBack: (d: DataAppDeployment) => void
   onClose: () => void
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
@@ -380,7 +514,14 @@ function DeploymentDetailDialog({
               >
                 {data.note ? 'Edit note' : 'Add note'}
               </IconButton>
-              <VersionActions d={data} app={app} actions={actions} onRevoke={onRevoke} withText />
+              <VersionActions
+                d={data}
+                actions={actions}
+                onApprove={onApprove}
+                onRevoke={onRevoke}
+                withText
+              />
+              {canRollBack(data) && <RollBackButton d={data} withText onRollBack={onRollBack} />}
             </>
           )}
           <Button type="button" variant="primary" onClick={onClose}>
@@ -413,6 +554,10 @@ export function DeploymentsSection({
   const [detailId, setDetailId] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<DataAppDeployment | null>(null)
   const [revoking, setRevoking] = useState<DataAppDeployment | null>(null)
+  const [rollingBack, setRollingBack] = useState<DataAppDeployment | null>(null)
+  const [approving, setApproving] = useState<DataAppDeployment | null>(null)
+  const approveVersion = (d: DataAppDeployment) =>
+    d.note ? setApproving(d) : actions.approve.mutate(d.id)
   const actions = useDeploymentActions(api, app)
 
   const list = useQuery({
@@ -421,15 +566,24 @@ export function DeploymentsSection({
   })
   const rows = list.data?.deployments ?? []
   const shaOf = (id: string) => rows.find((r) => r.id === id)?.sha
+  const liveId = liveDeploymentId(rows, app.deployed_sha)
+  const canRollBack = (d: DataAppDeployment) => canRollBackTo(d, app, liveId)
+  const startRollBack = (d: DataAppDeployment) => {
+    actions.rollback.reset()
+    setDetailId(null)
+    setRollingBack(d)
+  }
 
   const columns: Column<DataAppDeployment>[] = [
     {
       id: 'state',
       header: 'State',
       cell: (d) =>
-        isDeployed(d)
-          ? `${STATE_LABEL[d.state] ?? d.state} · ${approvalWord(d)}`
-          : (STATE_LABEL[d.state] ?? d.state),
+        d.id === liveId
+          ? `Live · ${approvalWord(d)}`
+          : isDeployed(d)
+            ? `${STATE_LABEL[d.state] ?? d.state} · ${approvalWord(d)}`
+            : (STATE_LABEL[d.state] ?? d.state),
     },
     {
       id: 'commit',
@@ -482,7 +636,7 @@ export function DeploymentsSection({
           >
             {d.note ? <Pencil aria-hidden size={14} /> : <StickyNote aria-hidden size={14} />}
           </IconButton>
-          <VersionActions d={d} app={app} actions={actions} onRevoke={setRevoking} />
+          {canRollBack(d) && <RollBackButton d={d} onRollBack={startRollBack} />}
         </div>
       ),
     },
@@ -491,10 +645,9 @@ export function DeploymentsSection({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Newest first. You can only roll back to an approved version. Every new version starts as Not
-        approved, so to keep anyone from rolling back to a bad version, simply do not approve it, or
-        add a note to it.{' '}
-        {app.is_draft && 'A draft records no commit, so there is nothing to roll back to.'}
+        {app.is_draft
+          ? 'Newest first. A draft records no commit, so there is nothing to roll back to.'
+          : 'Newest first. Roll back to any earlier version that deployed. Approve a version in its details to mark it as safe to go back to, and add a note to warn people off one.'}
       </p>
       <IndexBody
         columns={columns}
@@ -513,8 +666,11 @@ export function DeploymentsSection({
           canChat={canChat}
           shaOf={shaOf}
           actions={actions}
+          onApprove={approveVersion}
           onRevoke={setRevoking}
           onEditNote={setNoteFor}
+          canRollBack={canRollBack}
+          onRollBack={startRollBack}
           onClose={() => setDetailId(null)}
         />
       )}
@@ -526,10 +682,42 @@ export function DeploymentsSection({
           onClose={() => setNoteFor(null)}
         />
       )}
+      <RollBackDialog
+        d={rollingBack}
+        app={app}
+        alternative={
+          rows.find((r) => r.id !== rollingBack?.id && isApproved(r) && canRollBack(r)) ?? null
+        }
+        onSwitch={(alt) => {
+          actions.rollback.reset()
+          setRollingBack(alt)
+        }}
+        busy={actions.rollback.isPending}
+        error={actions.rollback.isError ? humanError(actions.rollback.error) : undefined}
+        onCancel={() => {
+          if (!actions.rollback.isPending) setRollingBack(null)
+        }}
+        onConfirm={(d) => actions.rollback.mutate(d, { onSuccess: () => setRollingBack(null) })}
+      />
+      <ConfirmAction
+        open={approving !== null}
+        title={approving ? `Approve ${shortSha(approving.sha)}?` : 'Approve'}
+        body="Approving marks this version as safe to go back to, so anyone can roll back to it in one step."
+        confirmLabel="Approve anyway"
+        busyLabel="Approving…"
+        busy={actions.approve.isPending}
+        onCancel={() => setApproving(null)}
+        onConfirm={() => {
+          if (approving) actions.approve.mutate(approving.id)
+          setApproving(null)
+        }}
+      >
+        {approving?.note && <Note tone="warn">{`Note on this version: ${approving.note}`}</Note>}
+      </ConfirmAction>
       <ConfirmAction
         open={revoking !== null}
         title="Revoke approval?"
-        body="This version can no longer be rolled back to; you can approve it again later."
+        body="It stops being marked as safe to go back to. Rolling back to it later asks to approve it again."
         confirmLabel="Revoke approval"
         busyLabel="Revoking…"
         busy={actions.unapprove.isPending}
