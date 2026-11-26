@@ -23,3 +23,8 @@
     (`access_policies.native_preview_enabled`).
   - Admin reads in an admin's own web chat, which still needs admin reads inside the chat sandbox
     (`features.chat_admin_reads`).
+
+### Fixed
+- **An admin's own web chat lists only the MCP tools it can call.** With admin reads on, the
+  tool list shown to the chat followed the admin's full rights while a tool call did not, so
+  the chat saw tools whose calls were refused.

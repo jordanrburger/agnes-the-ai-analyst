@@ -394,6 +394,21 @@ def _resolve_agent_or_503(user: dict, request: Request) -> str | None:
         raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
 
 
+def _listing_as_a_call_sees_it(user: dict, request: Request) -> list:
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.dependencies import bearer_token
+    from app.middleware.admin_gate_closed import closed_subject_of
+
+    agent_id = _resolve_agent_or_503(user, request)
+    token = bearer_token(request.headers.get("authorization", ""))
+    subject = closed_subject_of(token) if token and token.count(".") == 2 else None
+
+    def listing() -> list:
+        return docker_listing(agent_call_authority(user, agent_id)).entries
+
+    return listing() if subject is None else run_with_gate_state(subject, listing)
+
+
 @router.get("/tools", response_model=list[PassthroughToolDTO])
 async def list_passthrough_tools(
     request: Request,
@@ -407,9 +422,7 @@ async def list_passthrough_tools(
     passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
     under the same restricted authority the call seam gates with.
     """
-    agent_id = _resolve_agent_or_503(user, request)
-    authority = agent_call_authority(user, agent_id)
-    return docker_listing(authority).entries
+    return _listing_as_a_call_sees_it(user, request)
 
 
 @router.get("/instructions", response_model=PassthroughInstructionsDTO)
@@ -423,8 +436,7 @@ def list_passthrough_instructions(
 
     if not mcp_source_instructions.enabled():
         raise HTTPException(status_code=404, detail="not_found")
-    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
-    entries = docker_listing(authority).entries
+    entries = _listing_as_a_call_sees_it(user, request)
     names = {entry.source_id: entry.source_name for entry in entries}
     rows = [{"source_id": entry.source_id, "exposed_name": entry.exposed_name} for entry in entries]
     visible = mcp_source_instructions.visible_sources(rows, names, prefixed=True)

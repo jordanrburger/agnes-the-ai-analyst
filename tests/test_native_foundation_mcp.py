@@ -590,10 +590,10 @@ def test_the_admin_closure_is_subject_scoped_and_ends_with_the_request(seeded_ap
 
 
 def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
-    from app.middleware.admin_gate_closed import _closed_subject
+    from app.middleware.admin_gate_closed import closed_subject_of
 
-    assert _closed_subject(seeded_app["admin_token"]) is None
-    assert _closed_subject("not-a-jwt") is None
+    assert closed_subject_of(seeded_app["admin_token"]) is None
+    assert closed_subject_of("not-a-jwt") is None
 
 
 def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app, chat_admin_reads_off):
