@@ -677,7 +677,9 @@
 
   function readRows(name) {
     var shared = rowReads[name];
-    if (shared && shared.cache === cache && shared.manifest === manifest) { return shared.promise.then(copyBody); }
+    if (shared && shared.cache === cache && (shared.manifest === manifest || shared.manifest === null)) {
+      return shared.promise.then(copyBody);
+    }
     var promise = call("/" + encodeURIComponent(name), { method: "GET" });
     var entry = { cache: cache, manifest: manifest, promise: promise };
     rowReads[name] = entry;
