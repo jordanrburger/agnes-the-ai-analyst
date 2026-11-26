@@ -136,7 +136,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import is_older_revision, item_modified_at, item_source_url, sync_source_url
+from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3491,6 +3491,19 @@ class _Ingestor:
 
         self._sources_repo = corpus_file_sources_repo()
 
+    @functools.cached_property
+    def _sink(self) -> Any:
+        from src.ingest.source_sync import CollectionSink
+
+        return CollectionSink(
+            sources=self._sources_repo,
+            origin="sharepoint",
+            fenced=True,
+            park_path_conflicts=False,
+            strict_index=False,
+            delete_trigger="sharepoint_crawl_delete",
+        )
+
     @_within_item_db_bound
     def ingest(
         self,
@@ -3535,49 +3548,23 @@ class _Ingestor:
         without this, the preloaded-text ingest path had no count of its
         own to record and always wrote ``0``).
         """
-        from app.api.collections import _upsert_corpus_file
-        from src.file_storage import store_corpus_bytes
+        from src.ingest.source_sync import IncomingDocument, IngestRejected
 
-        with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
-            current_id = self._sources_repo.resolve(collection_id, stable_id)
-            if current_id is not None and is_older_revision(modified_at, stored_modified_at):
-                logger.info("sharepoint ingest: a revision older than the stored one was not written")
-                return current_id, False
-            existed = current_id is not None
-            stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
-            file_id, needs_processing, _claims_purged = _upsert_corpus_file(
-                collection_id,
-                path=path,
-                stable_id=stable_id,
-                source_doc_id=source_sha256[:16],
-                source_sha256_meta=source_sha256,
-                filename=filename,
-                sha256=stored.sha256,
-                file_type=stored.ext.lstrip(".") or None,
-                size_bytes=stored.size_bytes,
-                storage_path=stored.storage_path,
-                sources_repo=self._sources_repo,
-                sp_origin="sharepoint",
-            )
-            sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
-        if needs_processing:
-            from src.ingest.runner import ingest_file
-
-            # Inline, not a background task: this runs inside the worker's
-            # own EXTRACTION lane slot, which is exactly where chunking is
-            # supposed to happen, and finishing each document before fetching
-            # the next keeps the crawl's memory flat. `preloaded_text=markdown`
-            # skips `ingest_file`'s own disk re-read of the SAME content
-            # `store_corpus_bytes` just wrote — a redundant full-size copy of
-            # the converted markdown, on a parent thread, that this crawl's
-            # own memory-pressure finding named as a contributor.
-            status = ingest_file(file_id, preloaded_text=markdown, image_count=image_count)
-            if status == "rejected":
-                from src.repositories import corpus_files_repo
-
-                row = corpus_files_repo().get(file_id)
-                raise failure_class.IngestRejected(filename, (row or {}).get("processing_detail"))
-        return file_id, not existed
+        document = IncomingDocument(
+            stable_id=stable_id,
+            path=path,
+            filename=filename,
+            markdown=markdown,
+            source_url=source_url,
+            modified_at=modified_at,
+            image_count=image_count,
+            source_sha256=source_sha256,
+        )
+        try:
+            outcome = self._sink.ingest(collection_id, document)
+        except IngestRejected as exc:
+            raise failure_class.IngestRejected(exc.filename, exc.detail) from exc
+        return outcome.file_id, outcome.outcome == "added"
 
     @_within_item_db_bound
     def has_file(self, collection_id: str, stable_id: str) -> bool:
@@ -3632,18 +3619,7 @@ class _Ingestor:
         so a document deleted at the source leaves nothing behind that a
         hand delete would have cleaned up.
         """
-        from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
-        from src.repositories import corpus_files_repo
-
-        file_id = self._sources_repo.resolve(collection_id, stable_id)
-        if not file_id:
-            return False
-        row = corpus_files_repo().get(file_id)
-        if row is None:
-            return False
-        _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
-        _sweep_facts_orphans_after_delete(trigger="sharepoint_crawl_delete")
-        return True
+        return self._sink.delete(collection_id, stable_id)
 
 
 #: Ingest-step transient-DB retry policy (TCRD-296 C.11 — live finding,

@@ -81,10 +81,15 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
   (`run_facts_extraction`), so a new source fills search but not the graph until TEAG-2045.
 - Chunking is 3200 characters with 400 overlap, with no awareness of headings or table rows, and
   the embedded text carries no title (TEAG-2397).
-- SharePoint still uses its own writer (`connectors/sharepoint/crawler.py::_Ingestor`); moving it
-  onto this contract is the rest of TEAG-2400.
-- The document write lock fences a collection by its SharePoint routing. A document source passes
-  `fenced=False` and the sink checks only that the collection exists and is not deleted.
+- SharePoint writes through `CollectionSink` but keeps its own listing, retry queue and zone routing
+  in `connectors/sharepoint/crawler.py`; it is not a `DocumentSource`.
+- The document write lock fences a collection by its SharePoint routing. A document source keeps
+  the default `fenced=False` and the sink checks only that the collection exists and is not deleted.
+- Four sink options exist for SharePoint and a source should leave them alone: `origin` (the
+  `sp_origin` written on every row, which the read side uses to tell SharePoint rows from hand
+  uploads), `fenced=True`, `park_path_conflicts=False` (a document that lands on a held path
+  updates that row instead of being parked), `strict_index=False` (only a `rejected` document
+  raises) and `delete_trigger`.
 
 ## Testing a source
 
