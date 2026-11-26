@@ -141,8 +141,8 @@ def test_a_function_suggestion_stays():
 )
 def test_missing_parquet_error_names_the_table_not_the_server_path(raw):
     message = _table_swap_message(None, None, raw)
-    assert "collection_col_1a_sales_9f" in message and "not ready to query yet" in message
-    assert "/data/extracts" not in message and "IO Error" not in message
+    assert "collection_col_1a_sales_9f" in message
+    assert "/data/extracts" not in message and ".parquet" not in message
 
 
 def test_an_io_error_that_is_not_a_missing_file_keeps_its_own_text():

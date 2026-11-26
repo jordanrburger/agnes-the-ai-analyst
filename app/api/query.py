@@ -3514,19 +3514,30 @@ def _table_not_ready_message(row: dict) -> str:
     )
 
 
-_MISSING_EXTRACT_FILE_RE = re.compile(
-    r'IO Error: (?:No files found that match the pattern |Cannot open file )"[^"]*?([^"/\\]+)\.parquet"'
-    r"(?:$|\s*\n|: No such file or directory)"
+_MISSING_FILE_ERRORS = (
+    ('IO Error: No files found that match the pattern "', ""),
+    ('IO Error: Cannot open file "', ": No such file or directory"),
 )
 _COLLECTION_TABLE_RE = re.compile(r"collection_(col_[0-9a-f]+)_")
 _UNFINISHED_FILE_STATUSES = ("pending", "processing")
+_REBUILD_SCAN_LIMIT = 2000
+
+
+def _missing_parquet_table(error_msg: str) -> str | None:
+    for opening, closing in _MISSING_FILE_ERRORS:
+        if not error_msg.startswith(opening):
+            continue
+        path, quote, rest = error_msg[len(opening) :].partition('"')
+        if quote and path.endswith(".parquet") and rest.startswith(closing):
+            return path.replace("\\", "/").rsplit("/", 1)[-1][: -len(".parquet")] or None
+    return None
 
 
 def _table_swap_message(user, sys_conn, error_msg: str) -> str | None:
-    missing_file = _MISSING_EXTRACT_FILE_RE.search(error_msg)
+    missing_file = _missing_parquet_table(error_msg)
     if missing_file:
         return (
-            f"Table {missing_file.group(1)!r} is not ready to query yet: its data file is being replaced or is "
+            f"Table {missing_file!r} is not ready to query yet: its data file is being replaced or is "
             "missing. Try again shortly; if this persists, an admin can check its sync."
         )
     missing = missing_table_name(error_msg)
@@ -3540,7 +3551,9 @@ def _collection_table_not_ready(user, sys_conn, written: str) -> str | None:
         return None
     collection_id = owner.group(1)
     from app.auth.access import accessible_collection_ids
+    from src.ingest.tabular import file_id_suffix
     from src.repositories import corpus_files_repo, file_corpora_repo
+    from src.sharepoint_access.scope import read_scope_for_request
 
     try:
         reachable = accessible_collection_ids(user, sys_conn)
@@ -3548,14 +3561,21 @@ def _collection_table_not_ready(user, sys_conn, written: str) -> str | None:
             return None
         if file_corpora_repo().get(collection_id) is None:
             return None
-        statuses = corpus_files_repo().status_counts_for_corpora([collection_id]).get(collection_id, {})
+        scope = read_scope_for_request(user)
+        unfinished = [
+            file_id_suffix(str(row.get("id") or ""))
+            for status in _UNFINISHED_FILE_STATUSES
+            for row in corpus_files_repo().list_for_corpus(
+                collection_id, status=status, scope=scope, limit=_REBUILD_SCAN_LIMIT, order="newest"
+            )
+        ]
     except Exception:
         logger.warning("collection ingest state lookup failed for %s", collection_id, exc_info=True)
         return None
-    if not any(statuses.get(status) for status in _UNFINISHED_FILE_STATUSES):
+    if not any(suffix and table.endswith(f"_{suffix}") for suffix in unfinished):
         return None
     return (
-        f"Table {table!r} is not ready to query yet: files in its collection are still being processed. "
+        f"Table {table!r} is not ready to query yet: its file is being processed again. "
         "Try again shortly; if this persists, check the file's status in the collection."
     )
 
