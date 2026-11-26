@@ -6,9 +6,16 @@ from typing import Any
 from src.chat_admin_policy import patch_touches_protected
 
 
+DESTRUCTIVE_JOB_PAYLOAD_FLAGS: dict[str, tuple[str, ...]] = {"brain-pages-sync": ("reset",)}
+
+
 def _jobs_body_category(body: Any) -> str:
     kind = body.get("kind") if isinstance(body, dict) else None
     if not isinstance(kind, str):
+        return "deletes_and_purges"
+    payload = body.get("payload") or {}
+    flags = DESTRUCTIVE_JOB_PAYLOAD_FLAGS.get(kind, ())
+    if flags and (not isinstance(payload, dict) or any(payload.get(flag) for flag in flags)):
         return "deletes_and_purges"
     if kind in FIXED_JOB_KINDS:
         return f"fixed:{FIXED_JOB_KINDS[kind]}"

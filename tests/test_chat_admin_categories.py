@@ -186,6 +186,17 @@ def test_credential_returning_user_routes_are_fixed_deny_while_a_plain_create_is
     assert create(None) == "fixed:durable_credential"
 
 
+def test_a_brain_pages_reset_is_a_delete_while_a_plain_sync_is_routine():
+    jobs = BODY_CLASSIFIERS["POST /api/jobs"]
+    assert jobs({"kind": "brain-pages-sync"}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"full": True}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"revert_restructure": "r1"}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"reset": True}}) == "deletes_and_purges"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"reset": "yes"}}) == "deletes_and_purges"
+    assert jobs({"kind": "brain-pages-sync", "payload": ["reset"]}) == "deletes_and_purges"
+
+
 @pytest.mark.parametrize("raw", [False, "off", "denied", 0, ["deny"]])
 def test_an_invalid_policy_value_never_resolves_past_ask(monkeypatch, raw):
     from src import chat_admin_policy

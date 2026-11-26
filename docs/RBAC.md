@@ -835,7 +835,7 @@ category.
 | `secrets_and_sign_in` | ask | vault, connection and source secrets, sign-in configuration |
 | `instance_config` | ask | server configuration and switches |
 | `audit_trail` | ask | audit retention and export settings |
-| `deletes_and_purges` | ask | deletes, purges, garbage collection |
+| `deletes_and_purges` | ask | deletes, purges, garbage collection, and a job enqueue whose payload asks for a reset (`brain-pages-sync` with `reset`) |
 | `other_admin` | ask | every other admin write, including running and deploying scripts |
 
 #### The fixed core
