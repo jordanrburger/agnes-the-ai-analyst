@@ -177,6 +177,7 @@ def test_the_built_in_model_follows_the_setting_and_the_switch(
     )
     monkeypatch.setattr("src.ingest.embeddings._m3_default_on", lambda: switch)
     monkeypatch.setattr("src.repositories.use_pg", lambda: postgres)
+    monkeypatch.setattr(embeddings, "transition_enabled", lambda: False)
 
     assert embeddings.builtin_model_key() == key
     assert embeddings.embedding_dimension() == dimension

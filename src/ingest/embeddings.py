@@ -31,7 +31,7 @@ DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
-TRANSITION_READY = False
+TRANSITION_READY = True
 SERVING_TTL_S = 30.0
 MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
@@ -134,14 +134,16 @@ def _source_repos() -> list:
         corpus_chunks_repo,
         session_facet_embeddings_repo,
     )
+    from app.instance_config import get_session_analysis_clustering_config
     from src.knowledge_repository.indexer import VectorSource
+    from src.knowledge_repository.settings import feature_enabled as knowledge_repository_enabled
 
-    return [
-        corpus_chunks_repo(),
-        VectorSource(),
-        artifact_search_sections_repo(),
-        session_facet_embeddings_repo(),
-    ]
+    sources = [corpus_chunks_repo(), artifact_search_sections_repo()]
+    if knowledge_repository_enabled():
+        sources.append(VectorSource())
+    if get_session_analysis_clustering_config() is not None:
+        sources.append(session_facet_embeddings_repo())
+    return sources
 
 
 def _stored_serving(target: str) -> str:
