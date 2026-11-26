@@ -2125,7 +2125,10 @@ storing. Off, every step below behaves as described in the rest of this document
    (`unconsumed_conversation`), `improve_at_once` (`src/corporate_memory/autopilot.py`) queues
    `enqueue_conversation_improvement` for it, from the three capture callers: chat facets and the fast-path
    facets job (`app/worker/kinds_session_facets.py`) and analyst uploads (`services/session_processors/facets.py`).
-   The hourly `corporate-memory-improve` run stays as a sweep.
+   The hourly `corporate-memory-improve` run stays as a sweep. With session sensitivity on, a conversation the
+   fast path flags is rated at once: the `brain-fast-path` job queues `session-sensitivity-rate` for that one
+   conversation (`enqueue_rating_now`, payload `source` and `thread_id`), which rates it even inside the quiet
+   window, and checks again every 20 seconds (up to 15 minutes) instead of waiting for the 10-minute sweep.
 2. **No domains.** The improvement run offers no memory domains: the prompt leaves out the domain rules
    (`DOMAIN_RULES`, also stripped from a custom policy text) and the `Memory domains` list, and the
    structured output has no `domain_ids` (`DECISION_SCHEMA_WITHOUT_DOMAINS`). Knowledge groups and team hints
