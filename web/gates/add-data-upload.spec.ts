@@ -30,6 +30,7 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
   page,
 }) => {
   let nativeDrive = true
+  let nativeSharePoint = true
   let documentTypes = ['google_drive_documents', 'sharepoint_documents']
   const writes: string[] = []
   page.on('request', (request) => {
@@ -51,11 +52,32 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
       },
     })
   })
+  await page.route(
+    (url) => url.pathname === PATH,
+    async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace(
+        /(<script id="agnes-bootstrap" type="application\/json">)([\s\S]*?)(<\/script>)/,
+        (_, open: string, raw: string, close: string) => {
+          const bootstrap = JSON.parse(raw) as { flags: { guards: Record<string, boolean> } }
+          bootstrap.flags.guards.sharepoint = nativeSharePoint
+          return open + JSON.stringify(bootstrap).replaceAll('<', '\\u003c') + close
+        },
+      )
+      const headers = response.headers()
+      delete headers['content-encoding']
+      delete headers['content-length']
+      await route.fulfill({ response, headers, body })
+    },
+  )
   const picker = page.getByRole('dialog', { name: 'Add source' })
   const source = picker.getByRole('radiogroup', { name: 'Source', exact: true })
   const method = picker.getByRole('radiogroup', { name: 'Connection method' })
-  const next = picker.getByRole('button', { name: 'Continue' })
+  const next = picker.getByRole('button', { name: 'Continue', exact: true })
+  const back = picker.getByRole('button', { name: 'Back' })
   const save = picker.getByRole('button', { name: 'Save draft' })
+  const discard = picker.getByRole('button', { name: 'Discard draft and continue' })
+  const draft = picker.getByLabel('Connection name', { exact: true })
   const drive = /^Google Drive\b/
   const sharePoint = /^SharePoint\b/
   const driveSetup = 'Connect a Google Drive folder'
@@ -89,33 +111,52 @@ test('Add source groups Drive and SharePoint by provider and opens the chosen co
     await expect(method.getByRole('radio', { checked: true })).toHaveCount(0)
     await next.click()
     await expect(picker.getByText('Choose a connection method.')).toBeVisible()
+    await method.getByRole('radio', { name: native }).click()
+    await expect(next).toBeVisible()
+    await expect(discard).toBeHidden()
     await method.getByRole('radio', { name: reader }).click()
     await next.click()
     await expect(picker.getByLabel(field, { exact: true })).toBeVisible()
     await expect(save).toBeVisible()
+    await draft.fill('Unsaved handbook')
 
-    await picker.getByRole('button', { name: 'Back' }).click()
+    await back.click()
     await expect(method.getByRole('radio', { name: reader })).toBeChecked()
     await method.getByRole('radio', { name: native }).click()
+    await expect(discard).toBeVisible()
+    await expect(next).toBeHidden()
+    await expect(page.getByRole('dialog', { name: setup })).toBeHidden()
+    await method.getByRole('radio', { name: reader }).click()
     await next.click()
+    await expect(draft).toHaveValue('Unsaved handbook')
+    await back.click()
+    await method.getByRole('radio', { name: native }).click()
+    await discard.click()
     await expect(page.getByRole('dialog', { name: setup })).toBeVisible()
     await page.goto(`${PATH}?add=1`)
   }
 
   nativeDrive = false
+  nativeSharePoint = false
   await page.reload()
-  await source.getByRole('radio', { name: drive }).click()
-  await next.click()
-  await expect(picker.getByLabel('Google OAuth client ID', { exact: true })).toBeVisible()
-  await expect(method).toBeHidden()
+  for (const { provider, field } of providers) {
+    await source.getByRole('radio', { name: provider }).click()
+    await next.click()
+    await expect(picker.getByLabel(field, { exact: true })).toBeVisible()
+    await expect(method).toBeHidden()
+    await back.click()
+  }
 
   nativeDrive = true
   documentTypes = []
   await page.reload()
+  await expect(source).toBeVisible()
+  await expect(source.getByRole('radio', { name: sharePoint })).toHaveCount(0)
   await source.getByRole('radio', { name: drive }).click()
   await next.click()
   await expect(page.getByRole('dialog', { name: driveSetup })).toBeVisible()
 
+  nativeSharePoint = true
   for (const [search, setup] of [
     ['drive=new', driveSetup],
     ['add=google_drive', driveSetup],

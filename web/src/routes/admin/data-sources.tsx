@@ -202,6 +202,7 @@ function AdminDataSourcesRoute() {
           uploadsShared={overview.data?.admin_uploads_shared ?? false}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
+          sharePoint={bootstrap.flags?.guards.sharepoint === true}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}
           claudeEnterprise={claudeEnterprise}
           onGoogleDrive={() => setSearch({ add: undefined, drive: 'new' })}

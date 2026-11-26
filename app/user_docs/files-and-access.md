@@ -21,10 +21,14 @@ how to decide who can read them. An admin can connect SharePoint by following
   each person then sees only the documents they can open in SharePoint.
 - **Connect a pilot document source.** On [Data sources](/admin/data-sources), an
   admin can choose **Add source** and select **SharePoint**, **Google Drive**,
-  **Confluence Cloud** or **Domino**, as available on the instance. If
-  **Connection method** appears, choose **Use an existing SharePoint folder** or
-  **Use each reader’s Google account** for the corresponding source.
-  A reader needs access to both the collection and the source documents.
+  **Confluence Cloud** or **Domino**, as available on the instance. For SharePoint
+  and Google Drive, the pilot requires the instance to enable the reader access
+  option for that source. When both methods are available, choose **Use an
+  existing SharePoint folder** or **Use each reader’s Google account** under
+  **Connection method**. When reader access is the only method, continuing opens
+  **Scope and destination** directly. An instance that offers only the tenant
+  connection or service account opens that method’s setup.
+  A pilot reader needs access to both the collection and the source documents.
   The source reader's documents appear after a successful verification and
   disappear when verification expires or is withdrawn. The admin can see
   configured readers and their current verification status under **Reader access**.

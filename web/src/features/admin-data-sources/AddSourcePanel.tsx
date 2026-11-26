@@ -238,6 +238,7 @@ export interface AddSourcePanelProps {
   uploadsShared: boolean
   fromPackageBuilder: boolean
   onSharePoint: () => void
+  sharePoint: boolean
   onClaudeEnterprise: () => void
   claudeEnterprise: boolean
   onGoogleDrive: () => void
@@ -437,6 +438,7 @@ export function AddSourcePanel({
   uploadsShared,
   fromPackageBuilder,
   onSharePoint,
+  sharePoint,
   onClaudeEnterprise,
   claudeEnterprise,
   onGoogleDrive,
@@ -451,20 +453,21 @@ export function AddSourcePanel({
   const documentKinds = fromPackageBuilder ? [] : availableDocumentSources.filter(isDocumentSource)
   const driveReaders = documentKinds.includes(CONNECTION_METHODS.google_drive.documentKind)
   const sharePointReaders = documentKinds.includes(CONNECTION_METHODS.sharepoint.documentKind)
-  const methodPicker =
-    choice === 'google_drive' && googleDrive && driveReaders
-      ? CONNECTION_METHODS.google_drive
-      : choice === 'sharepoint' && sharePointReaders
-        ? CONNECTION_METHODS.sharepoint
-        : undefined
+  const providerMethods =
+    choice === 'google_drive' || choice === 'sharepoint' ? CONNECTION_METHODS[choice] : undefined
+  const nativeProvider =
+    choice === 'sharepoint' ? sharePoint : choice === 'google_drive' && googleDrive
+  const readerKind =
+    providerMethods && documentKinds.includes(providerMethods.documentKind)
+      ? providerMethods.documentKind
+      : undefined
+  const methodPicker = nativeProvider && readerKind ? providerMethods : undefined
   const documentKind =
-    methodPicker && connectionMethod === 'reader'
-      ? methodPicker.documentKind
-      : choice === 'google_drive' && driveReaders && !googleDrive
-        ? CONNECTION_METHODS.google_drive.documentKind
-        : isDocumentSource(choice) && documentKinds.includes(choice)
-          ? choice
-          : undefined
+    readerKind && (!methodPicker || connectionMethod === 'reader')
+      ? readerKind
+      : isDocumentSource(choice) && documentKinds.includes(choice)
+        ? choice
+        : undefined
   const destinations = useQuery({
     queryKey: ['admin-data-sources', 'document-destinations'],
     queryFn: client.documentDestinations,
@@ -1213,14 +1216,20 @@ export function AddSourcePanel({
       description: 'Saved queries · Unity Catalog',
       leading: <LogoOrMonogram name="Databricks" seed="databricks" size={24} />,
     },
-    {
-      value: 'sharepoint' as Choice,
-      title: 'SharePoint',
-      description: sharePointReaders
-        ? 'Files from sites, libraries or folders'
-        : CONNECTION_METHODS.sharepoint.items[0].description,
-      leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
-    },
+    ...(sharePoint || sharePointReaders
+      ? [
+          {
+            value: 'sharepoint' as Choice,
+            title: 'SharePoint',
+            description: sharePointReaders
+              ? sharePoint
+                ? 'Files from sites, libraries or folders'
+                : CONNECTION_METHODS.sharepoint.items[1].description
+              : CONNECTION_METHODS.sharepoint.items[0].description,
+            leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
+          },
+        ]
+      : []),
     ...documentKinds
       .filter((kind) => kind !== 'google_drive_documents' && kind !== 'sharepoint_documents')
       .map((kind) => ({
@@ -1625,9 +1634,15 @@ export function AddSourcePanel({
     choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
+  const discardingReaderDraft =
+    connectionMethod === 'native' &&
+    (documentDraft.name !== '' ||
+      documentDraft.collection_id !== '' ||
+      Object.values(documentDraft.fields).some(Boolean))
   const methodStep: PanelStep | undefined = methodPicker
     ? {
         label: 'Connection method',
+        submitLabel: discardingReaderDraft ? 'Discard draft and continue' : 'Continue',
         validate: () => (connectionMethod ? null : CHOOSE_CONNECTION_METHOD),
         clearsError: (message) => message === CHOOSE_CONNECTION_METHOD && connectionMethod !== '',
         body: (
@@ -1748,9 +1763,9 @@ export function AddSourcePanel({
       })
     if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
-    if (choice === 'sharepoint') onSharePoint()
+    if (choice === 'sharepoint' && sharePoint) onSharePoint()
     if (choice === 'claude_enterprise') onClaudeEnterprise()
-    if (choice === 'google_drive') onGoogleDrive()
+    if (choice === 'google_drive' && googleDrive) onGoogleDrive()
     return null
   }
 
