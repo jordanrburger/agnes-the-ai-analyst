@@ -102,7 +102,6 @@ from app.chat.config import (
     ChatConfig,
     concurrency_cap_for,
     daily_spend_cap_for,
-    daily_topup_usd,
     foundation_mcp_enabled,
     sandbox_rails_url,
 )
@@ -16730,6 +16729,8 @@ async def enforce_sender_limits(
         raise RuntimeError(refusal["kind"])
     spend_cap = daily_spend_cap_for(config, sender)
     if spend_cap > 0:
+        from app.chat.config import daily_topup_usd
+
         spend_cap += await asyncio.to_thread(daily_topup_usd, sender)
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
