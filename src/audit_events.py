@@ -3542,7 +3542,7 @@ CATALOG: dict[str, AuditEvent] = {
     "decision.offer_forwarded": AuditEvent(
         "decision.offer_forwarded",
         "mutation",
-        "A person forwarded a decision card to a colleague they picked; the colleague was told in the inbox and their chat app or by email.",
+        "A person forwarded a decision card to a colleague they picked; the colleague sees it under their next Agnes chat answer and in the chat app they linked, and the inbox keeps a record.",
     ),
     "decision.offers_preference": AuditEvent(
         "decision.offers_preference",
@@ -3558,6 +3558,16 @@ CATALOG: dict[str, AuditEvent] = {
         "decision.open_items_read",
         "read",
         "A person listed the open items they may settle.",
+    ),
+    "decision.offer_read": AuditEvent(
+        "decision.offer_read",
+        "read",
+        "A person read one of their decision cards, with the company statements and colleague notes it compares.",
+    ),
+    "decision.offer_people_read": AuditEvent(
+        "decision.offer_people_read",
+        "read",
+        "A person read the colleagues who may know the answer to one of their decision cards, with each one's name, title and reason.",
     ),
     "user.question_offers.update": AuditEvent(
         "user.question_offers.update",

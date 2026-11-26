@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,8 @@ CACHE_FILE = "open_items.json"
 LIST_PATH = "/api/decision-offers"
 SHOWN_PATH = "/api/decision-offers/claude-code/shown"
 STOP_PATH = "/api/decision-offers/stop"
-STALE_AFTER = timedelta(hours=24)
+STALE_AFTER = timedelta(hours=1)
+CLOSED_STATUSES = (401, 403, 404)
 QUIET_FOR = timedelta(days=7)
 SESSIONS_KEPT = 200
 TRANSCRIPT_TAIL_BYTES = 1_000_000
@@ -59,6 +61,33 @@ def load_cache(path: Path | None = None) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def clear_cache(path: Path | None = None) -> None:
+    try:
+        (path or cache_path()).unlink(missing_ok=True)
+    except OSError:
+        return
+
+
+def current_account() -> dict[str, str] | None:
+    from cli.config import base_token, get_server_url, get_token
+
+    token = base_token(get_token())
+    if not token:
+        return None
+    return {
+        "account": hashlib.sha256(token.encode("utf-8")).hexdigest()[:16],
+        "base_url": get_server_url().rstrip("/"),
+    }
+
+
+def cache_belongs_to(cache: dict[str, Any] | None, account: dict[str, str]) -> bool:
+    return (
+        cache is not None
+        and cache.get("account") == account["account"]
+        and cache.get("base_url") == account["base_url"]
+    )
+
+
 def save_cache(cache: dict[str, Any], path: Path | None = None) -> None:
     from cli.profile import atomic_write_text
 
@@ -89,16 +118,17 @@ def needs_refresh(cache: dict[str, Any] | None, now: datetime | None = None) -> 
 
 
 def write_fetched(
-    items: list[dict[str, Any]] | None, *, weekly_left: int, base_url: str, path: Path | None = None
+    items: list[dict[str, Any]] | None, *, weekly_left: int, account: dict[str, str], path: Path | None = None
 ) -> dict:
-    previous = load_cache(path) or {}
+    previous = load_cache(path)
     cache: dict[str, Any] = {
         "disabled": items is None,
-        "base_url": base_url.rstrip("/"),
+        "account": account["account"],
+        "base_url": account["base_url"],
         "fetched_at": _now().isoformat(),
         "weekly_left": weekly_left,
         "items": items or [],
-        "shown": previous.get("shown") or {},
+        "shown": ((previous or {}).get("shown") or {}) if cache_belongs_to(previous, account) else {},
     }
     _shown(cache)
     save_cache(cache, path)
@@ -238,9 +268,12 @@ def stop_hook_message(
     session_id = payload.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         return None
+    signed_in = current_account()
+    if signed_in is None:
+        return None
     now = now or _now()
     cache = load_cache(path)
-    if needs_refresh(cache, now):
+    if not cache_belongs_to(cache, signed_in) or needs_refresh(cache, now):
         spawn(["open-items", "refresh"])
         return None
     assert cache is not None

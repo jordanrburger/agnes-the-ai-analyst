@@ -8,7 +8,11 @@ import {
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { DecisionOfferCard, type DecisionOfferClient } from './DecisionOfferCard'
+import {
+  DECISION_OFFER_COPY,
+  DecisionOfferCard,
+  type DecisionOfferClient,
+} from './DecisionOfferCard'
 import type { DecisionOffer } from './decisionOfferApi'
 
 const offer: DecisionOffer = {
@@ -69,9 +73,7 @@ describe('DecisionOfferCard', () => {
     expect(screen.getByText('Two answers')).toBeInTheDocument()
     expect(screen.getByText('Finance glossary')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'A is right' }))
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Thanks. That is now the company answer.',
-    )
+    expect(await screen.findByRole('status')).toHaveTextContent(DECISION_OFFER_COPY.settled)
     expect(client.answerDecisionOffer).toHaveBeenCalledWith('off_1', 'A')
   })
 
@@ -96,15 +98,9 @@ describe('DecisionOfferCard', () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     )
-    expect(
-      await screen.findByText(
-        'Your answer goes to the people who decide this. Agnes tells you what they decide.',
-      ),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(DECISION_OFFER_COPY.goesToDeciders)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'B is right' }))
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
-    )
+    expect(await screen.findByRole('status')).toHaveTextContent(DECISION_OFFER_COPY.answered)
   })
 
   it('asks a suggested person and says where it was sent', async () => {
@@ -127,7 +123,7 @@ describe('DecisionOfferCard', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Ask Dana Novak' }))
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Agnes asks Dana Novak in their chat app and in their next Agnes conversation. You get a notice when they answer.',
+      DECISION_OFFER_COPY.sent({ name: 'Dana Novak', channel: 'chat' }),
     )
     expect(client.askDecisionOffer).toHaveBeenCalledWith(
       'off_1',
@@ -143,10 +139,8 @@ describe('DecisionOfferCard', () => {
       .mockRejectedValueOnce(new ApiError('409', 409, [], { error: 'offer_settled' }))
     await renderCard(makeClient({ answerDecisionOffer }))
     fireEvent.click(screen.getByRole('button', { name: 'B is right' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't send that. Try again.")
+    expect(await screen.findByRole('alert')).toHaveTextContent(DECISION_OFFER_COPY.failed)
     fireEvent.click(screen.getByRole('button', { name: 'B is right' }))
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Someone settled this already. Thanks anyway.',
-    )
+    expect(await screen.findByRole('status')).toHaveTextContent(DECISION_OFFER_COPY.gone)
   })
 })

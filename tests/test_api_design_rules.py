@@ -320,8 +320,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/chat/uploads",
         "/api/chat/{chat_id}/question-offer",
         "/api/data-apps/{slug}/ui-commands",
-        # One decision card per conversation: a repeat POST returns the same card or none, so the body is the
-        # conversation's card envelope, never a new resource.
         "/api/chat/{chat_id}/decision-offer",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource

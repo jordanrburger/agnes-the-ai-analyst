@@ -10,6 +10,7 @@ from app.auth.access import require_chat_access
 from app.auth.dependencies import require_person_credential
 from src.audit_helpers import log_safe
 from src.company_decisions import offers
+from src.company_decisions.open_items import _short
 from src.company_decisions.errors import DecisionError
 
 router = APIRouter(tags=["decisions"])
@@ -33,9 +34,9 @@ class DecisionOfferOut(BaseModel):
     turn_id: str | None = None
     asked_by: str | None = Field(None, description="Who forwarded this to the caller, when someone did.")
     note: str | None = None
-    outcome: (
-        Literal["settled", "answered", "disagreed", "not_sure", "asked", "not_me", "stopped", "closed"] | None
-    ) = None
+    outcome: Literal["settled", "answered", "disagreed", "not_sure", "asked", "not_me", "stopped", "closed"] | None = (
+        None
+    )
     reading: str | None = None
     waits_for_review: bool = False
     binding: bool = Field(
@@ -254,9 +255,9 @@ def offer_people(offer_id: str, user: dict = Depends(require_person_credential))
 
 @router.post("/api/decision-offers/{offer_id}/ask", response_model=DecisionOfferEnvelope)
 def ask_offer(offer_id: str, body: AskIn, user: dict = Depends(require_person_credential)) -> DecisionOfferEnvelope:
-    """Forward the card to a person the caller picked. They get it in the Agnes inbox and in the chat app they
-    linked, or by email when they linked none. Nothing is sent without this call. `409 item_not_for_person` when the
-    person may not see the item."""
+    """Forward the card to a person the caller picked. They see it under their next Agnes chat answer and in the
+    chat app they linked (Slack, Google Chat or Telegram); the Agnes inbox keeps a record. Nothing is sent without
+    this call. `409 item_not_for_person` when the person may not see the item."""
     _require_on()
     try:
         found = offers.ask(offer_id, user=user, target_id=body.user_id, note=body.note)
@@ -305,7 +306,9 @@ def list_open_items(
         from src.company_decisions.open_items import match
 
         items = [i for i in items if match(topic, [i]) is not None]
-    _excluded, used = offers._budget(str(user["id"]), datetime.now(UTC))
+    excluded, used = offers._budget(str(user["id"]), datetime.now(UTC))
+    if surface == "claude_code":
+        items = [i for i in items if i.key not in excluded]
     return OpenItemsOut(
         items=[
             OpenItemOut(
@@ -313,7 +316,9 @@ def list_open_items(
                 kind=i.kind,
                 subject=i.subject,
                 question=i.question,
-                readings=[ReadingOut(label=r.label, statement=r.statement, source=r.source) for r in i.readings],
+                readings=[
+                    ReadingOut(label=r.label, statement=_short(r.statement), source=r.source) for r in i.readings
+                ],
                 terms=list(i.terms),
                 settle_path=f"/settle/item/{i.public_id}",
             )

@@ -1789,9 +1789,14 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   - *Not confirmed:* an active item with `verification` unverified or failing
     (Yes, No); under `approval_policy: review` also a waiting create or update
     proposal (Yes approves, No rejects).
-  - Never an item the person taught (for memory items: `created_by` and the
-    people behind its proposal); screened with `question_is_offerable`'s word
-    lists; an item already settled is gone for everyone.
+  - Only organisation-wide memory (scope `all`), and metric definitions the
+    person may read. Never an item the person taught (for memory items:
+    `created_by` and the people behind its proposal; for a conflict, also the
+    teachers of the contradicted items); screened with
+    `question_is_offerable`'s word lists; an item already settled is gone for
+    everyone. An item's key carries its revision and check state, or a digest
+    of the proposal text, so an edited or newly failing item is a new
+    question and a card never settles text its reader did not see.
 - **When and how often.** After a finished turn in the person's own plain web
   conversation (same rules as question offers). The item matches when one of
   its terms appears as a whole word in the person's message, else on wording
@@ -1805,7 +1810,9 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   newer conversation, the open card moves there instead of a new one counting
   against the week.
 - **Answering: an answer is binding only with the right to decide.** The
-  card says which (`binding`).
+  card says which (`binding`). For an item in several domains that means
+  every one of them. Answers to one item are serialised (a Postgres advisory
+  lock), so two people cannot both record a decision.
   - *Two answers, rule against definition:* someone with decision rights for
     the item's domain (`rights.user_holds_rights`; admins for an item with no
     domain) records an active Company Decision in their name (title the
@@ -1813,7 +1820,9 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
     sources the card and the items). Choosing the definition, or the newer of
     two statements, files retire proposals for the losing items
     (`contradictions.propose_retirements`); a conflict proposal is approved or
-    rejected when the person curates its domain. An open request that earlier
+    rejected when the person curates its domain; the newer of two statements
+    is never queued for retirement, since approving the conflict writes it to
+    the same item. An open request that earlier
     card answers filed for the item closes, linked to the decision. Anyone
     else's answer is recorded as `answered` and opens a Decision Request
     routed to the domain's decision owners (or the admins), with the readings
@@ -1822,7 +1831,9 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
     as settled once that request is decided.
   - *Not confirmed:* a Memory Curator of the item's domain, or an admin,
     settles it: Yes marks the item verified, No retires it; under review the
-    waiting proposal is approved or rejected. Anyone else's answer is
+    waiting proposal is approved only while its text is still the one the
+    card showed, and an approved fact is marked verified. Anyone else's
+    answer is
     `answered` and goes to the curators (or the admins) as
     `decision_offer_fact_check`, linked to the item or the proposal; the item
     stays as it is.
@@ -1849,7 +1860,9 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
 - **Claude Code** (`memory_decision_offers_claude_code`, also off). In an
   Agnes workspace a Stop hook (`agnes hook open-items`) matches the person's
   last prompt and Claude's answer against a local cache of their open items
-  (`agnes open-items refresh`, run by `agnes update`) and prints one hook
+  (`agnes open-items refresh`, run by `agnes update` and in the background
+  once the cache is an hour old; written per account and server, cleared on
+  sign-out and when the server answers 401, 403 or 404) and prints one hook
   `systemMessage` with the readings and a settle link. The hook makes no
   network call and sends no prompt text; it records the showing in the
   background (`POST /api/decision-offers/claude-code/shown`) so the limits

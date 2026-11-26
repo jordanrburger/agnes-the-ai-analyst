@@ -12,6 +12,8 @@ from src.company_decisions.open_items import (
     RULE_VS_DEFINITION,
     TWO_ANSWERS,
     OpenItem,
+    Reading,
+    _short,
     collect,
     match,
 )
@@ -131,14 +133,21 @@ def _curated(user_id: str) -> set[str] | None:
     return set(curated_domains_by_person().get(user_id, frozenset()))
 
 
+def _domains_of(item: OpenItem) -> tuple[str, ...]:
+    return item.domain_ids or ((item.domain_id,) if item.domain_id else ())
+
+
 def binding(user: Mapping[str, Any], item: OpenItem) -> bool:
     user_id = str(user["id"])
+    domains = _domains_of(item)
     if item.kind == NOT_CONFIRMED:
         curated = _curated(user_id)
-        return curated is None or (item.domain_id is not None and item.domain_id in curated)
+        return curated is None or (bool(domains) and all(d in curated for d in domains))
     from src.company_decisions.rights import user_holds_rights
 
-    return user_holds_rights(user_id, item.domain_id)
+    if not domains:
+        return user_holds_rights(user_id, None)
+    return all(user_holds_rights(user_id, d) for d in domains)
 
 
 def deciders(item: OpenItem) -> list[str]:
@@ -182,7 +191,7 @@ def view(row: Mapping[str, Any] | None, user: Mapping[str, Any]) -> dict[str, An
         "kind": row["item_kind"],
         "subject": row["subject"],
         "question": item.question if item else row["subject"],
-        "readings": [{"label": r.label, "statement": r.statement, "source": r.source} for r in item.readings]
+        "readings": [{"label": r.label, "statement": _short(r.statement), "source": r.source} for r in item.readings]
         if item
         else [],
         "turn_id": row.get("turn_id"),
@@ -242,10 +251,12 @@ def _bring_ask(
     repo = decision_offers_repo()
     user_id = str(user["id"])
     cutoff = (now or datetime.now(UTC)) - ASK_EXPIRES
-    for row in repo.waiting_asks(user_id):
+    for row in repo.open_asks(user_id):
         if row["offered_at"] < cutoff:
             if repo.settle(row["id"], user_id=user_id, outcome=CLOSED) is not None:
                 _close_ask(row, user, f"{_person_name(user)} didn't answer in two weeks, so Agnes closed the question.")
+            continue
+        if row["surface"] != LINK:
             continue
         if _item(user, str(row["item_key"])) is None:
             if repo.settle(row["id"], user_id=user_id, outcome=CLOSED) is not None:
@@ -283,7 +294,7 @@ def shown_in_claude_code(user: Mapping[str, Any], *, item_id: str, session_id: s
     repo = decision_offers_repo()
     existing = repo.for_conversation(CLAUDE_CODE, session_id)
     if existing is not None:
-        return view(existing, user)
+        return view(existing, user) if existing["user_id"] == str(user["id"]) else None
     item = next((i for i in eligible(user) if i.public_id == item_id), None)
     if item is None:
         return None
@@ -372,11 +383,7 @@ def _record_decision(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer
     from src.repositories import company_decisions_repo, memory_items_repo
 
     created = company_decisions_repo().insert(_decision_row(user, item, chosen, offer_id))
-    losing: list[str] = []
-    if item.kind == RULE_VS_DEFINITION and chosen.label == "A":
-        losing = list(item.item_ids)
-    if item.kind == TWO_ANSWERS and chosen.label == "B":
-        losing = list(item.item_ids)
+    losing = list(item.item_ids) if item.kind == RULE_VS_DEFINITION and chosen.label == "A" else []
     if losing:
         reader = MemoryReader.organisation()
         rows = [r for r in (memory_items_repo().get(i, reader=reader) for i in losing) if r]
@@ -384,16 +391,28 @@ def _record_decision(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer
     return str(created["id"])
 
 
-def _decide_proposal(user: Mapping[str, Any], item: OpenItem, approve: bool, note: str | None) -> None:
-    from src.corporate_memory.review import decide
+def _decide_proposal(user: Mapping[str, Any], item: OpenItem, approve: bool, note: str | None) -> dict[str, Any]:
+    from src.corporate_memory.review import ReviewError, decide
 
-    decide(
-        str(item.proposal_id),
-        decision="approve" if approve else "reject",
-        actor_id=str(user["id"]),
-        note=note or ("Confirmed in a conversation" if approve else "Rejected in a conversation"),
-        curated=_curated(str(user["id"])),
-    )
+    try:
+        return decide(
+            str(item.proposal_id),
+            decision="approve" if approve else "reject",
+            actor_id=str(user["id"]),
+            note=note or ("Confirmed in a conversation" if approve else "Rejected in a conversation"),
+            curated=_curated(str(user["id"])),
+            expected_statement=item.expected_statement,
+        )
+    except ReviewError as exc:
+        raise DecisionError(exc.code, exc.status) from exc
+
+
+def _verify(item_id: str) -> None:
+    from src.repositories import memory_items_repo
+
+    items = memory_items_repo()
+    with items.transaction() as conn:
+        items.set_verification(item_id, "verified", conn=conn)
 
 
 def _confirm_item(user: Mapping[str, Any], item: OpenItem, right: bool, note: str | None) -> str:
@@ -413,7 +432,10 @@ def _apply(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, 
     if item.kind == NOT_CONFIRMED:
         right = chosen.label == "yes"
         if item.waits_for_review:
-            _decide_proposal(user, item, right, note)
+            decided = _decide_proposal(user, item, right, note)
+            created = decided.get("item") or {}
+            if right and created.get("id"):
+                _verify(str(created["id"]))
             return str(item.proposal_id)
         return _confirm_item(user, item, right, note)
     decision_id = _record_decision(user, item, chosen, offer_id)
@@ -465,7 +487,7 @@ def _file_request(
         "question": (question or item.question)[:500],
         "question_key": _request_key(item, review_of=origin_ref),
         "context": context[:4000],
-        "readings": [{"label": r.label, "statement": r.statement, "implies": r.source} for r in item.readings],
+        "readings": [{"label": r.label, "statement": r.statement[:1000], "implies": r.source} for r in item.readings],
         "domain_id": _live_domain(domain_id if origin_ref is not None else item.domain_id),
         "origin": origin,
         "origin_ref": origin_ref,
@@ -480,6 +502,19 @@ def _file_request(
 
 def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: str | None) -> str:
     from src.repositories.decision_requests_pg import ORIGIN_PERSON
+
+    if item.kind == TWO_ANSWERS and item.proposal_id:
+        from src.company_decisions.memory_conflicts import file_for_proposal
+        from src.repositories import decision_requests_repo
+        from src.repositories.decision_requests_pg import RequestStateError
+
+        conflict = file_for_proposal(item.proposal_id)
+        if conflict is not None:
+            try:
+                decision_requests_repo().vote(str(conflict["id"]), str(user["id"]), "web")
+            except RequestStateError:
+                logger.warning("decision-offer: vote on %s not recorded", conflict["id"], exc_info=True)
+            return str(conflict["id"])
 
     context = f"{_person_name(user)} answered in a conversation with Agnes: {chosen.label}. {chosen.statement}"
     if note:
@@ -583,11 +618,28 @@ def _close_ask(row: Mapping[str, Any], user: Mapping[str, Any], body: str, url: 
     )
 
 
+def _gone_item(row: Mapping[str, Any]) -> OpenItem:
+    return OpenItem(
+        key=str(row["item_key"]),
+        kind=str(row["item_kind"]),
+        subject=str(row["subject"]),
+        question=str(row["subject"]),
+        readings=(),
+    )
+
+
 def answer(offer_id: str, *, user: Mapping[str, Any], reading: str, note: str | None = None) -> dict[str, Any]:
     if note and len(note) > NOTE_MAX:
         raise DecisionError("note_too_long", 422)
+    row = _own_open(offer_id, str(user["id"]))
+    with decision_offers_repo().item_lock(str(row["item_key"])):
+        return _answer(row, user=user, reading=reading, note=note)
+
+
+def _answer(row: Mapping[str, Any], *, user: Mapping[str, Any], reading: str, note: str | None) -> dict[str, Any]:
+    offer_id = str(row["id"])
     user_id = str(user["id"])
-    row = _own_open(offer_id, user_id)
+    _own_open(offer_id, user_id)
     item = _item(user, str(row["item_key"]))
     repo = decision_offers_repo()
     earlier = next((r for r in repo.item_outcomes(str(row["item_key"])) if r["outcome"] == SETTLED), None)
@@ -600,7 +652,9 @@ def answer(offer_id: str, *, user: Mapping[str, Any], reading: str, note: str | 
         if earlier.get("reading") == reading:
             settled = _settle(offer_id, user_id, SETTLED, reading=reading, result_ref=earlier.get("result_ref"))
         else:
-            review = _contest(user, item, labels[reading], earlier, offer_id) if item is not None else None
+            contested = item or _gone_item(row)
+            chosen = labels.get(reading) or Reading(reading, f"answer {reading}", "")
+            review = _contest(user, contested, chosen, earlier, offer_id)
             settled = _settle(offer_id, user_id, DISAGREED, reading=reading, result_ref=review)
         _close_ask(row, user, f"They answered {reading}. It was settled before, as {earlier.get('reading')}.")
         return view(settled, user) or {}
@@ -708,6 +762,8 @@ def people(offer_id: str, *, user: Mapping[str, Any]) -> list[Person]:
         seen.add(user_id)
         found = users.get_by_id(user_id)
         if not found or not is_person(found) or found.get("active") is False:
+            continue
+        if _item(found, item.key) is None:
             continue
         out.append(Person(user_id, str(found.get("name") or found.get("email")), _title_of(found), reason))
         if len(out) >= PEOPLE_MAX:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, cast
 from uuid import uuid4
@@ -84,11 +86,23 @@ class DecisionOffersPgRepository:
             row = conn.execute(stmt).first()
         return dict(row._mapping) if row is not None else None
 
-    def waiting_asks(self, user_id: str) -> list[dict[str, Any]]:
+    @contextmanager
+    def item_lock(self, item_key: str) -> Iterator[None]:
+        key = {"k": f"decision_offer:{item_key}"}
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+            conn.commit()
+            try:
+                yield
+            finally:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                conn.commit()
+
+    def open_asks(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
         stmt = (
             sa.select(t)
-            .where(t.c.user_id == user_id, t.c.surface == "link", t.c.asked_by.is_not(None), t.c.outcome.is_(None))
+            .where(t.c.user_id == user_id, t.c.asked_by.is_not(None), t.c.outcome.is_(None))
             .order_by(t.c.offered_at)
         )
         with self._engine.connect() as conn:

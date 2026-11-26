@@ -128,7 +128,7 @@ def test_an_open_card_follows_the_topic_and_facts_need_a_curator(lab, monkeypatc
     assert moved["offer_id"] == card["offer_id"] and moved["turn_id"] == "t1"
     assert offers.offer_for_chat("c1", _user("anna")) is None
 
-    fact = next(i for i in offers.items_for(_user("ben")) if i.key == "unconfirmed:mem_renewal")
+    fact = next(i for i in offers.items_for(_user("ben")) if i.key.startswith("unconfirmed:mem_renewal:"))
     shown = offers.for_link(_user("ben"), fact.public_id)
     assert shown["binding"] is False
     assert offers.answer(shown["offer_id"], user=_user("ben"), reading="no")["outcome"] == "answered"

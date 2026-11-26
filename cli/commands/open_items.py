@@ -41,10 +41,22 @@ def _fail(resp: Any) -> None:
     raise typer.Exit(1)
 
 
+def _close_cache() -> dict[str, Any] | None:
+    account = cache_lib.current_account()
+    if account is None:
+        cache_lib.clear_cache()
+        return None
+    return cache_lib.write_fetched(None, weekly_left=0, account=account)
+
+
 def refresh_cache() -> dict[str, Any] | None:
+    account = cache_lib.current_account()
+    if account is None:
+        cache_lib.clear_cache()
+        return None
     resp = api_get(cache_lib.LIST_PATH, params={"surface": "claude_code"}, timeout=10)
-    if resp.status_code == 404:
-        return cache_lib.write_fetched(None, weekly_left=0, base_url=_base_url())
+    if resp.status_code in cache_lib.CLOSED_STATUSES:
+        return _close_cache()
     if resp.status_code != 200:
         return None
     body = resp.json()
@@ -53,7 +65,7 @@ def refresh_cache() -> dict[str, Any] | None:
     return cache_lib.write_fetched(
         items if isinstance(items, list) else [],
         weekly_left=weekly_left if isinstance(weekly_left, int) else 0,
-        base_url=_base_url(),
+        account=account,
     )
 
 
@@ -128,6 +140,8 @@ def shown(
 ) -> None:
     """Record that Claude Code showed an open item in a session."""
     resp = api_post(cache_lib.SHOWN_PATH, json={"item_id": item_id, "session_id": session}, timeout=10)
+    if resp.status_code in cache_lib.CLOSED_STATUSES:
+        _close_cache()
     if resp.status_code != 200:
         raise typer.Exit(1)
     refresh_cache()

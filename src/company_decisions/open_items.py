@@ -50,6 +50,8 @@ class OpenItem:
     proposal_id: str | None = None
     author_ids: frozenset[str] = field(default_factory=frozenset)
     waits_for_review: bool = False
+    domain_ids: tuple[str, ...] = ()
+    expected_statement: str | None = None
 
     @property
     def public_id(self) -> str:
@@ -75,6 +77,22 @@ def _short(text: Any) -> str:
 
 def _fold(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def _full(text: Any) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha1(_fold(text).encode("utf-8")).hexdigest()[:10]
+
+
+def _domains(values: Any) -> tuple[str, ...]:
+    return tuple(str(d) for d in values or [] if d)
+
+
+def _organisation_wide(item: Mapping[str, Any]) -> bool:
+    return str(item.get("scope") or "all") == "all"
 
 
 def term_pattern(term: str) -> re.Pattern[str]:
@@ -105,18 +123,32 @@ def defines_term(text: str, term: str) -> bool:
     return False
 
 
-def load_definitions() -> list[Definition]:
-    from src.repositories import glossary_repo, metric_repo
+def _readable_metrics(user: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    from src.repositories import metric_repo
+
+    rows = list(metric_repo().list())
+    if user is None:
+        return rows
+    from app.api.metrics import _first_inaccessible_table
+    from src.rbac import get_accessible_tables
+
+    accessible = get_accessible_tables(dict(user))
+    allowed = None if accessible is None else set(accessible)
+    return [row for row in rows if _first_inaccessible_table(row, allowed) is None]
+
+
+def load_definitions(user: Mapping[str, Any] | None = None) -> list[Definition]:
+    from src.repositories import glossary_repo
 
     found: dict[str, Definition] = {}
     for row in glossary_repo().list(limit=1000):
         term = str(row.get("term") or "").strip()
-        text = _short(row.get("definition"))
+        text = _full(row.get("definition"))
         if term and text:
             found.setdefault(_fold(term), Definition(term, text, f"Glossary: {term}", frozenset({_fold(term)})))
-    for row in metric_repo().list():
+    for row in _readable_metrics(user):
         name = str(row.get("display_name") or row.get("name") or "").strip()
-        text = _short(row.get("description"))
+        text = _full(row.get("description"))
         if not name or not text:
             continue
         variants = {_fold(v) for v in (row.get("name"), row.get("display_name"), *(row.get("synonyms") or [])) if v}
@@ -146,12 +178,12 @@ def _clash_items(
             term = next((v for v in sorted(definition.variants, key=len, reverse=True) if defines_term(text, v)), None)
             if term is None:
                 continue
-            statement = _short(item.get("statement"))
+            statement = _full(item.get("statement"))
             if _fold(statement) == _fold(definition.text):
                 continue
             out.append(
                 OpenItem(
-                    key=f"clash:{item['id']}:{_fold(definition.term)}",
+                    key=f"clash:{item['id']}:r{item.get('revision') or 1}:{_fold(definition.term)}",
                     kind=RULE_VS_DEFINITION,
                     subject=f"How to count {definition.term}",
                     question=f"Agnes knows two ways to count {definition.term}. Which is right?",
@@ -163,6 +195,7 @@ def _clash_items(
                     domain_id=(item.get("domain_ids") or [None])[0],
                     item_ids=(str(item["id"]),),
                     author_ids=teachers.get(str(item["id"]), frozenset()),
+                    domain_ids=_domains(item.get("domain_ids")),
                 )
             )
             break
@@ -181,7 +214,7 @@ def _unconfirmed_items(
         statement = _short(item.get("statement"))
         out.append(
             OpenItem(
-                key=f"unconfirmed:{item['id']}",
+                key=f"unconfirmed:{item['id']}:r{item.get('revision') or 1}:{item.get('verification')}",
                 kind=NOT_CONFIRMED,
                 subject=_short(item.get("title") or statement),
                 question=f"Agnes uses a fact nobody has confirmed: “{statement}” Is it right?",
@@ -193,6 +226,7 @@ def _unconfirmed_items(
                 domain_id=(item.get("domain_ids") or [None])[0],
                 item_ids=(str(item["id"]),),
                 author_ids=teachers.get(str(item["id"]), frozenset()),
+                domain_ids=_domains(item.get("domain_ids")),
             )
         )
     return out
@@ -212,6 +246,7 @@ def _conflicts(
     proposals: Sequence[Mapping[str, Any]],
     items_by_id: Mapping[str, Mapping[str, Any]],
     definitions: Sequence[Definition],
+    teachers: Mapping[str, frozenset[str]],
 ) -> list[OpenItem]:
     out: list[OpenItem] = []
     for proposal in proposals:
@@ -222,15 +257,15 @@ def _conflicts(
         current = [items_by_id[i] for i in dict.fromkeys(targets) if i in items_by_id]
         if not current:
             continue
-        newer = _short(payload.get("statement") or proposal.get("statement"))
+        newer = _full(payload.get("statement") or proposal.get("statement"))
         subject = _short(payload.get("title") or current[0].get("title") or newer)
-        readings = [Reading("A", _short(current[0].get("statement")), "What company memory says now")]
+        readings = [Reading("A", _full(current[0].get("statement")), "What company memory says now")]
         readings.append(Reading("B", newer, "A newer statement"))
         text = f"{subject}. {newer}"
         terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         out.append(
             OpenItem(
-                key=f"conflict:{proposal['id']}",
+                key=f"conflict:{proposal['id']}:{_digest(newer)}",
                 kind=TWO_ANSWERS,
                 subject=subject,
                 question=f"Agnes has two answers about {subject}. Which is right?",
@@ -239,7 +274,11 @@ def _conflicts(
                 domain_id=(payload.get("domain_ids") or [None])[0],
                 item_ids=tuple(str(i["id"]) for i in current),
                 proposal_id=str(proposal["id"]),
-                author_ids=_proposal_authors(proposal),
+                author_ids=_proposal_authors(proposal).union(
+                    *(teachers.get(str(i["id"]), frozenset()) for i in current)
+                ),
+                domain_ids=_domains(payload.get("domain_ids")),
+                expected_statement=newer,
             )
         )
     return out
@@ -258,13 +297,13 @@ def _held_for_definitions(proposals: Sequence[Mapping[str, Any]], definitions: S
         if not named or payload.get("conflict_item_ids") or proposal.get("action") not in ("create", "update"):
             continue
         definition = _definition_of(named, definitions)
-        statement = _short(payload.get("statement") or proposal.get("statement"))
+        statement = _full(payload.get("statement") or proposal.get("statement"))
         if definition is None or not statement or _fold(statement) == _fold(definition.text):
             continue
         people = int(proposal.get("support_distinct_users") or 1)
         out.append(
             OpenItem(
-                key=f"held:{proposal['id']}:{_fold(definition.term)}",
+                key=f"held:{proposal['id']}:{_fold(definition.term)}:{_digest(statement)}",
                 kind=RULE_VS_DEFINITION,
                 subject=f"How to count {definition.term}",
                 question=f"Agnes knows two ways to count {definition.term}. Which is right?",
@@ -279,6 +318,8 @@ def _held_for_definitions(proposals: Sequence[Mapping[str, Any]], definitions: S
                 proposal_id=str(proposal["id"]),
                 author_ids=_proposal_authors(proposal),
                 waits_for_review=True,
+                domain_ids=_domains(payload.get("domain_ids")),
+                expected_statement=statement,
             )
         )
     return out
@@ -290,7 +331,7 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
         payload = proposal.get("payload") or {}
         if payload.get("conflict_item_ids") or proposal.get("action") not in ("create", "update"):
             continue
-        statement = _short(payload.get("statement") or proposal.get("statement"))
+        statement = _full(payload.get("statement") or proposal.get("statement"))
         if not statement:
             continue
         subject = _short(payload.get("title") or statement)
@@ -298,16 +339,18 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
         terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         out.append(
             OpenItem(
-                key=f"waiting:{proposal['id']}",
+                key=f"waiting:{proposal['id']}:{_digest(statement)}",
                 kind=NOT_CONFIRMED,
                 subject=subject,
-                question=f"A colleague taught Agnes: “{statement}” Is it right?",
+                question=f"A colleague taught Agnes: “{_short(statement)}” Is it right?",
                 readings=(Reading("yes", "Yes, it's right", ""), Reading("no", "No, it's wrong", "")),
                 terms=tuple(terms),
                 domain_id=(payload.get("domain_ids") or [None])[0],
                 proposal_id=str(proposal["id"]),
                 author_ids=_proposal_authors(proposal),
                 waits_for_review=True,
+                domain_ids=_domains(payload.get("domain_ids")),
+                expected_statement=statement,
             )
         )
     return out
@@ -360,9 +403,9 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> lis
 
     user_id = str(user["id"])
     audience = audience_for(dict(user))
-    visible = select_items(audience)
+    visible = [i for i in select_items(audience) if _organisation_wide(i)]
     items_by_id = {str(i["id"]): i for i in visible}
-    definitions = load_definitions()
+    definitions = load_definitions(user)
     support = memory_items_repo().support_counts(list(items_by_id), reader=MemoryReader.organisation())
     teachers = memory_items_repo().teachers(list(items_by_id), reader=MemoryReader.organisation())
     proposals = [p for p in _open_memory_proposals() if _reaches_proposal(p, user_id, audience.domain_ids)]
@@ -371,7 +414,7 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> lis
         for p in proposals
         if (p.get("payload") or {}).get("conflict_item_ids") or p.get("action") == "resolve_conflict"
     ]
-    found = _conflicts(conflict_proposals, items_by_id, definitions)
+    found = _conflicts(conflict_proposals, items_by_id, definitions, teachers)
     disputed = {i for item in found for i in item.item_ids}
     calm = [i for i in visible if str(i["id"]) not in disputed]
     found += _clash_items(calm, definitions, support, teachers)

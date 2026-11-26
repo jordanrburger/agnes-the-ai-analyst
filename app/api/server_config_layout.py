@@ -8691,7 +8691,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "When a person's chat is on a topic the company knowledge has not settled, show a card under the "
-        "finished answer. Someone with decision rights settles it; anyone else's answer goes to them.",
+        "finished answer. Someone with decision rights settles it; anyone else's answer goes to them. Needs "
+        "Turn on rebuilt corporate memory and Company decision log on.",
         "control": "toggle",
     },
     "corporate_memory_v2.decision_offers_claude_code": {
@@ -8699,7 +8700,8 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Show the same cards in Claude Code in Agnes workspaces, as a note to the person after the answer.",
+        "help": "Show the same cards in Claude Code in Agnes workspaces, as a note to the person after the answer. "
+        "Needs Ask people to settle open knowledge in chat on.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_offers": {

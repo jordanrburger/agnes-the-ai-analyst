@@ -264721,7 +264721,7 @@
     },
     "/api/decision-offers/{offer_id}/ask": {
       "post": {
-        "description": "Forward the card to a person the caller picked. They get it in the Agnes inbox and in the chat app they\nlinked, or by email when they linked none. Nothing is sent without this call. `409 item_not_for_person` when the\nperson may not see the item.",
+        "description": "Forward the card to a person the caller picked. They see it under their next Agnes chat answer and in the\nchat app they linked (Slack, Google Chat or Telegram); the Agnes inbox keeps a record. Nothing is sent without\nthis call. `409 item_not_for_person` when the person may not see the item.",
         "operationId": "ask_offer_api_decision_offers__offer_id__ask_post",
         "parameters": [
           {

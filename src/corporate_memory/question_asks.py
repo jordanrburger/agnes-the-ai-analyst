@@ -39,6 +39,8 @@ ANSWER_MAX = 2000
 OUTCOME_ANSWERED = "answered"
 OUTCOME_NOT_ME = "not_me"
 OUTCOME_DISMISSED = "dismissed"
+DECISION_WEB = "web"
+DECISION_SURFACES = (DECISION_WEB, "claude_code")
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,16 @@ def _excluded_keys(history: Sequence[Mapping[str, Any]], now: datetime) -> tuple
     return excluded, len(recent)
 
 
+def _decision_cards_since(user_id: str, since: datetime) -> int:
+    from src.repositories import decision_offers_repo
+
+    return sum(
+        1
+        for row in decision_offers_repo().history(user_id)
+        if row["surface"] in DECISION_SURFACES and row["offered_at"] >= since
+    )
+
+
 def question_is_offerable(question: OpenQuestion, people: People | None = None) -> bool:
     subjects = [wording.subject for wording in question.wordings] or [question.subject]
     return (
@@ -150,7 +162,7 @@ def eligible_for(
     user_id = str(user["id"])
     now = now or datetime.now(UTC)
     excluded, asked = _excluded_keys(memory_question_asks_repo().history(user_id), now)
-    if asked >= WEEKLY_ASKS:
+    if asked + _decision_cards_since(user_id, now - WINDOW) >= WEEKLY_ASKS:
         return []
     directory = _directory()
     people = load_people()
@@ -259,6 +271,10 @@ def offer_after_turn(
     existing = memory_question_asks_repo().for_chat(chat_id)
     if existing is not None:
         return _visible(existing, user)
+    from src.repositories import decision_offers_repo
+
+    if decision_offers_repo().for_conversation(DECISION_WEB, chat_id) is not None:
+        return None
     user_id = str(user["id"])
     if not wants_offers(user):
         return None

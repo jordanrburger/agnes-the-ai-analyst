@@ -1,5 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
 
 from cli.lib import open_items
 from cli.main import app
@@ -19,11 +22,19 @@ ITEM = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _signed_in(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_PROFILE", raising=False)
+    monkeypatch.setenv("AGNES_TOKEN", "tok-a")
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example")
+
+
 def _cache(tmp_path, **extra):
     path = tmp_path / "open_items.json"
     cache = {
         "disabled": False,
-        "base_url": "https://agnes.example",
+        **open_items.current_account(),
         "fetched_at": datetime.now(UTC).isoformat(),
         "weekly_left": 3,
         "items": [ITEM],
@@ -110,8 +121,28 @@ def test_hook_silent_when_weekly_limit_reached(tmp_path):
     assert open_items.stop_hook_message(_payload(tmp_path), path=path, spawn=lambda argv: None) is None
 
 
+def test_hook_silent_after_sign_out_or_account_switch(monkeypatch, tmp_path):
+    path = _cache(tmp_path)
+    spawned = []
+    monkeypatch.setenv("AGNES_TOKEN", "tok-b")
+    assert open_items.stop_hook_message(_payload(tmp_path), path=path, spawn=spawned.append) is None
+    assert spawned == [["open-items", "refresh"]]
+    monkeypatch.delenv("AGNES_TOKEN")
+    assert open_items.stop_hook_message(_payload(tmp_path), path=path, spawn=spawned.append) is None
+    assert spawned == [["open-items", "refresh"]]
+
+
+def test_disabled_shown_response_closes_cache(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    path = _cache(tmp_path)
+    monkeypatch.setattr("cli.commands.open_items.api_post", lambda *a, **k: SimpleNamespace(status_code=404))
+    r = CliRunner().invoke(app, ["open-items", "shown", "it1", "--session", "s0"])
+    assert r.exit_code == 1
+    assert json.loads(path.read_text())["disabled"] is True
+    assert open_items.stop_hook_message(_payload(tmp_path), path=path, spawn=lambda argv: None) is None
+
+
 def test_hook_command_prints_only_system_message(monkeypatch, tmp_path):
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     _cache(tmp_path)
     monkeypatch.setattr("cli.lib.open_items.spawn_agnes", lambda argv: None)
