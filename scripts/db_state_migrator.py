@@ -934,7 +934,7 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
     from src.sql_ident import quote_ident
 
     diffs: list[dict] = []
-    tables = [t.name for t in Base.metadata.sorted_tables if t.name not in NOT_COPIED_TABLES]
+    tables = [t.name for t in Base.metadata.sorted_tables]
 
     # E.1 — open the DuckDB file read-only. Verify is purely a SELECT
     # workload; a writable connection creates a .wal sidecar that adds
@@ -965,6 +965,8 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
                     f"(or the connection lacks SELECT on it). Migration cannot "
                     f"complete safely. Underlying error: {exc!s}"
                 ) from exc
+            if table in NOT_COPIED_TABLES:
+                continue
             if src_count != tgt_count:
                 diffs.append(
                     {
