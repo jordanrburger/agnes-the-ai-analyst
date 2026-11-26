@@ -508,14 +508,22 @@ class TestV2SampleRowScope:
 
 
 class TestV2SampleNoAccess:
+    NO_ROWS_POLICY = "SELECT * FROM orders WHERE list_contains($user_groups, 'finance')"
+    MASKED_POLICY = (
+        "SELECT * EXCLUDE (secret), CASE WHEN list_contains($user_groups, 'finance') THEN secret "
+        "ELSE md5(secret) END AS secret FROM orders WHERE list_contains($user_groups, 'TeamA')"
+    )
+
+    def _set_policy(self, sql):
+        from src.repositories import table_registry_repo
+
+        table_registry_repo().set_access_policy("orders", sql=sql, note="n", updated_by="admin")
+
     def test_no_access_table_returns_the_restriction_instead_of_rows(self, policied_orders, monkeypatch):
         from app.services import restricted_tables
 
-        monkeypatch.setattr(
-            restricted_tables,
-            "table_restriction",
-            lambda *a: {"state": "no_access", "hidden_columns": [], "reason": "r"},
-        )
+        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: True)
+        self._set_policy(self.NO_ROWS_POLICY)
         c = policied_orders["client"]
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
         assert r.status_code == 200, r.text
@@ -523,19 +531,29 @@ class TestV2SampleNoAccess:
         assert body["rows"] == []
         assert [e["state"] for e in body["row_scope"]["restricted_tables"]] == ["no_access"]
         assert "are filtered by an access policy" not in body["row_scope"]["note"]
+        assert body["row_scope"]["restricted_tables"][0]["card"] in ("request", "link")
 
-    def test_partial_table_still_returns_its_rows(self, policied_orders, monkeypatch):
+    def test_switch_off_keeps_the_restriction_without_a_package_claim(self, policied_orders, monkeypatch):
         from app.services import restricted_tables
 
-        monkeypatch.setattr(
-            restricted_tables,
-            "table_restriction",
-            lambda *a: {"state": "partial", "hidden_columns": ["email"], "reason": "r"},
-        )
+        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: False)
+        self._set_policy(self.NO_ROWS_POLICY)
         c = policied_orders["client"]
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
         assert r.status_code == 200, r.text
-        assert r.json()["rows"]
+        scope = r.json()["row_scope"]
+        assert r.json()["rows"] == []
+        assert [e["state"] for e in scope["restricted_tables"]] == ["no_access"]
+        assert "card" not in scope["restricted_tables"][0]
+        assert "not shared with them" not in scope["note"]
+        assert "restricts 'orders' for you" in scope["note"]
+
+    def test_partial_table_still_returns_its_rows(self, policied_orders):
+        self._set_policy(self.MASKED_POLICY)
+        c = policied_orders["client"]
+        r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+        assert r.status_code == 200, r.text
+        assert len(r.json()["rows"]) == 3
 
 
 # ── /api/v2/scan (Arrow -- header, no JSON body to carry the field) ────────

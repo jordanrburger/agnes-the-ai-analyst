@@ -81,7 +81,7 @@ An access policy can hide a table's rows or some of its columns from you. When a
 
 A table read with your own permissions in the source shows "Your own access in the source decides whether you can query it." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
 
-When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. Asking for a sample of a table you have no access to answers the same way, not with an empty sample. A refusal by the data source itself is reported the same way.
+When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. Asking for a sample of a table you have no access to answers the same way, not with an empty sample, in the table's Sample data window too. A refusal by the data source itself is reported the same way.
 
 ### Requesting access
 

@@ -200,20 +200,62 @@ describe('spreadsheet exports', () => {
     expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
   })
 
-  it('reads the [restricted] line of a Bash agnes query: no figure, and the package offered', () => {
-    const line =
-      '[restricted] [{"table":"orders","state":"no_access","card":"request","packages":[{"slug":"finance","name":"Finance"}]}]'
-    const bash = (command: string, result: string) =>
+  it('reads the [restricted] lines of a Bash agnes query: no figure, and the package offered', () => {
+    const line = (table: string) =>
+      `[restricted] [{"table":"${table}","state":"no_access","card":"request","packages":[{"slug":"finance","name":"Finance"}]}]`
+    const grid = '┏━━━┓\n┃ n ┃\n┡━━━┩\n│ 0 │\n└───┘'
+    const sql = 'agnes query "SELECT COUNT(*) AS n FROM orders"'
+    const bash = (command: string, result: unknown) =>
       lookup(result, { tool: 'Bash', args: { command } })
-    const zero = bash('agnes query "SELECT COUNT(*) AS n FROM orders"', `n\n-\n0\n${line}`)
+
+    const unrestricted = bash(sql, grid)
+    expect(answerTableOf(unrestricted)).not.toBeNull()
+
+    const zero = bash(sql, `${grid}\n${line('orders')}`)
+    expect(answerTableOf(zero)).toBeNull()
     expect(queryAccessOffersOf(zero)).toEqual([
       { slug: 'finance', name: 'Finance', tables: ['orders'] },
     ])
-    expect(queryAccessOffersOf(bash('cat notes.txt', line))).toEqual([])
-    expect(queryAccessOffersOf(bash('agnes query "SELECT 1"', '1'))).toEqual([])
-    expect(queryAccessOffersOf(bash('agnes query "SELECT 1"', '[restricted] [not json]'))).toEqual(
-      [],
+
+    const split = bash(sql, { stdout: grid, stderr: line('orders') })
+    expect(answerTableOf(split)).toBeNull()
+    expect(queryAccessOffersOf(split)).toHaveLength(1)
+
+    const several = bash(
+      'agnes describe orders',
+      `${line('orders')}\n[restricted] [not json]\n${line('budgets')}`,
     )
+    expect(queryAccessOffersOf(several)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders', 'budgets'] },
+    ])
+
+    expect(queryAccessOffersOf(bash('cat notes.txt', line('orders')))).toEqual([])
+    expect(queryAccessOffersOf(bash(sql, '[restricted] [not json]'))).toEqual([])
+  })
+
+  it('reads row_scope from the sample of an MCP describe result', () => {
+    const describeResult = {
+      schema: { table_id: 'orders' },
+      sample: {
+        rows: [],
+        row_scope: {
+          restricted_tables: [
+            {
+              table: 'orders',
+              state: 'no_access',
+              request_access_packages: [{ slug: 'finance', name: 'Finance' }],
+            },
+          ],
+        },
+      },
+    }
+    const part = lookup(describeResult, {
+      tool: 'mcp__agnes__describe',
+      args: { table_id: 'orders' },
+    })
+    expect(queryAccessOffersOf(part)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
   })
 
   it('offers one card per package with the union of restricted tables not covered by an explicit card', () => {

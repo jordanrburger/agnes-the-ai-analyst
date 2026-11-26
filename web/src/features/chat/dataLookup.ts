@@ -5,10 +5,17 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set(['query', 'artifact_query', 'c
 
 const LOOKUP_COMMAND = /^\s*agnes\s+(query|snapshot\s+query)\b/
 
-export const isBashLookup = (part: ToolPart) => {
-  const command = typeof part.args.command === 'string' ? part.args.command : ''
-  return plainToolName(part.tool) === 'Bash' && LOOKUP_COMMAND.test(command)
-}
+const SAMPLING_COMMAND = /^\s*agnes\s+describe\b/
+
+const commandOf = (part: ToolPart) =>
+  plainToolName(part.tool) === 'Bash' && typeof part.args.command === 'string'
+    ? part.args.command
+    : ''
+
+export const isBashLookup = (part: ToolPart) => LOOKUP_COMMAND.test(commandOf(part))
+
+export const isBashRowRead = (part: ToolPart) =>
+  isBashLookup(part) || SAMPLING_COMMAND.test(commandOf(part))
 
 export const isDataLookup = (part: ToolPart) =>
   LOOKUP_TOOLS.has(plainToolName(part.tool)) || isBashLookup(part)

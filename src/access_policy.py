@@ -1318,9 +1318,8 @@ def row_scope_payload(
         payload["note"] = ". ".join(sentences)
         by_card: dict[str, list[dict]] = {"request": [], "link": [], "none": []}
         for r in restricted:
-            by_card.setdefault(r.get("card") or ("request" if r.get("request_access_packages") else "none"), []).append(
-                r
-            )
+            card = r.get("card") or ("request" if r.get("request_access_packages") else "unknown")
+            by_card.setdefault(card, []).append(r)
 
         def _names(rows: list[dict]) -> str:
             return ", ".join(f"'{r['table']}'" for r in rows)
