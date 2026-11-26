@@ -2155,7 +2155,10 @@ storing. Off, every step below behaves as described in the rest of this document
    audited as `memory.proposal_decide` with `decided_as` `autopilot`. When the judge says no only because the
    statement goes beyond the person's own words (`beyond_words`), one more call (`memory_autopilot_trim`)
    shortens it to what their quoted words state, and the judge decides again: a yes stores the shortened
-   statement as an edit, with the note "Kept only what the person said."; a no rejects it. An update is judged
+   statement as an edit, with the note "Kept only what the person said."; a no rejects it. When it says no
+   because an update leaves out part of what the stored item says (`drops_stored`), one call
+   (`memory_autopilot_repair`) rewrites the update to keep the stored item plus the person's change, and the
+   judge decides again ("Kept what the stored fact already said."). An update is judged
    on what it adds or changes, not on what the stored item already says. Under the switch the proposal prompt
    also tells the improvement agent to state only what the person said (`OWN_WORDS_RULE`). It covers create,
    update and retire;

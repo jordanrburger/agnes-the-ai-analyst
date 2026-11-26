@@ -25,6 +25,7 @@ SWEEP_LIMIT = 20
 MAX_SWEEP_LIMIT = 200
 JUDGE_TIMEOUT_SECONDS = 60.0
 TRIMMED_NOTE = "Kept only what the person said."
+REPAIRED_NOTE = "Kept what the stored fact already said."
 
 
 def autopilot_on() -> bool:
@@ -198,8 +199,8 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
         return done("error", "the model gave no usable answer; the next sweep retries")
     statement = str(payload.get("statement") or "")
     edits = None
-    if verdict.beyond_words:
-        retried = _judge_trimmed(judging, proposal, target, neighbours, terms)
+    if verdict.beyond_words or verdict.drops_stored:
+        retried = _judge_trimmed(judging, proposal, target, neighbours, terms, repair_update=verdict.drops_stored)
         if retried is not None:
             verdict, edits = retried
     try:
@@ -226,13 +227,20 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
 
 
 def _judge_trimmed(
-    judging: Judging, proposal: dict[str, Any], target: dict[str, Any] | None, neighbours: list, terms: list[str]
+    judging: Judging,
+    proposal: dict[str, Any],
+    target: dict[str, Any] | None,
+    neighbours: list,
+    terms: list[str],
+    *,
+    repair_update: bool = False,
 ) -> tuple[Any, dict[str, str] | None] | None:
-    from src.corporate_memory.ai_judge import Verdict, judge, trim
+    from src.corporate_memory.ai_judge import Verdict, judge, repair, trim
     from src.repositories.improvement_proposals_pg import normalise_statement
 
     payload = proposal.get("payload") or {}
-    trimmed = trim(judging.model(), proposal, target=target, timeout_s=JUDGE_TIMEOUT_SECONDS)
+    rewrite = repair if repair_update else trim
+    trimmed = rewrite(judging.model(), proposal, target=target, timeout_s=JUDGE_TIMEOUT_SECONDS)
     if not trimmed or normalise_statement(trimmed) == normalise_statement(str(payload.get("statement") or "")):
         return None
     second = judge(
@@ -247,7 +255,8 @@ def _judge_trimmed(
         return None
     if not second.approve:
         return second, None
-    return Verdict(True, f"{TRIMMED_NOTE} {second.reason}".strip()), {"statement": trimmed}
+    note = REPAIRED_NOTE if repair_update else TRIMMED_NOTE
+    return Verdict(True, f"{note} {second.reason}".strip()), {"statement": trimmed}
 
 
 def settle_quietly(proposal_id: str, judging: Judging | None = None) -> Settled | None:

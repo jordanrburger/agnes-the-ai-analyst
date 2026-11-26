@@ -7,7 +7,7 @@
 - **With Brain autopilot on, a correction the fast path catches no longer waits for the sensitivity sweep.**
   Agnes rates that one conversation at once, so its analysis starts within about a minute instead of up to 15.
 - **With Brain autopilot on, a fact with one guessed detail is no longer lost.** When Agnes says no only because a
-  proposal adds something the person did not say, it shortens the fact to their words and decides again; admins
+  proposal adds something the person did not say, it shortens the fact to their words and decides again, and an update that would drop part of the stored fact is rewritten to keep it; admins
   can judge Agnes's earlier rejections again with `agnes admin memory autopilot run --rejected`.
 - **With Brain autopilot on, each Brain page covers one subject.** Agnes no longer fills a page with unrelated facts
   to reach three; a fact that is not on a page yet, or not in its latest wording, is given to conversations on its own.

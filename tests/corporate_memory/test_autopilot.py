@@ -95,3 +95,16 @@ def test_a_no_beyond_the_persons_words_is_flagged_and_trimmed():
     assert not parse_verdict({"approve": True, "reason": "ok", "beyond_words": True}).beyond_words
     assert trim(Fake({"statement": "ARR excludes one-off fees."}), PROPOSAL) == "ARR excludes one-off fees."
     assert trim(Fake({"statement": ""}), PROPOSAL) is None
+
+
+def test_an_update_that_drops_the_stored_fact_is_flagged_and_repaired():
+    from src.corporate_memory.ai_judge import parse_verdict, repair
+
+    assert parse_verdict(
+        {"approve": False, "reason": "drops a column", "beyond_words": False, "drops_stored": True}
+    ).drops_stored
+    update = {**PROPOSAL, "action": "update", "target_id": "mem_1"}
+    stored = {"title": "ARR", "statement": "ARR is annual recurring revenue."}
+    kept = "ARR is annual recurring revenue and excludes one-off implementation fees."
+    assert repair(Fake({"statement": kept}), update, target=stored) == kept
+    assert repair(Fake({"statement": kept}), update) is None
