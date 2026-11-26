@@ -12,6 +12,30 @@ STATUSES = [
     ("fail", r"\|\s*fail"),
     ("blocked", r"\|\s*blocked"),
 ]
+CLOSED_STATUSES = ("resolved", "not-a-bug", "duplicate")
+FINDING_FIELDS = ("id", "severity", "class", "pr", "repro_count", "title", "changed_in_diff", "evidence")
+
+
+def load_jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+
+
+def pr_ref(value: object) -> str | None:
+    if value in (None, ""):
+        return None
+    digits = re.sub(r"\D", "", str(value))
+    return f"#{digits}" if digits else str(value)
+
+
+def finding_view(finding: dict, source: str, overrides: dict[str, dict]) -> dict:
+    merged = {**finding, **{k: v for k, v in overrides.get(finding.get("id") or "", {}).items() if k != "id"}}
+    view = {k: merged.get(k) for k in FINDING_FIELDS}
+    view["pr"] = pr_ref(view["pr"])
+    view["source"] = source
+    for extra in ("status", "lead_note"):
+        if merged.get(extra):
+            view[extra] = merged[extra]
+    return view
 
 
 def instant(value: str) -> datetime:
@@ -43,7 +67,7 @@ def steps(run: Path) -> dict[str, list[dict]]:
     return found
 
 
-def charter(run: Path, cid: str) -> dict:
+def charter(run: Path, cid: str, overrides: dict[str, dict]) -> dict:
     must = run / "scope" / f"must_check_{cid}.md"
     assigned = (
         [
@@ -86,12 +110,7 @@ def charter(run: Path, cid: str) -> dict:
     unfinished = [rid for rid in assigned if rid not in rows]
     timing_path = run / cid / "timing.json"
     timing = json.loads(timing_path.read_text()) if timing_path.exists() else {}
-    findings_path = run / cid / "findings.jsonl"
-    findings = (
-        [json.loads(line) for line in findings_path.read_text().splitlines() if line.strip()]
-        if findings_path.exists()
-        else []
-    )
+    findings = load_jsonl(run / cid / "findings.jsonl")
     return {
         "rows_assigned": len(assigned),
         "rows_over_cap": over_cap,
@@ -100,14 +119,20 @@ def charter(run: Path, cid: str) -> dict:
         "blocked_by_reason": dict(blocked),
         "switched_on_parts": dict(on_parts),
         "agent_minutes": minutes(timing["start"], timing["end"]) if timing.get("start") and timing.get("end") else None,
-        "findings": [
-            {
-                k: f.get(k)
-                for k in ("id", "severity", "class", "pr", "repro_count", "title", "changed_in_diff", "evidence")
-            }
-            for f in findings
-        ],
+        "findings": [finding_view(f, cid, overrides) for f in findings],
     }
+
+
+def failure_reasons(check: dict) -> list[str]:
+    stated = check.get("reasons") or ([check["reason"]] if check.get("reason") else [])
+    if stated:
+        return stated
+    found = []
+    for field, label in (("page_errors", "page error"), ("http_5xx", "HTTP 5xx"), ("console_errors", "console error")):
+        items = check.get(field) or []
+        if items:
+            found.append(f"{len(items)} {label}(s), first: {items[0]}")
+    return found or ["failed without a recorded reason"]
 
 
 def health(run: Path, slow: float) -> dict:
@@ -130,8 +155,9 @@ def main() -> None:
     run = args.run_dir
     config = json.loads(args.config.read_text())
     scope = json.loads((run / "scope" / "summary.json").read_text())
+    overrides = {r["id"]: r for r in load_jsonl(run / "triage" / "lead.jsonl") if r.get("id")}
     charters = {
-        c["id"]: charter(run, c["id"])
+        c["id"]: charter(run, c["id"], overrides)
         for c in config["charters"]
         if (run / "scope" / f"must_check_{c['id']}.md").exists()
     }
@@ -144,9 +170,15 @@ def main() -> None:
     switched_on: Counter[str] = Counter()
     for c in charters.values():
         switched_on.update(c["switched_on_parts"])
+    lead_findings = [finding_view(f, "lead", overrides) for f in load_jsonl(run / "lead" / "findings.jsonl")]
+    findings = [f for c in charters.values() for f in c["findings"]] + lead_findings
+    known = {f["id"] for f in findings}
+    unknown_overrides = sorted(fid for fid in overrides if fid not in known)
+    closed = [f for f in findings if f.get("status") in CLOSED_STATUSES]
+    live = [f for f in findings if f.get("status") not in CLOSED_STATUSES]
     rank = {"blocker": 0, "major": 1, "minor": 2, "trivial": 3}
     confirmed = sorted(
-        (f for c in charters.values() for f in c["findings"] if (f.get("repro_count") or 0) >= 2),
+        (f for f in live if (f.get("repro_count") or 0) >= 2),
         key=lambda f: (f.get("class") != "regression", rank.get(f.get("severity") or "", 4)),
     )
     timeline = steps(run)
@@ -180,11 +212,20 @@ def main() -> None:
         "blocked_by_reason": dict(blocked),
         "switched_on_parts": dict(switched_on),
         "findings_confirmed": confirmed,
-        "findings_unconfirmed": [
-            f for c in charters.values() for f in c["findings"] if (f.get("repro_count") or 0) < 2
-        ],
+        "findings_unconfirmed": [f for f in live if (f.get("repro_count") or 0) < 2],
+        "findings_closed": closed,
+        "findings_lead": lead_findings,
         "agent_minutes": round(sum(c["agent_minutes"] or 0 for c in charters.values()), 1),
         "scripted_checks": dict(Counter(r["result"] for r in checks)),
+        "scripted_check_failures": [
+            {
+                "check": r["check"],
+                "where": " ".join(str(r[k]) for k in ("persona", "path") if r.get(k)),
+                "reasons": failure_reasons(r),
+            }
+            for r in checks
+            if r.get("result") == "fail"
+        ],
         "health": health(run, config["health_slow_seconds"]),
         "steps": timeline,
         "charters": charters,
@@ -193,10 +234,15 @@ def main() -> None:
     (run / "triage" / "summary.json").write_text(json.dumps(summary, indent=1))
     r = summary["rows"]
     late = summary["minutes_to_verdict"] is not None and summary["minutes_to_verdict"] > config["window_minutes"]
-    print(
-        f"minutes to verdict: {summary['minutes_to_verdict']} of {config['window_minutes']}"
-        + (" (LATE: give the reason in the report)" if late else "")
-    )
+    if summary["minutes_to_verdict"] is None:
+        print(
+            "minutes to verdict: not measured yet (log the timed_window start and the verdict point, then run this again)"
+        )
+    else:
+        print(
+            f"minutes to verdict: {summary['minutes_to_verdict']} of {config['window_minutes']}"
+            + (" (LATE: give the reason in the report)" if late else "")
+        )
     print(
         f"rows: {r['in_scope']} in scope, {r['with_verdict']} with a verdict ({r['pass']} pass, {r['fail']} fail), "
         f"{r['blocked']} blocked, {r['over_cap']} over cap, {r['deferred_time']} deferred for time, {r['unfinished']} unfinished, {r['unknown']} unreadable"
@@ -204,8 +250,19 @@ def main() -> None:
     print("blocked by reason:", json.dumps(summary["blocked_by_reason"]))
     print("switched-on parts behind an off switch:", json.dumps(summary["switched_on_parts"]))
     for f in confirmed:
-        print("confirmed:", f.get("id"), f.get("severity"), f.get("class"), f.get("pr"), "-", f.get("title"))
-    print("unconfirmed findings:", len(summary["findings_unconfirmed"]))
+        print("confirmed:", f.get("id"), f.get("severity"), f.get("class"), f.get("pr") or "-", "-", f.get("title"))
+    print(
+        "unconfirmed findings:",
+        " ".join([str(len(summary["findings_unconfirmed"]))] + [f["id"] for f in summary["findings_unconfirmed"]]),
+    )
+    if closed:
+        print("closed by the lead:", " ".join(f"{f['id']} ({f['status']})" for f in closed))
+    for fid in unknown_overrides:
+        print(f"warning: triage/lead.jsonl overrides {fid}, which no findings.jsonl has")
+    for r in summary["scripted_check_failures"]:
+        print(
+            "scripted check failed:", " ".join(x for x in (r["check"], r["where"]) if x), "-", "; ".join(r["reasons"])
+        )
     print(
         "agent-minutes:",
         summary["agent_minutes"],
