@@ -589,7 +589,7 @@ def _session_start_context(workspace: Path) -> Optional[str]:
     ]
     for step in problems:
         rejected = " (the server rejected the sign-in)" if _is_auth_failure(step) else ""
-        now = " (the stored token, checked now)" if step.get("live") else ""
+        now = " (checked now)" if step.get("live") else ""
         lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}{now}")
     if auth:
         if sa_hint:
