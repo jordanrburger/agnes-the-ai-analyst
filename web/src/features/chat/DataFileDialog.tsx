@@ -26,7 +26,7 @@ export const DataFileDialog = ({
   const blocked = !file
     ? 'Choose a file first.'
     : legacyExcel
-      ? "Old .xls files can't be saved as a table. Save it as .xlsx or .csv, or untick Save as queryable table."
+      ? "Old .xls files can't be queried. Save it as .xlsx or .csv, or untick Query it like a table."
       : undefined
 
   const submit = async () => {
@@ -41,7 +41,7 @@ export const DataFileDialog = ({
       )
       if (!result) return
       if (register && !result.table_name) {
-        toast.warning(result.hint || 'File uploaded, but it could not be registered as a table.', {
+        toast.warning(result.hint || 'File uploaded, but it could not be set up for querying.', {
           timeout: 9000,
         })
       } else {
@@ -58,14 +58,14 @@ export const DataFileDialog = ({
   return (
     <DialogShell
       open
-      title="Add data as a table"
+      title="Add a spreadsheet to query"
       onDismiss={onClose}
       error={error}
       body={
         <>
           <p>
-            Add a CSV, Parquet or Excel file as a table {brand} can query in this conversation. Only
-            you and this conversation see it. Max 20 MB.
+            Add a CSV, Parquet or Excel file that {brand} can query like a table in this conversation.
+            Only you and this conversation see it. Max 20 MB.
           </p>
           <p>Already uploaded it in another chat? Use + › From another chat instead.</p>
         </>
@@ -105,7 +105,7 @@ export const DataFileDialog = ({
         onCheckedChange={(on) => setRegister(on === true)}
         description="Untick to just attach the file."
       >
-        Save as queryable table
+        Query it like a table
       </Checkbox>
       {register && (
         <FormGroup>
