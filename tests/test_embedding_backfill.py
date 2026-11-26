@@ -97,12 +97,13 @@ def cgroup(monkeypatch, tmp_path):
     monkeypatch.setattr(embeddings, "_CGROUP_CPU_STAT", files["cpu.stat"])
     monkeypatch.setattr(embeddings, "_CGROUP_CPU_MAX", files["cpu.max"])
     monkeypatch.setattr(embeddings, "_pace", {"percent": 0, "periods": 0, "throttled": 0})
-    settings: dict[str, int] = {}
-    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: settings.get(keys[-1], default))
+    settings: dict[tuple[str, ...], int] = {}
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: settings.get(keys, default))
 
     def configure(*, cpus: int = 2, floor: int = 25, ceiling: int = 25) -> None:
         files["cpu.max"].write_text(f"{cpus * 100000} 100000\n")
-        settings.update(background_cpu_percent=floor, background_cpu_percent_max=ceiling)
+        settings[("search", "embeddings", "background_cpu_percent")] = floor
+        settings[("search", "embeddings", "background_cpu_percent_max")] = ceiling
 
     def sample(waiting: float = 0.0, periods: int = 100, throttled: int = 0) -> None:
         files["cpu.pressure"].write_text(
