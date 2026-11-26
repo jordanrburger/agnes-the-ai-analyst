@@ -619,15 +619,19 @@ cases JSON. Set `acceptance.candidate` to B or C and give every category a
 `margin` and `minimum_accuracy` in `acceptance.categories`.
 
 Run `python -m scripts.eval.search_pilot_parity --help` for the file contract.
-The selected candidate must meet the minimum gold accuracy and the paired
-confidence bound separately by language, category and operation. The report
-includes accuracy and case counts per reader. Refusals form their own groups.
+The selected candidate must meet the minimum gold accuracy for each
+language, category and operation group and for each reader in that group.
+The paired confidence bound uses the full group. Refusals form their own
+groups. Answers beyond the locked protocol deadline count as timeouts.
+Supply measured answer time for the selected candidate and the reference
+Graph run. Their returned answers need timing evidence for acceptance.
+
 Older locks support diagnostic scoring with `--candidate` and `--margin`.
-Formal acceptance requires locked thresholds. An observed unauthorized reference
-blocks the gate. An exact answer without coverage also blocks the gate when
-reported by the reference Graph run or the selected candidate. Exact answers
-require complete record sets, exact sums or joined records with evidence
-from both sides.
+Formal acceptance requires locked thresholds. An observed unauthorized
+reference blocks the gate. An exact answer without coverage also blocks
+the gate when reported by the reference Graph run or the selected candidate.
+Exact answers require complete record sets, exact sums or joined records
+with evidence from both sides.
 
 ### Replacing a managed Collection
 

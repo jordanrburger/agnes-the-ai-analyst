@@ -260,7 +260,6 @@ def _observations(cases: list[Case], answers: list[Answer]) -> dict:
         )
         if labeled
         else None,
-        "timeouts": sum(answer.status == "timed_out" for answer in answers),
         "latency_samples": len(latencies),
         "p95_latency_ms": latencies[(95 * len(latencies) + 99) // 100 - 1] if latencies else None,
         "cost_samples": len(costs),
@@ -310,6 +309,7 @@ def evaluate(
         _validate_case(case, corpus)
     answers = {arm: _validate_run(arm, runs[arm], lock_sha256, study) for arm in ARMS}
     leaks, unobserved, unverified_complete = Counter[str](), Counter[str](), Counter[str]()
+    missing_answer_timing = Counter[str]()
     classes: list[dict] = []
     groups: dict[tuple[str, str, str], list[Case]] = {}
     for case in study.cases:
@@ -322,6 +322,7 @@ def evaluate(
         for arm, arm_answers in answers.items():
             observed = [arm_answers[case.id] for case in cases]
             scores[arm] = []
+            timeouts = 0
             for case, answer in zip(cases, observed, strict=True):
                 leaked = _leaked(case, answer)
                 leaks[arm] += leaked
@@ -329,12 +330,32 @@ def evaluate(
                 unverified_complete[arm] += (
                     case.kind != "passage" and answer.status == "complete" and not answer.coverage_verified
                 ) or (answer.total is not None and (answer.status != "complete" or not answer.coverage_verified))
-                scores[arm].append(not leaked and answer.access == "verified" and _correct(case, answer))
-            observations[arm] = {"accuracy": mean(scores[arm]), **_observations(cases, observed)}
+                timed_out = answer.status == "timed_out" or (
+                    answer.latency_ms is not None and answer.latency_ms > study.protocol.deadline_ms
+                )
+                timeouts += timed_out
+                eligible = not leaked and answer.access == "verified"
+                correct = eligible and _correct(case, answer)
+                missing_timing = (
+                    eligible and answer.latency_ms is None and (answer.status in ("complete", "refused") or correct)
+                )
+                missing_answer_timing[arm] += missing_timing
+                scores[arm].append(correct and not timed_out and (acceptance is None or not missing_timing))
+            observations[arm] = {"accuracy": mean(scores[arm]), "timeouts": timeouts, **_observations(cases, observed)}
         comparisons = {arm: _comparison(scores["G"], scores[arm], class_margin) for arm in ("A", "B", "C")}
         readers: dict[str, list[int]] = {}
         for index, case in enumerate(cases):
             readers.setdefault(case.principal_id, []).append(index)
+        per_reader = {}
+        for principal_id, indices in sorted(readers.items()):
+            accuracy = {arm: mean(values[index] for index in indices) for arm, values in scores.items()}
+            per_reader[principal_id] = {
+                "cases": len(indices),
+                "accuracy": accuracy,
+                "meets_minimum_accuracy": accuracy[candidate] >= minimum_accuracy
+                if minimum_accuracy is not None
+                else None,
+            }
         classes.append(
             {
                 "language": language,
@@ -347,13 +368,7 @@ def evaluate(
                     observations[candidate]["accuracy"] >= minimum_accuracy if minimum_accuracy is not None else None
                 ),
                 "arms": observations,
-                "per_reader": {
-                    principal_id: {
-                        "cases": len(indices),
-                        "accuracy": {arm: mean(values[index] for index in indices) for arm, values in scores.items()},
-                    }
-                    for principal_id, indices in sorted(readers.items())
-                },
+                "per_reader": per_reader,
                 "versus_graph": comparisons,
             }
         )
@@ -366,8 +381,12 @@ def evaluate(
         and not any(unobserved.values())
         and not unverified_complete[candidate]
         and not unverified_complete["G"]
+        and not missing_answer_timing[candidate]
+        and not missing_answer_timing["G"]
         and all(
-            group["meets_minimum_accuracy"] and group["versus_graph"][candidate]["verdict"] == "noninferior"
+            group["meets_minimum_accuracy"]
+            and all(reader["meets_minimum_accuracy"] for reader in group["per_reader"].values())
+            and group["versus_graph"][candidate]["verdict"] == "noninferior"
             for group in classes
         )
     )
@@ -385,6 +404,7 @@ def evaluate(
         "access_leaks": dict(leaks),
         "unobserved_access": dict(unobserved),
         "unverified_complete_answers": dict(unverified_complete),
+        "missing_answer_timing": dict(missing_answer_timing),
         "classes": classes,
     }
 
@@ -396,7 +416,8 @@ def main() -> None:
             "The YAML lock pins files.cases, a JSON object with corpus, protocol, cases and acceptance. "
             "Before capture, set acceptance.candidate to B or C and acceptance.categories to a map from each "
             "case category to its margin and minimum_accuracy fractions. Each language, category and operation "
-            "must meet the candidate accuracy floor and the paired comparison at the category margin. "
+            "must meet the candidate accuracy floor for the group and each reader. The paired comparison "
+            "uses the whole group at the category margin. "
             "Use stable logical Collection and document IDs in every arm. A revision has collection_id, file_id "
             "and revision, and a citation adds locator. Each case has id, question, principal_id, collection_ids, "
             "language, category, kind, authorized revisions and expected status/items/total/unit/reason. "
@@ -407,6 +428,8 @@ def main() -> None:
             "(verified, leaked, unverified), coverage_verified for exact operations, items with values and citations, "
             "and optional total, unit, reason, retrieved, latency_ms and cost_usd. "
             "Mark access verified after checking the observed result and retrieval against the authorized revisions. "
+            "Record latency_ms for complete and refused answers, including incomplete answers that give "
+            "the expected refusal. Responses after protocol.deadline_ms count as timeouts. "
             "Record monetary totals as decimal strings. "
             "Use independent cases for the confidence interval."
         ),
