@@ -37,6 +37,12 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
+A group name is at most 120 characters and must differ from every other
+group's name by more than letter case: with `Finance` or the built-in
+**Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
+rename. Groups that already share a name apart from case keep working and can
+be renamed apart.
+
 When owned groups are enabled, groups owned by service accounts appear under
 **Service-managed** in the [Access](/admin/access) group list. Open a group
 there to review its members and grants.

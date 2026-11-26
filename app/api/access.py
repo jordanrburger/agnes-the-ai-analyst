@@ -26,6 +26,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.group_names import GROUP_NAME_MAX_LENGTH, find_name_clash, name_clash_message
 from app.auth.read_scope import get_management_scope, get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -787,7 +788,7 @@ class GroupResponse(BaseModel):
 
 
 class CreateGroupRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=GROUP_NAME_MAX_LENGTH)
     description: str | None = None
     owned: bool = Field(False, description="You own the group: only you change it; other admins must confirm a change.")
 
@@ -946,6 +947,12 @@ def _reject_reserved_name(name: str) -> None:
         raise HTTPException(status_code=409, detail=f"The name {name.strip()!r} is reserved for the super admin group")
 
 
+def _reject_taken_name(name: str, exclude_id: str | None = None) -> None:
+    clash = find_name_clash(name, exclude_id)
+    if clash:
+        raise HTTPException(status_code=409, detail=name_clash_message(name, clash))
+
+
 @router.get("/groups", response_model=list[GroupResponse])
 def list_groups(
     user: dict = Depends(require_admin),
@@ -1094,8 +1101,7 @@ async def create_group(
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
     repo = user_groups_repo()
-    if repo.get_by_name(name):
-        raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+    _reject_taken_name(name)
     if payload.owned:
         _require_owned_groups()
         try:
@@ -1162,10 +1168,13 @@ async def update_group(
         # below is the backstop for the race between check and write.
         new_name = updates.get("name")
         if new_name:
+            if len(new_name) > GROUP_NAME_MAX_LENGTH:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Group name must be at most {GROUP_NAME_MAX_LENGTH} characters",
+                )
             _reject_reserved_name(new_name)
-            clash = repo.get_by_name(new_name)
-            if clash and clash["id"] != group_id:
-                raise HTTPException(status_code=409, detail=f"Group {new_name!r} already exists")
+            _reject_taken_name(new_name, exclude_id=group_id)
         try:
             repo.update(group_id, **updates)
         except SystemGroupProtected:
