@@ -197,3 +197,22 @@ def test_an_unanswered_ask_closes_after_two_weeks(lab, monkeypatch):
     assert [r["outcome"] for r in asks] == ["closed"]
     told = _one(lab, "SELECT body FROM notifications WHERE user_id = 'anna' AND kind = 'decision_offer_answered'")
     assert ["two weeks" in r["body"] for r in told] == [True]
+
+
+def test_conflict_answers_combine_into_one_tally(lab):
+    from src.company_decisions import offers
+    from src.repositories import decision_offers_repo
+
+    repo = decision_offers_repo()
+    for user_id, reading, key in (
+        ("ben", "A", "conflict:p1:old"),
+        ("ben", "B", "conflict:p1:new"),
+        ("cara", "A", "conflict:p1:new"),
+    ):
+        row = repo.record(item_key=key, item_kind="two_answers", subject="s", user_id=user_id, surface="link")
+        repo.settle(row["id"], user_id=user_id, outcome="answered", reading=reading, result_ref="drq_1")
+    context = offers._with_tally("Decide which holds.", "drq_1", "conflict:p1:new", _user("anna"), "B")
+    again = offers._with_tally(context, "drq_1", "conflict:p1:new", _user("anna"), "B")
+    assert again == context
+    assert context.startswith("Decide which holds.")
+    assert context.endswith("A (1): Cara\nB (2): Ben, Anna")

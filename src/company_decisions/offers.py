@@ -518,7 +518,9 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
             requests = decision_requests_repo()
             try:
                 requests.vote(str(conflict["id"]), str(user["id"]), "web")
-                context = _with_tally(str(conflict.get("context") or ""), str(conflict["id"]), user, chosen.label)
+                context = _with_tally(
+                    str(conflict.get("context") or ""), str(conflict["id"]), item.key, user, chosen.label
+                )
                 requests.update_text(str(conflict["id"]), {"context": context[:CONTEXT_MAX]})
             except RequestStateError:
                 logger.warning("decision-offer: answer on %s not recorded", conflict["id"], exc_info=True)
@@ -534,19 +536,19 @@ TALLY = "\n\nAnswers in conversations with Agnes:"
 TALLY_NAMES = 8
 
 
-def _with_tally(context: str, request_id: str, user: Mapping[str, Any], label: str) -> str:
+def _with_tally(context: str, request_id: str, item_key: str, user: Mapping[str, Any], label: str) -> str:
     from src.repositories import users_repo
 
     users = users_repo()
+    latest: dict[str, str] = {}
+    for row in decision_offers_repo().answers_for(request_id, item_key):
+        if row.get("reading"):
+            latest[str(row["user_id"])] = str(row["reading"])
+    latest[str(user["id"])] = label
     by_label: dict[str, list[str]] = {}
-    answers = [*decision_offers_repo().answers_for(request_id), {"user_id": str(user["id"]), "reading": label}]
-    seen: set[str] = set()
-    for row in answers:
-        if row["user_id"] in seen or not row.get("reading"):
-            continue
-        seen.add(row["user_id"])
-        found = users.get_by_id(row["user_id"]) or {}
-        by_label.setdefault(str(row["reading"]), []).append(str(found.get("name") or found.get("email") or "Someone"))
+    for user_id, reading in latest.items():
+        found = users.get_by_id(user_id) or {}
+        by_label.setdefault(reading, []).append(str(found.get("name") or found.get("email") or "Someone"))
     lines = []
     for reading, names in sorted(by_label.items()):
         shown = ", ".join(names[:TALLY_NAMES])
