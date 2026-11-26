@@ -106,11 +106,12 @@ class SharedDispatch:
         if kept is _NOT_SHARED:
             self._drop(key, pending)
             return result
-        with self._lock:
-            self._waiting.pop(key, None)
         if not self._reserve(kept[1]):
             self._forget(key, pending)
         pending.set_result((kept[0], fetched_at))
+        with self._lock:
+            if self._calls.get(key) is pending:
+                self._waiting.pop(key, None)
         return result
 
     def _keep(self, key: str, result: Any) -> Any:
