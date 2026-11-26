@@ -499,8 +499,9 @@ auth:
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
 #                          # applies and the tighter of the two wins.
 #   max_concurrent: 8      # in-flight LLM calls per corpus. On Postgres the
-#                          # analyst corpus also uses at most a third of the
-#                          # database connection pool; DuckDB walks it serially
+#                          # analyst corpus runs at most a third of the API
+#                          # process's connection pool in workers (each may
+#                          # hold two connections); DuckDB walks it serially
 #   sensitivity:
 #     enabled: false
 #     provider: builtin

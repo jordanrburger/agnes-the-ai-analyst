@@ -219,10 +219,13 @@ def _analyst_workers() -> int:
     cfg = get_session_analysis_config()
     if cfg is None or not use_pg():
         return 1
+    configured = int(cfg["max_concurrent"])
     pool = get_engine().pool
+    overflow = int(getattr(pool, "_max_overflow", 0) or 0)
+    if overflow < 0:
+        return max(1, configured)
     size = pool.size() if hasattr(pool, "size") else 0
-    capacity = size + max(int(getattr(pool, "_max_overflow", 0) or 0), 0)
-    return max(1, min(int(cfg["max_concurrent"]), capacity // 3))
+    return max(1, min(configured, (size + overflow) // 3))
 
 
 def run_facets_tick(
