@@ -100,6 +100,18 @@ export const documentLinks = (documents: readonly FoundDocument[]) =>
 const chosenFileLabel = (document: FoundDocument) =>
   [document.collection, document.folder, document.name].filter(Boolean).join(' › ')
 
+const FILE_RECORD_MAX = 300
+
+const chosenFileRecord = (document: FoundDocument) => {
+  const full = chosenFileLabel(document)
+  if (full.length <= FILE_RECORD_MAX) return full
+  const short = [document.collection, '…', document.name].filter(Boolean).join(' › ')
+  if (short.length <= FILE_RECORD_MAX) return short
+  return Array.from(document.name)
+    .slice(0, FILE_RECORD_MAX / 2)
+    .join('')
+}
+
 const SEPARATOR = ' · '
 
 const withinLimit = (labels: readonly string[]) => {
@@ -138,7 +150,7 @@ export const askAboutFilesInChat = (documents: readonly FoundDocument[]) =>
     {
       kind: 'documents',
       title: chosenFilesContext(documents).title,
-      files: documents.map(chosenFileLabel),
+      files: documents.map(chosenFileRecord),
     },
     false,
     null,

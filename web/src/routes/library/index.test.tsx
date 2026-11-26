@@ -141,6 +141,16 @@ beforeEach(() => {
         total: 1,
         hidden: 0,
       })
+    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'the and')
+      return json(
+        { detail: { error: 'search_query_too_broad', reason: 'no_usable_term', hint: '' } },
+        422,
+      )
+    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid')
+      return json({
+        results: [{ file_id: 'cf9', filename: 'orchid.pdf', matched_on: 'filename' }],
+        searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
+      })
     if (url.pathname === '/api/collections/search')
       return json({
         results: [
@@ -387,6 +397,23 @@ describe('Library page', () => {
       'href',
       'https://example.com/finance-policy',
     )
+  })
+
+  it('keeps files that matched only by name out of the inside-files results', async () => {
+    mount('/library?q=orchid')
+    expect(
+      await screen.findByText(/No file you can open mentions/, {}, { timeout: 5000 }),
+    ).toBeInTheDocument()
+    const found = screen.getByRole('region', { name: 'Found inside files' })
+    expect(within(found).queryByText('orchid.pdf')).not.toBeInTheDocument()
+  })
+
+  it('asks for a more specific word when the search had none to use', async () => {
+    mount('/library?q=the%20and')
+    await waitFor(() => expect(screen.getByText(/more specific word/)).toBeInTheDocument(), {
+      timeout: 5000,
+    })
+    expect(screen.queryByText(/No file you can open mentions/)).not.toBeInTheDocument()
   })
 
   it('arrives on a section and highlights a new row', async () => {

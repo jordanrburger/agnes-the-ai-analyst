@@ -150,21 +150,18 @@ export function IndexSection<T>({
       }
     : undefined
   const footerNode = belowTable ? (
-    <>
-      <StateView
-        state="nothing_found"
-        message={nothingFound}
-        action={
-          onClear || nothingFoundActions ? (
-            <>
-              {stateAction('nothing_found', undefined, onClear)}
-              {nothingFoundActions}
-            </>
-          ) : undefined
-        }
-      />
-      {'keepFooter' in body && body.keepFooter ? body.footer : null}
-    </>
+    <StateView
+      state="nothing_found"
+      message={nothingFound}
+      action={
+        onClear || nothingFoundActions ? (
+          <>
+            {stateAction('nothing_found', undefined, onClear)}
+            {nothingFoundActions}
+          </>
+        ) : undefined
+      }
+    />
   ) : (
     body.footer
   )

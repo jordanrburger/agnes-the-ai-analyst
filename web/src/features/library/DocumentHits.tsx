@@ -12,10 +12,23 @@ const fileDetails = (document: FoundDocument) =>
     ? `/library/${encodeURIComponent(document.collectionSlug)}/f/${encodeURIComponent(document.fileId)}`
     : null
 
-const MIN_TERM = 2
 const QUERY_MAX = 2000
 const WAIT_MS = 350
 const SHOWN_HITS = 20
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const needsRephrasing = (response: DocumentSearchResponse) =>
+  !response.ok &&
+  isRecord(response.detail) &&
+  isRecord(response.detail.detail) &&
+  response.detail.detail.reason === 'no_usable_term'
+
+const withoutResults = (response: DocumentSearchResponse): DocumentSearchResponse =>
+  response.ok && isRecord(response.value)
+    ? { ...response, value: { ...response.value, results: [] } }
+    : response
 
 const useSettled = (value: string) => {
   const [settled, setSettled] = useState(value)
@@ -30,6 +43,7 @@ export const searchDocuments = async (
   api: ApiClient,
   q: string,
   collectionId: string | undefined,
+  signal?: AbortSignal,
 ): Promise<DocumentSearchResponse> => {
   try {
     const value = await unwrap(
@@ -37,10 +51,12 @@ export const searchDocuments = async (
         params: {
           query: { q, k: SHOWN_HITS, ...(collectionId ? { corpus_id: collectionId } : {}) },
         },
+        signal,
       }),
     )
     return { ok: true, value }
   } catch (error) {
+    if (signal?.aborted) throw error
     if (error instanceof ApiError) return { ok: false, status: error.status, detail: error.body }
     return { ok: false, status: 0, detail: String(error) }
   }
@@ -55,8 +71,9 @@ export const DocumentHits = ({
   hidden,
   detailsHref,
   showCollection = false,
+  minTerm = 2,
 }: {
-  search: (q: string) => Promise<DocumentSearchResponse>
+  search: (q: string, signal: AbortSignal) => Promise<DocumentSearchResponse>
   q: string
   title: string
   emptyText: string
@@ -64,30 +81,30 @@ export const DocumentHits = ({
   hidden?: ReadonlySet<string>
   detailsHref?: (document: FoundDocument) => string | null
   showCollection?: boolean
+  minTerm?: number
 }) => {
   const term = useSettled(q.trim())
   const tooLong = Array.from(term).length > QUERY_MAX
   const query = useQuery({
     queryKey: ['documents-search', collectionId ?? 'all', term],
-    queryFn: () => runSearch(term),
-    enabled: term.length >= MIN_TERM && !tooLong,
+    queryFn: ({ signal }) => runSearch(term, signal),
+    enabled: term.length >= minTerm && !tooLong,
     retry: false,
     staleTime: 5_000,
     meta: { errorShownInline: true },
   })
   const search = useMemo(() => {
     if (!query.data) return null
-    const found = documentSearchFromResponse(
-      { query: term, ...(collectionId ? { collection_id: collectionId } : {}) },
-      query.data,
-    )
-    if (!found || found.outcome || !hidden) return found
+    const args = { query: term, ...(collectionId ? { collection_id: collectionId } : {}) }
+    const found = documentSearchFromResponse(args, query.data)
+    if (!found || found.outcome) return found
     const documents = found.documents.filter(
-      (document) => !document.nameOnly && !hidden.has(document.fileId),
+      (document) => !document.nameOnly && !hidden?.has(document.fileId),
     )
-    return documents.length > 0 ? { ...found, documents } : null
+    if (documents.length > 0) return { ...found, documents }
+    return documentSearchFromResponse(args, withoutResults(query.data))
   }, [query.data, term, collectionId, hidden])
-  if (term.length < MIN_TERM) return null
+  if (term.length < minTerm) return null
   return (
     <section aria-label={title} className="tw:mt-4 tw:flex tw:flex-col tw:gap-2">
       <h3 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h3>
@@ -98,6 +115,10 @@ export const DocumentHits = ({
           </p>
         ) : query.isPending || q.trim() !== term ? (
           <StateView state="loading" message="Searching inside files…" />
+        ) : query.data && needsRephrasing(query.data) ? (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            Add a more specific word to look inside files.
+          </p>
         ) : search && search.outcome?.kind !== 'no_match' ? (
           <DocumentResults
             search={search}

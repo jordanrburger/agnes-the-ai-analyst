@@ -272,11 +272,12 @@ export const FilesBody = ({
       )}
       {q && (
         <DocumentHits
-          search={(term) => client.searchDocuments(page.id, term)}
+          search={(term, signal) => client.searchDocuments(page.id, term, signal)}
           q={q}
           title="Found inside other files"
           emptyText={`No other file mentions “${q}”.`}
           collectionId={page.id}
+          minTerm={1}
           hidden={new Set(page.files.map((file) => file.id))}
           detailsHref={(document) =>
             document.fileId ? fileHref(page.slug, document.fileId) : null

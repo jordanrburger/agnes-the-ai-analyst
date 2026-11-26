@@ -157,7 +157,6 @@ export interface IndexBodyProps<T> {
   actionsColumn?: ActionsColumn
   /** Rendered inside `.data-table-wrap`, after the table. */
   footer?: ReactNode
-  keepFooter?: boolean
   /** `'cards'` renders each row as `card(row)` in a fluid grid instead of the
       table. Function-form `rowActions` render in the card's footer. Quiet
       `rowActions` go to a card that declares its second parameter, as

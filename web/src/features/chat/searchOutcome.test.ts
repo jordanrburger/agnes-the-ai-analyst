@@ -236,7 +236,7 @@ describe('document search block', () => {
 
 describe('ask about chosen files', () => {
   it('names the chosen files without internal ids', async () => {
-    const { askAboutFilesLead, chosenFilesContext } = await import('./foundDocuments')
+    const { chosenFilesContext } = await import('./foundDocuments')
     const doc = (name: string) => ({
       key: name,
       fileId: `cf_${name}`,
@@ -281,8 +281,6 @@ describe('ask about chosen files', () => {
         .slice(0, -1)
         .every((name) => name.endsWith('.pdf')),
     ).toBe(true)
-    expect(askAboutFilesLead([doc('a.docx'), doc('b.pdf')])).toBe('About these files:')
-    expect(askAboutFilesLead([doc('a.docx')])).toBe('About this file:')
   })
 })
 

@@ -76,7 +76,8 @@ export const collectionApi = (api: ApiClient) => ({
   },
   upload: (id: string, files: File[], folder?: string) =>
     libraryApi(api).uploadFiles(id, files, folder),
-  searchDocuments: (corpusId: string, q: string) => searchDocuments(api, q, corpusId),
+  searchDocuments: (corpusId: string, q: string, signal?: AbortSignal) =>
+    searchDocuments(api, q, corpusId, signal),
   startReindex: (
     id: string,
     target: { link: string } | { path: string },

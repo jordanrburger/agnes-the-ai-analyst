@@ -917,11 +917,10 @@ export function useLibraryPage({
       collapsed,
       onCollapsedChange: setCollapsed,
       ...(viewUnshared ? { emptyAction: null } : {}),
-      keepFooter: insideFilesOn,
       footer: insideFilesOn ? (
         <>
           <DocumentHits
-            search={(q) => searchDocuments(api, q, undefined)}
+            search={(q, signal) => searchDocuments(api, q, undefined, signal)}
             q={term}
             title="Found inside files"
             emptyText={`No file you can open mentions “${term.trim()}” inside.`}
