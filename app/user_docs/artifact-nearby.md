@@ -11,6 +11,25 @@ Before you write something new, or when you want to link related work, ask
 an artifact with every other artifact you can open and lists the closest
 ones, with the sections that matched.
 
+## See nearby artifacts on the artifact page
+
+Open the artifact's page and unfold **Nearby artifacts**, under the Knowledge
+map (in the Connections view when the artifact page has views). The list
+loads when you unfold it and shows the five closest artifacts. Each one shows:
+
+- its title, which opens it in the reader: the page that matched, or the main
+  document. Without a reader address it opens the artifact's page instead;
+- "Covers N%": how much of your artifact it covers;
+- the strongest match, your heading and theirs, and the terms both share;
+- **Related** when the two are already joined by a link or a related link;
+- **Why it matches**, which unfolds every matching pair of sections, your
+  heading first, then theirs with the start of their text.
+
+If you can edit the artifact, **Add to related** adds the result as a related
+artifact; the Knowledge map and the list update right away. When nothing is
+close enough, or the artifact is not indexed yet, the list says why. The
+section is not shown where nearby artifacts are turned off.
+
 ## Ask for nearby artifacts
 
 In a terminal:
