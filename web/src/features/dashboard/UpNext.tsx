@@ -1100,7 +1100,7 @@ export function WhatsNext({
             )}
             {startLane && (
               <div className="whats-next__lane" data-lane="start">
-                <p className="whats-next__head">Put an agent to work</p>
+                <h3 className="whats-next__head">Put an agent to work</h3>
                 <p className="whats-next__quiet">
                   Agents check your data on a schedule and report back here, so Home fills in on its
                   own.
@@ -1122,8 +1122,8 @@ export const TOOLS_SHOWN = 5
 
 function ToolHead({ group, count }: { group: DayGroup; count?: number }) {
   return (
-    <p className="workspace-area__head">
-      <span className="tools-group__name">
+    <div className="workspace-area__head">
+      <h3 className="workspace-area__title tools-group__name">
         <McpIcon
           slug={group.source.slug}
           name={group.source.name}
@@ -1132,13 +1132,13 @@ function ToolHead({ group, count }: { group: DayGroup; count?: number }) {
         />
         {group.source.name}
         {count ? <span className="workspace-area__count">{formatNumber(count)}</span> : null}
-      </span>
+      </h3>
       {group.state === 'ready' && group.more && (
         <AppLink className="workspace-area__link" href={group.more} external>
           Open in {group.source.name}
         </AppLink>
       )}
-    </p>
+    </div>
   )
 }
 
@@ -1239,14 +1239,14 @@ export function WorkspaceSection() {
                   const all = ordered.filter((item) => workspaceArea(item) === area).length
                   return (
                     <div key={area} className="workspace-area">
-                      <p className="workspace-area__head">
-                        <span>
+                      <div className="workspace-area__head">
+                        <h3 className="workspace-area__title">
                           {title} <span className="workspace-area__count">{formatNumber(all)}</span>
-                        </span>
+                        </h3>
                         <AppLink className="workspace-area__link" href={href}>
                           Open in Admin
                         </AppLink>
-                      </p>
+                      </div>
                       {rows(items, title, onPage)}
                     </div>
                   )

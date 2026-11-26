@@ -1,6 +1,11 @@
 import type { components } from '../../api/schema'
 import { keepAcronyms } from '../../patterns'
-import { TASK_WAITED_END, TASK_WAITING_END, type StatusTone } from '../../patterns/statusWords'
+import {
+  STATUS_WORDS,
+  TASK_WAITED_END,
+  TASK_WAITING_END,
+  type StatusTone,
+} from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import { humanRunMessage } from '../dashboard/model'
@@ -141,14 +146,15 @@ export function buildDigest(
     if (!bucket) continue
     counts[bucket] += 1
     const agent = byAgent.get(run.agent_id)
+    const stuck = bucket === 'running' && run.status === 'running' && Boolean(agent?.stuck)
     lines.push({
       key: run.id,
       run,
       agent,
       name: keepAcronyms(agent?.name ?? 'An agent'),
       bucket,
-      tone: BUCKET_TONE[bucket],
-      detail: detailOf(run, bucket),
+      tone: stuck ? 'stuck' : BUCKET_TONE[bucket],
+      detail: stuck ? STATUS_WORDS.stuck : detailOf(run, bucket),
       href: runTarget(run, agent, defaultOpensHere),
       fix: runFix(run, agent, bySchedule),
     })
