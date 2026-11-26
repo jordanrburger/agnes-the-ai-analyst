@@ -185,6 +185,12 @@ describe('What waits on you', () => {
     expect(triage({ needs, now }).workspace.map((item) => item.id)).toEqual(['queue'])
   })
 
+  it('keeps an admin-only fix in Ask an admin even when Done for you shows the run', () => {
+    const needs = group('agent', [agent('cap', 'See why', { failed: true, adminFix: true })])
+    const tiers = triage({ needs, now, isAdmin: false, inDone: new Set(['cap']) })
+    expect(tiers.adminWait.map((item) => item.id)).toEqual(['cap'])
+  })
+
   it('asks an admin only for fixes a member cannot make', () => {
     expect(adminOnly(agent('a', 'See why', { adminFix: true }), false)).toBe(true)
     expect(adminOnly(agent('a', 'See why', { adminFix: true }), true)).toBe(false)

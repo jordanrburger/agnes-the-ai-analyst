@@ -179,6 +179,7 @@ export function triage({
 }): Record<Tier | 'adminWait', DayItem[]> {
   const elsewhere = (item: DayItem) =>
     item.kind === 'agent' &&
+    !adminOnly(item, isAdmin) &&
     runOnly(item) &&
     (!!inDone?.has(item.agent.id) ||
       (!isAdmin && item.agent.stuck && !item.agent.failed && !item.urgent))
