@@ -392,6 +392,11 @@ class IssueRelinkView(BaseModel):
     answered_at: datetime | None = None
 
 
+DuplicateRefusal = Literal[
+    "not_triaged", "report_resolved", "has_duplicates", "relink_pending", "withdraw_not_available"
+]
+
+
 class IssueTriageView(BaseModel):
     """Who has the report and how it got there. Only the report's responders and admins get it."""
 
@@ -413,6 +418,10 @@ class IssueTriageView(BaseModel):
     relink: IssueRelinkView | None = None
     marks_duplicate: bool = Field(
         default=False, description="The caller can mark it a duplicate of another report now."
+    )
+    duplicate_refusal: DuplicateRefusal | None = Field(
+        default=None,
+        description="Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
     )
 
 
@@ -2233,7 +2242,7 @@ async def get_issue(
     from app.services.issue_responders import staff_view
 
     admin = _is_admin(user)
-    triage = staff_view(row, user, is_admin=admin)
+    triage = await run_in_threadpool(staff_view, row, user, is_admin=admin)
     staff = admin or triage is not None
     participants, history = _participants_view(repo, row, user, staff=staff)
     duplicate_of = repo.duplicate_of(row["id"])

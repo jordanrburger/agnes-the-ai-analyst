@@ -1316,6 +1316,7 @@ class LiveSession:
     memory_notes_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
+    settings_card_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -10942,6 +10943,7 @@ class ChatManager:
         standing_version: str | None = None
         standing_note = ""
         setup_version: str | None = None
+        outcomes_to_tell: dict[str, str] = {}
         computer_notice: str | None = None
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
@@ -11035,6 +11037,9 @@ class ChatManager:
                     setup_version, setup_note = await self._own_settings_turn(live)
                     if setup_note:
                         wire_text = f"{setup_note}\n{wire_text}"
+                    outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
+                    if outcomes_note:
+                        wire_text = f"{outcomes_note}\n{wire_text}"
                     computer_notice = self._computer_notices.get(live.chat_id)
                     if computer_notice:
                         wire_text = f"{computer_notice}\n{wire_text}"
@@ -11115,6 +11120,7 @@ class ChatManager:
                     live.standing_instructions_version = standing_version
                 if setup_version is not None:
                     live.own_settings_version = setup_version
+                live.settings_card_outcomes_told.update(outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
@@ -12278,6 +12284,17 @@ class ChatManager:
             logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
             return None, ""
         return version, note
+
+    async def _settings_card_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
+        if getattr(live, "channel_seat", False):
+            return {}, ""
+        from app.api.agent_settings_outcomes import outcomes_turn
+
+        try:
+            return await asyncio.to_thread(outcomes_turn, live.chat_id, dict(live.settings_card_outcomes_told))
+        except Exception:
+            logger.warning("settings card outcomes not read for session %s", live.chat_id, exc_info=True)
+            return {}, ""
 
     async def _standing_instructions_turn(
         self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None

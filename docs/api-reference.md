@@ -6839,7 +6839,8 @@ the other report), and a duplicate the support tracker holds is withdrawn from i
 (it is linked to a ticket but not with the support tracker), `409 relink_pending`,
 `409 changed_meanwhile`, `409 not_triaged`, `409 report_resolved`. `GET
 /api/issues/{issue_id}` carries `duplicate_of` (`id`, `number`, `can_open`; no
-`id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment or
+`id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff
+(with `triage.duplicate_refusal`, the `409` code a mark would answer now, when it is false); a comment or
 file on a marked report answers `409 marked_duplicate`. Audited
 `issue.marked_duplicate`. CLI: `agnes issue duplicate`. MCP (HTTP server only):
 `issue_mark_duplicate`, hidden from `tools/list` while responder queues are
@@ -7951,6 +7952,18 @@ no cookie and answer `Origin: null` like the data routes.
   row over 40 frames a second) and `1013` (too far behind, or refused before accept while too many sockets wait for
   their ticket). A restart closes with `1012`. Every presence route of the reader host must reach one app process (the
   gateway in a role-split deployment). Details: `docs/artifacts.md` → *Live cursors*.
+
+**Similar sections** (switch `better_search`; off: `404`). The reader menu tag carries `data-similar-token` for a
+signed-in reader with a grant on the artifact's Home, current version only (`typ="artsimilar"`, an hour capped by the reader session,
+claims `{art, shr, gen, pep, usr, bnd}`).
+
+- `POST /p/{share_id}/similar`, JSON body `{"quote": <1-1000 chars>, "revision": <n>}`, no other field — `Authorization: Bearer <token>`, no cookie, no CSRF token (bearer-authenticated),
+  `Origin: null` allowed. `200 {status, reason, source: {heading, spans} | null, data: [{title, page_title, heading,
+  snippet, url}]}`, at most five rows, one per artifact. `status` is `ok`, `other_version`, `not_found`, `ambiguous`,
+  `duplicate_heading`, `too_short`, or a Nearby index status (`pending`, `not_configured`, `model_changed`,
+  `not_indexable`, `deadline`, `unavailable`). `403 sign_in_required` / `invalid_similar_token` / `view_as_read_only` /
+  `access_ended` / `version_held` (the reader sees an older version while a newer one waits for review), `404 not_found`, `422` for a missing, extra or oversized field, `429 rate_limited` (30 a minute per
+  reader). `Cache-Control: private, no-store`.
 
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`
 (or `design_systems_repo()`) before doing anything else, so a DuckDB-backed
@@ -15064,7 +15077,9 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 `GET /api/v1/agent-settings-changes/{change_id}` — the change for its owner (`404 change_not_found` for anyone else). `POST .../{change_id}/undo` (owner's browser session) and `POST .../{change_id}/undo-in-chat` (the `agent_settings_undo` tool, owner's live turn, `403 human_turn_required` otherwise) restore the changed fields (`409 changed_since` when one changed again, `409 change_not_applied`, `409 change_not_undoable`; in chat `409 undo_on_card` when going back would widen what the agent may do). `POST .../{change_id}/confirm` and `POST .../{change_id}/decline` decide a proposal from the owner's browser session (`409 change_not_pending`, `409 changed_since`; confirm answers `400 approval_level_above_instance_limit` with `limit`, and leaves the proposal pending, when it sets a `my_approval_level` above the instance limit). While `agent_chat_setup` is on, `PATCH /api/v1/own-settings` and `PUT /api/v1/own-schedules/{name}` called outside the owner's live turn answer `202` with such a proposal instead of changing anything. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person changes an agent from the CLI with `agnes agent update`. Audited as `agent.settings_change.*`.
 
-`GET /api/v1/agent-settings-changes?agent_id=&status=&limit=` lists the caller's own changes, newest first (`{data: [change], has_more, next_cursor}`; `status` takes `pending|applied|declined|undone|expired|failed`, page with `cursor`); it exists only while `agent_surface_parity` is on (`404 agent_surface_parity_disabled` otherwise). With `agent_surface_parity` on: the list, `GET /{change_id}` and `/decline` accept the person's own credential of any surface (CLI login token, personal token, Claude connector), and `/confirm` and `/undo` also accept their own full-surface personal token for a change that is not critical (an undo is critical when going back would widen what the agent may do); a critical one with that token is `403 interactive_session_required` and is decided in the web UI. Agent runs never. CLI `agnes agent settings-change list|show|confirm|decline|undo`. No MCP tool confirms a proposal.
+`GET /api/v1/agent-settings-changes?agent_id=&status=&limit=` lists the caller's own changes, newest first (`{data: [change], has_more, next_cursor}`; `status` takes `pending|applied|declined|undone|expired|failed|withdrawn`, page with `cursor`); it exists only while `agent_surface_parity` is on (`404 agent_surface_parity_disabled` otherwise). With `agent_surface_parity` on: the list, `GET /{change_id}` and `/decline` accept the person's own credential of any surface (CLI login token, personal token, Claude connector), and `/confirm` and `/undo` also accept their own full-surface personal token for a change that is not critical (an undo is critical when going back would widen what the agent may do); a critical one with that token is `403 interactive_session_required` and is decided in the web UI. Agent runs never. CLI `agnes agent settings-change list|show|confirm|decline|undo`. No MCP tool confirms a proposal.
+
+`POST /api/v1/agent-settings-changes/{change_id}/withdraw` — behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled` while off): the agent takes back a change it proposed by mistake that still waits for the owner; the change becomes `withdrawn` and nothing is applied. Only with the chat session's credential in the owner's live human turn with an agent they own (`403 human_turn_required`), and only for a change proposed in that same chat (`403 change_from_another_chat`); `409 change_applied_use_undo` once applied (the person takes it back with Undo on its card), `409 change_not_pending` once declined, undone, withdrawn or expired. MCP `agent_settings_withdraw`, CLI `agnes agent settings-change withdraw <id>` (inside that chat's turn only). Audited as `agent.settings_change.withdraw`. With the same switch, each turn of a chat starts with a note naming the cards proposed there that were decided since the agent was last told, and how.
 
 - /api/v1/agent-settings-changes
 - /api/v1/agent-settings-changes/current
@@ -15074,6 +15089,7 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 - /api/v1/agent-settings-changes/{change_id}/undo-in-chat
 - /api/v1/agent-settings-changes/{change_id}/confirm
 - /api/v1/agent-settings-changes/{change_id}/decline
+- /api/v1/agent-settings-changes/{change_id}/withdraw
 
 ### `/api/v1/agent-schedule-proposals` and `/api/v1/schedule-proposals/{proposal_id}` — schedules an agent proposes
 

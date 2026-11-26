@@ -889,6 +889,10 @@ _Avoid_: Theme, style, layout
 Artifacts, Pages or sections that cover a topic similar to a given Artifact, Page or section, computed from the section index of Semantic search, with the matched sections named. Each has a score saying how much of the given one it covers, which is not a check for duplicates. Not a Knowledge map related link, which an Editor adds by hand.
 _Avoid_: Similar artifacts, related artifacts, duplicates, recommendations
 
+**Similar sections**:
+From a passage a reader selects in an Artifact's main document, the sections of other Artifacts closest to the section that passage is in, at most one per artifact, found from the same section index as Nearby artifacts. Only the current version is compared and only Artifacts the reader can open are listed.
+_Avoid_: Similar passages, related content, similar artifacts
+
 **Content review**:
 A list of every Artifact a person can open with the facts for deciding what to keep: age, origin, owner and whether that account is active, Spaces, links from other artifacts' main documents, related links, opens in 180 days where they may see them and other artifacts with the same title, plus moving up to 100 of them to the trash at once, each checked on its own. It never deletes for good and is not a duplicate check.
 _Avoid_: Clean-up tool, audit, bulk delete, duplicate finder

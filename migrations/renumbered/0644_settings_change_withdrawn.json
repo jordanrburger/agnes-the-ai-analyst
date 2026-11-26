@@ -1,0 +1,27 @@
+{
+  "apply": [
+    "0644_computer_held_profile",
+    "0645_session_facets_brain_use",
+    "0646_artifact_data_approvals",
+    "0647_cq_recertified_notices",
+    "0648_ops_llm_account_id",
+    "0649_ops_llm_user_daily_filter",
+    "0650_artifact_certified_locks",
+    "0651_chat_card_parked_frame",
+    "0652_package_access_requests",
+    "0653_embedding_serving",
+    "0654_issue_comment_automated",
+    "0655_knowledge_vectors",
+    "0656_fast_path_decisions",
+    "0657_claims_file_corpus_index",
+    "0658_user_agent_listings",
+    "0659_mcp_oauth_rejected_at",
+    "0660_query_input_fingerprints",
+    "0661_agent_task_outside_origin",
+    "0662_artifact_vectors",
+    "0663_chat_admin_changes",
+    "0664_revoke_orphan_credentials",
+    "0665_table_profile_owner"
+  ],
+  "stamp": "0666_settings_change_withdrawn"
+}

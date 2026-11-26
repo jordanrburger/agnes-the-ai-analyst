@@ -1,7 +1,7 @@
 """daily budget top-ups an admin gives one person for one UTC day
 
-Revision ID: 0666_daily_budget_topups
-Revises: 0665_table_profile_owner
+Revision ID: 0667_daily_budget_topups
+Revises: 0666_settings_change_withdrawn
 Create Date: 2026-11-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0666_daily_budget_topups"
-down_revision: str | Sequence[str] | None = "0665_table_profile_owner"
+revision: str = "0667_daily_budget_topups"
+down_revision: str | Sequence[str] | None = "0666_settings_change_withdrawn"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
