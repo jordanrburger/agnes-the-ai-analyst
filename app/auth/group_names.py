@@ -22,7 +22,7 @@ def name_clash_message(name: str, clash: dict) -> str:
     wanted = name.strip()
     if clash["name"] == wanted:
         return f"Group {wanted!r} already exists"
-    kind = "system group" if clash.get("is_system") else "existing group"
+    kind = "built-in group" if clash.get("is_system") else "existing group"
     return (
         f"The name {wanted!r} differs only by letter case from the {kind} {clash['name']!r}. Choose a different name."
     )
