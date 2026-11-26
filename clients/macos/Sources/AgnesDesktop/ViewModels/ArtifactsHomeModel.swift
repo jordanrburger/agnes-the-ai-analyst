@@ -21,7 +21,6 @@ public final class ArtifactsHomeModel: ObservableObject {
   public static let spaceTiles = 8
   public static let allSpacesLimit = 200
   public static let hiddenPagesPerLoad = 5
-  public static let refreshLimit = 200
   public static let searchDebounceSeconds: TimeInterval = 0.3
   static let layoutKey = "agnesArtifactsLayout"
 
@@ -51,6 +50,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   private var generation = 0
   private var spacesGeneration = 0
   private var nextOffset = 0
+  private var pagedByUser = false
   private var loadedAt: Date?
   private var loadedProfile: String?
   private var searchDebounce: Task<Void, Never>?
@@ -79,13 +79,13 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func refreshInBackground() async {
-    guard phase == .loaded, !isRefreshing, !isLoadingMore, let client = client(),
+    guard phase == .loaded, !pagedByUser, !isRefreshing, !isLoadingMore, let client = client(),
       loadedProfile == client.account.profile
     else { return }
-    await reload(keepingRange: true)
+    await reload()
   }
 
-  public func reload(keepingRange: Bool = false) async {
+  public func reload() async {
     guard let client = client() else {
       generation += 1
       isRefreshing = false
@@ -95,19 +95,18 @@ public final class ArtifactsHomeModel: ObservableObject {
     }
     generation += 1
     let current = generation
+    pagedByUser = false
     isLoadingMore = false
     moreFailed = false
     let asked = query
     let wantsShelves = showsShelves
-    let boundary = keepingRange ? rows.last?.id : nil
-    let limit = boundary == nil ? Self.pageSize : min(nextOffset + Self.pageSize, Self.refreshLimit)
     if phase == .loaded, loadedProfile == client.account.profile {
       isRefreshing = true
     } else {
       phase = .loading
     }
     defer { if current == generation { isRefreshing = false } }
-    async let list = Self.capture { try await client.artifacts(query: asked.listItems(offset: 0, limit: limit)) }
+    async let list = Self.capture { try await client.artifacts(query: asked.listItems(offset: 0, limit: Self.pageSize)) }
     async let counted = Self.capture { try await client.artifactFacets(query: asked.facetItems) }
     async let shelves = loadShelves(client, wanted: wantsShelves)
     let listed = await list
@@ -115,7 +114,7 @@ public final class ArtifactsHomeModel: ObservableObject {
     let shelf = await shelves
     guard current == generation, isCurrent(client) else { return }
     switch listed {
-    case .success(let page) where boundary == nil || page.rows.contains { $0.id == boundary }:
+    case .success(let page):
       rows = page.rows.filter(asked.keeps)
       total = page.total
       nextOffset = page.received
@@ -124,15 +123,13 @@ public final class ArtifactsHomeModel: ObservableObject {
       loadedAt = Date()
       phase = .loaded
       if rows.isEmpty, hasMore {
-        await loadMore()
+        await fetchMore()
         guard current == generation else { return }
       }
     case .failure(let error):
       guard !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
       if phase != .loaded || loadedProfile != client.account.profile { phase = .failed(RemoteFailure.of(error)) }
-    case .success:
-      break
     }
     if case .success(let fresh) = facetsResult { facets = fresh }
     if let shelf {
@@ -162,6 +159,12 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func loadMore() async {
+    guard hasMore, !isLoadingMore, phase == .loaded else { return }
+    pagedByUser = true
+    await fetchMore()
+  }
+
+  private func fetchMore() async {
     guard hasMore, !isLoadingMore, phase == .loaded, let client = client(), isCurrent(client) else { return }
     let current = generation
     let asked = query
@@ -302,6 +305,7 @@ public final class ArtifactsHomeModel: ObservableObject {
     rows = []
     total = 0
     nextOffset = 0
+    pagedByUser = false
     phase = .loading
     moreFailed = false
     recent = []

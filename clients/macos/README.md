@@ -511,11 +511,11 @@ me keeps only rows sent to you directly, after the server paginated, so a
 page whose rows are all hidden is followed by the next one (up to five pages
 per load) and Load more stays offered while the server has more. With
 Artifacts on screen and no reader open, the 60-second refresh reloads the
-home in the background, so new artifacts appear without losing your place.
-It asks for the range already scanned plus one page (at most 200 rows) and
-replaces the list only when that answer still contains the last row on
-screen; otherwise it keeps the list as it is. With no rows on screen (a Sent
-to me that skipped only group shares) it refreshes the first page. Without a REST account for
+home in the background exactly as a manual reload does (the first page, plus
+the paging past hidden rows), keeping the cards on screen until the answer
+lands. Once you used Load more it stops, so the rows you loaded stay; a
+search, a filter, Retry or bringing the app back to the front reloads as
+usual and turns it on again. Without a REST account for
 the active profile the home shows its failure state instead of loading.
 All Spaces pages through every Space (200 a request) until `total`, with
 its own generation, so a home refresh never orphans its load. A newer
