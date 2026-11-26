@@ -12,3 +12,5 @@
   the app last reported, and a scheduled app job can report while the app sleeps.
   The data-app-builder skill teaches the builder agent how to add them (`references/signals.md`), and an
   Inbox signal opens in its own panel with the app, kind, severity and a way to stop that kind.
+  Choosing kinds and refreshing are also MCP tools (`data_app_signals_follow`, `data_app_signals_refresh`), so chat and
+  assistants can do everything the Signals section does.

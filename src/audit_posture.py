@@ -3992,6 +3992,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_action_call": "data_app.agent_action_call",
     "data_app_signals": "exempt:self",
     "data_app_signals_publish": "data_app.signals_published",
+    "data_app_signals_follow": "data_app.signals_follow_changed",
+    "data_app_signals_refresh": "data_app.signals_published",
     "data_app_ui_command": "data_app.agent_ui_command",
     "data_app_action_read": "data_app.agent_action_call",
     "data_app_ui_step": "data_app.agent_ui_command",

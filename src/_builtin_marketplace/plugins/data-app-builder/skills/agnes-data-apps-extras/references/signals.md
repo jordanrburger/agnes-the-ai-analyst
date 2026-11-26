@@ -107,8 +107,14 @@ starting `x-agnes` are refused for `identity_headers`.
 - `data_app_signals_publish(slug, signals)` / `agnes app signals publish <slug>
   --file signals.json`: publish by hand, for a test or a one-off. It replaces
   the open set like the job does.
+- `data_app_signals_refresh(slug)` / `agnes app signals refresh <slug>` asks the
+  app for its open signals now through the `source` action (section 3).
 - Each person switches kinds on or off in the **Signals** section of the app's
-  page (or `agnes app signals follow`); the owner follows everything by default.
-  Never switch kinds on or off for someone else.
+  page, with `agnes app signals follow`, or by asking you: call
+  `data_app_signals_follow(slug, kinds)` (`null` for every kind, `[]` for none).
+  It sets the choice of the person you act for, nothing else; the owner follows
+  everything by default. Never switch kinds on or off for someone else.
+- Everything the Signals section does has a tool, so do it yourself instead of
+  sending the person to the page.
 - The Inbox panel opens the app on the `tab` of the signal, so give a signal a
   tab where the person can act on it.

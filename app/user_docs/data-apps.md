@@ -1147,7 +1147,9 @@ woken first.
 **For everyone who uses the app.** The app's owner sees every kind until they choose.
 Anyone else who can open the app chooses what reaches them in the **Signals** section
 of the app page, or with `agnes app signals follow <slug> --kind month-end`
-(`--all`, `--none`). Switching a kind off removes its items from your Inbox; switching
+(`--all`, `--none`), or by asking {{ brand }} in chat or any assistant connected over MCP
+(`data_app_signals_follow`). Everything on the Signals section can be done without the page:
+list, publish, refresh and follow are also CLI commands and MCP tools. Switching a kind off removes its items from your Inbox; switching
 it on brings the open ones back. `agnes app signals list <slug>` shows the kinds and
 the open signals.
 

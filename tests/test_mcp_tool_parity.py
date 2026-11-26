@@ -313,6 +313,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_view_read",
         "data_app_signals",
         "data_app_signals_publish",
+        "data_app_signals_follow",
+        "data_app_signals_refresh",
         "data_app_action_call",
         "data_app_ui_command",
         "data_app_action_read",

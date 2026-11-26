@@ -67,12 +67,12 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "signals_refresh": (
         "POST /api/data-apps/{slug}/signals/snapshots",
         "app signals refresh",
-        "exempt: an agent reads the app's own read-only action with data_app_action_read; the refresh writes the Inbox",
+        "data_app_signals_refresh",
     ),
     "signals_follow": (
         "PUT /api/data-apps/{slug}/signals/follow",
         "app signals follow",
-        "exempt: which signals reach a person's Inbox is that person's own choice, never MCP-exposed",
+        "data_app_signals_follow",
     ),
     "action_call": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_call"),
     "ui_command": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_command"),

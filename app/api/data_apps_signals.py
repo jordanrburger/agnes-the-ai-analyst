@@ -10,7 +10,8 @@ from starlette.concurrency import run_in_threadpool
 from app.api.data_apps import _feature_gate, _get_row_or_404
 from app.api.data_apps_tables import _authorize as _authorize_publisher
 from app.auth.data_app_viewer import can_view_data_app
-from app.auth.dependencies import get_current_user, reject_keboola_header_credential, require_person_credential
+from app.auth.dependencies import get_current_user, reject_keboola_header_credential
+from app.auth.session_principal import AgentPrincipal
 from app.auth.rate_limit import limiter as _rate_limiter
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.data_apps import signals_service, views_service
@@ -207,7 +208,7 @@ async def refresh_data_app_signals(request: Request, slug: str, user: Any = Depe
 @router.put(
     "/{slug}/signals/follow",
     response_model=SignalsStateOut,
-    dependencies=[Depends(reject_keboola_header_credential), Depends(require_person_credential)],
+    dependencies=[Depends(reject_keboola_header_credential)],
 )
 async def set_data_app_signals_follow(slug: str, payload: SignalsFollowBody, user: Any = Depends(get_current_user)):
     _gate()
@@ -224,7 +225,11 @@ async def set_data_app_signals_follow(slug: str, payload: SignalsFollowBody, use
         user_id=person,
         action="data_app.signals_follow_changed",
         resource=f"data_app:{slug}",
-        params={"kinds": following, "all": payload.kinds is None},
+        params={
+            "kinds": following,
+            "all": payload.kinds is None,
+            "agent_id": user.agent_id if isinstance(user, AgentPrincipal) else None,
+        },
         result="success",
         client_kind=client_kind_from_user(user),
     )
