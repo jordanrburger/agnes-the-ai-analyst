@@ -88,42 +88,22 @@ def test_refuses_a_pat_of_a_non_person_account(user):
     assert exc.value.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        pytest.param(_claims(typ="session"), id="browser-session"),
-        pytest.param(_claims(typ="pat", scope="cli-login"), id="cli-login-pat"),
-        pytest.param(_claims(scope="chat", chat_session_id="c1"), id="chat-runner-token"),
-        pytest.param(_claims(typ="agent_session", scope="chat"), id="passthrough-agent-session"),
-        pytest.param(_claims(typ="session", scope="mcp-oauth"), id="mcp-connector"),
-    ],
-)
-def test_person_or_their_agent_surface_admits_the_persons_own_chat(payload):
+
+def test_person_or_their_agent_surface_admits_the_persons_own_chat_and_connector():
     from app.auth.dependencies import require_person_or_their_agent_surface
 
-    user = dict(_USER)
-    assert require_person_or_their_agent_surface(_request(payload), user) is user
+    for payload in (
+        _claims(typ="session"),
+        _claims(typ="pat", scope="cli-login"),
+        _claims(scope="chat", chat_session_id="c1"),
+        _claims(typ="agent_session", scope="chat"),
+        _claims(typ="session", scope="mcp-oauth"),
+    ):
+        user = dict(_USER)
+        assert require_person_or_their_agent_surface(_request(payload), user) is user, payload
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        pytest.param(None, id="no-authenticated-payload"),
-        pytest.param(_claims(typ="agent_pat", agent_id="a1"), id="agent-pat"),
-        pytest.param(_claims(typ="pat", scope="data-app:x"), id="data-app-service-token"),
-        pytest.param(_claims(typ="data_app_viewer", scope="data-app-viewer:x"), id="data-app-viewer"),
-        pytest.param(_claims(typ="pat", scope="mcp-headless"), id="mcp-headless-pat"),
-    ],
-)
-def test_person_or_their_agent_surface_refuses_other_credentials(payload):
-    from app.auth.dependencies import require_person_or_their_agent_surface
-
-    with pytest.raises(HTTPException) as exc:
-        require_person_or_their_agent_surface(_request(payload), dict(_USER))
-    assert exc.value.status_code == 403
-
-
-def test_person_or_their_agent_surface_refuses_a_narrowed_agent_and_a_service_account():
+def test_person_or_their_agent_surface_refuses_agents_apps_and_service_accounts():
     from app.auth.dependencies import require_person_or_their_agent_surface
     from app.auth.session_principal import AgentPrincipal
 
@@ -131,7 +111,16 @@ def test_person_or_their_agent_surface_refuses_a_narrowed_agent_and_a_service_ac
         session_id="c2", agent_id="a1", owner_user_id="u1", owner_email="person@example.com", intersection={}
     )
     chat = _claims(scope="chat", chat_session_id="c2")
-    for user in (principal, {**_USER, "kind": "service"}):
+    refused = [
+        (None, dict(_USER)),
+        (_claims(typ="agent_pat", agent_id="a1"), dict(_USER)),
+        (_claims(typ="pat", scope="data-app:x"), dict(_USER)),
+        (_claims(typ="data_app_viewer", scope="data-app-viewer:x"), dict(_USER)),
+        (_claims(typ="pat", scope="mcp-headless"), dict(_USER)),
+        (chat, principal),
+        (chat, {**_USER, "kind": "service"}),
+    ]
+    for payload, user in refused:
         with pytest.raises(HTTPException) as exc:
-            require_person_or_their_agent_surface(_request(chat), user)
-        assert exc.value.status_code == 403
+            require_person_or_their_agent_surface(_request(payload), user)
+        assert exc.value.status_code == 403, payload

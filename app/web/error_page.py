@@ -74,7 +74,8 @@ RIGHT_REFUSAL_COPY: dict[str, str] = {
 }
 
 _ADMIN_PACKAGE_PATH = re.compile(r"^/admin/data-packages/([\w\-]+)$")
-_ARTIFACT_PATH = re.compile(r"^/artifacts/([A-Za-z0-9_-]{1,128})/?$")
+_ARTIFACT_PATH = re.compile(r"^/artifacts/(?:sheet/)?([A-Za-z0-9_-]{1,128})/?$")
+_NOT_SHARE_IDS = frozenset({"open", "handoff", "sheet"})
 
 
 def _readable_package(user: dict, package_id: str) -> dict | None:
@@ -126,7 +127,7 @@ def _reason(path: str, user: dict | None, code: int, detail: str) -> dict | None
             reason.update(_request_destination(user, name))
         return reason
     artifact = _ARTIFACT_PATH.match(path) if code == 404 and detail == "artifact_not_found" else None
-    if artifact and user:
+    if artifact and user and artifact.group(1) not in _NOT_SHARE_IDS:
         return {"kind": "artifact_unavailable", "share": artifact.group(1)}
     if detail.startswith("package_not_shared:"):
         return {"kind": "not_shared", "object_kind": "data package", "name": detail.split(":", 1)[1]}

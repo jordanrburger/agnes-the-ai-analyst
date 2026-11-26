@@ -887,7 +887,8 @@ know, `https://<reader address>/p/<share id>`, keeps working.
 - A reader link ends in a letter or a digit, never in `_` or `-`, because chat
   apps and editors often leave a trailing `_` or `-` out of a link they make
   clickable. Older links can still end in one: if a pasted
-  link says it opens nothing for you, compare its end with the original.
+  link says it opens nothing for you, or the app says you can't open the
+  artifact, compare its end with the original.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
