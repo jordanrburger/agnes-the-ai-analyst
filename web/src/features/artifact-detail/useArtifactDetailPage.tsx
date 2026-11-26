@@ -346,7 +346,7 @@ export function useArtifactDetailPage(
   const [dataDirty, setDataDirty] = useState(false)
   const [personalOpen, setPersonalOpen] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({})
-  const nearbyEnabled = useMemo(nearbyOn, [])
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const locationHash = useRouterState({ select: (state) => state.location.hash })
   const nearbyOpen =
     retainedSectionOpen(sectionOpen, NEARBY_SECTION, window.location.hash.slice(1)) === true
