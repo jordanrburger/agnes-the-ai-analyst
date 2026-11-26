@@ -14,10 +14,11 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { questionBefore } from './answerHandoff'
+import { questionBefore, replyAfter } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import { openSetupIndex } from './openSetup'
@@ -113,7 +114,9 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.message.id
+        : item.kind === 'admin_change_done'
+          ? `admin-change-done-${item.requestId}`
+          : item.message.id
     : ''
 
 const lastClearedIndex = (items: readonly TranscriptItem[]) => {
@@ -301,6 +304,9 @@ export const Transcript = ({
         />
       )
     }
+    if (item.kind === 'admin_change_done') {
+      return <AdminChangeDoneRow key={itemKey(item)} item={item} />
+    }
     if (item.kind === 'notice') {
       return (
         <NoticeRow
@@ -361,6 +367,7 @@ export const Transcript = ({
             })()
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          replyAfter={replyAfter(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}

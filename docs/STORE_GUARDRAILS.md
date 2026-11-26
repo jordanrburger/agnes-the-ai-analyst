@@ -86,6 +86,12 @@ guardrails:
   # Set to 0 to disable.
   blocked_quota_per_day: 50
 
+  # Per-user cap on new LLM reviews started by the pre-submit dry-run
+  # in any hour; half is available at once, the rest refills evenly.
+  # A dry-run that reuses a recent verdict does not count. Set to 0 to
+  # disable.
+  dryrun_reviews_per_hour: 30
+
   # v30: how many days to keep blocked-bundle bytes on disk before
   # the daily TTL job purges them. Submission row + bundle_sha256 +
   # file_size always survive — only the bundle bytes get removed.
@@ -532,11 +538,39 @@ The bundle bytes are extracted to a scratch dir, baked into a throwaway
 plugin tree, checked, and wiped in `finally` — identical lifecycle to the
 `/entities/preview` wizard step.
 
-**Deferred (tracked on #317):** a per-submitter dry-run quota (so the
-endpoint can't be looped to burn unlimited LLM tokens) and
-identical-bundle verdict caching (`bundle_sha256 + review_model` →
-reuse the previous verdict). Until those land, the auth gate plus the
-HTTP-level rate limiter bound abuse. The endpoint is REST-only: it's a
+**What a dry-run review costs.** A dry-run that asks the reviewer the same
+question as one in the last 15 minutes reuses that verdict instead of
+calling the model again; `llm_findings.reused_earlier_review` is then
+`true`. "The same question" is a hash of everything the model would be
+sent: the review prompt and schema, the routed review models, and the
+bundle payload with its submission metadata (type, name, description).
+Any change to the bundle, its name or description, or the review model
+gets a new review. A verdict whose call failed is never reused. The
+skill linter's craft review (SL010), which the dry-run also runs for a
+skill, including with `lint_only`, is reused the same way, keyed by its
+own prompt, model and duplicate candidates. Both are kept in the
+coordination key/value store (`src/store_guardrails/dryrun_review.py`),
+so they live in the app process by default and in Redis where the
+instance runs one.
+
+Each user may start at most `guardrails.dryrun_reviews_per_hour` new
+security reviews in any hour (default 30, `0` disables the cap), and as
+many new craft reviews. Half of the allowance is available at once and
+the rest refills evenly, so the default is 15 in a row and then one
+every four minutes. A reused verdict does not count, a review whose call
+failed does. Over the cap the security review answers `429` with
+`detail.code = "dryrun_review_rate_limited"` and a `Retry-After` header;
+the upload wizard and the skill builder then skip the pre-check and
+upload, which runs the regular review. Over the cap the craft review is
+skipped and the linter falls back to its rule-based checks (SL011,
+SL012), as it does when the model is unavailable. Both rules also cover
+the `dry_run` pre-check of `POST /api/store/entities/from-markdown`.
+
+An upload through `POST /api/store/entities` never reads these verdicts:
+it is reviewed by the pipeline above. The skill builder is the one
+exception, and it was before: its save passes the token of its own
+pre-check, bound to the exact content, so that review is not paid twice.
+The endpoint is REST-only: it's a
 web-form helper with no analyst CLI/MCP analogue (the real create
 endpoint carries the triple-surface contract).
 

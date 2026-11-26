@@ -29,6 +29,7 @@ from typing import Any, Literal
 import duckdb
 from fastapi import Request
 
+from app.auth.admin_gate import ADMIN_CHANGE_CLAIM, verified_admin_change
 from app.auth.jwt import verify_token
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ ResolutionReason = Literal[
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
+    "data_app_owner_deactivated",
     "agent_paused",
     "task_yielded",
     "pat_scope_forbidden",
@@ -608,6 +610,11 @@ def resolve_token_to_user(
     if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
         return None, "wrong_token_type"
 
+    if ADMIN_CHANGE_CLAIM in payload:
+        mark = verified_admin_change(request, payload, bound=True)
+        if mark is None or mark.get("approved") is not True or mark.get("id") != payload.get(ADMIN_CHANGE_CLAIM):
+            return None, "invalid_token"
+
     scope = payload.get("scope") or ""
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
         return None, "pat_scope_forbidden"
@@ -843,7 +850,9 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             from app.auth.admin_gate import chat_admin_reads_open
 
-            if not chat_admin_reads_open(payload, getattr(request, "method", "") if request is not None else ""):
+            if verified_admin_change(request, payload, bound=True) is None and not chat_admin_reads_open(
+                payload, getattr(request, "method", "") if request is not None else ""
+            ):
                 user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
             from app.auth.mcp_oauth import issued_access_token

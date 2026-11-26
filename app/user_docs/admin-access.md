@@ -131,7 +131,8 @@ directory group never makes anyone a super admin.
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
-open group: pick one to see its members and what it can use, add people (or
+open group (on a narrow screen the group replaces the list, and the back
+arrow above it returns to the list): pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
 use **Grant access** to give the group more. When available, the owner's email
 appears under an agent's name so you can tell it apart from other agents with
@@ -486,6 +487,51 @@ the full conversation needs Transcript access; destructive actions such as
 stopping someone's run, which return nothing of it; and scripts or command-line MCP sources that were
 registered before the mode was turned on, which keep running. Your operator
 reviews these when turning the mode on.
+
+## What your chat may do with your admin rights
+
+When your instance turns this on, a chat you open on the web can make admin changes with your admin rights. Your chat in a sandbox starts with no admin rights, and this is what widens that. It applies only to your own chat, and only while you are an admin. Chats in channels, shared conversations and other people's chats never get it.
+
+Each admin change belongs to a category, and your instance sets what the chat does for each one:
+
+- **Allow**: the chat does it at once.
+- **Ask**: the chat waits for you. You decide on a card in the chat.
+- **Deny**: the chat is refused.
+
+These categories are allowed from the start: data apps, tables, routine jobs, knowledge and semantic models. These ask from the start: changes to other people's content, ownership transfers, groups and grants, people and accounts, secrets and sign-in, instance settings, the audit trail, deletes and purges, and every other admin change. Run and deploy of a script is in the last group, so it asks.
+
+An admin changes these on [Instance settings](/admin/server-config), in the Chat section. The chat itself can never change them.
+
+### The card
+
+A change that asks shows a card in the chat. It says in one sentence what will happen, which category it is, and why it asks. Choose **Run it** to make exactly that change, or **Don't run** to stop it. A card waits for five minutes, then it expires and nothing happens. If you do nothing, nothing is changed.
+
+Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
+
+While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+
+### What you see when the chat acts alone
+
+Every change a chat makes at once is shown. You get a row in the conversation that says what changed, one notification for each turn that made changes, and an entry in [Admin changes by your chats](/me/admin-changes). That list also shows the changes that waited for you, each with a link to its conversation. Each one is also in the audit log, with the chat marked as the channel.
+
+### What never works from a chat
+
+Some things are refused whatever your instance sets. Make them yourself in the web app:
+
+- reading other people's conversations or the audit log as a super admin;
+- creating tokens, passwords, sign-in codes or invitations that carry a sign-in link;
+- actions that only a person may take, such as approving something or spending money;
+- changing the settings of this feature, the trusted sources, who may sign in, or the rollout switches it depends on.
+
+### Which sources are trusted
+
+A chat reads many things. Content from a source your organization trusts does not get in the way: {{ brand }}'s own data and tools, your own messages and uploads, the connectors an admin lists as trusted, mail from your organization's own domains, and web pages under the prefixes an admin lists. Everything else is untrusted: the public web, mail from other domains, and anything {{ brand }} could not tell. An admin lists the trusted sources on [Instance settings](/admin/server-config), in the Chat section.
+
+When your chat reads untrusted content, a banner says so, and every change that would run at once waits for you on a card instead. Choose **I have checked the content** once you have looked at what it read. That lifts the wait for what was read so far. Reading more untrusted content brings the banner back. Only you can choose it, and clearing the chat's context also lifts it.
+
+A card also appears when a change uses a value that first appeared in untrusted content, such as an email address in a web page. The card names the value. Choosing **I have checked the content** does not remove this, because that is the case where a second look helps most. A value you typed yourself in the chat is not flagged.
+
+This is a safety net, not a guarantee. A trusted source can still hold text an outsider wrote, and a value that was reworded may get past the check. Keep sensitive categories on ask.
 
 ## Doing it from the CLI (technical)
 

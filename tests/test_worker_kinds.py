@@ -115,7 +115,6 @@ class TestRegisterAllKinds:
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
         "artifact-thumbs-fill",
-        "artifact-read-aloud-render",
         "issue-connector-maintenance",
         "personal-agent-provision",
         "personal-agent-wake",

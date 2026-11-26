@@ -250,7 +250,13 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     from app.auth.admin_gate import is_admin_closed_subject
     from app.auth.view_as import is_narrowed_subject
 
-    if is_narrowed_subject(user_id) or is_admin_closed_subject(user_id):
+    if is_narrowed_subject(user_id):
+        return False
+    if is_admin_closed_subject(user_id):
+        from app.auth.admin_gate import note_withheld, run_with_gate_state, withheld_box_open
+
+        if withheld_box_open() and run_with_gate_state(None, is_user_admin, user_id, conn):
+            note_withheld("is_user_admin")
         return False
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
     if admin_id is None:
@@ -426,6 +432,21 @@ def can_access(
         if not elevation_paused(user_id):
             _note_god_mode_hit(user_id, resource_type, resource_id, conn=conn)
             return True
+        from app.auth.admin_gate import (
+            is_admin_closed_subject,
+            note_withheld,
+            run_with_gate_state,
+            withheld_box_open,
+        )
+        from app.auth.view_as import is_narrowed_subject
+
+        if (
+            withheld_box_open()
+            and is_admin_closed_subject(user_id)
+            and not is_narrowed_subject(user_id)
+            and not run_with_gate_state(None, elevation_paused, user_id)
+        ):
+            note_withheld(f"god_mode:{resource_type}")
         # Elevation paused (consent gate): fall through to the explicit
         # group-grant path — the admin sees exactly what their grants say.
 
@@ -742,6 +763,11 @@ def require_admin(
     not run on the event loop (Tier 1, PR #188).
     """
     if isinstance(user, PRINCIPAL_TYPES) or (isinstance(user, dict) and user.get("admin_gate_closed")):
+        if isinstance(user, dict) and user.get("admin_gate_closed"):
+            from app.auth.admin_gate import note_withheld, person_is_admin, withheld_box_open
+
+            if withheld_box_open() and person_is_admin(user.get("id")):
+                note_withheld("require_admin")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=_chat_admin_refusal_detail(user),

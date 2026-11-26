@@ -46,8 +46,10 @@ had been ``None`` all along.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, cast
 
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import LLMError
@@ -233,6 +235,27 @@ def craft_review(
         return []
 
 
+def craft_fingerprint(
+    entity: Dict[str, Any],
+    skill_md: str,
+    candidates: List[Tuple[CorpusDoc, float]],
+) -> str:
+    from .runner import default_model_loader
+
+    asked = json.dumps(
+        [
+            CRAFT_REVIEW_PROMPT,
+            CRAFT_REVIEW_JSON_SCHEMA,
+            route_model("store_guardrails", "craft_review", legacy_model=default_model_loader()),
+            build_craft_review_prompt(entity, skill_md, cast("list[tuple[dict[str, Any], float]]", candidates)),
+            [doc["id"] for doc, _ in candidates],
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(asked.encode()).hexdigest()
+
+
 def default_craft_caller() -> Optional[CraftCaller]:
     """Build a ``CraftCaller`` bound to the instance's configured LLM.
 
@@ -274,4 +297,4 @@ def default_craft_caller() -> Optional[CraftCaller]:
     return _caller
 
 
-__all__ = ["CraftCaller", "CraftUnavailable", "craft_review", "default_craft_caller"]
+__all__ = ["CraftCaller", "CraftUnavailable", "craft_fingerprint", "craft_review", "default_craft_caller"]

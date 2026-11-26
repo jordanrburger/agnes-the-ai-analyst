@@ -312,6 +312,12 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _chat_admin_writes_available() -> bool:
+    from app.auth.admin_gate import chat_admin_writes_on
+
+    return chat_admin_writes_on()
+
+
 def _collaborative_sessions_available() -> bool:
     from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
 
@@ -397,6 +403,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "chat_admin_writes": _chat_admin_writes_available,
     "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
@@ -2304,6 +2311,7 @@ def build_bootstrap(
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "computer_site_link": computer_site_link_enabled(),
+        "better_search": bool(switch_value("better_search")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
@@ -2478,13 +2486,6 @@ def _sheet_engine_version() -> str:
     return ENGINE_VERSION
 
 
-def _read_aloud_enabled() -> bool:
-    from app.switches import switch_value
-    from src.artifacts.read_aloud_engine import available
-
-    return bool(switch_value("artifact_read_aloud")) and available()
-
-
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2497,7 +2498,6 @@ def _artifact_settings() -> dict[str, Any]:
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "sheets": bool(switch_value("artifact_sheets")),
-        "read_aloud": _read_aloud_enabled(),
         "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),

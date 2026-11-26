@@ -782,6 +782,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/admin-changes/{change_id}/decision": "chat.admin_change.approve",
+    "POST /api/chat/sessions/{chat_id}/outside-content/clear": "chat.outside_content.clear",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     # Handler-written (the resource is the NEW session, which the middleware
@@ -2325,6 +2327,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/admin-changes/{change_id}": "chat.admin_change.read",
+    "GET /api/chat/sessions/{chat_id}/admin-changes": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/outside-content": "exempt:self",
+    "GET /api/me/admin-changes": "exempt:self",
     "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
@@ -3007,8 +3013,6 @@ READ_POSTURE: dict[str, str] = {
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
-    "GET /api/artifacts/{artifact_id}/read-aloud": "artifact.read",
-    "GET /api/artifacts/{artifact_id}/read-aloud/{index}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
@@ -3200,6 +3204,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
         "GET /api/data-apps/{slug}/code/file",
         "GET /api/data-apps/{slug}/code/changes",
@@ -3422,7 +3427,6 @@ JOB_POSTURE: dict[str, str] = {
     "artifact-webhook-deliver": "job.run",
     "data-app-alert-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
-    "artifact-read-aloud-render": "job.run",
     "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
     "artifact-watch-deliver": "job.run",
@@ -3514,6 +3518,7 @@ JOB_POSTURE: dict[str, str] = {
     "support-sync": "job.run",
     "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
+    "artifact-read-aloud-render": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
@@ -3621,6 +3626,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "monitoring_snooze": "monitoring.finding_snoozed",
     "monitoring_delivered": "monitoring.findings_delivered",
     "server_info": "exempt:health",  # primary call is GET /api/health
+    "admin_change_wait": "chat.admin_change.read",
     "catalog": "catalog.list",
     "collections_list": "exempt:ui_support",
     "collection_get": "exempt:ui_support",

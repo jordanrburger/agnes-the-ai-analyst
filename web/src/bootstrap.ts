@@ -202,7 +202,6 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       sheets: z.boolean().optional(),
-      read_aloud: z.boolean().optional(),
       sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
@@ -312,6 +311,7 @@ export const BootstrapSchema = z.object({
       connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
       computer_site_link: z.boolean().optional(),
+      better_search: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

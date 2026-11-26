@@ -8,6 +8,7 @@ T = TypeVar("T")
 
 _closed_subject: ContextVar[Optional[str]] = ContextVar("agnes_admin_gate_closed_subject", default=None)
 _capped_subjects: ContextVar[Optional[set[str]]] = ContextVar("agnes_admin_gate_capped_subjects", default=None)
+_withheld_kinds: ContextVar[Optional[dict[str, None]]] = ContextVar("agnes_admin_gate_withheld_kinds", default=None)
 
 
 def close_for_request(subject_user_id: str) -> Token:
@@ -49,6 +50,29 @@ def is_admin_capped_subject(subject_user_id: Optional[str]) -> bool:
     return capped is not None and subject_user_id is not None and str(subject_user_id) in capped
 
 
+def open_withheld_box() -> Token:
+    return _withheld_kinds.set({})
+
+
+def reset_withheld_box(token: Token) -> None:
+    _withheld_kinds.reset(token)
+
+
+def withheld_box_open() -> bool:
+    return _withheld_kinds.get() is not None
+
+
+def note_withheld(kind: str) -> None:
+    box = _withheld_kinds.get()
+    if box is not None:
+        box[kind] = None
+
+
+def withheld_kinds() -> tuple[str, ...]:
+    box = _withheld_kinds.get()
+    return tuple(box) if box is not None else ()
+
+
 def run_with_gate_state(closed_subject_user_id: Optional[str], fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     context = contextvars.copy_context()
 
@@ -60,6 +84,9 @@ def run_with_gate_state(closed_subject_user_id: Optional[str], fn: Callable[...,
 
 
 CHAT_ADMIN_READS_SWITCH = "chat_admin_reads"
+CHAT_ADMIN_WRITES_SWITCH = "chat_admin_writes"
+ADMIN_CHANGE_CLAIM = ADMIN_CHANGE_MARK = "admin_change"
+CHAT_ADMIN_WRITE_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 CHAT_ADMIN_READ_METHODS = frozenset({"GET", "HEAD"})
 CHAT_WITHOUT_ADMIN_RIGHTS = (
     "You are an admin, but this chat acts without your admin rights for this request. "
@@ -134,3 +161,104 @@ def is_own_web_chat(session_id: str, user_id: str) -> bool:
     if agent is None or agent.get("deleted_at") is not None:
         return False
     return agent_is_passthrough(agent) and str(agent.get("owner_user_id")) == user_id
+
+
+def _chat_admin_writes_configured() -> bool:
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    try:
+        if not switch_value(CHAT_ADMIN_WRITES_SWITCH):
+            return False
+    except KeyError:
+        return False
+    if not switch_value(CHAT_ADMIN_READS_SWITCH) or not switch_value("chat_broker_admin_reads"):
+        return False
+    return bool(use_pg())
+
+
+def chat_admin_writes_on() -> bool:
+    from app.switches import switch_value
+
+    if not _chat_admin_writes_configured():
+        return False
+    try:
+        if switch_value("data_apps_allow_same_origin"):
+            return False
+    except KeyError:
+        return False
+    from app.secrets_vault import can_store_secrets
+
+    return bool(can_store_secrets())
+
+
+def _session_is_live(session_id: str) -> bool:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    return session is not None and not bool(getattr(session, "archived", False))
+
+
+def chat_admin_writes_session_eligible(session_id: str, user_id: str) -> bool:
+    if not session_id or not user_id or not _chat_admin_writes_configured():
+        return False
+    from src.request_memo import memoized
+
+    session_id, user_id = str(session_id), str(user_id)
+    if not memoized(("chat_admin_writes_own_chat", session_id, user_id), lambda: is_own_web_chat(session_id, user_id)):
+        return False
+    if not memoized(("chat_admin_writes_live", session_id), lambda: _session_is_live(session_id)):
+        return False
+    return memoized(("chat_admin_writes_admin", user_id), lambda: person_is_admin(user_id))
+
+
+def chat_admin_change_eligibility(payload: Optional[dict], method: str) -> Optional[str]:
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+
+    if (method or "").upper() in CHAT_ADMIN_WRITE_SAFE_METHODS:
+        return None
+    if not payload or payload.get(ADMIN_GATE_CLOSED_CLAIM) is not True:
+        return None
+    if payload.get("scope") != "chat" or payload.get("typ") not in (None, "session"):
+        return None
+    session_id = payload.get("chat_session_id")
+    user_id = payload.get("sub")
+    if not session_id or not user_id:
+        return None
+    if not chat_admin_writes_session_eligible(str(session_id), str(user_id)):
+        return None
+    from app.switches import switch_value
+
+    if switch_value("data_apps_allow_same_origin"):
+        return "same_origin_apps"
+    from app.secrets_vault import can_store_secrets
+
+    if not can_store_secrets():
+        return "no_vault_key"
+    return "eligible"
+
+
+def mark_matches_credential(mark: dict, payload: Optional[dict]) -> bool:
+    if not payload:
+        return False
+    user_id, session_id = mark.get("user_id"), mark.get("chat_session_id")
+    if not user_id or not session_id:
+        return False
+    return str(user_id) == str(payload.get("sub") or "") and str(session_id) == str(
+        payload.get("chat_session_id") or ""
+    )
+
+
+def verified_admin_change(request: Any, payload: Optional[dict] = None, *, bound: bool = False) -> Optional[dict]:
+    state = getattr(request, "state", None)
+    mark = getattr(state, ADMIN_CHANGE_MARK, None) if state is not None else None
+    if not isinstance(mark, dict):
+        return None
+    if not mark.get("id") or not mark.get("category"):
+        return None
+    policy = mark.get("policy")
+    if not (policy == "allow" or (policy == "ask" and mark.get("approved") is True)):
+        return None
+    if (bound or payload is not None) and not mark_matches_credential(mark, payload):
+        return None
+    return mark

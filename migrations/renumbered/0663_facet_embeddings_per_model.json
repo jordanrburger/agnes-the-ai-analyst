@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0663_chat_admin_changes",
+    "0664_revoke_orphan_credentials"
+  ],
+  "stamp": "0665_facet_embeddings_per_model"
+}

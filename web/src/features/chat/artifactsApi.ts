@@ -6,6 +6,9 @@ export type ActionPreview = components['schemas']['ActionPreview']
 export type ActionPreviewRef = components['schemas']['ActionPreviewRef']
 export type ShareState = components['schemas']['ShareStateResponse']
 export type SetShares = components['schemas']['SetSharesRequest']
+export type NearbyResponse = components['schemas']['ArtifactNearbyResponse']
+
+export type NearbyAnswer = { off: true } | { off: false; answer: NearbyResponse }
 
 export type EmbedCode =
   | { ok: true; code: string | null }
@@ -92,6 +95,21 @@ export const artifactsApi = (api: ApiClient) => {
         params: { path: { share_id: shareId } },
       })
       return data?.id ?? null
+    },
+    nearby: async (artifactId: string, limit: number): Promise<NearbyAnswer> => {
+      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/nearby', {
+        params: { path: { artifact_id: artifactId }, query: { limit } },
+      })
+      if (response.status === 404 && bodyCode(error) === 'better_search_disabled')
+        return { off: true }
+      if (!response.ok || data === undefined) throw failure(response, error)
+      return { off: false, answer: data }
+    },
+    readerUrl: async (artifactId: string): Promise<string | null> => {
+      const { data } = await api.GET('/api/artifacts/{artifact_id}', {
+        params: { path: { artifact_id: artifactId } },
+      })
+      return data?.url ?? null
     },
     comment: async (artifactId: string, threadId: string) => {
       const { data } = await api.GET('/api/artifacts/{artifact_id}/comments/{thread_id}', {

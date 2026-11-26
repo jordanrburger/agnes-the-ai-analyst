@@ -688,6 +688,7 @@ _READER_MENU = {
     "versions": "Versions",
     "markdown": "Markdown export",
     "xlsx": "xlsx download",
+    "nearby": "Nearby artifacts",
     "chat": "Chat",
     "copy_for_ai": "Copy for AI",
     "about": "About",

@@ -49,7 +49,6 @@ class ArtifactsPageData(BaseModel):
     web_editor: bool
     editor_assistant: EditorAssistant
     sheets: bool = False
-    read_aloud: bool = False
     sheet_engine_version: str = ""
     edit_prompt: str
     static_previews: bool

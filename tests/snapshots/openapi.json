@@ -4961,6 +4961,192 @@
         "title": "AdminArtifactReasonBody",
         "type": "object"
       },
+      "AdminChangeDecisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "run",
+              "decline"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "digest"
+        ],
+        "title": "AdminChangeDecisionRequest",
+        "type": "object"
+      },
+      "AdminChangeDecisionResponse": {
+        "properties": {
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "state"
+        ],
+        "title": "AdminChangeDecisionResponse",
+        "type": "object"
+      },
+      "AdminChangeList": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/AdminChangeView"
+            },
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "AdminChangeList",
+        "type": "object"
+      },
+      "AdminChangeView": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "chat_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Session Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "result_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Status"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Reason"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "request_id",
+          "state"
+        ],
+        "title": "AdminChangeView",
+        "type": "object"
+      },
       "AdminChatSession": {
         "properties": {
           "crash_count": {
@@ -24733,182 +24919,6 @@
         "title": "ArtifactRead",
         "type": "object"
       },
-      "ArtifactReadAloudLanguage": {
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "voices": {
-            "items": {
-              "$ref": "#/components/schemas/ArtifactReadAloudVoice"
-            },
-            "title": "Voices",
-            "type": "array"
-          }
-        },
-        "required": [
-          "code",
-          "label"
-        ],
-        "title": "ArtifactReadAloudLanguage",
-        "type": "object"
-      },
-      "ArtifactReadAloudMark": {
-        "properties": {
-          "at": {
-            "description": "Where in that part the sentence starts, as a share of its length from 0 to 1.",
-            "title": "At",
-            "type": "number"
-          },
-          "block": {
-            "description": "The sentence starts a paragraph, heading, list item or table row.",
-            "title": "Block",
-            "type": "boolean"
-          },
-          "part": {
-            "description": "The audio part this sentence is in.",
-            "title": "Part",
-            "type": "integer"
-          },
-          "text": {
-            "description": "The sentence as it stands in the document, before it is turned into speech.",
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "part",
-          "at",
-          "text",
-          "block"
-        ],
-        "title": "ArtifactReadAloudMark",
-        "type": "object"
-      },
-      "ArtifactReadAloudPlan": {
-        "properties": {
-          "chunks": {
-            "description": "How many audio parts the document is read in; fetch them in order from 0.",
-            "title": "Chunks",
-            "type": "integer"
-          },
-          "detected_language": {
-            "title": "Detected Language",
-            "type": "string"
-          },
-          "language": {
-            "description": "The language the document is read in: the voice's language.",
-            "title": "Language",
-            "type": "string"
-          },
-          "languages": {
-            "items": {
-              "$ref": "#/components/schemas/ArtifactReadAloudLanguage"
-            },
-            "title": "Languages",
-            "type": "array"
-          },
-          "marks": {
-            "description": "Where each sentence starts in the audio, in reading order, so a reader can start from any of them.",
-            "items": {
-              "$ref": "#/components/schemas/ArtifactReadAloudMark"
-            },
-            "title": "Marks",
-            "type": "array"
-          },
-          "ready": {
-            "description": "For each part, whether its audio is made.",
-            "items": {
-              "type": "boolean"
-            },
-            "title": "Ready",
-            "type": "array"
-          },
-          "status": {
-            "description": "`preparing` while the background job is still making parts; `ready` when every part is made.",
-            "enum": [
-              "preparing",
-              "ready",
-              "failed"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "texts": {
-            "description": "The words each part says, after brackets, symbols and abbreviations are turned into speech.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Texts",
-            "type": "array"
-          },
-          "truncated": {
-            "default": false,
-            "description": "The document is longer than read aloud reads; the parts stop before its end.",
-            "title": "Truncated",
-            "type": "boolean"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          },
-          "voice": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The voice reading it; null until its language is detected.",
-            "title": "Voice"
-          }
-        },
-        "required": [
-          "version",
-          "language",
-          "detected_language",
-          "languages",
-          "status",
-          "chunks"
-        ],
-        "title": "ArtifactReadAloudPlan",
-        "type": "object"
-      },
-      "ArtifactReadAloudVoice": {
-        "properties": {
-          "default": {
-            "title": "Default",
-            "type": "boolean"
-          },
-          "gender": {
-            "title": "Gender",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "gender",
-          "default"
-        ],
-        "title": "ArtifactReadAloudVoice",
-        "type": "object"
-      },
       "ArtifactReader": {
         "properties": {
           "anonymous": {
@@ -29277,11 +29287,6 @@
           },
           "public_links": {
             "title": "Public Links",
-            "type": "boolean"
-          },
-          "read_aloud": {
-            "default": false,
-            "title": "Read Aloud",
             "type": "boolean"
           },
           "sheet_engine_version": {
@@ -113628,6 +113633,94 @@
           "anonymous_read_events"
         ],
         "title": "OutsideArtifact",
+        "type": "object"
+      },
+      "OutsideContentClearRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "seen_up_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest first_seen_at the banner showed; only marks first seen by then are cleared.",
+            "title": "Seen Up To"
+          }
+        },
+        "title": "OutsideContentClearRequest",
+        "type": "object"
+      },
+      "OutsideContentCleared": {
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "integer"
+          },
+          "tainted": {
+            "title": "Tainted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cleared",
+          "tainted"
+        ],
+        "title": "OutsideContentCleared",
+        "type": "object"
+      },
+      "OutsideContentSource": {
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "OutsideContentSource",
+        "type": "object"
+      },
+      "OutsideContentState": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OutsideContentSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tainted": {
+            "title": "Tainted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tainted",
+          "sources"
+        ],
+        "title": "OutsideContentState",
         "type": "object"
       },
       "OverrideBody": {
@@ -246012,223 +246105,6 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/read-aloud": {
-      "get": {
-        "description": "How a version is read aloud: its language, voice and which audio parts are ready.\n\nAudio is made ahead of time by a background job when a version is\npublished, and on first request otherwise; while it is being made the\nstatus is ``preparing`` and ``ready`` lists the parts already playable.\n``lang`` or ``voice`` pick another reading; the head version when\n``version`` is omitted. ``404 artifact_read_aloud_disabled`` when the\nswitch is off, ``409 read_aloud_engine_missing`` without a voice engine.",
-        "operationId": "read_aloud_plan_api_artifacts__artifact_id__read_aloud_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "version",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 2147483647,
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Version"
-            }
-          },
-          {
-            "in": "query",
-            "name": "lang",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[a-z]{2,3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Lang"
-            }
-          },
-          {
-            "in": "query",
-            "name": "voice",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[a-z]{2}-[a-z0-9-]{1,40}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Voice"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ArtifactReadAloudPlan"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Read Aloud Plan",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/read-aloud/{index}": {
-      "get": {
-        "description": "One part of a version read aloud, as MP3, once the background job has made it.\n\n``404 part_not_ready`` while the part is still being made (the plan says\nwhich are ready), ``404 no_such_part`` past the last part. The response is\nnever cached by the browser, so a reader who loses access cannot replay it.",
-        "operationId": "read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "index",
-            "required": true,
-            "schema": {
-              "maximum": 10000,
-              "minimum": 0,
-              "title": "Index",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "version",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 2147483647,
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Version"
-            }
-          },
-          {
-            "in": "query",
-            "name": "voice",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z]{2}-[a-z0-9-]{1,40}$",
-              "title": "Voice",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "audio/mpeg": {}
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Read Aloud Audio",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
     "/api/artifacts/{artifact_id}/reads": {
       "get": {
         "description": "Manage-only: recent reads plus the summary counts (spec \u00a73).\n\nNot audited beyond the route's own read posture \u2014 this exposes nothing\nan owner/manager couldn't already infer from the artifact itself.",
@@ -252412,6 +252288,182 @@
         ]
       }
     },
+    "/api/chat/admin-changes/{change_id}": {
+      "get": {
+        "operationId": "get_admin_change_api_chat_admin_changes__change_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 25,
+              "minimum": 0,
+              "title": "Wait",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeView"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "The person declined the change."
+          },
+          "410": {
+            "description": "The change expired before the person decided."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "The change did not complete."
+          }
+        },
+        "summary": "Get Admin Change",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
+    "/api/chat/admin-changes/{change_id}/decision": {
+      "post": {
+        "operationId": "decide_admin_change_api_chat_admin_changes__change_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminChangeDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeDecisionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeDecisionResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Admin Change",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
     "/api/chat/agents/{agent_ref}/conversation": {
       "get": {
         "description": "The caller's one ongoing conversation with a named agent. Never creates one:\n`404 conversation_not_found` until the first message starts it.",
@@ -253464,6 +253516,70 @@
         "summary": "Archive Session",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/admin-changes": {
+      "get": {
+        "operationId": "list_session_admin_changes_api_chat_sessions__chat_id__admin_changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Session Admin Changes",
+        "tags": [
+          "chat-admin-changes"
         ]
       }
     },
@@ -254825,6 +254941,144 @@
         "summary": "Open In Full Chat",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/outside-content": {
+      "get": {
+        "operationId": "get_outside_content_api_chat_sessions__chat_id__outside_content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutsideContentState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Outside Content",
+        "tags": [
+          "chat-admin-changes"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/outside-content/clear": {
+      "post": {
+        "operationId": "clear_outside_content_api_chat_sessions__chat_id__outside_content_clear_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutsideContentClearRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutsideContentCleared"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Outside Content",
+        "tags": [
+          "chat-admin-changes"
         ]
       }
     },
@@ -276630,6 +276884,90 @@
         "summary": "Get Me",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/admin-changes": {
+      "get": {
+        "operationId": "list_my_admin_changes_api_me_admin_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChangeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Admin Changes",
+        "tags": [
+          "chat-admin-changes"
         ]
       }
     },

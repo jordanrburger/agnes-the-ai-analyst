@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.api.broker import _route_depends_on
+from app.auth.admin_routes import route_depends_on as _route_depends_on
 from app.auth.access import require_admin
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
