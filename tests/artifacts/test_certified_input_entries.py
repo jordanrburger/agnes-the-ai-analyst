@@ -513,7 +513,7 @@ def test_one_request_checks_admission_once_per_entry(live, pub, upstream, monkey
 
 
 def test_reading_one_entry_binds_only_that_entrys_inputs(svc, repos, live, joined, upstream, registry, monkeypatch):
-    from src.artifacts import fetch_live
+    from src.artifacts import certified_entries, fetch_live
     from src.request_memo import request_memo
 
     _second_query(joined)
@@ -521,10 +521,13 @@ def test_reading_one_entry_binds_only_that_entrys_inputs(svc, repos, live, joine
     live.refresh_viewer(pub, viewer=VIEWER)
     real, tools = fetch_live.call_revision, []
     monkeypatch.setattr(fetch_live, "call_revision", lambda spec, *a: tools.append(spec.tool) or real(spec, *a))
+    resolve, resolved = certified_entries._resolve, []
+    monkeypatch.setattr(certified_entries, "_resolve", lambda q, *a: resolved.append(q.name) or resolve(q, *a))
     with request_memo():
         snapshot = live.snapshot(pub, "big", viewer=VIEWER)
     assert (snapshot["rows"], snapshot["complete"]) == ([[1]], True)
     assert tools == ["search_issues"]
+    assert resolved == ["big"]
 
     registry.tokens.delete("src-gh", "u2")
     registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")

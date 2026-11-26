@@ -2736,7 +2736,7 @@ class LiveDataService:
         if not viewer or (artifact.get("data_mode") or "none") != "viewer":
             return cached
         manifest = self.manifest(artifact)
-        names = certified_input_live.names(manifest)
+        names = certified_input_live.names(manifest, only=only)
         if not names:
             return cached
         with _viewer_cache_reachable():
