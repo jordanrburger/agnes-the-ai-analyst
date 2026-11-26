@@ -41,27 +41,35 @@ export function usePrepareArtifacts(
         .catch(() => {})
     }
 
+    let deadline = 0
+    let stopWatching = () => {}
     const whenIdle = () => {
+      const run = () => {
+        if (!active) return
+        if (queryClient.isFetching() > 0 && Date.now() < deadline) whenQuiet()
+        else prepare()
+      }
       if ('requestIdleCallback' in window) {
-        const idle = window.requestIdleCallback(prepare)
+        const idle = window.requestIdleCallback(run)
         cancel = () => window.cancelIdleCallback(idle)
       } else {
-        const timer = setTimeout(prepare, 0)
+        const timer = setTimeout(run, 0)
         cancel = () => clearTimeout(timer)
       }
     }
-    let stopWatching = () => {}
     const whenQuiet = () => {
       const settle = () => {
         if (!active || queryClient.isFetching() > 0) return
         stopWatching()
-        clearTimeout(latest)
         whenIdle()
       }
-      const latest = setTimeout(() => {
-        stopWatching()
-        if (active) whenIdle()
-      }, QUIET_WAIT_MS)
+      const latest = setTimeout(
+        () => {
+          stopWatching()
+          if (active) whenIdle()
+        },
+        Math.max(0, deadline - Date.now()),
+      )
       const unsubscribe = queryClient.getQueryCache().subscribe(settle)
       stopWatching = () => {
         unsubscribe()
@@ -71,7 +79,10 @@ export function usePrepareArtifacts(
     }
 
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(whenQuiet)
+      frame = requestAnimationFrame(() => {
+        deadline = Date.now() + QUIET_WAIT_MS
+        whenQuiet()
+      })
     })
     return () => {
       active = false

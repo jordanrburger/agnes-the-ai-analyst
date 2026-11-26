@@ -1346,7 +1346,12 @@ export function Tiles({
               }
             />
           )}
-        {pins.isPending || (filled === 0 && monitoring && !monitoring.settled) ? (
+        {pins.isPending ||
+        (monitoring &&
+          !monitoring.settled &&
+          (filled === 0 ||
+            (numberSearch &&
+              shownCells.length + shownExtras.length + shownSuggested.length === 0))) ? (
           <MetricTileGrid label="Your numbers">
             {[0, 1, 2, 3].map((i) => (
               <MetricTile key={i} label="Loading" state={{ kind: 'loading' }} />

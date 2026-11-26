@@ -164,7 +164,7 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
         memoized(("inbox_indicator", finding["indicator_id"]), lambda: repo.get_indicator(finding["indicator_id"]))
         or {}
     )
-    checked = memoized(("inbox_set", finding["set_id"]), lambda: repo.get_set(finding["set_id"])) or {}
+    checked = memoized(("monitoring_set", finding["set_id"]), lambda: repo.get_set(finding["set_id"])) or {}
     body = finding["headline"].strip().rstrip(".")
     if checked.get("scope") == "shared":
         body += f" · From {checked['name']}"
