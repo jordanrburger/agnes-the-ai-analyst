@@ -69,7 +69,8 @@ doesn't see who had it or why it moved.
 
 **Mark waiting on reporter** asks the reporter for an answer; their reply, or
 **Back to open**, sets the report back to Open. **Mark as duplicate** resolves
-a report, points it to the original and adds its people there.
+a report, points it to the original and adds its people there. The number you
+type shows the original's title, status and team before you confirm.
 
 Coordinators answer the reports no other team takes, and with admins can
 take a report back from support by reassigning it.

@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { humanError } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import type { issuesApi } from './api'
-import { IssueResponderPanel } from './IssueResponderPanel'
+import { DUPLICATE_TARGET_QUERY, IssueResponderPanel } from './IssueResponderPanel'
 import type { IssueDetail } from './types'
 
 export function useIssueResponderPanel(
@@ -13,6 +13,7 @@ export function useIssueResponderPanel(
   refresh: () => Promise<unknown>,
   { trackedNotice, onReassigned }: { trackedNotice?: boolean; onReassigned?: () => void } = {},
 ): ReactNode {
+  const queryClient = useQueryClient()
   const fail = (e: Error) => {
     toast(humanError(e), 'error')
     return refresh()
@@ -66,7 +67,10 @@ export function useIssueResponderPanel(
       toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
       return refresh()
     },
-    onError: fail,
+    onError: (e: Error) => {
+      void queryClient.invalidateQueries({ queryKey: [DUPLICATE_TARGET_QUERY] })
+      return fail(e)
+    },
   })
   if (!detail?.triage) return null
   return (
@@ -79,6 +83,7 @@ export function useIssueResponderPanel(
       resolving={resolve.isPending}
       onMarkDuplicate={(of, reason, version) => markDuplicate.mutate({ of, reason, version })}
       markingDuplicate={markDuplicate.isPending}
+      lookupReport={client.detail}
       onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
       awaitingReporterPending={awaiting.isPending}
       trackedNotice={trackedNotice}
