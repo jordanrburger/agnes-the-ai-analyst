@@ -1,6 +1,7 @@
 import { Checkbox, Link, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns/AppLink'
+import { startLastWorking } from './lastWorking'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -14,7 +15,7 @@ import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
-import { canOpenApp } from '../artifacts-filters/appRows'
+import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -31,6 +32,7 @@ export type DataAppActionTarget = Pick<
   DataAppDetail,
   | 'is_draft'
   | 'kind'
+  | 'can_author'
   | 'my_role'
   | 'name'
   | 'parent_slug'
@@ -89,7 +91,7 @@ export function useDataAppHeaderActions(
     onError: (e: unknown) => toast.error(errMessage(e)),
   })
   const startApp = useMutation({
-    mutationFn: () => client.start(slug, app?.deployed_sha ?? ''),
+    mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
     onSuccess: () => {
       toast('Starting the version that was live', 'success')
       return invalidate()
@@ -167,7 +169,8 @@ export function useDataAppHeaderActions(
       ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
       : null
 
-  const opensInAgnes = inAgnesView && app.kind === 'hosted' && !app.is_draft
+  const opensInAgnes =
+    inAgnesView && app.kind === 'hosted' && !app.is_draft && !needsStandaloneOpen(app)
   const openInAgnesButton = opensInAgnes ? (
     <IconButton asChild variant="primary" label={`Open ${app.name} inside Agnes`}>
       <AppLink href={`/apps/view/${encodeURIComponent(app.slug)}`}>Open</AppLink>
@@ -279,7 +282,8 @@ export function useDataAppHeaderActions(
     }
   }
 
-  const canStart = app.state === 'stopped' && Boolean(app.deployed_sha)
+  const canDeploy = app.can_author !== false
+  const canStart = canDeploy && app.state === 'stopped' && Boolean(app.deployed_sha)
   const deployLabel = startApp.isPending
     ? 'Starting…'
     : deploy.isPending
@@ -294,6 +298,11 @@ export function useDataAppHeaderActions(
     <IconButton
       variant="primary"
       disabled={deploy.isPending || startApp.isPending}
+      disabledReason={
+        canDeploy
+          ? undefined
+          : 'Starting or deploying needs the Build apps permission. Ask the owner.'
+      }
       label={
         canStart
           ? 'Start the app on the version that was live'

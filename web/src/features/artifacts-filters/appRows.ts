@@ -3,6 +3,7 @@ import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
 import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
+import { isIsolatedOrigin } from '../data-app-view/model'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
 import type { TagCount } from './TagsField'
@@ -34,11 +35,22 @@ export function appDetailsHref(app: Pick<DataAppRow, 'slug'>): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
 }
 
+// The in-Agnes view frames a same-origin app only for its owner, so everyone
+// else opens a reachable same-origin app at its own address.
+export function needsStandaloneOpen(
+  app: Pick<DataAppRow, 'reachable' | 'url' | 'my_role'> & { trashed_at?: string | null },
+): boolean {
+  return canOpenApp(app) && !isIsolatedOrigin(app.url) && app.my_role !== 'owner'
+}
+
 export function appOpenHref(
-  app: Pick<DataAppRow, 'slug' | 'kind'> & { is_draft?: boolean | null },
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
   inAgnes: boolean,
 ): string | null {
-  return inAgnes && app.kind !== 'linked' && !app.is_draft
+  return inAgnes && app.kind !== 'linked' && !app.is_draft && !needsStandaloneOpen(app)
     ? `/apps/view/${encodeURIComponent(app.slug)}`
     : null
 }

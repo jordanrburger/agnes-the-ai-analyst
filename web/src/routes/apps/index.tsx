@@ -336,6 +336,10 @@ function AppsIndexRoute() {
         api={api}
         row={all?.find((row) => row.slug === search.sel) ?? null}
         canManage={all?.find((row) => row.slug === search.sel)?.can_edit === true}
+        openHref={(() => {
+          const sel = all?.find((row) => row.slug === search.sel)
+          return sel ? appOpenHref(sel, inAgnesView) : null
+        })()}
         onClose={() => update({ sel: undefined })}
         onShare={(row) => setSharing(row)}
       />

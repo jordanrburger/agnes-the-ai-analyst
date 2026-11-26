@@ -11,6 +11,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { canOpenApp } from '../../features/artifacts-filters/appRows'
 import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
+import { startLastWorking } from '../../features/data-app-detail/lastWorking'
 import { appState, linkedBadge } from '../../features/data-app-detail/present'
 import { AppCanvas, LoadFailed } from '../../features/data-app-view/AppCanvas'
 import { AccessChip } from '../../features/data-app-view/AccessChip'
@@ -260,8 +261,10 @@ function DataAppViewRoute() {
       null,
   })
   const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
+  // Data identity and agent access belong to the owner and admins, not collaborators.
+  const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
   const start = useMutation({
-    mutationFn: () => client.start(slug, app?.deployed_sha ?? ''),
+    mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
     meta: { success: { inPlace: true } },
     onSuccess: () => query.refetch(),
     onError: (error: unknown) => toast.error(humanError(error)),
@@ -303,7 +306,7 @@ function DataAppViewRoute() {
                   serviceAccountName: entity.service_account?.name ?? null,
                   ownerName: ownerLabel(entity.owner_name, entity.owner_email),
                   isOwner: entity.my_role === 'owner',
-                  canManage,
+                  canManage: ownsAccess,
                   agents: access.data
                     ? {
                         enabled: access.data.enabled,
@@ -315,7 +318,7 @@ function DataAppViewRoute() {
                     : null,
                 })}
                 href={
-                  canManage
+                  ownsAccess
                     ? `${detailHref}#${
                         entity.visibility !== 'private' && entity.data_identity === 'owner'
                           ? 'identity'
@@ -346,7 +349,7 @@ function DataAppViewRoute() {
           servable,
           canManage,
           isOwner: entity.my_role === 'owner',
-          canStart: Boolean(entity.deployed_sha),
+          canStart: Boolean(entity.deployed_sha) && entity.can_author !== false,
           ownerName: owner,
           hasOwnerEmail: Boolean(entity.owner_email),
         })

@@ -82,3 +82,27 @@ describe('app card link', () => {
     )
   })
 })
+
+describe('same-origin apps', () => {
+  const sameOrigin = { url: '/apps/cfo-daily-os/', reachable: true }
+
+  it('open at their own address for a teammate, since the viewer frames them only for the owner', () => {
+    expect(appOpenHref(app({ ...sameOrigin, my_role: 'viewer' }), true)).toBeNull()
+  })
+
+  it('still open inside Agnes for the owner', () => {
+    expect(appOpenHref(app({ ...sameOrigin, my_role: 'owner' }), true)).toBe(
+      '/apps/view/cfo-daily-os',
+    )
+  })
+
+  it('still open inside Agnes when not reachable, so the viewer can explain why', () => {
+    expect(appOpenHref(app({ ...sameOrigin, reachable: false, my_role: 'viewer' }), true)).toBe(
+      '/apps/view/cfo-daily-os',
+    )
+  })
+
+  it('leave apps on their own origin inside Agnes for everyone', () => {
+    expect(appOpenHref(app({ my_role: 'viewer' }), true)).toBe('/apps/view/cfo-daily-os')
+  })
+})
