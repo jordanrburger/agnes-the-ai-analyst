@@ -31,8 +31,8 @@ export const DECISION_OFFER_COPY = {
     'You decide questions like this, so your answer becomes the company answer for everyone.',
   goesToDeciders:
     'Your answer goes to the people who decide this. Agnes tells you what they decide.',
-  countsAsVote:
-    "Your answer counts as a vote. It is settled when both sides pick the same version, or when an admin or the metric's owner decides.",
+  countsTowardSettling:
+    "Your answer counts toward settling this. It is settled when the people behind both answers pick the same one, or when an admin or the metric's owner decides.",
   curatorAnswer: 'You look after this knowledge, so your answer counts.',
   approvesProposal:
     'You look after this knowledge, so your answer approves or rejects what a colleague taught Agnes.',
@@ -55,7 +55,8 @@ export const DECISION_OFFER_COPY = {
   answered:
     'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
   answeredFact: 'Thanks. Your answer went to the people who look after this knowledge.',
-  answeredVote: 'Thanks. It is settled once the other side picks the same version.',
+  answeredTowardSettling:
+    'Thanks. It is settled once the people behind the other answer pick the same one.',
   disagreed:
     'Thanks. This was settled differently before, so Agnes asks the people who decide it to look again.',
   notSureDone: 'Thanks. Agnes leaves this one for someone else.',
@@ -112,7 +113,7 @@ const settledText = (
     case 'answered':
       if (fact) return DECISION_OFFER_COPY.answeredFact
       return offer.settles_by_agreement
-        ? DECISION_OFFER_COPY.answeredVote
+        ? DECISION_OFFER_COPY.answeredTowardSettling
         : DECISION_OFFER_COPY.answered
     case 'disagreed':
       return DECISION_OFFER_COPY.disagreed
@@ -140,7 +141,7 @@ const footnote = (offer: DecisionOffer) => {
   if (offer.kind !== 'not_confirmed') {
     if (offer.binding) return DECISION_OFFER_COPY.appliesToEveryone
     return offer.settles_by_agreement
-      ? DECISION_OFFER_COPY.countsAsVote
+      ? DECISION_OFFER_COPY.countsTowardSettling
       : DECISION_OFFER_COPY.goesToDeciders
   }
   if (!offer.binding) return DECISION_OFFER_COPY.goesToCurators
