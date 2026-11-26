@@ -12138,3 +12138,18 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   height: calc(100dvh - 14rem);
   min-height: 24rem;
 }
+
+@media (max-width: 640px) {
+  [data-panel-steps='many'] li > span[aria-hidden='true'] {
+    min-width: 12px;
+  }
+
+  [data-panel-steps='many'] [data-status]:not([aria-current='step']) .panel-steps__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

@@ -134,3 +134,11 @@ export const IndicatorSkippedStep: Story = {
 export const IndicatorFinished: Story = {
   args: { current: 4 },
 }
+
+export const IndicatorSixSteps: Story = {
+  args: {
+    label: 'Builder steps',
+    steps: ['Goal', 'Sample', 'Proposal', 'Review', 'Test', 'Publish'],
+    current: 3,
+  },
+}

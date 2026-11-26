@@ -299,6 +299,23 @@ def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
     )
     assert again.status_code == 409 and again.json()["detail"]["error"] == "draft_not_empty"
 
+    from src.repositories import ontology_drafts_repo
+
+    class _EditedMeanwhile(_FakeExtractor):
+        def extract_json(self, *args, **kwargs):
+            ontology_drafts_repo().update(draft_id, node_types={"contract": {}}, edge_types={})
+            return super().extract_json(*args, **kwargs)
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _EditedMeanwhile())
+    late = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose",
+        json={"collection_id": corpus_id, "replace": True},
+        headers=headers,
+    )
+    assert late.status_code == 409 and late.json()["detail"]["error"] == "draft_changed"
+    kept = client.get(f"/api/admin/ontology/drafts/{draft_id}", headers=headers).json()
+    assert kept["node_types"] == {"contract": {}}
+
 
 def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch, pg_engine_at_head):
     from datetime import timedelta
@@ -326,7 +343,86 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     base = "/api/admin/ontology"
     proposal = client.post(f"{base}/drafts/{draft}/propose", json={"collection_id": collection}, headers=headers)
     preview = client.post(f"{base}/dry-run", json={"collection_id": collection, "file_id": file_id}, headers=headers)
-    assert proposal.status_code == preview.status_code == 404
-    assert proposal.json() == preview.json() == {"detail": "collection_not_found"}
+    sample = client.put(
+        f"{base}/drafts/{draft}", json={"suggest_sample": {"collection_id": collection}}, headers=headers
+    )
+    assert proposal.status_code == preview.status_code == sample.status_code == 404
+    assert proposal.json() == preview.json() == sample.json() == {"detail": "collection_not_found"}
+    quoted = {
+        "service": {"builder_example": {"quote": "protected text", "collection_id": collection, "file_id": file_id}}
+    }
+    reference = {"collection_id": collection, "file_id": file_id}
+    hidden = {"node_types": quoted, "dry_run_results": {**reference, "facts": []}, "document_sample": [reference]}
+    stored = client.put(f"{base}/drafts/{draft}", json=hidden, headers=headers).json()
     current = client.get(f"{base}/drafts/{draft}", headers=headers).json()
-    assert not current["document_sample"] and not current["node_types"]
+    listed = next(row for row in client.get(f"{base}/drafts", headers=headers).json() if row["id"] == draft)
+    for shown in (stored, current, listed):
+        assert shown["node_types"] == {"service": {}}
+        assert shown["dry_run_results"] is None
+    from_sample = client.post(
+        f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
+    )
+    assert from_sample.status_code == 422
+    assert from_sample.json()["detail"]["error"] == "no_readable_documents"
+
+
+def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_document_quote(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    corpus_id = _seed_documents(
+        ["The billing application is owned by the payments squad.", "Runbook: restart the ledger service."]
+    )
+    created = client.post(
+        "/api/admin/ontology/drafts", json={"name": "guided", "questions": ["Who owns billing?"]}, headers=headers
+    ).json()
+    url = f"/api/admin/ontology/drafts/{created['id']}"
+    client.put(url, json={"questions": ["Who owns billing?", " What runs where? "]}, headers=headers)
+    assert client.get(url, headers=headers).json()["questions"] == ["Who owns billing?", "What runs where?"]
+
+    suggested = client.put(url, json={"suggest_sample": {"collection_id": corpus_id}}, headers=headers).json()
+    assert len(suggested["document_sample"]) == 2
+    chosen = [entry for entry in suggested["document_sample"] if entry["name"] == "doc0.md"]
+    client.put(url, json={"document_sample": chosen}, headers=headers)
+
+    seen = {}
+
+    class _FakeExtractor:
+        def extract_json(self, prompt, **_):
+            seen["prompt"] = prompt
+            return {
+                "entity_types": [
+                    {"name": "service", "description": "A system.", "example": "billing application is owned by"},
+                    {"name": "team", "description": "Owners.", "example": "a quote the document does not hold"},
+                ],
+                "relationship_types": [],
+            }
+
+    import app.api.ontology as ontology_mod
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _FakeExtractor())
+    proposed = client.post(f"{url}/propose", json={"use_draft_sample": True}, headers=headers)
+    assert proposed.status_code == 200, proposed.text
+    body = proposed.json()
+    assert "billing application" in seen["prompt"] and "ledger service" not in seen["prompt"]
+    assert body["document_sample"] == chosen
+    assert body["node_types"]["service"]["builder_example"]["quote"] == "billing application is owned by"
+    assert "builder_example" not in body["node_types"]["team"]
+
+    impact = client.get(url, params={"include_impact": True}, headers=headers).json()["impact"]
+    assert impact["in_scope"] == {"documents": 2, "estimated_cost_usd": None, "cost_basis": "no_history"}
+    assert impact["already_read"]["documents"] == 0
+
+    saved = client.post(f"{url}/save", headers=headers)
+    assert saved.status_code == 200, saved.text
+    model = client.get(f"/api/admin/semantic-models/{saved.json()['model']['slug']}", headers=headers).json()
+    assert "billing application is owned by" not in model["document"] + saved.json()["report"]
+    assert "builder_" not in model["document"] + saved.json()["report"]
+
+    types = client.get(url, headers=headers).json()["node_types"]
+    types["service"]["builder_accepted"] = True
+    accepted = client.put(url, json={"node_types": types}, headers=headers).json()
+    assert accepted["saved_model_slug"] == saved.json()["model"]["slug"]
+    types["service"]["description"] = "A changed description."
+    assert client.put(url, json={"node_types": types}, headers=headers).json()["saved_model_slug"] is None

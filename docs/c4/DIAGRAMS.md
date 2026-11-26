@@ -1560,6 +1560,7 @@ flowchart LR
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
   e_apiCollectionsApi -->|"Ontology drafting [in-process]"| e_wkLlmClient
+  e_apiCollectionsApi -->|"Ontology builder impact: documents already read and their cost estimate…"| e_wkFacts
   e_apiCollectionsApi -->|"Site and drive listing; change subscriptions; live sensitivity-label probe of…"| e_sharepoint
   e_apiCollectionsApi -->|"Purges and rebuilds derived tables when the process holds the worker role…"| e_analytics
   e_apiCollectionsApi -->|"Uploaded collection files [File]"| e_stateDisk
@@ -3503,6 +3504,7 @@ flowchart LR
   end
   e_apiPolicies -->|"agnes_hmac keyed by the instance anonymization key [in-process]"| e_wkAnonymize
   e_apiCollectionsApi -->|"Ontology drafting [in-process]"| e_wkLlmClient
+  e_apiCollectionsApi -->|"Ontology builder impact: documents already read and their cost estimate…"| e_wkFacts
   e_apiCollectionsApi -->|"Graph client, subscriptions, shard preview and the source ACL ingest gate…"| e_wkCrawler
   e_apiCollectionsIngest -->|"Text extraction [in-process]"| e_wkConvert
   e_apiBuilders -->|"Builder turn on the configured provider [in-process]"| e_wkLlmClient

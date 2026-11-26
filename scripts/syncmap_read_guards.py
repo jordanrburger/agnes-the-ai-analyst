@@ -54,6 +54,7 @@ _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
         "list_embeddings_for_ids",
+        "file_ids_with_text",
         "_path_prefix_clause",
     )
 )

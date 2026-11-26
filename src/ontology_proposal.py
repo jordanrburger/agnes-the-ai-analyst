@@ -16,6 +16,11 @@ SAMPLE_CANDIDATES = 400
 SAMPLE_DEFAULT = 8
 SAMPLE_MAX = 12
 DOCUMENT_CHARS = 5_000
+EXAMPLE_MIN_CHARS = 12
+EXAMPLE_MAX_CHARS = 300
+EXAMPLE_KEY = "builder_example"
+ACCEPTED_KEY = "builder_accepted"
+BUILDER_ONLY_KEYS = (EXAMPLE_KEY, ACCEPTED_KEY)
 ATTRIBUTE_TYPES = ("string", "number", "date", "boolean")
 
 PROPOSE_SCHEMA: dict[str, Any] = {
@@ -29,6 +34,7 @@ PROPOSE_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "name": {"type": "string"},
                     "description": {"type": "string"},
+                    "example": {"type": "string"},
                     "synonyms": {"type": "array", "items": {"type": "string"}},
                     "attributes": {
                         "type": "array",
@@ -55,6 +61,7 @@ PROPOSE_SCHEMA: dict[str, Any] = {
                     "from": {"type": "string"},
                     "to": {"type": "string"},
                     "description": {"type": "string"},
+                    "example": {"type": "string"},
                 },
                 "required": ["name", "from", "to"],
             },
@@ -86,6 +93,9 @@ SYSTEM_PROMPT = (
     "identifier that is unique to one entity (a code, a ticket number) with identity true; never mark a "
     "reference to another entity.\n"
     "- Relationship `from` and `to` must be entity types you propose.\n"
+    f"- For every entity type and relationship type give `example`: one passage of {EXAMPLE_MIN_CHARS} to "
+    f"{EXAMPLE_MAX_CHARS} characters copied character for character from one sampled document, showing that one "
+    "exists. Never translate, shorten with an ellipsis or combine passages.\n"
     "- Write names, descriptions and synonyms in the language of the documents where they are not English "
     "terms of art.\n"
 )
@@ -103,10 +113,29 @@ UNTRUSTED_NOTICE = (
 _UNSAFE = re.compile(r"://|UNTRUSTED_SOURCE_DATA|<<<|>>>", re.IGNORECASE)
 
 
-def _clean(text: Any, limit: int = 400) -> str:
+def _flatten(text: Any) -> str:
     flat = "".join(ch for ch in str(text or "") if unicodedata.category(ch) not in ("Cc", "Cf") or ch.isspace())
-    cleaned = " ".join(flat.split())[:limit]
+    return " ".join(flat.split())
+
+
+def _clean(text: Any, limit: int = 400) -> str:
+    cleaned = _flatten(text)[:limit]
     return "" if _UNSAFE.search(cleaned) else cleaned
+
+
+def _verified_example(quote: Any, sources: Sequence[tuple[dict[str, str], str]]) -> dict[str, str] | None:
+    cleaned = _clean(quote, EXAMPLE_MAX_CHARS + 1)
+    if not EXAMPLE_MIN_CHARS <= len(cleaned) <= EXAMPLE_MAX_CHARS:
+        return None
+    for document, text in sources:
+        if cleaned in text:
+            return {
+                "quote": cleaned,
+                "document": document["name"],
+                "collection_id": document["collection_id"],
+                "file_id": document["file_id"],
+            }
+    return None
 
 
 def _slug(value: Any) -> str:
@@ -129,7 +158,10 @@ def pick_sample(rows: Sequence[dict[str, Any]], size: int) -> list[dict[str, Any
     return [row for round_ in rounds for row in round_ if row is not None][:size]
 
 
-def proposal_to_ontology(result: dict[str, Any], *, fallback_name: str) -> dict[str, Any]:
+def proposal_to_ontology(
+    result: dict[str, Any], *, fallback_name: str, sources: Sequence[tuple[dict[str, str], str]] = ()
+) -> dict[str, Any]:
+    searchable = [(document, _flatten(text)) for document, text in sources]
     node_types: dict[str, Any] = {}
     taken: dict[str, str] = {}
     for entity in result.get("entity_types") or []:
@@ -159,6 +191,9 @@ def proposal_to_ontology(result: dict[str, Any], *, fallback_name: str) -> dict[
                 attrs[attr_name] = attr
         if attrs:
             spec["attrs"] = attrs
+        example = _verified_example(entity.get("example"), searchable)
+        if example:
+            spec[EXAMPLE_KEY] = example
         node_types[name] = spec
         taken.update({_slug(s): name for s in synonyms})
     edge_types: dict[str, Any] = {}
@@ -169,4 +204,7 @@ def proposal_to_ontology(result: dict[str, Any], *, fallback_name: str) -> dict[
         src, dst = _slug(relationship.get("from")), _slug(relationship.get("to"))
         if name and name not in edge_types and name != "related_to" and src in node_types and dst in node_types:
             edge_types[name] = {"src": src, "dst": dst, "description": _clean(relationship.get("description"))}
+            example = _verified_example(relationship.get("example"), searchable)
+            if example:
+                edge_types[name][EXAMPLE_KEY] = example
     return {"name": _slug(result.get("name")) or fallback_name, "node_types": node_types, "edge_types": edge_types}

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -30,7 +30,7 @@ from sqlalchemy.engine import Engine
 def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """JSONB columns already decode to Python objects via psycopg — this
     only guards the (rare) case a driver returns them as text."""
-    for key in ("node_types", "edge_types", "document_sample", "dry_run_results"):
+    for key in ("node_types", "edge_types", "document_sample", "dry_run_results", "questions"):
         v = row.get(key)
         if isinstance(v, str):
             try:
@@ -44,13 +44,18 @@ class OntologyDraftsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def create(self, *, name: str, created_by: Optional[str] = None) -> Dict[str, Any]:
+    def create(
+        self, *, name: str, created_by: Optional[str] = None, questions: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
         """Insert a new, empty draft. Returns the created row."""
         draft_id = "ontd_" + secrets.token_hex(8)
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("INSERT INTO ontology_drafts (id, name, created_by) VALUES (:id, :name, :created_by)"),
-                {"id": draft_id, "name": name, "created_by": created_by},
+                sa.text(
+                    "INSERT INTO ontology_drafts (id, name, created_by, questions) "
+                    "VALUES (:id, :name, :created_by, :questions)"
+                ),
+                {"id": draft_id, "name": name, "created_by": created_by, "questions": json.dumps(questions or [])},
             )
         return self.get(draft_id)  # type: ignore[return-value]
 
@@ -78,6 +83,8 @@ class OntologyDraftsPgRepository:
         document_sample: Optional[list] = None,
         leftover_report: Optional[str] = None,
         dry_run_results: Optional[dict] = None,
+        questions: Optional[list] = None,
+        expected_types: Optional[Tuple[dict, dict]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Patch the provided (non-``None``) fields. A pure draft mutation —
         never touches ``semantic_models``. Returns the updated row, or
@@ -102,14 +109,21 @@ class OntologyDraftsPgRepository:
         if dry_run_results is not None:
             sets.append("dry_run_results = :dry_run_results")
             params["dry_run_results"] = json.dumps(dry_run_results)
+        if questions is not None:
+            sets.append("questions = :questions")
+            params["questions"] = json.dumps(questions)
         if not sets:
             return self.get(draft_id)
         if name is not None or node_types is not None or edge_types is not None:
             sets.append("saved_model_slug = NULL")
         sets.append("updated_at = now()")
+        where = "id = :id"
+        if expected_types is not None:
+            where += " AND node_types = CAST(:expected_nodes AS jsonb) AND edge_types = CAST(:expected_edges AS jsonb)"
+            params["expected_nodes"], params["expected_edges"] = (json.dumps(types) for types in expected_types)
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(f"UPDATE ontology_drafts SET {', '.join(sets)} WHERE id = :id"),
+                sa.text(f"UPDATE ontology_drafts SET {', '.join(sets)} WHERE {where}"),
                 params,
             )
             if result.rowcount == 0:

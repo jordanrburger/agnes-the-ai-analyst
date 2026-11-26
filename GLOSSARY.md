@@ -165,6 +165,18 @@ _Avoid_: Node type, fact type, class
 A kind of Relationship the Ontology defines, naming which Entity Types it connects. Every Edge has exactly one.
 _Avoid_: Edge type, relation type, predicate
 
+**Convention**:
+A rule written in an ontology file that applies to the whole Ontology, such as how to name things. The builder's import report names an imported file's `conventions` key, and publishing from the builder leaves the rules out.
+_Avoid_: Global rule, policy
+
+**Proposal**:
+The draft of Entity Types and Relationship Types the model writes into an empty ontology draft from a sample of Documents, each with an example Quote when one was found word for word in the sample. Nothing is live until an admin publishes the draft.
+_Avoid_: Suggestion, auto-ontology
+
+**Publish (ontology)**:
+Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
+_Avoid_: Save to semantic layer, apply, activate
+
 **Ontology Curation** _(not built yet)_:
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
 _Avoid_: Ontology sync, ontology update

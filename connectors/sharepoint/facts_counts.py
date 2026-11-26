@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from src.sharepoint_access.graph_ingest import has_managed_document_collections
 
@@ -16,6 +16,9 @@ from connectors.sharepoint.facts_exclusions import (
 from connectors.sharepoint.facts_ledger import is_current_version, is_up_to_date
 from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_pass_limits import facts_reread_cost_estimate
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +74,7 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     already-narrow result set.
     """
     from src.facts.collection_scope import collection_id_of, requires_reader_scope
-    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
+    from src.repositories import corpus_file_sources_repo, source_connections_repo
 
     collection_id = collection_id_of(connection_id)
     if collection_id is not None:
@@ -85,16 +88,22 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     if connection is None or connection.get("source_type") != "sharepoint":
         return 0, 0
 
-    corpus_ids = collection_ids_for(connection)
-    if use_pg() and has_managed_document_collections(set(corpus_ids)):
+    fetch_rows = _candidate_source(connection)
+    if fetch_rows is None:
         return 0, 0
     wanted = {str(d) for d in doc_ids} if doc_ids else None
     since = None if wanted is not None else resolve_extract_since(connection)
-    return count_candidates(
-        connection_id,
-        lambda: corpus_file_sources_repo().pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)),
-        wanted=wanted,
-        since=since,
+    return count_candidates(connection_id, fetch_rows, wanted=wanted, since=since)
+
+
+def _candidate_source(connection: Dict[str, Any]) -> Optional[Callable[[], Sequence[Dict[str, Any]]]]:
+    from src.repositories import corpus_file_sources_repo, use_pg
+
+    corpus_ids = collection_ids_for(connection)
+    if use_pg() and has_managed_document_collections(set(corpus_ids)):
+        return None
+    return lambda: corpus_file_sources_repo().pending_extraction_candidates(
+        corpus_ids, **excluded_path_filter(connection)
     )
 
 
@@ -153,6 +162,39 @@ def count_candidates(
     return pending, older_version
 
 
+def count_read_documents(scope: Optional["ReadScope"] = None) -> int:
+    from connectors.sharepoint.facts_extraction import load_state
+    from src.repositories import corpus_files_repo, source_connections_repo
+
+    restricted = scope is not None and (scope.sp_active or scope.accessible_collection_ids is not None)
+
+    read = 0
+    for connection in source_connections_repo().list(source_type="sharepoint"):
+        fetch_rows = _candidate_source(connection)
+        if fetch_rows is None:
+            continue
+        docs_state: Dict[str, Any] = load_state(str(connection["id"]))["docs"]
+        if not docs_state:
+            continue
+        since = resolve_extract_since(connection)
+        matched: List[str] = []
+        for row in fetch_rows():
+            entry = docs_state.get(str(row["file_id"]))
+            if (
+                isinstance(entry, dict)
+                and entry.get("status") in ("done", "empty_reply")
+                and entry.get("extracted_sha") == str(row.get("sha256") or "")
+                and not modified_before(row.get("source_modified_at"), since)
+            ):
+                matched.append(str(row["file_id"]))
+        if restricted and matched:
+            listed = corpus_files_repo().list_for_corpora(collection_ids_for(connection), scope=scope)
+            readable = {str(row["id"]) for rows in listed.values() for row in rows}
+            matched = [file_id for file_id in matched if file_id in readable]
+        read += len(matched)
+    return read
+
+
 def reread_notice(*, types_before: Optional[set] = None) -> Optional[Dict[str, Any]]:
     try:
         from src.repositories import source_connections_repo
@@ -174,9 +216,9 @@ def reread_notice(*, types_before: Optional[set] = None) -> Optional[Dict[str, A
         "new_types": new_types,
         **cost,
         "message": (
-            f"{were} extracted under an older model, prompt or ontology.{new_types_text} Nothing is "
-            "re-read by itself: new and changed documents use this version, and existing documents change only "
-            "when an admin starts a re-read."
+            f"{were} extracted under an older model, prompt or ontology.{new_types_text} New and changed "
+            "documents use this version. These change only when an admin starts a re-read. A document the model "
+            "found nothing in is not among them: the next normal pass reads it again."
         ),
     }
 

@@ -1008,6 +1008,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
   - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
+  - → `wkFacts` Fact extraction — Ontology builder impact: documents already read and their cost estimate [in-process]
   - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions; live sensitivity-label probe of one file [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Uploaded collection files [File]
@@ -3160,6 +3161,7 @@ The LLM stage after a crawl: each document is read once with one system prompt p
   - → `appState` App state — Graph facts, the LLM response cache and per-connection facts state [SQL]
   - → `wkAnonymize` Anonymization — Builds its LLM client and retry classification through the anonymization client factory [in-process]
 - Used by:
+  - ← `apiCollectionsApi` Collections and fact graph API — Ontology builder impact: documents already read and their cost estimate [in-process]
   - ← `wkRuntime` Job runtime — sharepoint-facts-extraction [in-process]
   - ← `wkCrawler` SharePoint crawler — Starts the facts pass after a crawl [in-process]
   - ← `wkConvert` Document conversion — Classifies and records provider rate-limit conditions [in-process]

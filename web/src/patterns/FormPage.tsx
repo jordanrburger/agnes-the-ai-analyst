@@ -33,7 +33,7 @@ import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PersonPicker, type PersonOption } from './PersonPicker'
@@ -194,6 +194,7 @@ export interface FormSection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
@@ -214,6 +215,7 @@ export interface FormBodySection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
 }
@@ -224,6 +226,7 @@ export interface SubmitConfirm {
   title: string
   body?: ReactNode
   label: string
+  tone?: 'primary' | 'danger'
 }
 
 export interface DangerAction {
@@ -255,6 +258,7 @@ export interface FormPageProps<T> {
   loading: ReactNode
   failed?: ReactNode
   width?: 'narrow'
+  viewParams?: readonly string[]
   children?: ReactNode
 }
 
@@ -1151,7 +1155,7 @@ function ConfirmedSubmit({
         body={confirm.body}
         confirmLabel={confirm.label}
         busy={busy}
-        tone="primary"
+        tone={confirm.tone ?? 'primary'}
         onCancel={() => setOpen(false)}
         onConfirm={() => void run()}
       />
@@ -1328,6 +1332,7 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.description}
+      collapsible={section.collapsible}
     >
       <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
@@ -1439,6 +1444,7 @@ export function FormPage<T>({
   loading,
   failed,
   width,
+  viewParams,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -1484,7 +1490,13 @@ export function FormPage<T>({
           form
         )}
       </div>
-      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
+      <LeaveGuard
+        dirty={dirty}
+        tabParam={tabs ? 'tab' : undefined}
+        allows={
+          viewParams ? (current, next) => onlyParamsChanged(current, next, viewParams) : undefined
+        }
+      />
       {children}
     </>
   )

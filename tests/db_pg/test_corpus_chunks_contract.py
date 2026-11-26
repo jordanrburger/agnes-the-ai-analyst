@@ -175,6 +175,17 @@ def test_list_text_for_file_is_the_texts_in_ordinal_order(repo):
     assert repo.list_text_for_file("cf_nobody") == []
 
 
+def test_file_ids_with_text_skips_blank_files_and_unreadable_collections(repo):
+    scope = collection_scope([CORPUS_ID])
+    ids = [FILE_ID, "cf_nobody"]
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": " \n\t "}])
+    assert repo.file_ids_with_text(scope, ids) == set()
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "Words"}])
+    assert repo.file_ids_with_text(scope, ids) == {FILE_ID}
+    assert repo.file_ids_with_text(collection_scope([]), ids) == set()
+    assert repo.file_ids_with_text(scope, []) == set()
+
+
 def test_list_for_corpus_returns_all_file_chunks(repo):
     repo.add_many(
         [
