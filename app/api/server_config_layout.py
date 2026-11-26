@@ -4,6 +4,7 @@ import re
 from typing import TypedDict
 
 from app.switches import switch_value
+from src.ingest.document_source_config import REVIEWED_MANIFESTS_HELP
 
 
 class _Field(TypedDict, total=False):
@@ -4715,6 +4716,27 @@ FIELDS: dict[str, _Field] = {
         "help": "Adds Download to sessions sent over telemetry in the Activity center. "
         "Only the person who owns a session can download it.",
         "control": "toggle",
+    },
+    "document_sources.available_types": {
+        "label": "Available document sources",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": "Choose which document sources administrators can set up on this instance.",
+        "control": "checks",
+        "option_labels": {
+            "sharepoint_documents": ["SharePoint with reader access", "Verified access to an approved folder"],
+            "google_drive_documents": ["Google Drive with reader access", "Verified access to folders and shared drives"],
+            "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
+            "domino": ["HCL Domino", "Documents from a Domino REST view"],
+        },
+    },
+    "document_sources.reviewed_manifests": {
+        "label": "Reviewed evidence manifests",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": REVIEWED_MANIFESTS_HELP,
     },
     "data_source.type": {
         "label": "Main data source",

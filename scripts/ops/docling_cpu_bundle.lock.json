@@ -1,0 +1,78 @@
+{
+  "version": "2.86.14",
+  "release": "https://github.com/docling-project/docling.rs/releases/download/v2.86.14",
+  "model_snapshot": "https://github.com/docling-project/docling.rs/releases/download/models-v1-f8a5d4fd8b08",
+  "model_notices": "https://github.com/docling-project/docling.rs/blob/v2.86.14/docs/MODELS_NOTICE.md",
+  "architectures": {
+    "amd64": {
+      "archive": {
+        "name": "docling-rs-v2.86.14-x86_64-unknown-linux-gnu.tar.gz",
+        "size": 26439691,
+        "sha256": "7823f2dda8a8e7ea6c0e8b6f9cf36d09766c72b36ba560055eaaf267e8234c90"
+      },
+      "binary": {
+        "size": 69493600,
+        "sha256": "32e33caa1e7e7de07ca5828e8d29f726a9617f0ee44af47100e8c99727a27569"
+      }
+    },
+    "arm64": {
+      "archive": {
+        "name": "docling-rs-v2.86.14-aarch64-unknown-linux-gnu.tar.gz",
+        "size": 25902490,
+        "sha256": "929ec7d7d0fdad800239d456d666073ad3470e245d3a233b9c1c0b192cb5c7b8"
+      },
+      "binary": {
+        "size": 64222328,
+        "sha256": "463045305de67911bf7315fead00fc526a4774ea117b8660e0d249784850cd30"
+      }
+    }
+  },
+  "licenses": {
+    "LICENSE-mapping-resources-pdf.txt": {
+      "size": 1453,
+      "sha256": "feb8b068a417681821823ef2e8995072aa111121fa11f8664038f78717f4497c"
+    },
+    "LICENSE-adobe-glyph-list.txt": {
+      "size": 3373,
+      "sha256": "e706af4bbf29f511ad3b9856d8babe957beaf973119a21b63e17fcd12ee4e189"
+    }
+  },
+  "models": {
+    "models/layout_heron.onnx": {
+      "size": 172208540,
+      "sha256": "4f6125ab049d2844c85f13f3d9db527c6aeee88e5da2cf15e08379d456ad55d2"
+    },
+    "models/ocr_det.onnx": {
+      "size": 9929594,
+      "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+    },
+    "models/ocr_rec_v6.onnx": {
+      "size": 21234383,
+      "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+    },
+    "models/ocr_rec_v6_dict.txt": {
+      "size": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+    },
+    "models/tableformer/bbox.onnx": {
+      "size": 52234,
+      "sha256": "a3cd88ae198bd8ae3338fbb89cf2f054474c964ae5001611727db7240eaf1125"
+    },
+    "models/tableformer/bbox.onnx.data": {
+      "size": 39618560,
+      "sha256": "e936773730de30a2d10528f69e064fd9fd222259aa65078c421f3186b5b7e36a"
+    },
+    "models/tableformer/decoder.onnx": {
+      "size": 427022,
+      "sha256": "6d375047368e0374dff7cb60bfda4df2cc459f05ec091b6223ec082b8155fd53"
+    },
+    "models/tableformer/decoder.onnx.data": {
+      "size": 77832192,
+      "sha256": "e72d3dff7a2cf4b6f490facb8518dc134ab715e483e8cdbd7e914fd5f19c20bd"
+    },
+    "models/tableformer/encoder.onnx": {
+      "size": 107827334,
+      "sha256": "6042884931d4a5b0c651676e53d7b40d6658fbc3d0c197ed5bf37386ff8aa96b"
+    }
+  }
+}

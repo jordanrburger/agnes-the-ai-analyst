@@ -174,6 +174,8 @@ import hashlib
 import logging
 import re
 import secrets
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import unquote, urlsplit
@@ -187,6 +189,7 @@ from app.api.admin_sharepoint_models import (
     SCOPES_RESPONSE,
     SEARCH_RESPONSE,
     TREE_RESPONSE,
+    ConfirmScopeBody,
     ScopeRemovalOut,
 )
 
@@ -194,6 +197,7 @@ from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
+from src.ingest.document_preparation import preparation_recipe
 from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
 from src.audit_helpers import log_safe
 from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
@@ -221,15 +225,17 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
-    extraction_runs_repo,
     file_corpora_repo,
     resource_grants_repo,
     sharepoint_collection_consolidation_repo,
     sharepoint_connection_merge_repo,
     source_connections_repo,
+    use_pg,
     user_groups_repo,
 )
 from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
+from src.sharepoint_access.connection_fold import apply_collection_fold, apply_split_merge
+from src.sharepoint_access.connection_fold import connection_scopes as _scopes
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "sharepoint_wizard"
@@ -273,85 +279,6 @@ router = APIRouter(
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------
-
-
-class AudienceClassIn(BaseModel):
-    """One per-scope audience-class row (2026-08-30 plan, Task 8; spec
-    §4.1-4.3) — ``name`` is the tag Slice 4b's ``claims.audience`` column
-    will carry (same identifier pattern that column's ingest validation
-    uses), ``group_ids`` is the set of Agnes groups whose membership defines
-    "holds this class". Order carries no ordinal field of its own — position
-    in ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank."""
-
-    name: str = Field(..., min_length=1, pattern=r"^[a-z0-9_-]{1,64}$")
-    group_ids: List[str] = Field(default_factory=list)
-
-
-class ConfirmScopeBody(BaseModel):
-    source_scope_id: str = Field(..., min_length=1)
-    display_path: str = Field(..., min_length=1)
-    anonymize: bool = False
-    # SharePoint ACL mirroring (2026-08-30 plan, Task 5). ``manual`` (the
-    # default) is today's behavior unchanged; ``mirrored`` opts this scope
-    # into the ``sharepoint-acl-sync`` job's per-scope group/grant
-    # reconciliation (connectors/sharepoint/acl_sync.py). Always persisted
-    # on confirm — like ``anonymize`` above, not "omitted means unchanged"
-    # like ``group_ids`` below.
-    access_mode: Literal["manual", "mirrored"] = "manual"
-    # The Graph drive id for this scope root — REQUIRED when
-    # ``access_mode='mirrored'`` (the ACL sync needs both a drive id and an
-    # item id to read `.../permissions`; see connectors/sharepoint/
-    # acl_sync.py's module docstring "Gap closed" note). Optional for
-    # ``manual`` scopes, which never read it for grant mirroring — but DO
-    # read it for the informational ACL-permissions snapshot (TCRD-296 gap
-    # #79, ``connectors/sharepoint/acl_sync.py::_snapshot_scope``): a manual
-    # scope confirmed without a ``drive_id`` simply gets no snapshot
-    # captured, same degradation as a pre-Task-5 mirrored scope. ``None``
-    # means "not supplied on this call" — same always-overwritten-on-confirm
-    # semantics as ``access_mode``/``anonymize``.
-    drive_id: Optional[str] = None
-    # Step 3: applied as ordinary `resource_grants` rows on the collection —
-    # never stored on the scope row itself (see module docstring). ``None``
-    # (the field omitted) and ``[]`` mean DIFFERENT things: omitted is "this
-    # call is not about sharing" (step 2 confirming a scope, a rename, an
-    # anonymize toggle), while an explicit empty list is the admin unticking
-    # the last group — the very state the row's "indexed but invisible"
-    # warning describes, so it has to be honoured rather than read as silence.
-    group_ids: Optional[List[str]] = None
-    # Broken-inheritance subtree sweep (2026-08-30 plan, Task 7 —
-    # ``connectors/sharepoint/acl_sync.py::run_subtree_sweep``). ``should_not``
-    # guarantee mode ONLY: "include anyway" a subtree the sweep detected as
-    # broken-inheritance and (by default) excluded from the crawl — an
-    # advisory override, audited (``sharepoint_acl.subtree_override``).
-    # Under ``must_not`` (the fail-closed default) this is REFUSED with
-    # ``409 must_not_forbids_subtree_override`` — see :func:`confirm_scope`.
-    # Always persisted on confirm, same "not omitted-means-unchanged"
-    # semantics as ``access_mode``/``anonymize`` above.
-    include_excluded_subtrees: bool = False
-    # Per-scope audience-class mapping (2026-08-30 plan, Task 8; spec
-    # §4.1-4.3) — index-time claim variants (Slice 4b) select among these by
-    # caller membership (Slice 3). ORDERED MOST-PRIVILEGED FIRST: the order
-    # is the privilege ranking Slice 4b's projection dedup and the tiered-
-    # collections document-text gate both rank by, not just presentation.
-    # ``None`` (omitted) leaves the scope's existing mapping untouched;
-    # ``[]`` explicitly clears it (back to non-tiered) — the SAME omitted-
-    # vs-empty semantics as ``group_ids`` above, for the same reason: a step
-    # 2/step 3 confirm that says nothing about audience tiers must not
-    # silently wipe a configured mapping.
-    audience_classes: Optional[List[AudienceClassIn]] = None
-    # TCRD-296 gap #80 — the "modified since" crawl filter belongs to the
-    # scope, not just the connection's extraction-config drawer: an ISO
-    # ``YYYY-MM-DD`` date, or ``None`` (the default) to have this scope
-    # inherit the connection-wide ``PATCH …/extraction/crawl-config``
-    # default. Always persisted on confirm — same "not omitted-means-
-    # unchanged" semantics as ``access_mode``/``anonymize``/
-    # ``include_excluded_subtrees`` above, so clearing a scope's own
-    # override back to "inherit the default" is just re-confirming with
-    # this field omitted/null, not a separate call. Validated the same way
-    # as the connection-level field (:func:`_validate_min_modified`) —
-    # ``400 invalid_min_modified`` for anything that is not a parseable ISO
-    # date.
-    min_modified: Optional[str] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -562,20 +489,8 @@ class SplitApplyBody(BaseModel):
     per_folder_collections: bool = False
 
 
-#: Config keys :func:`clone_connection` does NOT carry over into a clone —
-#: deliberately a SMALLER set than :data:`SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS`
-#: (which governs a DIFFERENT concern: what the generic connection editor
-#: must preserve across an ordinary edit). ``scopes`` is the confirmed-scope
-#: rows themselves — the whole point of a clone is to hold a DIFFERENT
-#: subset of them. ``extraction`` is the extraction schedule's own
-#: last-run/last-job dispatch bookkeeping — a clone has never run, so
-#: carrying it over would misreport its due-ness to the very first sweep
-#: that looks at it. Every OTHER server-written key (``manual_sites``,
-#: ``webhook_secret``, ``retired_scope_collections``) carries over: under
-#: ``Sites.Selected`` a bookmarked ``manual_sites`` entry is how the clone
-#: resolves the site AT ALL (``/sites`` enumeration 403s), and the other two
-#: are inert bookkeeping until the clone has scopes/subscriptions of its own.
-_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions")
+SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS = ("split_merge", "merged_into")
+_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions", *SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS)
 
 #: Upper bound on ``SplitApplyBody.n`` / the ``split-plan`` preview's ``n``
 #: query param — see :class:`SplitApplyBody`'s own docstring for why.
@@ -666,6 +581,7 @@ SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
     "manual_sites",
     "acl_site_group_map",
     "site_registration",
+    *SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS,
 )
 
 
@@ -782,11 +698,6 @@ async def _annotate_unique_permissions(token: str, drive_id: str, items: List[Di
         logger.warning("sharepoint unique-permissions probe raised; degrading to unknown", exc_info=True)
         flags = {}
     return [{**item, "unique_permissions": flags.get(item["id"])} if item.get("is_folder") else item for item in items]
-
-
-def _scopes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
-    scopes = (row.get("config") or {}).get("scopes")
-    return list(scopes) if isinstance(scopes, list) else []
 
 
 MIRRORED_MODE_RETIRED_MESSAGE = (
@@ -1013,6 +924,7 @@ def _scope_out(
         "source_scope_id": scope.get("source_scope_id"),
         "display_path": scope.get("display_path"),
         "anonymize": anonymize,
+        "preparation_profile": scope.get("preparation_profile") or "default",
         # The checkbox above only RECORDS an admin's intent — this field is
         # the honest other half: whether the producer's LAST ingest run
         # actually declared this collection anonymized. `anonymize=true,
@@ -1772,7 +1684,9 @@ def list_scopes(
     for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value):
         grants_by_collection.setdefault(g["resource_id"], []).append(g["group_id"])
     return {
-        "items": [_scope_out(s, declared, row, grants_by_collection=grants_by_collection) for s in _scopes(row)],
+        "items": [
+            _scope_out(scope, declared, row, grants_by_collection=grants_by_collection) for scope in _scopes(row)
+        ],
         "zones": [_zone_out(z) for z in zone_rows(row)],
     }
 
@@ -1995,6 +1909,11 @@ def confirm_scope(
     # is `None` for a brand-new scope, whose freshly appended dict is the
     # last entry of `scopes`).
     target_scope = existing if existing is not None else scopes[-1]
+    if body.preparation_profile is not None:
+        previous = target_scope.get("preparation_profile") or "default"
+        if preparation_recipe(previous) != preparation_recipe(body.preparation_profile):
+            target_scope["preparation_revision"] = uuid4().hex
+        target_scope["preparation_profile"] = body.preparation_profile
     if body.audience_classes is not None:
         target_scope["audience_classes"] = [
             {"name": cls.name, "group_ids": list(cls.group_ids)} for cls in body.audience_classes
@@ -2643,6 +2562,10 @@ def _foreign_connection_referencing(collection_id: str, *, exclude_connection_id
     consolidate, or the whole family for ``include_split_siblings: true``
     (folding siblings TOGETHER is exactly the point; a sibling's own scope
     routing to a collection is never "foreign" to its own family)."""
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if (reserved := reserved_connection_id(collection_id)) is not None:
+        return reserved
     excluded = {exclude_connection_ids} if isinstance(exclude_connection_ids, str) else set(exclude_connection_ids)
     for connection in source_connections_repo().list(source_type="sharepoint"):
         if connection.get("id") in excluded:
@@ -2651,6 +2574,66 @@ def _foreign_connection_referencing(collection_id: str, *, exclude_connection_id
             if scope.get("collection_id") == collection_id:
                 return connection.get("id")
     return None
+
+
+def _managed_destination_blocking(target_id: str | None) -> list[dict[str, str]]:
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if target_id and (connection_id := reserved_connection_id(target_id)) is not None:
+        return [{"collection_id": target_id, "connection_id": connection_id}]
+    return []
+
+
+@contextmanager
+def _consolidation_target_lease(target_id: str, fold_connection: Connection | None) -> Iterator[None]:
+    assert fold_connection is not None
+    with sharepoint_collection_consolidation_repo().destination_lock(fold_connection, target_id) as acquired:
+        if not acquired:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "consolidation_conflict",
+                    "kind": "document_source_collections.collection_id",
+                    "keys": [target_id],
+                },
+            )
+        if blocking := _managed_destination_blocking(target_id):
+            raise HTTPException(
+                status_code=409, detail={"error": "collection_referenced_by_other_connection", "blocking": blocking}
+            )
+        yield
+
+
+@contextmanager
+def _sharepoint_fold_lease(*, dry_run: bool) -> Iterator[Connection | None]:
+    if dry_run or not use_pg():
+        yield None
+        return
+
+    with sharepoint_collection_consolidation_repo().fold_lock() as fold_connection:
+        if fold_connection is None:
+            raise HTTPException(status_code=409, detail={"error": "sharepoint_merge_in_progress"})
+        yield fold_connection
+
+
+def _pending_split_merge(
+    connection_ids: set[str], *, owner_id: str | None = None, source_collection_ids: Collection[str] = ()
+) -> dict[str, Any]:
+    pending: dict[str, Any] = {}
+    for row in source_connections_repo().list(source_type="sharepoint"):
+        state = (row.get("config") or {}).get("split_merge") or {}
+        if state.get("status") != "in_progress":
+            continue
+        group = {row["id"], *(state.get("sibling_ids") or [])}
+        if group.isdisjoint(connection_ids) and state.get("target_collection_id") not in source_collection_ids:
+            continue
+        if row["id"] != owner_id or group != connection_ids:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "sharepoint_merge_in_progress", "connection_id": row["id"]},
+            )
+        pending = state
+    return pending
 
 
 def _split_family_connection_ids(row: Dict[str, Any]) -> List[str]:
@@ -2709,7 +2692,7 @@ def _connection_ids_with_running_crawl(connection_ids: List[str]) -> List[str]:
 
 
 @router.post("/connections/{connection_id}/collections/consolidate")
-async def consolidate_collections(
+def consolidate_collections(
     connection_id: str,
     body: ConsolidateCollectionsBody,
     user: dict = Depends(require_admin),
@@ -2727,7 +2710,7 @@ async def consolidate_collections(
     both_target_collection_id_and_target`` / ``400
     target_required``); an unknown/soft-deleted ``target_collection_id`` is
     ``404 collection_not_found``. ``target_collection_id`` may name ANY
-    live collection — not necessarily one of this connection's own (the
+    live collection without a reader-managed reservation — not necessarily one of this connection's own (the
     same cross-connection sharing bulk-add's ``collection_id`` option
     allows).
 
@@ -2754,10 +2737,14 @@ async def consolidate_collections(
     connection's own scope — the same collection may be intentionally
     shared cross-connection (bulk-add's ``collection_id`` option), and this
     endpoint only ever folds away collections that belong to THIS
-    connection alone. ``409 consolidation_conflict`` (nothing touched, see
+    connection alone. A reader-managed reservation on the destination is
+    reported in the same ``blocking`` list. ``409 consolidation_conflict`` (nothing touched, see
     :class:`~src.repositories.sharepoint_collection_consolidation_pg.
     ConsolidationConflict`) when the merge would collide on
     ``corpus_files.path`` or ``corpus_file_sources.source_stable_id``.
+    ``409 sharepoint_merge_in_progress`` means a SharePoint merge is running,
+    a selected connection belongs to an unfinished split merge, or a source
+    collection is needed as the destination of an unfinished split merge.
 
     Not included: ACL-mirroring permission ZONES (``config.acl_zones``) can
     carry their own, separate per-zone collection id
@@ -2793,6 +2780,13 @@ async def consolidate_collections(
     the real merge, same posture as the ``blocking`` (foreign-connection)
     list above.
     """
+    with _sharepoint_fold_lease(dry_run=body.dry_run) as fold_connection:
+        return _consolidate_collections(connection_id, body, user, fold_connection)
+
+
+def _consolidate_collections(
+    connection_id: str, body: ConsolidateCollectionsBody, user: dict, fold_connection: Connection | None
+):
     row = _sharepoint_connection_or_404(connection_id)
 
     if body.target_collection_id and body.target:
@@ -2838,6 +2832,9 @@ async def consolidate_collections(
         prospective_sources = scope_collection_ids
         target_ref = {"id": None, "name": body.target.name, "slug": None}
 
+    if not body.dry_run:
+        _pending_split_merge(set(family_connection_ids), source_collection_ids=prospective_sources)
+
     if not prospective_sources:
         raise HTTPException(
             status_code=400,
@@ -2852,7 +2849,7 @@ async def consolidate_collections(
     sources_out = [
         {"id": r["id"], "name": r["name"], "slug": r["slug"], "file_count": r["file_count"]} for r in preview_rows
     ]
-    blocking = [
+    blocking = _managed_destination_blocking(body.target_collection_id) + [
         {"collection_id": cid, "connection_id": foreign_id}
         for cid in prospective_sources
         if (foreign_id := _foreign_connection_referencing(cid, exclude_connection_ids=family_connection_ids))
@@ -2924,25 +2921,16 @@ async def consolidate_collections(
     target = corpora.get(target_id)
     source_ids = prospective_sources
 
-    try:
-        summary = consolidation_repo.consolidate(source_ids=source_ids, target_id=target_id)
-    except ConsolidationConflict as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
-        ) from exc
-
-    repointed = 0
-    for r in family_rows:
-        scopes = _scopes(r)
-        changed = False
-        for scope in scopes:
-            if scope.get("collection_id") in source_ids:
-                scope["collection_id"] = target_id
-                repointed += 1
-                changed = True
-        if changed:
-            source_connections_repo().update(r["id"], config={**(r.get("config") or {}), "scopes": scopes})
+    with _consolidation_target_lease(target_id, fold_connection):
+        try:
+            summary, repointed = apply_collection_fold(
+                family_rows=family_rows, source_ids=source_ids, target_id=target_id
+            )
+        except ConsolidationConflict as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
+            ) from exc
 
     log_safe(
         user_id=user.get("id"),
@@ -3600,21 +3588,6 @@ def _mirrored_audience_signature(row: Dict[str, Any]) -> frozenset:
     return frozenset(signature)
 
 
-def _foreign_connection_referencing_any(collection_id: str, *, excluded_connection_ids: set) -> Optional[str]:
-    """Same guard as :func:`_foreign_connection_referencing`, generalized to
-    exclude a WHOLE group of connections (the target + every sibling being
-    merged) rather than just one — a scope on ANY connection inside the
-    merge group routing to ``collection_id`` is not "foreign", it is
-    exactly what this merge is folding together."""
-    for connection in source_connections_repo().list(source_type="sharepoint"):
-        if connection.get("id") in excluded_connection_ids:
-            continue
-        for scope in _scopes(connection):
-            if scope.get("collection_id") == collection_id:
-                return connection.get("id")
-    return None
-
-
 #: Job kinds a split-merge refuses to run alongside (task precondition 1):
 #: moving a connection's scopes/crawl-state out from under an ACTIVELY
 #: running crawl or facts pass would race that job's own in-memory state
@@ -3651,7 +3624,7 @@ def _scope_dedupe_key(scope: Dict[str, Any]) -> Tuple[Any, Any]:
 
 
 @router.post("/connections/{connection_id}/splits/merge")
-async def merge_split_connections(
+def merge_split_connections(
     connection_id: str,
     body: SplitMergeBody,
     user: dict = Depends(require_admin),
@@ -3685,6 +3658,13 @@ async def merge_split_connections(
     * ``409 target_already_merged`` / ``409 sibling_already_merged`` — the
       target (or a sibling) already carries a ``config.merged_into`` marker
       from an EARLIER split-merge.
+    * ``409 sharepoint_merge_in_progress`` — another fold is running, or
+      an unfinished split merge owns a selected connection or needs a
+      selected source collection as its destination.
+    * ``409 sharepoint_merge_target_changed`` — retry the unfinished
+      split merge with its original destination.
+    * ``409 sharepoint_merge_destination_unknown`` — a legacy unfinished
+      merge has folded collections without recording the destination.
     * ``409 crawl_or_facts_running`` — any involved connection has a
       queued/running ``corpus-extraction``/``sharepoint-facts-extraction``
       job (:func:`_connections_with_running_jobs`) — moving state out from
@@ -3699,8 +3679,9 @@ async def merge_split_connections(
       — fail closed rather than silently mis-mirror a merged scope.
     * ``409 collection_referenced_by_other_connection`` — a scope
       collection being folded is still routed to by a connection OUTSIDE
-      this merge group (:func:`_foreign_connection_referencing_any`), same
-      posture as :func:`consolidate_collections`.
+      this merge group (:func:`_foreign_connection_referencing`), same
+      posture as :func:`consolidate_collections`. A reader-managed reservation
+      on the destination is reported in the same ``blocking`` list.
     * ``409 consolidation_conflict`` — the collection fold itself would
       collide (duplicate ``corpus_files.path`` / ``corpus_file_sources
       .source_stable_id``), surfaced by the SAME repository consolidate
@@ -3720,7 +3701,8 @@ async def merge_split_connections(
     ``dry_run: false`` performs the real merge, in this order (each step
     individually idempotent, so a retried call after a partial failure
     converges rather than double-applying — see the module's own state-
-    merge repository docstring): mark the target's ``config.split_merge``
+    merge repository docstring): resolve or create the destination collection,
+    mark the target's ``config.split_merge``
     ``in_progress``; fold every involved scope collection into the target
     collection; union every sibling's crawl/facts state onto the target's
     own; re-point every sibling's ``extraction_runs`` history onto the
@@ -3736,6 +3718,11 @@ async def merge_split_connections(
     /{id}``, which already knows how to clean those up — this endpoint does
     not reimplement that.
     """
+    with _sharepoint_fold_lease(dry_run=body.dry_run) as fold_connection:
+        return _merge_split_connections(connection_id, body, user, fold_connection)
+
+
+def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dict, fold_connection: Connection | None):
     row = _sharepoint_connection_or_404(connection_id)
 
     if body.sibling_ids and body.all_split_siblings:
@@ -3771,7 +3758,17 @@ async def merge_split_connections(
 
     if (row.get("config") or {}).get("merged_into"):
         raise HTTPException(status_code=409, detail={"error": "target_already_merged"})
-    already_merged = [s["id"] for s in sibling_rows if (s.get("config") or {}).get("merged_into")]
+    pending = _pending_split_merge(group_ids, owner_id=connection_id)
+    if pending:
+        siblings_by_id = {sibling["id"]: sibling for sibling in sibling_rows}
+        sibling_ids = pending["sibling_ids"]
+        sibling_rows = [siblings_by_id[sibling_id] for sibling_id in sibling_ids]
+    already_merged = [
+        sibling["id"]
+        for sibling in sibling_rows
+        if (merged := (sibling.get("config") or {}).get("merged_into"))
+        and (not pending or merged.get("connection_id") != connection_id)
+    ]
     if already_merged:
         raise HTTPException(
             status_code=409, detail={"error": "sibling_already_merged", "connection_ids": already_merged}
@@ -3782,6 +3779,18 @@ async def merge_split_connections(
     # precondition would otherwise fire first — same shape
     # `consolidate_collections` resolves its own PG-only repo in.
     merge_repo = sharepoint_connection_merge_repo()
+    target_collection_id = body.target.collection_id
+    recorded_destination = pending.get("target_collection_id")
+    if recorded_destination:
+        matches = target_collection_id == recorded_destination or (
+            body.target.name is not None and body.target.name == pending.get("target_name")
+        )
+        if not matches:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "sharepoint_merge_target_changed", "collection_id": recorded_destination},
+            )
+        target_collection_id = recorded_destination
 
     running = _connections_with_running_jobs(sorted(group_ids))
     if running:
@@ -3835,17 +3844,27 @@ async def merge_split_connections(
             for s in [*_scopes(row), *[sc for moved in moved_scopes_by_sibling.values() for sc in moved]]
             if (cid := s.get("collection_id"))
         }
-        - ({body.target.collection_id} if body.target.collection_id else set())
+        - ({target_collection_id} if target_collection_id else set())
     )
-    blocking = [
-        {"collection_id": cid, "connection_id": foreign_id}
-        for cid in prospective_source_collection_ids
-        if (foreign_id := _foreign_connection_referencing_any(cid, excluded_connection_ids=group_ids)) is not None
-    ]
+    if not body.dry_run:
+        _pending_split_merge(group_ids, owner_id=connection_id, source_collection_ids=prospective_source_collection_ids)
 
     corpora = file_corpora_repo()
-    if body.target.collection_id:
-        target_collection = corpora.get(body.target.collection_id)
+    if (
+        pending
+        and not recorded_destination
+        and any(corpora.get(cid) is None for cid in prospective_source_collection_ids)
+    ):
+        raise HTTPException(status_code=409, detail={"error": "sharepoint_merge_destination_unknown"})
+
+    blocking = _managed_destination_blocking(target_collection_id) + [
+        {"collection_id": cid, "connection_id": foreign_id}
+        for cid in prospective_source_collection_ids
+        if (foreign_id := _foreign_connection_referencing(cid, exclude_connection_ids=group_ids)) is not None
+    ]
+
+    if target_collection_id:
+        target_collection = corpora.get(target_collection_id)
         if target_collection is None:
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_ref = _collection_ref(target_collection)
@@ -3881,73 +3900,26 @@ async def merge_split_connections(
             detail={"error": "collection_referenced_by_other_connection", "blocking": blocking},
         )
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    source_connections_repo().update(
-        connection_id,
-        config={
-            **(row.get("config") or {}),
-            "split_merge": {"status": "in_progress", "sibling_ids": sibling_ids, "at": now_iso},
-        },
-    )
-
-    if body.target.collection_id:
-        target_collection_id = body.target.collection_id
-    else:
+    if not target_collection_id:
         target_collection_id = _create_named_collection(
             name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
-    consolidation_summary: Dict[str, Any] = {}
-    if prospective_source_collection_ids:
-        consolidation_repo = sharepoint_collection_consolidation_repo()
+    with _consolidation_target_lease(target_collection_id, fold_connection):
         try:
-            consolidation_summary = consolidation_repo.consolidate(
-                source_ids=prospective_source_collection_ids, target_id=target_collection_id
+            consolidation_summary, state_diagnostics, runs_repointed = apply_split_merge(
+                owner=row,
+                sibling_rows=sibling_rows,
+                moved_scopes_by_sibling=moved_scopes_by_sibling,
+                source_ids=prospective_source_collection_ids,
+                target_id=target_collection_id,
+                target_name=pending.get("target_name") or body.target.name,
             )
         except ConsolidationConflict as exc:
             raise HTTPException(
                 status_code=409,
                 detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
             ) from exc
-
-    state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
-
-    extraction_runs_repository = extraction_runs_repo()
-    runs_repointed: Dict[str, int] = {
-        sibling["id"]: extraction_runs_repository.repoint_connection(
-            from_connection_id=sibling["id"], to_connection_id=connection_id
-        )
-        for sibling in sibling_rows
-    }
-
-    merged_scopes = list(_scopes(row))
-    for scope in merged_scopes:
-        if scope.get("collection_id") in prospective_source_collection_ids:
-            scope["collection_id"] = target_collection_id
-    for sibling in sibling_rows:
-        for scope in moved_scopes_by_sibling[sibling["id"]]:
-            if scope.get("collection_id") in prospective_source_collection_ids:
-                scope["collection_id"] = target_collection_id
-            merged_scopes.append(scope)
-
-    source_connections_repo().update(
-        connection_id,
-        config={
-            **(row.get("config") or {}),
-            "scopes": merged_scopes,
-            "split_merge": {"status": "done", "sibling_ids": sibling_ids, "at": now_iso},
-        },
-    )
-
-    for sibling in sibling_rows:
-        source_connections_repo().update(
-            sibling["id"],
-            config={
-                **(sibling.get("config") or {}),
-                "scopes": [],
-                "merged_into": {"connection_id": connection_id, "at": now_iso},
-            },
-        )
 
     per_sibling = [
         {
@@ -4201,6 +4173,8 @@ class ExtractionRunOptions(BaseModel):
 # an admin can already see.
 
 if TYPE_CHECKING:  # import-time only: the runtime imports stay inside the handlers
+    from sqlalchemy.engine import Connection
+
     from connectors.sharepoint.subscriptions import SubscriptionError
 
 

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0655_knowledge_vectors",
+    "0656_fast_path_decisions"
+  ],
+  "stamp": "0657_document_reader_access"
+}

@@ -22,12 +22,18 @@ class TurnMarksUnavailable(Exception):
     pass
 
 
+class ManagedDocumentChatUnavailable(TurnMarksUnavailable):
+    pass
+
+
 @dataclass
 class TurnCollector:
     session_id: str | None = None
     state: Any = None
     file_ids: set[str] = field(default_factory=set)
     files: set[tuple[str, str]] = field(default_factory=set)
+    revisions: set[tuple[str, str]] = field(default_factory=set)
+    managed_files: set[tuple[str, str]] = field(default_factory=set)
     subjects: dict[SubjectKind, set[str]] = field(default_factory=dict)
     source_sessions: set[str] = field(default_factory=set)
     failed: bool = False
@@ -37,6 +43,8 @@ class TurnCollector:
         return (
             not self.file_ids
             and not self.files
+            and not self.revisions
+            and not self.managed_files
             and not any(self.subjects.values())
             and not self.source_sessions
             and not self.failed
@@ -45,6 +53,8 @@ class TurnCollector:
     def clear(self) -> None:
         self.file_ids.clear()
         self.files.clear()
+        self.revisions.clear()
+        self.managed_files.clear()
         self.subjects.clear()
         self.source_sessions.clear()
         self.failed = False
@@ -68,11 +78,28 @@ def collecting(session_id: str | None = None, state: Any = None) -> Iterator[Tur
         _COLLECTOR.reset(token)
 
 
+def chat_bound() -> bool:
+    collector = _COLLECTOR.get()
+    return collector is not None and collector.resolve_session() is not None
+
+
 def note_files(file_ids: Iterable[Any]) -> None:
     collector = _COLLECTOR.get()
     if collector is None:
         return
     collector.file_ids.update(str(file_id) for file_id in file_ids if file_id)
+
+
+def note_file_revisions(files: Iterable[tuple[str, str]]) -> None:
+    collector = _COLLECTOR.get()
+    if collector is not None:
+        collector.revisions.update(files)
+
+
+def note_managed_file_revisions(files: Iterable[tuple[str, str]]) -> None:
+    collector = _COLLECTOR.get()
+    if collector is not None:
+        collector.managed_files.update(files)
 
 
 def note_subjects(kind: SubjectKind, subject_ids: Iterable[str]) -> None:
@@ -188,12 +215,12 @@ def flush(collector: TurnCollector) -> None:
 
     if not use_pg():
         return
-    from src.sharepoint_access.scope import sp_enforced_now
-
-    enforced = sp_enforced_now()
+    enforced = dependencies.protected_documents_enabled()
     try:
         _flush(collector)
         collector.clear()
+    except ManagedDocumentChatUnavailable:
+        raise
     except TurnMarksUnavailable:
         if enforced:
             raise
@@ -206,10 +233,16 @@ def flush(collector: TurnCollector) -> None:
 def _flush(collector: TurnCollector) -> None:
     session_id = str(collector.session_id)
     files = set(collector.files)
+    managed = set(collector.managed_files)
     try:
-        from src.repositories import sp_origin_repo
+        from src.repositories import document_reader_access_repo, sp_origin_repo
 
-        files.update(sp_origin_repo().sharepoint_file_hashes(collector.file_ids))
+        candidates = collector.file_ids | {f for f, _ in collector.revisions}
+        managed.update(document_reader_access_repo().file_hashes(candidates))
+        protected = dict(sp_origin_repo().sharepoint_file_hashes(candidates)) | dict(managed)
+        if any(file_id in protected and protected[file_id] != sha for file_id, sha in collector.revisions):
+            raise TurnMarksUnavailable(session_id)
+        files.update(protected.items())
         for kind, ids in collector.subjects.items():
             files.update(dependencies.file_rows(kind, sorted(ids)))
         for source in sorted(collector.source_sessions - {session_id}):
@@ -217,9 +250,25 @@ def _flush(collector: TurnCollector) -> None:
             if not all(turn_record_known(t) for t in turn_ids):
                 collector.failed = True
             files.update(dependencies.file_rows(SubjectKind.CHAT_TURN, turn_ids))
+        if files - set(protected.items()):
+            inherited = dict(document_reader_access_repo().file_hashes(f for f, _ in files - set(protected.items())))
+            managed.update((f, sha) for f, sha in files if f in inherited)
+    except TurnMarksUnavailable:
+        raise
     except Exception:
         logger.warning("sharepoint turn marks: file lookup failed for session %s", session_id, exc_info=True)
         collector.failed = True
+        if dependencies.protected_documents_enabled():
+            raise TurnMarksUnavailable(session_id) from None
+    if managed:
+        try:
+            dependencies.mark_managed_session(session_id, managed)
+            active_turn = open_turn_id(session_id)
+            if active_turn:
+                dependencies.add(SubjectKind.CHAT_TURN, active_turn, sorted(files), anchored=True)
+        except Exception:
+            logger.warning("Managed document session dependencies could not be recorded", exc_info=True)
+        raise ManagedDocumentChatUnavailable(session_id)
     if not files and not collector.failed:
         return
     turn_id = open_turn_id(session_id)

@@ -1711,6 +1711,6 @@ def list_resource_types() -> list[dict[str, str]]:
 
 def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
     scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
-    if scoped is None or scope is None or scope.reads_all_collections:
+    if scoped is None or scope is None:
         return spec.list_blocks()
-    return scoped(scope)
+    return scoped(scope.without_managed_files())

@@ -269,15 +269,32 @@ def catalog() -> dict:
 
 
 @tool(read_only=True)
-def collections_list() -> dict:
-    """List the file Collections you can access (RBAC-filtered).
+def collections_list(
+    document_calculations_after: str | None = "",
+    document_calculations_operation: Literal["list", "sum", "join"] | None = None,
+) -> dict:
+    """List the file Collections you can access (RBAC-filtered). Discover Approved Calculations for complete lists, totals and relationships.
 
-    A Collection is a user-uploaded set of files Agnes has indexed. Returns a
-    dict with an ``items`` list (``id``, ``name``, ``slug``, counts). Use
-    ``collection_get`` for the files inside one collection.
+    For a total, use ``document_calculations_operation="sum"``.
+    Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+    With an operation this returns only matching approved calculations.
+    Follow ``document_calculations_next_after`` with the same operation, even
+    on an empty page. Stop at a null cursor. Omit the cursor to start a new search.
+    When a calculation matches, call ``collections_prepare_calculation`` with its
+    Collection ID, key and revision from this page. For a selection, pass the
+    question's full subject strings as ``where_values``. With no match, keep the
+    requested operation and use a typed calculation only if its approved table
+    and columns are known. To list Collections without calculations, pass a null
+    cursor and omit the operation.
+    Use ``collection_get`` for the files in one Collection.
     """
+    from cli.lib.document_query import collection_listing_params, compact_collection_listing
+
+    params = collection_listing_params(document_calculations_after, document_calculations_operation)
     try:
-        return api_get_json("/api/collections")
+        return compact_collection_listing(
+            api_get_json("/api/collections", **params), compact_base=False, operation=document_calculations_operation
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collections_list", exc)) from exc
 
@@ -301,6 +318,13 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     filename OR path — this is NOT the whole-word content search
     ``collections_search`` performs inside file text. Use ``q`` to find a
     file by name, use ``collections_search`` to find a passage inside one.
+
+    When present, ``document_query_schema`` describes the approved table names,
+    keys and columns for ``collections_exhaustive_query``. It contains planning
+    metadata and gives no assurance of file access or answer completeness.
+    Prefer a matching ``document_calculations`` entry for a private web result.
+    Pass its map key as ``calculation_id`` and its ``revision`` as
+    ``calculation_revision`` to ``collections_prepare_calculation``.
 
     Args:
         collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -337,7 +361,101 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     detail["files_truncated"] = total > (effective_offset + len(files))
     detail["files_limit"] = page.get("limit", limit)
     detail["files_offset"] = effective_offset
-    return detail
+    from cli.lib.document_query import protect_document_query_metadata
+
+    return protect_document_query_metadata(detail)
+
+
+@tool(read_only=True)
+def collections_prepare_calculation(
+    collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
+) -> dict:
+    """Prepare a private web result from an Approved Calculation found in collections_list or collection_get.
+
+    Pass the Collection ID, the key in document_calculations and its exact revision.
+    If the entry describes a selection, copy the person's complete subject strings into where_values.
+    Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
+    The approved calculation supplies scope and units.
+    If status is unavailable, follow the hint before retrying.
+    The card has no answer. Ask the person to open it to check access and completeness.
+    """
+    from cli.lib.document_query import approved_calculation_selection, private_approved_calculation_card
+
+    selection = approved_calculation_selection(collection_id, calculation_id, calculation_revision, where_values)
+    try:
+        detail = api_get_json(f"/api/collections/{encode_segment(collection_id)}")
+    except V2ClientError as exc:
+        if exc.status_code not in (403, 404):
+            raise ValueError(_mcp_error("collections_prepare_calculation", exc)) from exc
+        detail = {}
+    return private_approved_calculation_card(collection_id, selection, detail)
+
+
+@tool(read_only=True)
+def collections_exhaustive_query(
+    collection_id: str,
+    operation: Literal["list", "sum", "join"],
+    table: str,
+    key: str,
+    field: str,
+    unit: str | None = None,
+    join_table: str | None = None,
+    join_key: str | None = None,
+    join_field: str | None = None,
+    version_field: str | None = None,
+    additional_collection_ids: list[str] | None = None,
+    private_card: bool = False,
+    unit_field: str | None = None,
+    where_field: str | None = None,
+    where_values: list[str] | None = None,
+) -> dict:
+    """List, sum or join records from complete named evidence tables in pilot Collections.
+
+    For a matching entry under ``document_calculations``, call
+    ``collections_prepare_calculation`` instead. Pass published calculation IDs only to that tool.
+    This tool takes verified evidence table and column names.
+
+    ``key`` identifies records. ``field`` is the value or foreign key.
+    ``join_key`` and ``join_field`` name the target table's key and output.
+    A sum requires an explicit ``unit``. Set ``unit_field`` when records have a unit column.
+    For evidence from several Collections, include the remaining IDs in ``additional_collection_ids``.
+    Revisions use the highest integer ``version_field``. To select named subjects after resolving
+    revisions, pass ``where_field`` and 1 to 32 exact ``where_values``. Each needs evidence.
+    Complete results cite source lines or workbook cells. Original prose requires a Reviewed Evidence Manifest.
+    In web conversations set ``private_card=true`` and ask the reader to open the result.
+    The card contains no calculated values.
+    """
+    from cli.lib.document_query import (
+        document_query_payload,
+        private_document_query_card,
+        protect_document_query_result,
+    )
+
+    payload = document_query_payload(
+        operation,
+        table,
+        key,
+        field,
+        unit,
+        join_table,
+        join_key,
+        join_field,
+        version_field,
+        additional_collection_ids,
+        unit_field=unit_field,
+        where_field=where_field,
+        where_values=where_values,
+    )
+    if private_card:
+        return private_document_query_card(collection_id, payload)
+    from cli.v2_client import V2ClientError, api_post_json
+
+    try:
+        return protect_document_query_result(
+            api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("collections_exhaustive_query", exc)) from exc
 
 
 @tool(read_only=True)

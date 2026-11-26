@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../api/errors'
 import {
   EMPTY_DRIVE_FORM,
   NEW_COLLECTION,
   checkConnectStep,
   checkDestinationStep,
   driveConfig,
+  driveErrorText,
   driveFolderId,
   driveFormFrom,
   driveStatus,
@@ -99,6 +101,13 @@ describe('what is sent to the server', () => {
       schedule: 'every 2h',
     })
   })
+})
+
+it('explains how to recover when the destination is reserved for reader access', () => {
+  const code = 'document_source_collection_already_bound'
+  expect(driveErrorText(new ApiError(code, 409, [], code))).toContain(
+    'Choose another Collection or create a new one.',
+  )
 })
 
 describe('schedules', () => {

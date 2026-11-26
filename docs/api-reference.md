@@ -2888,6 +2888,20 @@ connection is a status code (404).
 - /api/admin/source-connections/{connection_id}/test
 - /api/admin/source-connections/{connection_id}/tables
 - /api/admin/source-connections/{connection_id}/chat-tools
+- /api/admin/source-connections/{connection_id}/document-readers
+- /api/admin/source-connections/{connection_id}/document-readers/{user_id}
+- /api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs
+
+For a managed document source, list configured readers with the paginated
+`GET …/document-readers` roster. Use `PUT …/document-readers/{user_id}`
+to bind the source identity and its delegated credential, and `DELETE` to
+revoke it. A `POST` to the reader's `verification-jobs` creates or returns
+an active verification job. `GET` on the reader returns status and expiry.
+For an existing SharePoint connection on Postgres, request
+`GET …/{connection_id}?include_document_reader_folders=true` to include the
+confirmed folders eligible for SharePoint with reader access. The projection
+requires that document source type to be enabled and is available with the
+ordinary SharePoint crawler disabled.
 
 `PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
 (default, the credential the source authenticates with), `master` (a Keboola
@@ -9795,8 +9809,41 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/publish
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
+- /api/admin/document-reader-schedules/run-due
+- /api/collections/{collection_id}/exhaustive-query
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
+
+`GET /api/collections/{collection_id}` can include `document_query_schema` for a pilot Collection
+with an approved Reviewed Evidence Manifest. Each published table has `title`, `key`, and a `columns`
+array with `name`, `description`, and `numeric`. The field describes the queryable schema selected
+by the administrator. It contains no document data. The Collection grant is required and the field
+disappears when the approval is removed. The MCP tool `collection_get` fences authored descriptions.
+
+Collection detail can also return `document_calculations`, a map from approved calculation IDs to
+`title`, nullable `selection`, `operation` and `revision`. To discover an exact list, total or
+relationship, pass `document_calculations_operation=list`, `sum` or `join` to the Collection list or
+the MCP tool `collections_list`. The filtered page includes only Collections with matching approved
+calculations. Keep the operation when passing `document_calculations_next_after` back as
+`document_calculations_after`, including when the current page is empty. When the MCP response budget
+shortens a discovery page, it keeps whole Collections and the cursor resumes after the last one
+returned. In MCP, use the map key as `calculation_id` and pass the question's full subject names
+when the entry has a `selection` label. These tools fence `title` and `selection` labels. In web chat,
+`collections_prepare_calculation` checks the caller can read the Collection and the approved calculation
+matches its current revision and selection requirements before creating a private result card. When the entry
+is unavailable, the tool asks the caller to find the current entry again. Preparation returns no calculated
+values. For browser reveal,
+the same `/exhaustive-query` endpoint accepts `calculation_id`, `calculation_revision` and optional
+`where_values` in place of `query` and `additional_collection_ids`. This request requires the
+owner's interactive session and `X-Agnes-Private-Chat`. The server verifies the current approval
+and every Collection in the approved scope before returning a result.
+
+For `POST /api/collections/{collection_id}/exhaustive-query`, set `query.where_field` and
+`query.where_values` together to select exact values from the left table after
+revision resolution. The array accepts one to 32 strings. Every requested
+value needs a matching record in the reader's verified snapshot for a complete
+response. CLI `agnes collections exhaustive-query --where-field … --where-value …`,
+MCP `collections_exhaustive_query`.
 
 Under the Document read model the caller must also be able to open the folder in SharePoint (the ACL Set of the folder's nearest ACL root is readable for them; a grant on one file does not count), and the worker checks it again when the job runs. In that model the 202, 409 and status answers carry no `path`, the status counts only files the caller may read (from the job's recorded file ids, so two callers of one job see their own counts; removed files count 0), and a finished job answers `permission_check: "waiting"`: reindexed files stay hidden until `sp-delta` verifies their ACL Bindings. Under the Collection read model the answers are unchanged.
 

@@ -1,4 +1,5 @@
 import type { SourceCardProps, StatusTone, StripFact } from '../../patterns'
+import { DOCUMENT_SOURCES, isDocumentSource } from './documentSources'
 import { relativeAgo } from '../../patterns/moment'
 import { driveStatus, scheduleLabel } from './googleDrive'
 import { contentSyncStale } from './spOps'
@@ -25,6 +26,7 @@ export function searchText(s: DataSource): string[] {
 }
 
 export function kindLabel(sourceType: string): string {
+  if (isDocumentSource(sourceType)) return DOCUMENT_SOURCES[sourceType].name
   return KIND[sourceType] ?? sourceType
 }
 
@@ -35,6 +37,7 @@ const NEXT_REASON = {
 } as const
 
 export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string } | null {
+  if (isDocumentSource(s.source_type)) return null
   if (s.source_type === 'google_drive') return driveStatus(s.drive_sync)
   if (s.source_type === 'sharepoint') {
     const f = s.file_source
@@ -152,6 +155,7 @@ function driveFacts(s: DataSource): StripFact[] {
 }
 
 export function sourcePipeline(s: DataSource): StripFact[] {
+  if (isDocumentSource(s.source_type)) return []
   if (s.source_type === 'google_drive') return driveFacts(s)
   if (s.source_type === 'sharepoint') return fileSourceFacts(s)
   const semantic = semanticFact(s)
@@ -161,7 +165,7 @@ export function sourcePipeline(s: DataSource): StripFact[] {
 /** Maps one overview row onto the `SourceCard` pattern. */
 export function sourceCardProps(s: DataSource): SourceCardProps {
   const status = sourceStatus(s)
-  const next = s.feeds?.next
+  const next = isDocumentSource(s.source_type) ? undefined : s.feeds?.next
   return {
     name: s.name,
     href: `/admin/data-sources?source=${encodeURIComponent(s.id)}`,

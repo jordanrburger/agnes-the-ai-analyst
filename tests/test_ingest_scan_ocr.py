@@ -147,6 +147,16 @@ def test_disabled_scan_is_byte_identical_to_the_empty_route(tmp_path, monkeypatc
 
 
 def test_enabled_scan_is_transcribed_and_reports_engine_ocr(tmp_path, monkeypatch):
+    from src.ingest import pdf_structure
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    reconstruct = pdf_structure.reconstruct_pdf
+
+    def reconstruct_under_shared_lock(path):
+        assert PDFIUM_LOCK._lock.locked()
+        return reconstruct(path)
+
+    monkeypatch.setattr(pdf_structure, "reconstruct_pdf", reconstruct_under_shared_lock)
     client = _FakeClient("page one text", "page two text")
     _enable(monkeypatch, client)
 

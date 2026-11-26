@@ -376,6 +376,12 @@ def _sp_sweep_lease_seconds() -> int:
         return _DEFAULT_SP_SWEEP_LEASE_S
 
 
+def _run_document_reader_refresh(payload: dict):
+    from src.ingest.managed_document_sync import run_document_reader_refresh
+
+    return run_document_reader_refresh(payload["connection_id"], payload["user_id"])
+
+
 def _run_data_refresh(payload: dict) -> dict | None:
     """Wrap ``app.api.sync._run_sync`` — same defaults as the HTTP trigger
     path (``tables=None`` syncs every registered table). ``payload`` may
@@ -3083,6 +3089,15 @@ def register_all_kinds() -> None:
     see the comment at that call site. Calling this function before CHAT-INIT
     has run would see a stale/no manager even on a real gateway process.
     """
+    register_kind(
+        JobKind(
+            name="document-reader-refresh",
+            handler=_run_document_reader_refresh,
+            lane=HEAVY_LANE,
+            lease_seconds=360,
+            retry_in_seconds=None,
+        )
+    )
     register_kind(
         JobKind(
             name="data-refresh",

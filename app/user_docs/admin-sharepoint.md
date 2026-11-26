@@ -62,6 +62,19 @@ HTTPS address. Without them, changes arrive only with the crawl schedule
 
 ## Choose what to connect
 
+Each scope has a document preparation profile. **Standard** keeps the existing
+converter. **Docling on CPU** adds offline OCR for pages that lack usable text.
+It uses the same text extraction for other PDF pages. The instance operator
+installs the isolated CPU OCR worker. Without it or a matching staged result,
+scanned pages that need OCR cause the file to report a conversion failure.
+Anonymized scopes still anonymize the prepared text before indexing.
+
+Changing between Standard and Docling causes the next scheduled crawl to revisit the
+connected scope. Later crawls prepare new or changed files. A previously
+saved GPU choice now uses the CPU worker. The instance operator can use
+separate GPU processing for the first batch and stage its results for that
+crawl. The crawl verifies the staged results against the current files.
+
 Connect the folders that hold finished documents people rely on: policies, a
 project library, a knowledge base, contract templates. Avoid connecting a
 whole site full of everyone's working files: drafts and old versions make
@@ -101,7 +114,7 @@ answers worse, and the crawl takes longer.
 - **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
   convert, up to 30 minutes, and then counts as failed. Change the base in
   **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
-- **Scans.** A scanned PDF has no text unless scan OCR is on
+- **Scans with Standard preparation.** A scanned PDF has no text unless scan OCR is on
   (`extraction.scan_ocr.enabled`, off by default because it sends each page
   to the AI model).
 
@@ -402,6 +415,25 @@ with them. A collection that still holds a file someone uploaded by hand stays i
 the Library with just those files: under the *Collection* read model the groups
 you granted it to keep reading it, under the *Document* read model only admins do.
 A collection another SharePoint connection still uses is left as it is.
+
+## SharePoint documents pilot
+
+When **SharePoint with reader access** is enabled for your instance, open **Admin → Data Sources → Add source**
+and select that source type. Choose an existing SharePoint connection and one of its eligible folders.
+Enter the SharePoint site hostname and the Entra application client ID, then select a separate
+destination collection for the pilot. The ordinary SharePoint connection continues its own crawl.
+When the ordinary SharePoint crawler is disabled, you can still select eligible folders that
+were already confirmed on an existing connection.
+Pick a folder with supported documents within the instance's size limits. If a visible file cannot
+be verified or prepared, the refresh stops before making any files from that run available.
+
+Under **Reader access**, select the team member and enter their linked Entra object ID. Ask your
+identity administrator to provision the client secret and a delegated refresh token for that person
+with Microsoft Graph `Files.Read`, `User.Read` and `offline_access`. Enter those credentials in
+the reader form and run a refresh. Confirm that the member can read both the original and the
+destination collection. Each reader's search results follow the files SharePoint allowed that account
+to open during its most recent verification. The verification lasts five minutes, and a new refresh
+can temporarily suspend access while it checks the folder.
 
 ## SharePoint read model
 

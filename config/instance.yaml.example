@@ -1741,6 +1741,10 @@ sharepoint:
 # `JWT_SECRET_KEY`/`SESSION_SECRET`, and `coordination.backend: redis`.
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
+document_sources:
+  available_types: []
+  reviewed_manifests: {}
+
 extraction:
   image_transcription:
     enabled: true

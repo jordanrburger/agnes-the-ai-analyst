@@ -1478,6 +1478,14 @@ server:
 
 `server.host` was dropped: nothing read it.
 
+### Document source catalog
+
+`document_sources.available_types` lists the reader-scoped document connectors an administrator can configure in Data sources when the instance uses PostgreSQL app state. The supported values are `sharepoint_documents`, `google_drive_documents`, `confluence`, and `domino`. The default is an empty list. Saving a connection defines its Collection and upstream scope. Each reader needs a delegated provider credential for that scope. SharePoint with reader access uses an eligible folder from an existing SharePoint connection and a dedicated destination Collection. The separate `google_drive` service account connection uses Collection grants and has its own setup.
+
+`document_sources.reviewed_manifests` maps up to 500 document source connection IDs to SHA-256 digests of reviewed evidence manifests. The default `{}` approves no manifests. Copy the connection ID from the `source` parameter in the Data sources detail URL. Compute the SHA-256 digest of the manifest's exact file bytes, then stage the file at `${DATA_DIR}/document-evidence/<digest>.json`. In Instance settings → Data sources → Advanced, save the complete map using 64 lowercase hexadecimal characters for each digest. Agnes checks the staged file and source scope for each new or changed approval. After saving, choose **Refresh access** for each reader under **Reader access** on the connection detail.
+
+The writable map replaces the static map as a whole. Remove an entry to revoke its approval. Clearing or resetting this setting saves `{}` and revokes every approval. Changes apply live. See [Reviewed Evidence Manifest](document-sources.md#reviewed-evidence-manifest) for the file format and refresh procedure.
+
 ### Data Source
 
 ```yaml

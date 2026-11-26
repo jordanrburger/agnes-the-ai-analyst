@@ -343,6 +343,7 @@ POSTURE: dict[str, str] = {
     # per-table consolidation summary) — same posture as `splits`/
     # `collections/consolidate` above.
     "POST /api/admin/sharepoint/connections/{connection_id}/splits/merge": "sharepoint_connection.split_merge",
+    "POST /api/admin/document-reader-schedules/run-due": "source_connection.document_reader.sweep",
     "POST /api/admin/sharepoint/extraction/run-due": "run_sharepoint_extraction",
     # Persistence for a site added by URL (2026-09-01 bug report): the
     # ``Sites.Selected`` escape hatch used to resolve a site without ever
@@ -481,6 +482,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_enable",
     "POST /api/admin/source-connections/{connection_id}/test": "source_connection.test",
     "PUT /api/admin/source-connections/{connection_id}": "source_connection.update",
+    "PUT /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "source_connection.document_reader.set",
+    "DELETE /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "source_connection.document_reader.remove",
+    "POST /api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": "source_connection.document_reader.refresh",
     "PUT /api/admin/source-connections/{connection_id}/secret": "source_connection.secret.set",
     # -- app.api.admin_sso -----------------------------------------------------
     "DELETE /api/admin/sso/client-secret": "sso.client_secret_clear",
@@ -813,6 +817,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/collections/{collection_id}/files/{file_id}": "collection.file_delete",
     "PATCH /api/collections/{collection_id}": "collection.update",
     "POST /api/collections": "collection.create",
+    "POST /api/collections/{collection_id}/exhaustive-query": "collection.search",
     "POST /api/collections/{collection_id}/files": "collection.file_add",
     "POST /api/collections/{collection_id}/files/{file_id}/move": "collection.file_move",
     "POST /api/collections/{collection_id}/files/{file_id}/reingest": "collection.file_reingest",
@@ -2060,6 +2065,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/memory/notes": "agent.memory.list",
     "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --
+    "GET /api/admin/source-connections/{connection_id}/document-readers": "source_connection.document_reader.status",
+    "GET /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "source_connection.document_reader.status",
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}/tables": "source_connection.tables_discover",
@@ -3562,6 +3569,7 @@ JOB_POSTURE: dict[str, str] = {
     "memory-question-asks": "job.run",
     "sharepoint-crawl-watch": "job.run",
     "document-source-sync": "job.run",
+    "document-reader-refresh": "job.run",
     "telemetry-identity-watch": "job.run",
     "service-account-token-expiry": "job.run",
     "data-app-jobs-due": "data_app.job_run",
@@ -3627,6 +3635,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_get": "exempt:ui_support",
     "collection_update": "collection.update",
     "collections_search": "collection.search",
+    "collections_exhaustive_query": "collection.search",
+    "collections_prepare_calculation": "mcp.tool_call",
     "collection_file_read": "collection.file_preview",
     "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",

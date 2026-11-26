@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Tuple
 
+from src.ingest.document_source_config import DOCUMENT_SOURCE_CONFIGS
+
 GOOGLE_DRIVE_DEFAULT_SCHEDULE = "every 6h"
 GOOGLE_DRIVE_MIN_INTERVAL_MINUTES = 15
 GOOGLE_DRIVE_CONFIG_KEYS = frozenset({"folder_id", "collection_id", "recursive", "schedule", "folder_name"})
@@ -220,6 +222,22 @@ def _validate_google_drive(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _SPECS: Dict[str, ConnectionSpec] = {
+    **{
+        name: ConnectionSpec(
+            name,
+            config_class.validate_config,
+            required=tuple(key for key, field_info in config_class.model_fields.items() if field_info.is_required()),
+            optional=tuple(
+                key for key, field_info in config_class.model_fields.items() if not field_info.is_required()
+            ),
+            hints={"root_id": "Set root_id or drive_id to select the sync scope"}
+            if name == "google_drive_documents"
+            else {},
+            secret_help="Provision each reader's delegated credential in the document source vault.",
+            uses_connection_secret=False,
+        )
+        for name, config_class in DOCUMENT_SOURCE_CONFIGS.items()
+    },
     "keboola": ConnectionSpec(
         "keboola",
         _validate_keboola,
@@ -351,7 +369,7 @@ _SECRET_VALUE_FIELDS: frozenset[str] = frozenset(
 )
 
 
-def reject_secret_values(config: Dict[str, Any]) -> None:
+def reject_secret_values(config: Dict[str, Any], *, per_reader: bool = False) -> None:
     """Raise ``ValueError`` if ``config`` carries a credential VALUE.
 
     Applies to every source type, before that type's own validator, because
@@ -362,6 +380,8 @@ def reject_secret_values(config: Dict[str, Any]) -> None:
     """
     offenders = sorted(k for k in config if k.lower() in _SECRET_VALUE_FIELDS)
     if offenders:
+        if per_reader:
+            raise ValueError("config must not contain credential values; provision delegated credentials per reader")
         raise ValueError(
             f"config must not contain credential values ({', '.join(offenders)}) — "
             "config is stored in the clear and travels on argv; store the credential with "
@@ -371,7 +391,7 @@ def reject_secret_values(config: Dict[str, Any]) -> None:
 
 def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
     spec = connection_spec(source_type)
-    reject_secret_values(config)
+    reject_secret_values(config, per_reader=source_type in DOCUMENT_SOURCE_CONFIGS)
     validated = spec.validate(config)
     _reject_pinned_endpoint_override(source_type, validated)
     return validated

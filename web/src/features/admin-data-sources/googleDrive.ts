@@ -198,6 +198,8 @@ export function driveErrorText(error: unknown): string {
       return text.slice('google_drive_key_rejected:'.length).trim()
     if (text === 'connection_name_exists')
       return 'A connection with this name already exists. Go back and pick another name.'
+    if (text === 'document_source_collection_already_bound')
+      return 'This Collection is unavailable for this connection. Choose another Collection or create a new one.'
     if (error.status === 501)
       return 'Google Drive folders need the Postgres database, which this instance does not use.'
   }

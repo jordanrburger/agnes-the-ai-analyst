@@ -107,11 +107,14 @@ def _open_loader(connection_id: str, config: dict[str, Any]) -> Loader:
 
 
 def _require_collection(collection_id: str) -> None:
+    from src.ingest.document_source_access import reserved_connection_id
     from src.repositories import file_corpora_repo
 
     collection = file_corpora_repo().get(collection_id)
     if collection is None or collection.get("deleted_at") is not None:
         raise SyncUnavailable("the Collection of this connection does not exist any more")
+    if reserved_connection_id(collection_id) is not None:
+        raise SyncUnavailable("the Collection is reserved by a document source with per-reader access")
 
 
 def _failure_text(failed: dict[str, str]) -> str | None:

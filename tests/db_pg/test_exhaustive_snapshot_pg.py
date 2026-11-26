@@ -1,0 +1,120 @@
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from src.ingest.exhaustive import ExhaustiveQuery
+from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
+
+pytestmark = pytest.mark.pg_only
+
+
+@pytest.fixture
+def factory(pg_engine_at_head, monkeypatch, tmp_path):
+    from src import db_pg, repositories
+
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    db_pg.dispose()
+    db_pg.get_engine()
+    repositories.users_repo().create("reader", "reader@example.org", "Reader")
+    repositories.users_repo().create("other", "other@example.org", "Other")
+    return repositories
+
+
+def _collection(factory, slug, owner="reader"):
+    return factory.file_corpora_repo().create(name=slug, slug=slug, description=None, created_by=owner)
+
+
+def _add(factory, corpus, key, *, status="indexed"):
+    from src.file_storage import store_corpus_bytes
+
+    data = f"## records\n\n| key | name |\n| --- | --- |\n| {key} | {key} |".encode()
+    blob = store_corpus_bytes(corpus, f"{key}.md", data)
+    repo = factory.corpus_files_repo()
+    file_id = repo.add(
+        corpus_id=corpus,
+        filename=f"{key}.md",
+        sha256=blob.sha256,
+        file_type="md",
+        size_bytes=blob.size_bytes,
+        storage_path=blob.storage_path,
+    )
+    repo.set_status(file_id, status=status)
+    return file_id, blob
+
+
+READER = {"id": "reader", "email": "reader@example.org"}
+QUERY = ExhaustiveQuery("list", "records", "key", "name")
+
+
+def test_authorized_collections_include_unindexed_rows_and_do_not_disclose_an_unreadable_scope(factory):
+    first = _collection(factory, "first")
+    second = _collection(factory, "second")
+    denied = _collection(factory, "hidden", owner="other")
+    one_id, one_blob = _add(factory, first, "one")
+    two_id, two_blob = _add(factory, second, "two")
+    _add(factory, denied, "sensitive")
+    noted = []
+    result = run_exhaustive_for_collections(READER, [first, second], QUERY, note_file_revisions=noted.extend)
+    assert set(noted) == {(one_id, one_blob.sha256), (two_id, two_blob.sha256)}
+    assert result.status == "complete"
+    assert {item.values for item in result.items} == {("one",), ("two",)}
+    hidden = run_exhaustive_for_collections(READER, [first, denied], QUERY)
+    assert hidden == run_exhaustive_for_collections(READER, [first, "missing"], QUERY)
+    assert hidden.status == "incomplete" and not hidden.items
+    file_id, _ = _add(factory, first, "three", status="pending")
+    assert run_exhaustive_for_collections(READER, [first, second], QUERY) == hidden
+    factory.corpus_files_repo().set_status(file_id, status="rejected")
+    assert run_exhaustive_for_collections(READER, [first, second], QUERY) == hidden
+
+
+@pytest.mark.parametrize("change", ["owner", "file", "addition", "bytes"])
+def test_revalidates_every_readable_file_at_release(factory, pg_engine_at_head, monkeypatch, change):
+    from src.ingest import exhaustive_snapshot as service
+
+    corpus = _collection(factory, "visible")
+    _, blob = _add(factory, corpus, "one")
+    run = service.execute_exhaustive_query
+
+    def interleave(query, snap, revalidate):
+        assert snap.complete and len(snap.documents) == 1
+        if change == "owner":
+            with pg_engine_at_head.begin() as conn:
+                conn.execute(sa.text("UPDATE file_corpora SET created_by='other' WHERE id=:id"), {"id": corpus})
+        elif change == "file":
+            factory.corpus_files_repo().set_status(snap.documents[0].file_id, status="processing")
+        elif change == "addition":
+            _add(factory, corpus, "new")
+        else:
+            path = Path(blob.storage_path)
+            path.write_bytes(path.read_bytes().replace(b"one", b"two"))
+        return run(query, snap, revalidate)
+
+    monkeypatch.setattr(service, "execute_exhaustive_query", interleave)
+    result = run_exhaustive_for_collections(READER, [corpus], QUERY)
+    assert result.status == "incomplete" and result.items == () and result.total is None
+
+
+def test_unreadable_sharepoint_file_in_same_collection_contributes_neither_text_nor_coverage_status(
+    factory, monkeypatch
+):
+    from src.sharepoint_access import read_model
+
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    corpus = _collection(factory, "mixed")
+    _add(factory, corpus, "visible")
+    repo = factory.corpus_files_repo()
+    hidden_id = repo.add(
+        corpus_id=corpus,
+        filename="confidential.md",
+        sha256="unreadable",
+        file_type="md",
+        size_bytes=1,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    pending = run_exhaustive_for_collections(READER, [corpus], QUERY)
+    assert pending.status == "complete" and [item.values for item in pending.items] == [("visible",)]
+    repo.set_status(hidden_id, status="indexed")
+    assert run_exhaustive_for_collections(READER, [corpus], QUERY) == pending

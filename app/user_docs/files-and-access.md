@@ -5,15 +5,11 @@ section: Working with data
 order: 12
 ---
 
-This page helps you decide how a set of files gets into {{ brand }}: where
-the files belong, what {{ brand }} does with them, which files are worth
-indexing and how to set up who can read them. It applies to files you upload
-and to documents from SharePoint. To connect SharePoint itself, an admin
-follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
+This page explains where files belong, which files are worth indexing and
+how to decide who can read them. An admin can connect SharePoint by following
+[the SharePoint admin guide](/documentation/admin-sharepoint).
 
 ## How files get into {{ brand }}
-
-There are two ways:
 
 - **Upload them yourself.** Add files to a collection in the
   [Library](/library), or attach a file to a chat. The copy in {{ brand }}
@@ -23,13 +19,31 @@ There are two ways:
   changes in SharePoint arrive without anyone uploading them. Optionally,
   the admin can also make {{ brand }} follow the SharePoint permissions:
   each person then sees only the documents they can open in SharePoint.
+- **Connect a pilot document source.** Where enabled, an admin can connect
+  a SharePoint folder, Google Drive with reader access, Confluence Cloud or Domino under **Admin → Data Sources**.
+  A reader needs access to both the collection and the source documents.
+  The source reader's documents appear after a successful verification and
+  disappear when verification expires or is withdrawn. The admin can see
+  configured readers and their current verification status under **Reader access**.
+  Select a reader to refresh or remove their access, or use **Team member**
+  to add someone. A refresh schedule also checks the configured readers automatically.
+  During verification, that reader's previous inventory is withheld until the new check succeeds.
+  To open documents from the SharePoint pilot, the reader also needs access to the original
+  SharePoint collection and a linked Microsoft Entra account.
+
+For Confluence Cloud, fill in **Attachment download hosts** if downloads redirect to
+another host. Enter exact HTTPS hostnames separated by commas or spaces, such as `media.example.com`,
+without schemes, paths, ports or wildcards. Confluence credentials stay with the original site.
+Use **Edit hosts** in the source settings to change the list, or clear the field and save to
+remove it. Saving the change resets access for existing readers. Under **Reader access**,
+re-enter each reader's credential and verify their access to make their documents visible again.
 
 ## Best practices in short
 
-- **Decide who reads what before you upload.** The collection is the unit of
-  access. Everyone who can read a collection can read every document in it.
-  If two groups must not see the same files, put the files in two
-  collections.
+- **Decide who reads what before you upload.** People with access to an
+  ordinary collection can read its uploaded files unless file access is
+  restricted. Connected sources may also require source permissions. If
+  two groups need separate sets of uploads, use separate collections.
 - **Grants only add up.** There is no "everyone except" rule. To keep a
   file from one group, put it in a collection that group does not get.
 - **Index what people ask about.** Good candidates are policies, handbooks,
@@ -124,6 +138,18 @@ crawl's own rules; see
   model reads the pages and the file is indexed; if reading fails, the file
   shows **Needs review** with the reason. Otherwise the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).
+
+### Prepare scanned PDFs
+
+For a connected pilot source, **Docling on CPU** reads scanned PDF pages
+with the instance's isolated OCR worker. Pages with usable text keep their
+regular extraction. Ask the instance operator to provision the OCR worker
+before selecting this profile. A scan that needs OCR fails preparation when
+the worker is unavailable and there is no matching preprocessed result.
+Changing the preparation profile causes the next sync to revisit the scope.
+Later syncs prepare new or changed files. The operator can use a separate
+GPU batch for the initial import and stage its results for verification
+by the connector.
 
 ## What indexing costs
 
@@ -323,3 +349,44 @@ agnes collections search "<words>"                   # search their text
 agnes admin grant create <group> collection <collection id>               # admin: share as Reader
 agnes admin grant create <group> collection <collection id> --level edit  # admin: share as Editor
 ```
+
+
+### Cited lists and totals from complete pilot tables
+
+For pilot Collections with a verified source inventory, use
+`agnes collections exhaustive-query` or the MCP tool `collections_exhaustive_query`
+with your own account. It can list distinct values, sum amounts in one unit
+or join related records and cites the source lines and revisions.
+For supported connected XLSX workbooks, citations show the original worksheet
+and cells. Direct UTF-8 CSV files and supported plain HTML tables cite their
+source rows. Use the file name without `.csv` to select a CSV table, the
+heading to select an HTML table and normalized headers to select columns.
+For sums, use the normalized header name for the unit column.
+For specific subjects, select a column with `--where-field` and repeat
+`--where-value` for each exact name or ID. A complete result requires a
+matching record for every requested value.
+
+For original text or Markdown, an exact answer can rely on a Reviewed Evidence Manifest that an
+administrator approved. Agnes cites the original lines and relies on the reviewer to record every
+relevant row. An exact answer needs evidence for the full set of documents you can read.
+Mixed units, unverified conversions, unreviewed prose or changes in access
+can make an answer incomplete. Agnes withholds partial totals. After a new approval, ask an
+administrator to refresh access for your account.
+
+In a web conversation that you own and can keep private, ask Agnes to prepare
+a private document result. Agnes can find the table and column names when an
+administrator has published them for the Collection. An Approved Calculation
+lets Agnes use the approved scope and unit when you ask in ordinary language.
+Agnes can look for an approved list, total or relationship based on what you ask.
+Approved totals of percentage rates can display the sum in percentage points.
+Name the subjects you want included. When the card shows **Selected names**,
+enter or verify the full names, one per line, and select **Confirm names and show result**.
+Agnes can prefill complete names you put in quotation marks in your question.
+For other calculations, select **Show private result**. Agnes makes the
+conversation private before checking sources under your account and running
+the calculation. Sharing is blocked even if no result appears. When several
+fields identify a record, the result shows each field's original value. Expand
+**Source rows** to see the cited text, line and revision. Only the calculation
+request is saved in the conversation. Edits to selected names stay in the open card.
+The result disappears after 30 seconds or when you leave the window. Open the
+result again for a fresh calculation.

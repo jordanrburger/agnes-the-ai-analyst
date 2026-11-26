@@ -13,6 +13,12 @@ def collection_id_of(key: str) -> Optional[str]:
     return key[len(KEY_PREFIX) :] if key.startswith(KEY_PREFIX) and len(key) > len(KEY_PREFIX) else None
 
 
+def requires_reader_scope(collection_id: str) -> bool:
+    from src.ingest.document_source_access import reserved_connection_id
+
+    return reserved_connection_id(collection_id) is not None
+
+
 def resolve_scope(connection_id: str) -> Optional[Dict[str, Any]]:
     from src.repositories import corpus_file_sources_repo, file_corpora_repo, source_connections_repo
     from src.sharepoint_access.connection_removal import collection_routed
@@ -21,6 +27,10 @@ def resolve_scope(connection_id: str) -> Optional[Dict[str, Any]]:
     if collection_id is None:
         connection = source_connections_repo().get(connection_id)
         return connection if connection is not None and connection.get("source_type") == "sharepoint" else None
+    if requires_reader_scope(collection_id):
+        from connectors.sharepoint.facts_extraction import FactsExtractionUnavailable
+
+        raise FactsExtractionUnavailable("facts extraction: managed Collections require a reader-scoped producer")
     if file_corpora_repo().get(collection_id) is None or collection_routed(collection_id):
         return None
     corpus_file_sources_repo().anchor_documents(collection_id)

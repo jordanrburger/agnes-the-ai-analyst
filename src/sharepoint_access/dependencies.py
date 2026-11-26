@@ -139,3 +139,28 @@ def session_files(session_ids: Iterable[str]) -> FileSet:
 def sharepoint_files(file_ids: Iterable[str]) -> frozenset[tuple[str, str]]:
     store = _store()
     return frozenset() if store is None else frozenset(store.sharepoint_files(sorted(set(file_ids))))
+
+
+def protected_documents_enabled() -> bool:
+    from src.ingest.document_source_access import reserved_collection_ids
+    from src.sharepoint_access.scope import sp_enforced_now
+
+    return sp_enforced_now() or bool(reserved_collection_ids())
+
+
+def managed_session_subject(session_id: str) -> str:
+    return f"managed-documents:{session_id}"
+
+
+def managed_session_files(session_ids: Iterable[str]) -> dict[str, FileSet]:
+    subjects = {managed_session_subject(sid): sid for sid in session_ids if sid}
+    return {subjects[key]: _decode(rows) for key, rows in states_for(SubjectKind.CHAT_DELIVERY, subjects).items()}
+
+
+def mark_managed_session(session_id: str, files: set[tuple[str, str]]) -> None:
+    subject = managed_session_subject(session_id)
+    if not add(SubjectKind.CHAT_DELIVERY, subject, sorted(files)):
+        raise RuntimeError("Managed document dependency unavailable")
+    current = managed_session_files([session_id]).get(session_id, UNKNOWN)
+    if current.unknown or not files <= current.files:
+        raise RuntimeError("Managed document revision changed")

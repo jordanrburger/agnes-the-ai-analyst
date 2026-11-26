@@ -98,10 +98,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import re
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
@@ -109,9 +111,9 @@ from uuid import uuid4
 
 import httpx
 import requests
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
@@ -130,6 +132,11 @@ from connectors.keboola.storage_api import (
     redact_storage_token,
 )
 from src.audit_helpers import log_safe
+from src.ingest.document_source_config import (
+    DOCUMENT_SOURCE_CONFIGS,
+    SharePointDocumentConfig,
+    available_document_source_types,
+)
 from src.keboola_chat_tools import (
     build_stdio_spec,
     derived_source_id,
@@ -140,15 +147,19 @@ from src.keboola_chat_tools import (
 from src.repositories import (
     RequiresPostgresBackend,
     connection_secrets_repo,
+    document_reader_access_repo,
     file_corpora_repo,
+    jobs_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
     resource_grants_repo,
     shared_secrets_repo,
     source_connections_repo,
+    system_secrets_repo,
     table_registry_repo,
     tool_registry_repo,
     use_pg,
+    users_repo,
 )
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -270,6 +281,12 @@ class SecretBody(BaseModel):
     kind: str = "storage"
 
 
+class DocumentReaderFolder(BaseModel):
+    source_scope_id: str
+    display_path: str
+    collection_id: str
+
+
 class SourceConnection(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -288,6 +305,9 @@ class SourceConnection(BaseModel):
     has_chat_tools: bool = False
     chat_tools_source_id: str | None = None
     enforcement_mode: str | None = None
+    document_reader_folders: list[DocumentReaderFolder] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class SourceConnectionTestResult(BaseModel):
@@ -913,7 +933,7 @@ def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | 
         if not switch_value("claude_enterprise_analytics"):
             raise HTTPException(status_code=409, detail="claude_enterprise_analytics_disabled")
     cfg = config or {}
-    if not cfg:
+    if not cfg and source_type not in DOCUMENT_SOURCE_CONFIGS:
         try:
             validate_connection_config(source_type, {})
         except ValueError as exc:
@@ -1216,11 +1236,42 @@ def _require_google_drive_ready() -> None:
         raise HTTPException(status_code=409, detail={"error": "google_drive_dependencies_missing", "message": message})
 
 
-def _require_existing_collection(config: dict[str, Any]) -> None:
+@contextlib.contextmanager
+def _google_drive_destination(source_type: str | None, config: dict[str, Any] | None) -> Iterator[None]:
+    if source_type != "google_drive" or not config:
+        yield
+        return
+
+    from src.ingest.document_source_access import reserved_connection_id
+
     collection_id = str(config.get("collection_id") or "")
-    collection = file_corpora_repo().get(collection_id) if collection_id else None
-    if collection is None or collection.get("deleted_at") is not None:
-        raise HTTPException(status_code=400, detail="config.collection_id does not name an existing Collection")
+    lease = (
+        document_reader_access_repo().collection_lock(collection_id, shared=True)
+        if use_pg()
+        else contextlib.nullcontext(True)
+    )
+    with lease as acquired:
+        if not acquired or reserved_connection_id(collection_id) is not None:
+            raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
+        collection = file_corpora_repo().get(collection_id) if collection_id else None
+        if collection is None or collection.get("deleted_at") is not None:
+            raise HTTPException(status_code=400, detail="config.collection_id does not name an existing Collection")
+        yield
+
+
+def _require_reader_drive_destination(source_type: str | None, config: dict[str, Any]) -> None:
+    if source_type == "google_drive_documents" and use_pg():
+        from src.collection_sources import connections_for_collection
+
+        if any(row.get("source_type") == "google_drive" for row in connections_for_collection(config["collection_id"])):
+            raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
+
+
+def _require_document_source_setup(source_type: str) -> None:
+    if source_type not in available_document_source_types():
+        raise HTTPException(status_code=403, detail="document_source_type_unavailable")
+    if not use_pg():
+        raise HTTPException(status_code=409, detail="document_sources_require_postgres")
 
 
 @router.post("", status_code=201, response_model=SourceConnection)
@@ -1237,7 +1288,11 @@ async def create_connection(
     ``confirm_connection_change: true`` to apply. See
     :func:`_guard_default_repoint`.
     """
-    if body.source_type == "google_drive":
+    if body.source_type in DOCUMENT_SOURCE_CONFIGS:
+        await run_in_threadpool(_require_document_source_setup, body.source_type)
+        if body.token_env or body.seed_from_instance_credentials or body.is_default:
+            raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
+    elif body.source_type == "google_drive":
         await run_in_threadpool(_require_google_drive_ready)
     repo = await run_in_threadpool(source_connections_repo)
     if await run_in_threadpool(repo.get_by_name, body.name) is not None:
@@ -1253,8 +1308,11 @@ async def create_connection(
     # already checked here. Now it is. (Devin Review on this PR.)
     _validate_stack_url(body.config, required=False, resolve=False)
     config = _validate_config_for_source_type(body.source_type, body.config)
-    if body.source_type == "google_drive" and config:
-        await run_in_threadpool(_require_existing_collection, config)
+    if body.source_type == "sharepoint":
+        from app.api.admin_sharepoint import SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS
+
+        for key in SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS:
+            config.pop(key, None)
     if body.source_type == "bigquery":
         config = _normalize_bigquery_enforcement_mode(config)
     _reject_disallowed_config_token_envs(body.source_type, config)
@@ -1289,6 +1347,7 @@ async def create_connection(
 def _create_connection_row(
     body: CreateConnectionBody, conn_id: str, config: dict[str, Any], created_by: str | None
 ) -> tuple[dict[str, Any], object]:
+    _require_reader_drive_destination(body.source_type, config)
     mode_audit: dict[str, Any] = {}
     with _enforcement_write_lease(body.source_type):
         projects_before = _bigquery_projects_now(body.source_type)
@@ -1300,27 +1359,57 @@ def _create_connection_row(
                 make_default=True if body.is_default else None,
                 confirm_widen=body.confirm_widen,
             ).audit_params()
-        source_connections_repo().create(
-            id=conn_id,
-            name=body.name,
-            source_type=body.source_type,
-            config=config,
-            token_env=body.token_env,
-            is_default=body.is_default,
-            created_by=created_by,
-        )
+        with _google_drive_destination(body.source_type, config):
+            source_connections_repo().create(
+                id=conn_id,
+                name=body.name,
+                source_type=body.source_type,
+                config=config,
+                token_env=body.token_env,
+                is_default=body.is_default,
+                created_by=created_by,
+            )
     return mode_audit, projects_before
+
+
+def _document_reader_folders(row: dict[str, Any]) -> list[DocumentReaderFolder]:
+    from src.ingest.sharepoint_document_scope import sharepoint_document_eligible_scope_ids
+
+    config = row.get("config")
+    if not isinstance(config, dict):
+        return []
+    eligible = sharepoint_document_eligible_scope_ids(row)
+    if not eligible:
+        return []
+    folders = []
+    for scope in config["scopes"]:
+        scope_id = scope.get("source_scope_id") if isinstance(scope, dict) else None
+        if not isinstance(scope_id, str) or scope_id not in eligible:
+            continue
+        path = scope.get("display_path")
+        folders.append(
+            DocumentReaderFolder(
+                source_scope_id=scope_id,
+                display_path=path if isinstance(path, str) and path else scope_id,
+                collection_id=scope["collection_id"],
+            )
+        )
+    active = file_corpora_repo().slugs_for_ids([folder.collection_id for folder in folders])
+    return [folder for folder in folders if folder.collection_id in active]
 
 
 @router.get("/{connection_id}", response_model=SourceConnection)
 def get_connection(
     connection_id: str,
+    include_document_reader_folders: bool = False,
     _user: dict = Depends(require_admin),
 ) -> dict[str, Any]:
     """Return a single source connection. 404 if not found."""
     row = source_connections_repo().get(connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
+    if include_document_reader_folders and row["source_type"] == "sharepoint":
+        row["document_reader_folders"] = _document_reader_folders(row)
     return _with_secret_status(row)
 
 
@@ -1395,7 +1484,13 @@ def update_connection(
     is carried forward the same hand-maintained way, for the same reason.
     """
     peeked = source_connections_repo().get(connection_id)
-    with _enforcement_write_lease(peeked.get("source_type") if peeked else None):
+    source_type = peeked.get("source_type") if peeked else None
+    fold_lease: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
+    if source_type == "sharepoint" and body.config is not None:
+        from app.api.admin_sharepoint import _sharepoint_fold_lease
+
+        fold_lease = _sharepoint_fold_lease(dry_run=False)
+    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id), fold_lease:
         return _update_connection_under_lease(connection_id, body, background, _user)
 
 
@@ -1412,12 +1507,16 @@ def _update_connection_under_lease(
             raise HTTPException(status_code=409, detail="connection_name_exists")
     _reject_disallowed_token_env(body.token_env)
     _validate_stack_url(body.config, required=False, resolve=False)  # see create_connection
+    if existing_row.get("source_type") in DOCUMENT_SOURCE_CONFIGS:
+        if body.config is not None:
+            _require_document_source_setup(existing_row["source_type"])
+        if body.token_env or body.is_default:
+            raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
     config = body.config
     top_level_mode = _top_level_enforcement_mode(existing_row, body)
     if config is not None:
         config = _validate_config_for_source_type(existing_row.get("source_type"), config)
-        if existing_row.get("source_type") == "google_drive" and config:
-            _require_existing_collection(config)
+        _require_reader_drive_destination(existing_row.get("source_type"), config)
         if existing_row.get("source_type") == "bigquery":
             stored_mode = (existing_row.get("config") or {}).get("enforcement_mode")
             config = _normalize_bigquery_enforcement_mode(config)
@@ -1508,8 +1607,13 @@ def _update_connection_under_lease(
                 if isinstance(old_config.get("sync"), dict):
                     config = {**config, "sync": old_config["sync"]}
             elif existing_row.get("source_type") == "sharepoint":
-                from app.api.admin_sharepoint import SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS
+                from app.api.admin_sharepoint import (
+                    SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS,
+                    SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS,
+                )
 
+                for key in SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS:
+                    config.pop(key, None)
                 for _sp_key in SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS:
                     if _sp_key not in config and old_config.get(_sp_key) is not None:
                         config = {**config, _sp_key: old_config[_sp_key]}
@@ -1616,13 +1720,29 @@ def _update_connection_under_lease(
             make_default=body.is_default,
             confirm_widen=body.confirm_widen,
         ).audit_params()
-    repo.update(
-        connection_id,
-        name=body.name,
-        config=config,
-        token_env=body.token_env,
-        is_default=body.is_default,
-    )
+    if existing_row.get("source_type") in DOCUMENT_SOURCE_CONFIGS and config is not None and use_pg():
+        from src.ingest.managed_document_sync import connection_binding
+
+        source_type = existing_row["source_type"]
+        old = existing_row.get("config") or {}
+        if connection_binding(source_type, config) != connection_binding(source_type, old):
+            access = document_reader_access_repo()
+            old_id = old.get("collection_id")
+            if old_id and old_id != config.get("collection_id"):
+                access.release_closed_collection(connection_id, old_id)
+                if access.reservation_for(old_id) == connection_id:
+                    raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
+                vault = system_secrets_repo()
+                vault.delete_many(vault.list_names_with_prefix(f"document_sources/{connection_id}/"))
+            access.revoke_connection(connection_id)
+    with _google_drive_destination(existing_row.get("source_type"), config):
+        repo.update(
+            connection_id,
+            name=body.name,
+            config=config,
+            token_env=body.token_env,
+            is_default=body.is_default,
+        )
     _rebuild_bigquery_extract_after(background, projects_before)
     _resync_derived_chat_tools(connection_id)
     log_safe(
@@ -1666,6 +1786,17 @@ def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextM
     from src.source_access.modes import enforcement_write_lease
 
     return enforcement_write_lease()
+
+
+@contextlib.contextmanager
+def _document_source_write_lease(source_type: object, connection_id: str, *, shared: bool = False) -> Iterator[None]:
+    if source_type not in DOCUMENT_SOURCE_CONFIGS or not use_pg():
+        yield
+        return
+    with document_reader_access_repo().connection_lock(connection_id, shared=shared) as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail="document_source_connection_busy")
+        yield
 
 
 def _resync_derived_chat_tools(connection_id: str) -> None:
@@ -1793,6 +1924,8 @@ def delete_connection(
     (``connection_change_affects_registrations`` — second RBAC review round,
     2026-08-26; ``?confirm_connection_change=true`` to apply). See
     :func:`_guard_default_repoint`.
+    A SharePoint fold that is running or still needs this connection returns
+    ``409 sharepoint_merge_in_progress``.
 
     Success carries an ``X-Agnes-Semantic-References`` header — the number
     of semantic sources/models tied to this connection (Block 5 of #1707).
@@ -1836,7 +1969,19 @@ def delete_connection(
     # reload. Running first makes the failure honest and the operation
     # repeatable — nothing has been removed yet, so "retry" is the right
     # advice. (Devin Review on this PR.)
-    with _enforcement_write_lease(row.get("source_type")):
+    source_type = row.get("source_type")
+    managed_documents = source_type in DOCUMENT_SOURCE_CONFIGS and use_pg()
+    from app.api.admin_sharepoint import _pending_split_merge, _sharepoint_fold_lease
+
+    cleanup_subscriptions = None
+    fold_lease = _sharepoint_fold_lease(dry_run=False) if source_type == "sharepoint" else contextlib.nullcontext()
+    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id), fold_lease:
+        if managed_documents or source_type == "sharepoint":
+            row = repo.get(connection_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="connection_not_found")
+        if source_type == "sharepoint":
+            _pending_split_merge({connection_id})
         projects_before = _bigquery_projects_now(row.get("source_type"))
         if row.get("source_type") == "bigquery":
             from src.source_access.modes import gate_connection_delete
@@ -1844,10 +1989,24 @@ def delete_connection(
             mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
         _remove_chat_tools(connection_id)
         if row.get("source_type") == "sharepoint":
-            from src.sharepoint_access.connection_removal import remove_connection_state
+            from src.sharepoint_access.connection_removal import directory_subscription_cleanup, remove_connection_state
 
+            cleanup_subscriptions = directory_subscription_cleanup(row)
             mode_audit.update(remove_connection_state(row))
+        if managed_documents:
+            document_reader_access_repo().revoke_connection(connection_id)
+            vault = system_secrets_repo()
+            vault.delete_many(vault.list_names_with_prefix(f"document_sources/{connection_id}/"))
         repo.delete(connection_id)
+        if managed_documents:
+            collection_id = (row.get("config") or {}).get("collection_id")
+            if collection_id:
+                try:
+                    document_reader_access_repo().release_closed_collection(connection_id, collection_id)
+                except Exception:
+                    logger.warning("Could not release an empty reservation for source %s", connection_id, exc_info=True)
+    if cleanup_subscriptions is not None:
+        cleanup_subscriptions()
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
         user_id=_user.get("id"),
@@ -1892,6 +2051,8 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
     preflight/identity-recording behavior lands in exactly one place instead
     of two copies drifting apart.
     """
+    if row.get("source_type") in DOCUMENT_SOURCE_CONFIGS:
+        raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
     if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
     if not value and kind != "passphrase":
@@ -3506,3 +3667,212 @@ async def list_connection_tables(
         result.append({"id": bucket_id, "name": bucket_id, "stage": None, "description": None, "tables": tbls})
 
     return {"buckets": result, "scope": scope}
+
+
+class DocumentReaderCredential(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    subject: str = Field(min_length=1, max_length=256)
+    credential: dict[str, SecretStr] = Field(min_length=1, max_length=2)
+
+
+class DocumentReaderVerification(BaseModel):
+    status: Literal["unconfigured", "awaiting_refresh", "refreshing", "ready", "expired"]
+    verified_until: datetime | None = None
+
+
+class DocumentReaderStatus(DocumentReaderVerification):
+    has_credential: bool
+
+
+class ConfiguredDocumentReader(DocumentReaderVerification):
+    id: str
+    name: str | None
+    email: str
+    active: bool
+
+
+class DocumentReaderRoster(BaseModel):
+    items: list[ConfiguredDocumentReader]
+    next_cursor: str | None
+
+
+class DocumentReaderRefreshJob(BaseModel):
+    job_id: str
+
+
+_DOCUMENT_READER_PATH = "/{connection_id}/document-readers/{user_id}"
+_READER_CREDENTIAL_KEYS = {
+    "google_drive_documents": {"client_secret", "refresh_token"},
+    "confluence": {"email", "api_token"},
+    "domino": {"access_token"},
+    "sharepoint_documents": {"client_secret", "refresh_token"},
+}
+
+
+def _document_reader_connection(connection_id: str) -> dict:
+    if not use_pg():
+        raise HTTPException(status_code=409, detail="document_sources_require_postgres")
+    row = source_connections_repo().get(connection_id)
+    if not row or row.get("source_type") not in DOCUMENT_SOURCE_CONFIGS:
+        raise HTTPException(status_code=404, detail="document_source_not_found")
+    return row
+
+
+def _reader_context(connection_id: str, user_id: str, *, admitting: bool) -> tuple[dict, str]:
+    from src.ingest.managed_document_sync import reader_secret_name
+
+    row = _document_reader_connection(connection_id)
+    if admitting:
+        if row["source_type"] not in available_document_source_types():
+            raise HTTPException(status_code=403, detail="document_source_type_unavailable")
+        user = users_repo().get_by_id(user_id)
+        if not user or not user.get("active") or user.get("deactivated_at"):
+            raise HTTPException(status_code=404, detail="active_document_reader_not_found")
+    try:
+        name = reader_secret_name(connection_id, user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="invalid_document_reader_identity") from exc
+    return row, name
+
+
+@router.get("/{connection_id}/document-readers", response_model=DocumentReaderRoster)
+def list_document_readers(
+    connection_id: str,
+    cursor: str = Query("", max_length=256),
+    limit: int = Query(10, ge=1, le=100),
+    _user: dict = Depends(require_admin),
+):
+    _document_reader_connection(connection_id)
+    rows = document_reader_access_repo().configured_readers(connection_id, cursor, limit + 1)
+    return {"items": rows[:limit], "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+
+@router.get(_DOCUMENT_READER_PATH, response_model=DocumentReaderStatus)
+def get_document_reader(connection_id: str, user_id: str, _user: dict = Depends(require_admin)):
+    _, name = _reader_context(connection_id, user_id, admitting=False)
+    if not system_secrets_repo().has(name):
+        return DocumentReaderStatus(has_credential=False, status="unconfigured")
+    status = document_reader_access_repo().reader_status(connection_id, user_id)
+    return DocumentReaderStatus(has_credential=True, **status)
+
+
+@router.put(_DOCUMENT_READER_PATH, status_code=204)
+def set_document_reader(
+    connection_id: str, user_id: str, body: DocumentReaderCredential, _user: dict = Depends(require_admin)
+):
+    from src.ingest.managed_document_sync import connection_binding
+
+    row, name = _reader_context(connection_id, user_id, admitting=True)
+    source_type = row["source_type"]
+    if set(body.credential) != _READER_CREDENTIAL_KEYS[source_type] or not body.subject.strip():
+        raise HTTPException(status_code=422, detail="invalid_document_reader_credential")
+    values = {key: value.get_secret_value() for key, value in body.credential.items()}
+    if any(not value.strip() or len(value) > 65536 for value in values.values()):
+        raise HTTPException(status_code=422, detail="invalid_document_reader_credential")
+    if not can_store_secrets():
+        raise HTTPException(status_code=409, detail="vault_unavailable")
+    access = document_reader_access_repo()
+    vault = system_secrets_repo()
+    with (
+        _document_source_write_lease(source_type, connection_id, shared=True),
+        access.refresh_lock(connection_id, user_id) as acquired,
+    ):
+        if not acquired:
+            raise HTTPException(status_code=409, detail="document_reader_refresh_in_progress")
+        row, _ = _reader_context(connection_id, user_id, admitting=True)
+        config = _validate_config_for_source_type(source_type, row.get("config"))
+        collection_id = config["collection_id"]
+        subject, authority = body.subject.strip(), None
+        if source_type == "sharepoint_documents":
+            from src.ingest.managed_document_sync import SharePointReaderIdentityError, sharepoint_reader_binding
+            from src.ingest.sharepoint_document_scope import SharePointDocumentScopeError
+
+            try:
+                reader = sharepoint_reader_binding(SharePointDocumentConfig.model_validate(config), user_id, subject)
+            except SharePointReaderIdentityError as exc:
+                raise HTTPException(status_code=409, detail="document_reader_identity_mismatch") from exc
+            except SharePointDocumentScopeError as exc:
+                raise HTTPException(status_code=409, detail="document_reader_scope_unavailable") from exc
+            subject, authority = reader.subject, reader.authority
+        if access.reservation_for(collection_id) != connection_id:
+            if (
+                not access.reserve_collection(connection_id, collection_id)
+                and access.reservation_for(collection_id) != connection_id
+            ):
+                raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
+        with access.collection_lock(collection_id, shared=True) as collection_acquired:
+            if not collection_acquired or file_corpora_repo().get(collection_id) is None:
+                raise HTTPException(status_code=409, detail="document_reader_binding_changed")
+            access.revoke(connection_id, user_id)
+            access.remove_reader(connection_id, user_id)
+            envelope = {
+                "subject": subject,
+                "binding": connection_binding(source_type, row["config"]),
+                "credential": values,
+            }
+            vault.upsert(name, json.dumps(envelope))
+            if not access.set_reader(connection_id, user_id, collection_id, subject, authority=authority):
+                vault.delete(name)
+                raise HTTPException(status_code=409, detail="document_reader_binding_changed")
+    log_safe(
+        user_id=_user.get("id"),
+        action="source_connection.document_reader.set",
+        resource=f"source_connection:{connection_id}",
+        params={"reader_id": user_id},
+    )
+
+
+@router.delete(_DOCUMENT_READER_PATH, status_code=204)
+def delete_document_reader(connection_id: str, user_id: str, _user: dict = Depends(require_admin)):
+    _, name = _reader_context(connection_id, user_id, admitting=False)
+    access = document_reader_access_repo()
+    with access.refresh_lock(connection_id, user_id) as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail="document_reader_refresh_in_progress")
+        access.revoke(connection_id, user_id)
+        access.remove_reader(connection_id, user_id)
+        system_secrets_repo().delete(name)
+    log_safe(
+        user_id=_user.get("id"),
+        action="source_connection.document_reader.remove",
+        resource=f"source_connection:{connection_id}",
+        params={"reader_id": user_id},
+    )
+
+
+@router.post(_DOCUMENT_READER_PATH + "/verification-jobs", status_code=202, response_model=DocumentReaderRefreshJob)
+def refresh_document_reader(connection_id: str, user_id: str, _user: dict = Depends(require_admin)):
+    from src.ingest.managed_document_sync import connection_binding
+
+    row, name = _reader_context(connection_id, user_id, admitting=True)
+    access = document_reader_access_repo()
+    if (
+        access.reservation_for(row["config"]["collection_id"]) != connection_id
+        or access.reader_status(connection_id, user_id)["status"] == "unconfigured"
+    ):
+        raise HTTPException(status_code=409, detail="document_reader_not_configured")
+    raw = system_secrets_repo().get(name)
+    try:
+        envelope = json.loads(raw or "{}")
+        bound = isinstance(envelope, dict) and envelope.get("binding") == connection_binding(
+            row["source_type"], row["config"]
+        )
+    except ValueError:
+        bound = False
+    if not bound:
+        raise HTTPException(status_code=409, detail="document_reader_credential_needs_renewal")
+    job = jobs_repo().enqueue(
+        "document-reader-refresh",
+        {"connection_id": connection_id, "user_id": user_id},
+        idempotency_key=f"document-reader-refresh:{connection_id}/{user_id}",
+    )
+    if not job:
+        raise HTTPException(status_code=409, detail="document_reader_refresh_unavailable")
+    log_safe(
+        user_id=_user.get("id"),
+        action="source_connection.document_reader.refresh",
+        resource=f"source_connection:{connection_id}",
+        params={"reader_id": user_id, "job_id": job["id"]},
+    )
+    return DocumentReaderRefreshJob(job_id=str(job["id"]))

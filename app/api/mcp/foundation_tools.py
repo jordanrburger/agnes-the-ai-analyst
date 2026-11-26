@@ -1093,6 +1093,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collections_list",
     "collection_get",
     "collections_search",
+    "collections_exhaustive_query",
+    "collections_prepare_calculation",
     "collection_file_read",
     # The ONE collection WRITE tool (editable metadata only). Triple-surface
     # with PATCH /api/collections/{id} + `agnes collections edit`. Deliberately
@@ -3616,8 +3618,11 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
+    async def collections_list(
+        document_calculations_after: str | None = "",
+        document_calculations_operation: Literal["list", "sum", "join"] | None = None,
+    ) -> dict:
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system. For a complete list, total or relationship, look here for a matching Approved Calculation and follow the calculation cursor.
 
         A Collection is a set of files Agnes has indexed — uploaded by a
         person, or mirrored from a connected source by a connector. Returns a
@@ -3626,29 +3631,31 @@ def register_foundation_tools(
         (``{type, type_label, connection_name, paths, label}`` or ``null``).
         Use ``collection_get`` for the files in one collection.
 
-        A mirror's ``source.paths`` can name hundreds of folders; when the
-        response would exceed the tool output budget, each such list is cut
-        to a prefix and ``truncated_lists`` says what was kept of how many.
-        A folder missing from ``source.paths`` may still exist: only folders
-        with a document you can open are named. Every collection is always
-        listed.
+        For a total, use ``document_calculations_operation="sum"``.
+        Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+        With an operation this returns only matching approved calculations.
+        Follow ``document_calculations_next_after`` with the same operation, even
+        on an empty page. Stop at a null cursor. Omit the cursor to start a new search.
+        When a calculation matches, call ``collections_prepare_calculation`` with
+        its Collection ID, key and revision from this page. For a selection,
+        pass the question's full subject strings as ``where_values``.
+        With no match, keep the requested operation and use a typed calculation only
+        if its approved table and columns are known. If discovery is unavailable,
+        use a private web conversation. To list Collections without calculations,
+        pass a null cursor and omit the operation.
+
+        A mirror's ``source.paths`` can name hundreds of folders. If truncated,
+        ``truncated_lists`` gives the kept and total counts. A missing folder
+        may still exist: only folders with a document you can open are named.
         """
+        from cli.lib.document_query import collection_listing_params, compact_collection_listing
+
+        params = collection_listing_params(document_calculations_after, document_calculations_operation)
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/collections", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             result = r.json()
-        return compact_nested_lists(
-            result,
-            "collections_list",
-            walk=("items",),
-            trim=("paths",),
-            next_step=(
-                "Every file of a mirror stays reachable: list a folder's files with "
-                "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
-                "`collections_search(path_prefix=<folder>)`. A document outside any such folder is "
-                "found by `collections_search` with no `path_prefix` and no `collection_id`."
-            ),
-        )
+        return compact_collection_listing(result, operation=document_calculations_operation)
 
     @tool(read_only=True)
     async def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str = "") -> dict:
@@ -3680,6 +3687,13 @@ def register_foundation_tools(
         filename OR path — this is NOT the whole-word content search
         ``collections_search`` performs inside file text. Use ``q`` to find a
         file by name, use ``collections_search`` to find a passage inside one.
+
+        When present, ``document_query_schema`` describes the approved table names,
+        keys and columns for ``collections_exhaustive_query``. It contains planning
+        metadata and gives no assurance of file access or answer completeness.
+        Prefer a matching ``document_calculations`` entry for a private web result.
+        Pass its map key as ``calculation_id`` and its ``revision`` as
+        ``calculation_revision`` to ``collections_prepare_calculation``.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -3730,8 +3744,10 @@ def register_foundation_tools(
         # `files_truncated` above (more files exist beyond this page) — this
         # is "this page itself didn't fit" and never claims the two mean the
         # same thing.
+        from cli.lib.document_query import protect_document_query_metadata
+
         result = compact_listing(
-            detail,
+            protect_document_query_metadata(detail),
             "collection_get",
             list_field="files",
             text_fields=("processing_detail",),
@@ -3756,6 +3772,100 @@ def register_foundation_tools(
         more_remains = total > (effective_offset + len(kept_files))
         result["files_next_offset"] = (effective_offset + len(kept_files)) if more_remains else None
         return result
+
+    @tool(read_only=True)
+    async def collections_prepare_calculation(
+        collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
+    ) -> dict:
+        """Prepare a private web result from an Approved Calculation found in collections_list or collection_get.
+
+        Pass the Collection ID, the key in document_calculations and its exact revision.
+        If the entry describes a selection, copy the person's complete subject strings into where_values.
+        Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
+        The approved calculation supplies scope and units.
+        If status is unavailable, follow the hint before retrying.
+        The card has no answer. Ask the person to open it to check access and completeness.
+        """
+        from cli.lib.document_query import approved_calculation_selection, private_approved_calculation_card
+
+        selection = approved_calculation_selection(collection_id, calculation_id, calculation_revision, where_values)
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}", headers=headers_fn(), timeout=30
+            )
+            if r.status_code in (403, 404):
+                detail = {}
+            else:
+                _raise_for_status_with_detail(r)
+                detail = r.json()
+        return private_approved_calculation_card(collection_id, selection, detail)
+
+    @tool(read_only=True)
+    async def collections_exhaustive_query(
+        collection_id: str,
+        operation: Literal["list", "sum", "join"],
+        table: str,
+        key: str,
+        field: str,
+        unit: str | None = None,
+        join_table: str | None = None,
+        join_key: str | None = None,
+        join_field: str | None = None,
+        version_field: str | None = None,
+        additional_collection_ids: list[str] | None = None,
+        private_card: bool = False,
+        unit_field: str | None = None,
+        where_field: str | None = None,
+        where_values: list[str] | None = None,
+    ) -> dict:
+        """List, sum or join records from complete named evidence tables in pilot Collections.
+
+        For a matching entry under ``document_calculations``, call
+        ``collections_prepare_calculation`` instead. Pass published calculation IDs only to that tool.
+        This tool takes verified evidence table and column names.
+
+        ``key`` identifies records. ``field`` is the value or foreign key.
+        ``join_key`` and ``join_field`` name the target table's key and output.
+        A sum requires an explicit ``unit``. Set ``unit_field`` when records have a unit column.
+        For evidence from several Collections, include the remaining IDs in ``additional_collection_ids``.
+        Revisions use the highest integer ``version_field``. To select named subjects after resolving
+        revisions, pass ``where_field`` and 1 to 32 exact ``where_values``. Each needs evidence.
+        Complete results cite source lines or workbook cells. Original prose requires a Reviewed Evidence Manifest.
+        In web conversations set ``private_card=true`` and ask the reader to open the result.
+        The card contains no calculated values.
+        """
+        from cli.lib.document_query import (
+            document_query_payload,
+            private_document_query_card,
+            protect_document_query_result,
+        )
+
+        payload = document_query_payload(
+            operation,
+            table,
+            key,
+            field,
+            unit,
+            join_table,
+            join_key,
+            join_field,
+            version_field,
+            additional_collection_ids,
+            unit_field=unit_field,
+            where_field=where_field,
+            where_values=where_values,
+        )
+        if private_card:
+            return private_document_query_card(collection_id, payload)
+        async with _self_call_client() as client:
+            response = await client.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/exhaustive-query",
+                headers=headers_fn(),
+                json=payload,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(response)
+            return protect_document_query_result(response.json())
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:

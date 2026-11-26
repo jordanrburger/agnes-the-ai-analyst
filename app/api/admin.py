@@ -88,6 +88,13 @@ from src.identifier_validation import (
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
 )
+from src.ingest.document_source_config import (
+    DOCUMENT_SOURCE_CONFIGS,
+    REVIEWED_MANIFESTS_HELP,
+    available_document_source_types,
+    validate_available_types,
+    validate_reviewed_manifests,
+)
 from src.orchestrator_security import (
     get_allowed_config_overlay_env_refs,
     is_anonymization_llm_key_env_allowed,
@@ -5356,6 +5363,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # A typo'd section in the request body is still rejected loudly rather than
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
+    "document_sources",
     "instance",
     "session_telemetry",
     "data_source",
@@ -5767,6 +5775,7 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # in-process instance.yaml cache on every save, so any consumer that calls
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
+    "document_sources": "live",
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
@@ -6109,6 +6118,24 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "document_sources": {
+        "available_types": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Document connectors available for setup on this instance: "
+                "google_drive_documents, confluence, domino, sharepoint_documents."
+            ),
+        },
+        "reviewed_manifests": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": REVIEWED_MANIFESTS_HELP,
+        },
+    },
     "session_telemetry": {
         "required_for_groups": {
             "kind": "array",
@@ -16050,6 +16077,53 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     return warnings
 
 
+def _validate_new_manifest_approvals(before: dict, approvals: dict[str, str]) -> None:
+    if not approvals:
+        return
+    from app.utils import get_data_dir
+    from src.ingest.reviewed_text_evidence import InvalidReviewedEvidence, load_review_manifest
+    from src.repositories import source_connections_repo
+
+    previous = before.get("document_sources")
+    try:
+        reviewed = (
+            validate_reviewed_manifests(previous.get("reviewed_manifests", {})) if isinstance(previous, dict) else {}
+        )
+    except ValueError:
+        reviewed = {}
+    changed = [
+        (connection_id, digest) for connection_id, digest in approvals.items() if reviewed.get(connection_id) != digest
+    ]
+    if not changed:
+        return
+
+    repo = source_connections_repo()
+    data_dir = get_data_dir()
+    for connection_id, digest in changed:
+        row = repo.get(connection_id)
+        if row is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Connection {connection_id} was not found. Copy the ID from the Data sources detail URL.",
+            )
+        model = DOCUMENT_SOURCE_CONFIGS.get(row.get("source_type") or "")
+        try:
+            collection_id = model.model_validate(row.get("config")).collection_id if model is not None else None
+        except ValueError:
+            collection_id = None
+        if collection_id is None:
+            raise HTTPException(
+                status_code=422, detail=f"Connection {connection_id} needs a valid document source configuration."
+            )
+        try:
+            load_review_manifest(data_dir, digest, connection_id, collection_id)
+        except InvalidReviewedEvidence as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Connection {connection_id}: {exc}. Check the staged file, its digest and Collection.",
+            ) from None
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -16101,6 +16175,18 @@ def update_server_config(
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
 
+    document_sources = request.sections.get("document_sources", {})
+    if not isinstance(document_sources, dict):
+        raise HTTPException(status_code=422, detail="document_sources must be an object")
+    reviewed_manifests = None
+    if "reviewed_manifests" in document_sources:
+        try:
+            reviewed_manifests = document_sources["reviewed_manifests"] = validate_reviewed_manifests(
+                document_sources["reviewed_manifests"], allow_removals=True
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
     _validate_closed_sections_in_patch(request.sections)
@@ -16148,6 +16234,11 @@ def update_server_config(
     _validate_backup_section(request.sections)
     _validate_mcp_edge_identity_section(request.sections)
     _validate_graph_section(request.sections)
+    if "available_types" in document_sources:
+        try:
+            validate_available_types(document_sources["available_types"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
     _validate_access_requests_section(request.sections)
@@ -16235,6 +16326,8 @@ def update_server_config(
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
 
+        if reviewed_manifests is not None:
+            _validate_new_manifest_approvals(before, reviewed_manifests)
         _validate_logo_mark_in_patch(before, request.sections)
         _validate_instance_slug_in_patch(before, request.sections)
 
@@ -27045,6 +27138,7 @@ class DataSourcesOverview(BaseModel):
 
     can_store_secrets: bool
     admin_uploads_shared: bool = False
+    available_document_source_types: list[str] = Field(default_factory=list)
     google_drive_available: bool = False
     sources: list[DataSourceCard]
 
@@ -27204,10 +27298,12 @@ def get_data_sources_overview(
     inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
     rows = [*inventory["connections"], *inventory["derived"]]
+    postgres = use_pg()
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
         admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
-        google_drive_available=use_pg() and google_drive_dependencies()[0],
+        available_document_source_types=available_document_source_types() if postgres else [],
+        google_drive_available=postgres and google_drive_dependencies()[0],
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

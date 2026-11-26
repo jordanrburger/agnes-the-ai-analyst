@@ -5,9 +5,12 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from src.source_links import is_older_revision, safe_source_url, sync_source_url
+
+if TYPE_CHECKING:
+    from src.ingest.table_evidence import TableEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,7 @@ class IncomingDocument:
     modified_at: datetime | None = None
     image_count: int = 0
     source_sha256: str | None = None
+    table_evidence: TableEvidence | None = None
 
     @property
     def content_hash(self) -> str:
@@ -45,6 +49,7 @@ class SourceChange:
     stable_id: str
     deleted: bool = False
     cursor: str | None = None
+    fingerprint: str | None = None
 
 
 class DocumentSource(Protocol):
@@ -58,6 +63,10 @@ class CollectionUnavailable(RuntimeError):
 
 
 class EmptyDocument(ValueError):
+    pass
+
+
+class UnindexableDocument(ValueError):
     pass
 
 
@@ -95,11 +104,12 @@ class SyncResult:
 
 
 class CollectionSink:
-    def __init__(self, *, adopt_unmapped_paths: bool = False) -> None:
+    def __init__(self, *, adopt_unmapped_paths: bool = False, managed_connection_id: str | None = None) -> None:
         from src.repositories import corpus_file_sources_repo
 
         self._sources = corpus_file_sources_repo()
         self._adopt_unmapped_paths = adopt_unmapped_paths
+        self._managed_connection_id = managed_connection_id
 
     @staticmethod
     def _require_collection(collection_id: str) -> None:
@@ -136,6 +146,7 @@ class CollectionSink:
                 size_bytes=stored.size_bytes,
                 storage_path=stored.storage_path,
                 sources_repo=self._sources,
+                managed_connection_id=self._managed_connection_id,
             )
             sync_source_url(
                 self._sources,
@@ -184,6 +195,10 @@ class CollectionSink:
         from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
         from src.repositories import corpus_files_repo
 
+        from src.ingest.document_source_access import reserved_connection_id
+
+        if reserved_connection_id(collection_id) != self._managed_connection_id:
+            raise CollectionUnavailable("The collection is reserved by a different source")
         file_id = self._sources.resolve(collection_id, stable_id)
         if not file_id:
             return False

@@ -113,7 +113,7 @@ def graph_collection_extract(
 ) -> CollectionExtractResult:
     from app.api.facts_run_options import facts_run_plan
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
-    from src.facts.collection_scope import ledger_key
+    from src.facts.collection_scope import ledger_key, requires_reader_scope
     from src.repositories import file_corpora_repo, use_pg
     from src.sharepoint_access.connection_removal import collection_routed
 
@@ -121,6 +121,8 @@ def graph_collection_extract(
         raise HTTPException(status_code=501, detail="requires_postgres_backend")
     if file_corpora_repo().get(collection_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
+    if requires_reader_scope(collection_id):
+        raise HTTPException(status_code=409, detail="managed_document_graph_ingest_unavailable")
     if collection_routed(collection_id):
         raise HTTPException(status_code=409, detail={"error": "collection_fed_by_sharepoint"})
     facts_run_plan(ledger_key(collection_id), None)

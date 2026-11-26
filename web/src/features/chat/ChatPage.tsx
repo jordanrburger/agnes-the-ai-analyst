@@ -2109,6 +2109,7 @@ export const ChatPage = ({
             conversationalAgents={conversationalAgentsClient}
             chatConnections={chatConnectionsClient}
             workflowRunCards={workflowRunCardClient}
+            readPrivateDocumentQuery={client.privateDocumentQuery}
             packageAccess={packageAccessClient}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null

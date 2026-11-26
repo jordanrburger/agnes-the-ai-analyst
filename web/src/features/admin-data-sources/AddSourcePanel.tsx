@@ -115,7 +115,19 @@ import { responseWarnings } from '../admin-tables/register'
 import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
+import {
+  DOCUMENT_SOURCES,
+  draftSettings,
+  documentDraftDestinationOptions,
+  documentDraftErrors,
+  emptyDocumentDraft,
+  isDocumentSource,
+  type DocumentSourceType,
+} from './documentSources'
+import { DocumentSourceFields, useSharePointFolders } from './DocumentSourceFields'
+
 type Family =
+  | DocumentSourceType
   | 'keboola'
   | 'bigquery'
   | 'snowflake'
@@ -138,6 +150,9 @@ const FAMILIES: readonly Family[] = [
   'csv',
   'jira',
 ]
+
+const WAIT_FOR_DOCUMENT_DESTINATIONS = 'Wait for the destination collections to load.'
+const RELOAD_DOCUMENT_DESTINATIONS = 'Reload the destination collections before saving.'
 
 export function initialChoice(add: string | undefined): Choice {
   if (add?.startsWith('project:') && add.length > 'project:'.length) return add as Choice
@@ -179,6 +194,7 @@ export interface AddSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
+  availableDocumentSources?: readonly string[]
   sources: readonly DataSource[]
   initial: Choice
   brand: string
@@ -378,6 +394,7 @@ export function AddSourcePanel({
   onOpenChange,
   client,
   sources,
+  availableDocumentSources = [],
   initial,
   brand,
   uploadsShared,
@@ -390,6 +407,23 @@ export function AddSourcePanel({
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
+  const [documentDraft, setDocumentDraft] = useState(emptyDocumentDraft)
+  const [validateDraft, setValidateDraft] = useState(false)
+  const [savedDocument, setSavedDocument] = useState<string | null>(null)
+  const documentKinds = fromPackageBuilder ? [] : availableDocumentSources.filter(isDocumentSource)
+  const documentKind =
+    isDocumentSource(choice) && documentKinds.includes(choice) ? choice : undefined
+  const destinations = useQuery({
+    queryKey: ['admin-data-sources', 'document-destinations'],
+    queryFn: client.documentDestinations,
+    select: documentDraftDestinationOptions,
+    enabled: open && !!documentKind,
+  })
+  const sharePointFolders = useSharePointFolders(
+    client,
+    documentDraft.fields.sharepoint_connection_id ?? '',
+    open && documentKind === 'sharepoint_documents',
+  )
   const [form, setForm] = useState<KeboolaForm>(EMPTY_KEBOOLA_FORM)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [failure, setFailure] = useState<ConnectError | null>(null)
@@ -443,6 +477,9 @@ export function AddSourcePanel({
     if (open) {
       setChoice(initial)
       setForm(EMPTY_KEBOOLA_FORM)
+      setDocumentDraft(emptyDocumentDraft)
+      setValidateDraft(false)
+      setSavedDocument(null)
       setSavedId(null)
       setFailure(null)
       setConnected(null)
@@ -1135,6 +1172,12 @@ export function AddSourcePanel({
         </p>
       ),
     },
+    ...documentKinds.map((kind) => ({
+      value: kind,
+      title: DOCUMENT_SOURCES[kind].name,
+      description: DOCUMENT_SOURCES[kind].description,
+      leading: <LogoOrMonogram name={DOCUMENT_SOURCES[kind].name} seed={kind} size={24} />,
+    })),
     ...(claudeEnterprise
       ? [
           {
@@ -1157,13 +1200,12 @@ export function AddSourcePanel({
           {
             value: 'google_drive' as Choice,
             title: 'Google Drive',
-            description: 'Google Docs of a folder → a Collection',
+            description: 'Service account sync with Collection permissions',
             leading: <LogoOrMonogram name="Google Drive" seed="google_drive" size={24} />,
             detail: (
               <p>
-                The Google Docs in one Drive folder are read as text on a schedule and kept in a
-                Collection people and agents can search. Continue to connect the folder with a
-                service account key and pick the Collection.
+                Syncs Google Docs from one folder using a service account. People and agents who can
+                read the Collection can read its synced documents.
               </p>
             ),
           },
@@ -1192,8 +1234,14 @@ export function AddSourcePanel({
         <ChoiceList
           label="Source"
           items={sourceItems}
+          describe="always"
           value={choice}
           onChange={(next) => {
+            if (next !== choice) {
+              setDocumentDraft(emptyDocumentDraft)
+              setValidateDraft(false)
+              setSavedDocument(null)
+            }
             setChoice(next)
             setPicks(new Map())
             setEarlier(NOTHING_REGISTERED)
@@ -1527,8 +1575,39 @@ export function AddSourcePanel({
     choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
-  const steps: PanelStep[] =
-    choice === 'keboola'
+  const draftErrors = documentKind
+    ? documentDraftErrors(
+        documentKind,
+        documentDraft,
+        destinations.isSuccess ? destinations.data : undefined,
+      )
+    : {}
+  const hasDraftErrors = Object.keys(draftErrors).length > 0
+  const documentStep: PanelStep | undefined = documentKind
+    ? {
+        label: 'Scope and destination',
+        clearsError: (message) =>
+          (message === 'Check the highlighted fields.' && !hasDraftErrors) ||
+          (message === WAIT_FOR_DOCUMENT_DESTINATIONS && !destinations.isPending) ||
+          (message === RELOAD_DOCUMENT_DESTINATIONS && !destinations.isError),
+        body: (
+          <DocumentSourceFields
+            catalog={sharePointFolders}
+            kind={documentKind}
+            value={documentDraft}
+            onChange={setDocumentDraft}
+            collections={destinations.data ?? []}
+            loading={destinations.isPending}
+            failed={destinations.isError}
+            errors={validateDraft ? draftErrors : {}}
+            retry={() => void destinations.refetch()}
+          />
+        ),
+      }
+    : undefined
+  const steps: PanelStep[] = documentStep
+    ? [sourceStep, documentStep]
+    : choice === 'keboola'
       ? [sourceStep, connectStep, tablesStep, ...packageSteps]
       : choice === 'bigquery'
         ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
@@ -1547,19 +1626,51 @@ export function AddSourcePanel({
                 ]
               : [sourceStep]
 
-  const finishLabel = tableFlow
-    ? fromPackageBuilder
-      ? 'Register & back to the package'
-      : created > 0
-        ? 'Share & finish'
-        : 'Finish'
-    : choice === 'csv'
-      ? 'Upload a file'
-      : choice === 'sharepoint' || choice === 'claude_enterprise' || choice === 'google_drive'
-        ? 'Continue'
-        : 'Close'
+  const finishLabel = documentKind
+    ? 'Save draft'
+    : tableFlow
+      ? fromPackageBuilder
+        ? 'Register & back to the package'
+        : created > 0
+          ? 'Share & finish'
+          : 'Finish'
+      : choice === 'csv'
+        ? 'Upload a file'
+        : choice === 'sharepoint' || choice === 'claude_enterprise' || choice === 'google_drive'
+          ? 'Continue'
+          : 'Close'
 
   const onFinish = (): Promise<string | null> | null => {
+    if (documentKind) {
+      if (destinations.isError) return Promise.resolve(RELOAD_DOCUMENT_DESTINATIONS)
+      if (destinations.isPending) return Promise.resolve(WAIT_FOR_DOCUMENT_DESTINATIONS)
+      setValidateDraft(true)
+      if (hasDraftErrors) return Promise.resolve('Check the highlighted fields.')
+      if (documentKind === 'sharepoint_documents') {
+        const { connections, scopes, folders } = sharePointFolders
+        if (connections.isError)
+          return Promise.resolve('Reload the SharePoint connection before saving.')
+        if (connections.isPending)
+          return Promise.resolve('Wait for the SharePoint connections to load.')
+        if (
+          !connections.data.some((row) => row.id === documentDraft.fields.sharepoint_connection_id)
+        )
+          return Promise.resolve('Choose an available SharePoint connection.')
+        if (scopes.isError) return Promise.resolve('Reload the SharePoint folders before saving.')
+        if (scopes.isPending) return Promise.resolve('Wait for the SharePoint folders to load.')
+        const folder = folders.find((item) => item.value === documentDraft.fields.source_scope_id)
+        if (!folder) return Promise.resolve('Choose an available SharePoint folder.')
+        if (folder.collectionId === documentDraft.collection_id)
+          return Promise.resolve('Choose a separate empty collection for reader access.')
+      }
+      return client
+        .createDocumentDraft(draftSettings(documentKind, documentDraft))
+        .then((connection) => {
+          setSavedDocument(connection.id)
+          void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          return null
+        })
+    }
     if (tableFlow && fromPackageBuilder)
       return register().then((error) => {
         if (!error) window.location.assign(PACKAGE_BUILDER_HREF)
@@ -1658,16 +1769,43 @@ export function AddSourcePanel({
       onOpenChange={onOpenChange}
       title="Add source"
       subtitle={
-        fromPackageBuilder
-          ? 'Connect a project and choose its tables for your package.'
-          : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
+        documentKind
+          ? 'Save the connection settings before configuring reader access.'
+          : documentKinds.length > 0
+            ? 'Choose a table or document source.'
+            : fromPackageBuilder
+              ? 'Connect a project and choose its tables for your package.'
+              : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
       }
       label="Add source steps"
       steps={steps}
       finishLabel={finishLabel}
-      busyLabel={fromPackageBuilder ? 'Registering…' : 'Sharing…'}
+      busyLabel={documentKind ? 'Saving draft…' : fromPackageBuilder ? 'Registering…' : 'Sharing…'}
       onFinish={onFinish}
-      {...(tableFlow ? { result: { label: 'Done', body: result } } : {})}
+      {...(documentKind
+        ? {
+            result: {
+              label: 'Saved',
+              body: (
+                <>
+                  <p>
+                    Draft saved. Open the connection and add a credential for each team member who
+                    needs access.
+                  </p>
+                  {savedDocument && (
+                    <AppLink
+                      href={`/admin/data-sources?source=${encodeURIComponent(savedDocument)}`}
+                    >
+                      Open connection settings
+                    </AppLink>
+                  )}
+                </>
+              ),
+            },
+          }
+        : tableFlow
+          ? { result: { label: 'Done', body: result } }
+          : {})}
     />
   )
 }

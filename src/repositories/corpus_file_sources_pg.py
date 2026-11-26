@@ -269,7 +269,8 @@ class CorpusFileSourcesPgRepository:
                         + ("JOIN" if source_anchored else "LEFT JOIN")
                         + " corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
-                        "AND cf.processing_status = 'indexed'"
+                        "AND cf.processing_status = 'indexed' "
+                        "AND NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = cf.corpus_id)"
                         + (
                             " AND cfs.source_doc_id IS NOT NULL"
                             if source_anchored
@@ -295,6 +296,7 @@ class CorpusFileSourcesPgRepository:
                     "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                     "WHERE cf.corpus_id = :corpus_id AND cf.processing_status = 'indexed' "
                     "AND cf.parent_file_id IS NULL AND cfs.corpus_file_id IS NULL AND cf.sha256 <> '' "
+                    "AND NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = cf.corpus_id) "
                     "ON CONFLICT (corpus_file_id) DO NOTHING"
                 ),
                 {"corpus_id": corpus_id},
@@ -305,7 +307,8 @@ class CorpusFileSourcesPgRepository:
                     "FROM corpus_files cf "
                     "WHERE cf.id = cfs.corpus_file_id AND cf.corpus_id = :corpus_id "
                     "AND cf.processing_status = 'indexed' AND cf.parent_file_id IS NULL "
-                    "AND cfs.source_doc_id IS NULL AND cf.sha256 <> ''"
+                    "AND cfs.source_doc_id IS NULL AND cf.sha256 <> '' "
+                    "AND NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = cf.corpus_id)"
                 ),
                 {"corpus_id": corpus_id},
             )

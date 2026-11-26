@@ -298,3 +298,35 @@ def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
         f"/api/admin/ontology/drafts/{draft_id}/propose", json={"collection_id": corpus_id}, headers=headers
     )
     assert again.status_code == 409 and again.json()["detail"]["error"] == "draft_not_empty"
+
+
+def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch, pg_engine_at_head):
+    from datetime import timedelta
+
+    import src.repositories as repos
+    from tests.db_pg.test_exhaustive_snapshot_pg import _add
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    collection = repos.file_corpora_repo().create(
+        name="Protected pilot", slug="private-ontology-fixture", description=None, created_by="admin1"
+    )
+    repos.source_connections_repo().create(id="managed-ontology", name="Managed source", source_type="test", config={})
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("managed-ontology", collection)
+    file_id, blob = _add(repos, collection, "protected")
+    assert access.bind("managed-ontology", "admin1", collection, "subject")
+    refresh = access.begin_refresh("managed-ontology", "admin1", "subject")
+    assert access.publish(
+        refresh, {file_id: blob.sha256}, None, verified_at=refresh.started_at, lifetime=timedelta(minutes=5)
+    )
+    assert access.visible_file_ids("managed-ontology", "admin1") == {file_id}
+
+    draft = client.post("/api/admin/ontology/drafts", json={"name": "Pilot"}, headers=headers).json()["id"]
+    base = "/api/admin/ontology"
+    proposal = client.post(f"{base}/drafts/{draft}/propose", json={"collection_id": collection}, headers=headers)
+    preview = client.post(f"{base}/dry-run", json={"collection_id": collection, "file_id": file_id}, headers=headers)
+    assert proposal.status_code == preview.status_code == 404
+    assert proposal.json() == preview.json() == {"detail": "collection_not_found"}
+    current = client.get(f"{base}/drafts/{draft}", headers=headers).json()
+    assert not current["document_sample"] and not current["node_types"]

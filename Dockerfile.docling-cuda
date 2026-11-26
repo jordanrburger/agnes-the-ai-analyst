@@ -1,0 +1,60 @@
+ARG DOCLING_CUDA_REPOSITORY
+FROM ${DOCLING_CUDA_REPOSITORY}@sha256:7c612a345cc57a573e39077040c382f2b51628d53bb16495f1bb4a1a558f1e40
+
+USER root
+RUN --mount=type=bind,source=uv.lock,target=/tmp/uv.lock <<'INSTALL'
+set -eu
+test "$(dpkg --print-architecture)" = amd64
+apt-get update
+apt-get install -y --no-install-recommends python3.12-venv
+rm -rf /var/lib/apt/lists/*
+python3.12 -m venv /opt/docling-python
+python3.12 - <<'PYTHON' > /tmp/docling-requirements.txt
+import tomllib
+from pathlib import Path
+
+names = {"annotated-types", "pydantic", "pydantic-core", "pypdfium2", "typing-extensions", "typing-inspection"}
+packages = [package for package in tomllib.loads(Path("/tmp/uv.lock").read_text())["package"] if package["name"] in names]
+if len(packages) != len(names) or {package["name"] for package in packages} != names:
+    raise SystemExit("The Docling Python dependencies need one locked version per package")
+for package in packages:
+    if not package.get("wheels"):
+        raise SystemExit(f"No locked wheels for {package['name']}")
+    hashes = " ".join(f"--hash={wheel['hash']}" for wheel in package["wheels"])
+    print(f"{package['name']}=={package['version']} {hashes}")
+PYTHON
+/opt/docling-python/bin/python -m pip install --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r /tmp/docling-requirements.txt
+/opt/docling-python/bin/python -m pip check
+rm /tmp/docling-requirements.txt
+mkdir -p /opt/agnes/docling/models
+ln -s /usr/local/bin/docling-rs /opt/agnes/docling/docling-rs
+for provider in cuda shared; do
+    library="/usr/local/lib/libonnxruntime_providers_${provider}.so"
+    test -s "$library"
+    ln -s "$library" /opt/agnes/docling/
+done
+INSTALL
+
+WORKDIR /opt/agnes
+COPY src/__init__.py src/pdfium_lock.py src/process_group.py ./src/
+COPY src/ingest/__init__.py src/ingest/convert.py src/ingest/docling_batch.py src/ingest/docling_ocr.py src/ingest/document_preparation.py src/ingest/markitdown_import.py src/ingest/pdf_structure.py src/ingest/scan_ocr.py ./src/ingest/
+
+LABEL io.modelcontextprotocol.server.name=""
+USER 999:999
+RUN --network=none /opt/docling-python/bin/python - <<'VERIFY'
+from pathlib import Path
+
+import pypdfium2
+
+from src.ingest.docling_batch import BatchManifest
+from src.ingest.docling_ocr import DoclingOcr
+
+runtime = Path("/opt/agnes/docling")
+DoclingOcr(runtime / "docling-rs", runtime / "models", device="cuda", network_isolated=True)._command
+with pypdfium2.PdfDocument.new() as pdf:
+    pdf.new_page(100, 100).close()
+    assert len(pdf) == 1
+assert "items" in BatchManifest.model_fields
+VERIFY
+
+ENTRYPOINT ["/opt/docling-python/bin/python", "-m", "src.ingest.docling_batch"]

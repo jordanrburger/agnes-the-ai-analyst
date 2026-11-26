@@ -932,6 +932,8 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     intersection — not see every collection.
     """
 
+    from fastapi import Response
+
     from app.api.collections import list_collections
     from app.auth.session_principal import AgentPrincipal
     from src.repositories import file_corpora_repo
@@ -941,7 +943,7 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     other = repo.create(name="SP Other", slug="sp-other", description=None, created_by="admin1")
 
     principal = AgentPrincipal(session_id="chat_sp", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({granted})})
-    result = list_collections(user=principal)
+    result = list_collections(response=Response(), user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
     assert other not in ids
@@ -3114,8 +3116,6 @@ class TestFilePreview:
         (the /api/collections list regression above) — and its authority is its
         intersection, so a collection outside that set previews as 404 even
         though the underlying owner is an admin."""
-        import asyncio
-
         import pytest
         from fastapi import HTTPException as _HTTPException
 
@@ -3138,13 +3138,13 @@ class TestFilePreview:
         # textual row without one degrades to the explanatory shape rather than
         # erroring, so "the access gate let it through" now shows up as a real
         # response instead of as the next check's 404.
-        inside_body = asyncio.run(preview_file(collection_id=inside, file_id=fid_in, user=principal))
+        inside_body = preview_file(collection_id=inside, file_id=fid_in, user=principal)
         assert inside_body["kind"] == "none"
         assert inside_body["reason"]
 
         # Outside it: indistinguishable from "no such file".
         with pytest.raises(_HTTPException) as outside_err:
-            asyncio.run(preview_file(collection_id=outside, file_id=fid_out, user=principal))
+            preview_file(collection_id=outside, file_id=fid_out, user=principal)
         assert outside_err.value.detail == "file_not_found"
 
 

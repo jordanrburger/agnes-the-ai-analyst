@@ -62,7 +62,7 @@ def _fmt_collection(col: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("create")
+@collections_app.command("create", rich_help_panel="Manage Collections")
 def create_collection(
     name: str = typer.Option(..., "--name", help="Collection name"),
     description: str | None = typer.Option(None, "--description", "-d", help="Description"),
@@ -100,7 +100,7 @@ def create_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("edit")
+@collections_app.command("edit", rich_help_panel="Manage Collections")
 def edit_collection(
     collection_id: str = typer.Argument(..., help="Collection id (col_...) from `collections list`"),
     name: str | None = typer.Option(None, "--name", help="New display name"),
@@ -161,7 +161,7 @@ def edit_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("list")
+@collections_app.command("list", rich_help_panel="Find and read")
 def list_collections(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -190,7 +190,69 @@ def list_collections(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("search")
+@collections_app.command("exhaustive-query", rich_help_panel="Find and read")
+def exhaustive_query(
+    collection_id: str = typer.Argument(..., help="Primary pilot Collection ID."),
+    operation: str = typer.Argument(..., help="list, sum, or join"),
+    table: str = typer.Option(..., help="Named evidence table."),
+    key: str = typer.Option(..., help="Unique record key in that table."),
+    field: str = typer.Option(..., help="Value to list, sum, or resolve in the other table."),
+    unit: str | None = typer.Option(None, help="Required for sum, e.g. USD."),
+    unit_field: str | None = typer.Option(None, help="Column containing the unit for sum, e.g. currency."),
+    join_table: str | None = typer.Option(None),
+    join_key: str | None = typer.Option(None),
+    join_field: str | None = typer.Option(None),
+    version_field: str | None = typer.Option(None, help="Integer record revision column."),
+    where_field: str | None = typer.Option(None, help="Column used to select records after revision resolution."),
+    where_values: list[str] | None = typer.Option(
+        None, "--where-value", help="Exact value in the selected column. Repeat for each required value."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the complete machine-readable result."),
+    additional_collection_ids: list[str] | None = typer.Option(
+        None, "--also", help="Include a second pilot Collection. Repeat as needed."
+    ),
+):
+    """Compute a cited list, sum or relationship across complete evidence tables."""
+    from cli.lib.document_query import document_query_payload, protect_document_query_result
+    from src.mcp_tooling import fence_knowledge_text
+
+    payload = document_query_payload(
+        operation,
+        table,
+        key,
+        field,
+        unit,
+        join_table,
+        join_key,
+        join_field,
+        version_field,
+        additional_collection_ids,
+        unit_field=unit_field,
+        where_field=where_field,
+        where_values=where_values or None,
+    )
+    try:
+        result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)
+    except V2ClientError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1)
+    if as_json:
+        typer.echo(json_lib.dumps(protect_document_query_result(result), ensure_ascii=False, indent=2))
+        return
+    if result["status"] != "complete":
+        typer.echo(f"Incomplete ({result['reason']}).")
+        return
+    if result.get("total") is not None:
+        typer.echo(f"Total: {result['total']} {result['unit']}")
+    if not result["items"]:
+        typer.echo("No matching records.")
+    for item in result["items"]:
+        values = json_lib.dumps(item["values"], ensure_ascii=False)
+        citations = ", ".join(f"{c['file_id']}:{c['line']} @ {c['revision']}" for c in item["citations"])
+        typer.echo(f"{fence_knowledge_text(values)}  {citations}")
+
+
+@collections_app.command("search", rich_help_panel="Find and read")
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),
@@ -255,7 +317,7 @@ def search_collections(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("show")
+@collections_app.command("show", rich_help_panel="Find and read")
 def show_collection(
     collection_id: str = typer.Argument(..., help="Collection ID (e.g. col_abc123)"),
     limit: int = typer.Option(25, "--limit", help="Max files to show in this page (server clamps to 1-200)"),
@@ -342,7 +404,7 @@ def show_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("upload")
+@collections_app.command("upload", rich_help_panel="Manage files")
 def upload_files(
     collection_id: str = typer.Argument(..., help="Collection ID"),
     paths: list[Path] = typer.Argument(
@@ -422,7 +484,7 @@ def upload_files(
 PREVIEW_PAGE_CHARS = 20_000
 
 
-@collections_app.command("cat")
+@collections_app.command("cat", rich_help_panel="Find and read")
 def cat_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -528,7 +590,7 @@ def cat_file(
         typer.echo(f"\n[truncated] Printed {printed} characters from offset {offset}. {hint}", err=True)
 
 
-@collections_app.command("download")
+@collections_app.command("download", rich_help_panel="Find and read")
 def download_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -578,7 +640,7 @@ def download_file(
         typer.echo(f"Downloaded {written:,} bytes to {dest}")
 
 
-@collections_app.command("reingest")
+@collections_app.command("reingest", rich_help_panel="Manage files")
 def reingest_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -617,7 +679,7 @@ def _reindex_status_line(status: dict) -> str:
     return line
 
 
-@collections_app.command("reindex-folder")
+@collections_app.command("reindex-folder", rich_help_panel="Manage files")
 def reindex_folder(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     path: str = typer.Argument(
@@ -689,7 +751,7 @@ def reindex_folder(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("rm")
+@collections_app.command("rm", rich_help_panel="Manage Collections")
 def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
@@ -716,7 +778,7 @@ def remove_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("rm-file")
+@collections_app.command("rm-file", rich_help_panel="Manage files")
 def remove_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
