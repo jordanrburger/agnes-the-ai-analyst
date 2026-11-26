@@ -1429,17 +1429,21 @@ def test_workers_that_start_the_same_call_together_invoke_the_tool_once():
     assert outcomes == [{"items": [{"id": 1}], "args": {"page": 1}}] * 4
 
 
-def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves():
+def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves(monkeypatch):
     release = threading.Event()
     joined = threading.Event()
-    together = threading.Barrier(4, action=joined.set)
+    followers: list = []
+    wrap = asyncio.wrap_future
+
+    def attach(future):
+        followers.append(future)
+        if len(followers) == 3:
+            joined.set()
+        return wrap(future)
+
+    monkeypatch.setattr(asyncio, "wrap_future", attach)
     forward, calls = _client(release, fail_first=True)
-
-    def identity(source, user_id):
-        together.wait(5)
-        return _signed_in(source, user_id)
-
-    dispatch = SharedDispatch(identity)
+    dispatch = SharedDispatch(_signed_in)
     outcomes: list = []
 
     def worker():
@@ -1451,8 +1455,7 @@ def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves(
     threads = [threading.Thread(target=worker) for _ in range(4)]
     for thread in threads:
         thread.start()
-    joined.wait(5)
-    time.sleep(0.3)
+    assert joined.wait(5)
     release.set()
     for thread in threads:
         thread.join(10)
