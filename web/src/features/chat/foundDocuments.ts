@@ -2,6 +2,7 @@ import type { JsonValue } from '../../api/chatFrames'
 import { askInChat } from '../../patterns/askHandoff'
 import { pluralWord } from '../../patterns/pluralize'
 import { withoutFence } from './factsScope'
+import { MAX_STATE } from './genui/viewContext'
 import type { ToolPart } from './model'
 import { plainToolName } from './stepLabels'
 import { unwrapped } from './toolText'
@@ -99,12 +100,32 @@ export const documentLinks = (documents: readonly FoundDocument[]) =>
 const chosenFileLabel = (document: FoundDocument) =>
   [document.collection, document.folder, document.name].filter(Boolean).join(' › ')
 
+const SEPARATOR = ' · '
+
+const withinLimit = (labels: readonly string[]) => {
+  const all = labels.join(SEPARATOR)
+  if (all.length <= MAX_STATE) return all
+  const kept: string[] = []
+  for (const label of labels) {
+    const more = `${SEPARATOR}and ${labels.length - kept.length - 1} more not listed`
+    if ([...kept, label].join(SEPARATOR).length + more.length > MAX_STATE) break
+    kept.push(label)
+  }
+  return `${kept.join(SEPARATOR)}${SEPARATOR}and ${labels.length - kept.length} more not listed`
+}
+
+const chosenFilesList = (documents: readonly FoundDocument[]) => {
+  const placed = documents.map(chosenFileLabel).join(SEPARATOR)
+  if (placed.length <= MAX_STATE) return placed
+  return withinLimit(documents.map((document) => document.name))
+}
+
 export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
   title:
     documents.length === 1
       ? (documents[0]?.name ?? 'Chosen file')
       : `${documents.length} chosen files`,
-  state: documents.map(chosenFileLabel).join(' · '),
+  state: chosenFilesList(documents),
 })
 
 export const askAboutFilesLead = (documents: readonly FoundDocument[]) =>
