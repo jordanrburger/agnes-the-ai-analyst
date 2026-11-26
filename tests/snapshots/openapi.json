@@ -46197,6 +46197,19 @@
             ],
             "description": "Required on a `thread.requested` ack: the thread the connector opened.",
             "title": "Thread Ref"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's web address: an absolute https URL.",
+            "title": "Thread Url"
           }
         },
         "required": [
@@ -47140,6 +47153,19 @@
             "minLength": 1,
             "title": "Thread Ref",
             "type": "string"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's web address: an absolute https URL.",
+            "title": "Thread Url"
           },
           "title": {
             "anyOf": [
@@ -88529,6 +88555,18 @@
             "description": "The Issue Connector the comment or report came through.",
             "title": "Name",
             "type": "string"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The web address of the connector's thread, when known.",
+            "title": "Thread Url"
           }
         },
         "required": [
@@ -269865,7 +269903,7 @@
     },
     "/api/issue-connector/v1/followups": {
       "post": {
-        "description": "Add a follow-up answer to a report this answer-first connector has answered with a body. It is stored like\nthe answer, as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer\nwaits seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
+        "description": "Add a follow-up answer to a report this answer-first connector has answered, with or without a body. It is\nstored as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer waits\nseven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
         "operationId": "add_connector_followup_api_issue_connector_v1_followups_post",
         "parameters": [
           {

@@ -1,7 +1,7 @@
 """search_documents and search_vectors: one index of documents and a vector per document and model
 
-Revision ID: 0668_search_index
-Revises: 0667_facet_embeddings_per_model
+Revision ID: 0669_search_index
+Revises: 0668_issue_connector_thread_url
 Create Date: 2026-11-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0668_search_index"
-down_revision: str | Sequence[str] | None = "0667_facet_embeddings_per_model"
+revision: str = "0669_search_index"
+down_revision: str | Sequence[str] | None = "0668_issue_connector_thread_url"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
