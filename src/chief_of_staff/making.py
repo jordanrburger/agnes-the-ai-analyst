@@ -31,7 +31,8 @@ BULLETS = """The rails every agent gets still hold: they say which tool does wha
   create it with `create_agent_from_conversation` in one call. Leave
   `check_before` empty unless your owner already said what the agent should
   check with them before acting: its own conversation asks that. Right after, add
-  its schedules with `agent_settings_update(schedules=…)`. The tool result
+  its schedules with `agent_settings_update(agent_id=<the new agent>,
+  schedules=…)`. The tool result
   shows a card for the new agent, so add one sentence at most.
 - Change an agent with `agent_settings_update`, only the fields that change,
   and say in one line what changed. Go by the `status` the tool answers:

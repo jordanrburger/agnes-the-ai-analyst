@@ -183,6 +183,7 @@ def test_the_owner_sets_allowed_sites_as_origins_behind_the_browser_switch(world
     off = world.http.put(url, json={"sites": ["example.com"]}, headers=world.owner)
     assert (off.status_code, off.json()["detail"]) == (404, "computer_browser_disabled")
     monkeypatch.setattr(computers_api, "browser_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "_teach_state", lambda row: None)
     set_ = world.http.put(url, json={"sites": ["Example.com/", "https://app.example.com:8443"]}, headers=world.owner)
     assert set_.status_code == 200, set_.text
     assert set_.json()["allowed_sites"] == ["https://example.com", "https://app.example.com:8443"]
@@ -201,6 +202,7 @@ def test_an_agent_asks_for_the_hand_the_owner_takes_control_and_hands_back(world
 
     published, resolved, pushed, resumed = [], [], [], []
     monkeypatch.setattr(api, "browser_enabled", lambda: True)
+    monkeypatch.setattr(api, "_teach_state", lambda row: None)
     monkeypatch.setattr(hand, "computers_repo", lambda: world.repo)
     monkeypatch.setattr(hand, "write_audit", lambda **kw: None)
     monkeypatch.setattr(hand, "_publish", lambda row, reason: published.append(reason))
@@ -247,8 +249,8 @@ def _screens_world(world, monkeypatch, request_session):
         return 0, json.dumps(live).encode(), b""
 
     monkeypatch.setattr(computers_api, "browser_enabled", lambda: True)
-    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
-    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(config, "browser_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "_teach_state", lambda row: None)
     monkeypatch.setattr(hand, "computers_repo", lambda: world.repo)
     monkeypatch.setattr(hand, "write_audit", lambda **kw: None)
     monkeypatch.setattr("src.repositories.agents_repo", lambda: world.agents)
@@ -295,8 +297,7 @@ def _capture_pending(row, monkeypatch):
 
 
 def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_captured(world, monkeypatch):
-    from app.api import computers as computers_api
-    from src.computers import config, teach
+    from src.computers import teach
     from src.computers.errors import ComputerError
 
     row = _screens_world(world, monkeypatch, "s-a")
@@ -315,12 +316,6 @@ def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_ca
     with pytest.raises(ComputerError) as refused:
         teach.start(world.repo.get(row["id"]), {"id": world.repo.get(row["id"])["held_by_user_id"]})
     assert (refused.value.status_code, refused.value.code) == (409, "teach_needs_own_screen")
-    monkeypatch.setattr(config, "screens_enabled", lambda: False)
-    monkeypatch.setattr(computers_api, "screens_enabled", lambda: False)
-    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
-    assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
-    monkeypatch.setattr(config, "screens_enabled", lambda: True)
-    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
     assert capture_pending() is None
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None

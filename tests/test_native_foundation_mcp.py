@@ -380,41 +380,6 @@ def test_a_foundation_ticket_reaches_the_foundation_transport_as_the_chat_user(s
     assert claims["typ"] == "session"
 
 
-@pytest.fixture
-def foundation_switch_off(monkeypatch):
-    from app import instance_config
-
-    real_get_value = instance_config.get_value
-
-    def get_value(*keys, default=None):
-        if keys == ("chat", "foundation_mcp_enabled"):
-            return False
-        return real_get_value(*keys, default=default)
-
-    monkeypatch.setattr(instance_config, "get_value", get_value)
-
-
-def test_the_foundation_route_refuses_cleanly_when_the_switch_is_off(seeded_app, forwarded, foundation_switch_off):
-    session_id = _native_session()
-    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "foundation_mcp"), content=b"{}")
-    assert resp.status_code == 404
-    assert resp.json()["detail"] == "foundation_mcp_disabled"
-    assert [c for c in forwarded if "method" in c] == []
-
-
-def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switch_off):
-    session_id = _native_session()
-    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "main"), content=b"{}")
-    assert resp.status_code == 401
-    assert resp.json()["detail"] == "ticket_scope_mismatch"
-
-
-def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
-    frame = _foundation_ticket_push()
-    assert "foundation_mcp" not in frame
-    assert set(frame) >= {"main", "mcp", "data_apps"}
-
-
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
     from app.api import sandbox_foundation as foundation
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID, AgnesMCPOAuthProvider

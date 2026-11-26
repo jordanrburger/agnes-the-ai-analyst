@@ -429,14 +429,13 @@ async def _perform(
     if not logins.allowed_by_sites(computer, step["origin"]):
         return "site_not_allowed"
     if step["kind"] == "sign_in":
-        from src.computers.config import logins_enabled, screens_enabled
+        from src.computers.config import browser_enabled
         from src.computers.screens import OWNER_PROFILE
 
-        if not logins_enabled():
+        if not browser_enabled():
             return "logins_disabled"
         try:
-            extra = {"profile": OWNER_PROFILE} if screens_enabled() else {}
-            await logins.fill(computer, user_id, None, step["origin"], "", **extra)
+            await logins.fill(computer, user_id, None, step["origin"], "", profile=OWNER_PROFILE)
         except ComputerError as exc:
             return exc.code
         return None

@@ -58,10 +58,10 @@ def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
 
 
 def _asking_profile(row: dict[str, Any]) -> str | None:
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
     session_id = row.get("hand_request_session_id")
-    if not session_id or not row.get("hand_requested_at") or not screens_enabled():
+    if not session_id or not row.get("hand_requested_at") or not browser_enabled():
         return None
     from src.computers import screens
 
@@ -78,18 +78,18 @@ def _screen_of(row: dict[str, Any], profile: str) -> dict[str, Any] | None:
 
 
 def held_profile(row: dict[str, Any]) -> str | None:
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if not row.get("held_by_user_id") or not screens_enabled():
+    if not row.get("held_by_user_id") or not browser_enabled():
         return None
     return row.get("held_profile") or None
 
 
 def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
     profile = held_profile(row)
-    if not profile or not screens_enabled():
+    if not profile or not browser_enabled():
         return None
     return _screen_of(row, profile)
 
@@ -113,9 +113,9 @@ def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any]
 
 
 def _request_capture(computer_id: str) -> None:
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if not screens_enabled():
+    if not browser_enabled():
         return
     from src.computers import login_store
 
@@ -127,9 +127,9 @@ def _request_capture(computer_id: str) -> None:
 
 def _start_owner_browser(row: dict[str, Any]) -> None:
     from src.computers import screens
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if not screens_enabled():
+    if not browser_enabled():
         screens.forget_owner_browser(row)
         return
     screens.start_owner_browser(row)
@@ -137,9 +137,9 @@ def _start_owner_browser(row: dict[str, Any]) -> None:
 
 def _stop_recording(computer_id: str) -> str | None:
     from src.computers import teach
-    from src.computers.config import teach_enabled
+    from src.computers.config import browser_enabled
 
-    if not teach_enabled():
+    if not browser_enabled():
         return None
     return teach.stop_for_hand_back(computer_id)
 

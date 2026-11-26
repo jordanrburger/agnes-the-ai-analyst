@@ -938,41 +938,14 @@ path-scoped rule to drop or truncate the query string for
 `/api/mcp/oauth-client/callback` the same way you would for any other
 credential-bearing URL.
 
-#### Reverse-proxy access logs — MCP SSE `?token=`
+#### MCP SSE takes the token in the header only
 
-The MCP SSE transport can accept the bearer token as a `?token=` query
-parameter, a fallback for a client that cannot set an `Authorization` header
-on a GET. **Off by default since the #1656 audit follow-up** — a request that
-carries only `?token=` is refused exactly like an unauthenticated request
-(`401`) unless an operator opts back in. Most instances need no action: an
-upgrade from an older release that never wrote this setting picks up the new,
-safe default automatically. If you (or an earlier config export) ever
-explicitly saved `true` here, that value persists across upgrades and the
-fallback stays on until you flip it — check its `effective` value on
-`/admin/server-config`.
-
-Every connection snippet Agnes hands out on the MCP connect page is
-header-based already — the `?token=` snippet was removed in the 2026-07-24
-audit follow-up — so nothing in a typical fleet needs the parameter.
-
-Turn it on (`mcp.allow_query_param_token: true` in `/admin/server-config`, or
-`AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN=true`) only for a documented client that
-genuinely cannot set the header. When enabled and a client actually uses it,
-the token — a long-lived PAT, not a single-use code — lands in the access log
-of every intermediary that records request URIs (CWE-598); Agnes logs a
-one-time warning naming this the first time the fallback fires, so check your
-logs for it. Prefer containing the exposure over carrying it indefinitely:
-
-- Add a proxy rule that drops or masks the `token` query parameter for
-  `/api/mcp/*`, as above for the OAuth callback. This only covers *your*
-  proxy — the token still travels in the URL and can be captured anywhere else
-  on the path, so treat any PAT used this way as exposed and rotate it if the
-  log retention worries you.
-- **Write `true`/`false` (or `on`/`off`, `yes`/`no`, `1`/`0`) — Agnes's flag
-  parser treats every unrecognized string as truthy**, so a typo like
-  `disabled` or `n` when turning it back off leaves it **enabled** with no
-  error. Confirm any change took by reading the flag's `effective` value back
-  from `/admin/server-config` rather than trusting the save.
+The MCP SSE transport accepts the bearer token only in the `Authorization`
+header. A request that carries the token as a `?token=` query parameter is
+refused like an unauthenticated one (`401 no_token`): a token in a URL lands
+in the access log of every intermediary that records request URIs (CWE-598).
+Every connection snippet Agnes hands out on the MCP connect page sends the
+header.
 
 #### VPN/intranet-only instances — MCP connector reachability
 
