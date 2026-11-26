@@ -33,11 +33,12 @@ export const ApprovalLevelPicker = ({
         <span>Agent approvals</span>
       </Button>
     )
-  if (!level || level.options.length < 2) return null
+  if (!level) return null
   const following = level.scope === 'agent' && level.override === null
+  const resettable = level.scope === 'agent' && !following
+  if (level.options.length + (resettable ? 1 : 0) < 2) return null
   const pick = (next: ApprovalLevel | null) => {
     setOpen(false)
-    if (level.scope === 'agent' ? next === level.override : next === level.effective) return
     level.pick(next)
   }
   const name = APPROVAL_LEVEL_NAMES[level.effective]

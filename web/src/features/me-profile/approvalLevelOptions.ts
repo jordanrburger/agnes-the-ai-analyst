@@ -1,5 +1,7 @@
 import type { ApprovalLevel } from './api'
 
+export const APPROVAL_LEVEL_QUERY_KEY = ['approval-level'] as const
+
 export const APPROVAL_LEVEL_NAMES: Record<ApprovalLevel, string> = {
   ask: 'Always ask',
   except_critical: 'Everything except critical',

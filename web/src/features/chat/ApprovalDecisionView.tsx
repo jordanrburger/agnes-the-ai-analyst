@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import {
   ToolCallApproval,
   type ToolCallApprovalAction,
@@ -129,6 +130,10 @@ export const ApprovalDecisionView = ({
 }) => {
   const view = approvalView(card, brand)
   const stopAsking = useStopAsking()
+  const { settle } = stopAsking
+  useEffect(() => {
+    if (card.decision) settle(card.requestId, card.decision)
+  }, [card.decision, card.requestId, settle])
   if (card.decision) {
     const record = (
       <ToolCallApproval
@@ -181,8 +186,8 @@ export const ApprovalDecisionView = ({
             ? {
                 label: STOP_ASKING_LABEL,
                 onClick: () => {
+                  stopAsking.request(card.requestId)
                   onDecide('allow')
-                  stopAsking.stop()
                 },
               }
             : undefined

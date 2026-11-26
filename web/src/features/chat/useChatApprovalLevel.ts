@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext } from 'react'
+import { createContext, useCallback, useContext, useRef } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import { profileKeys, type ApprovalLevel } from '../me-profile/api'
 import {
   APPROVAL_LEVEL_NAMES,
+  APPROVAL_LEVEL_QUERY_KEY,
   approvalLevelOptionsWithin,
 } from '../me-profile/approvalLevelOptions'
 import { toast } from '../../patterns/toast'
@@ -21,16 +22,18 @@ export interface ChatApprovalLevel {
 
 export interface StopAsking {
   offered: boolean
-  stop: () => void
+  request: (requestId: string) => void
+  settle: (requestId: string, decision: string) => void
 }
 
-const NO_STOP: StopAsking = { offered: false, stop: () => undefined }
+const NO_STOP: StopAsking = { offered: false, request: () => undefined, settle: () => undefined }
 
 export const StopAskingContext = createContext<StopAsking>(NO_STOP)
 
 export const useStopAsking = () => useContext(StopAskingContext)
 
-const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404
+const switchedOff = (error: unknown) =>
+  error instanceof ApiError && (error.status === 404 || error.status === 501)
 
 export function useChatApprovalLevel({
   api,
@@ -43,7 +46,7 @@ export function useChatApprovalLevel({
 }): { level: ChatApprovalLevel | null; failed: boolean; stopAsking: StopAsking } {
   const queryClient = useQueryClient()
   const agent = !isDefault && agentId ? agentId : null
-  const queryKey = ['chat', 'approval-level', agent ?? 'default']
+  const queryKey = [...APPROVAL_LEVEL_QUERY_KEY, agent ?? 'default']
   const read = useQuery({
     queryKey,
     staleTime: 30_000,
@@ -81,7 +84,7 @@ export function useChatApprovalLevel({
         await unwrap(api.PUT('/api/me/preferences/approval-level', { body: { level } }))
     },
     onSuccess: async (_saved, level) => {
-      await queryClient.invalidateQueries({ queryKey: ['chat', 'approval-level'] })
+      await queryClient.invalidateQueries({ queryKey: APPROVAL_LEVEL_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: profileKeys.profile })
       void queryClient.invalidateQueries({ queryKey: ['agent-panel-settings'] })
       void queryClient.invalidateQueries({ queryKey: ['my-approval-level'] })
@@ -94,8 +97,18 @@ export function useChatApprovalLevel({
     onError: () =>
       toast.error('Changing when agents ask failed. Try again, or use Settings › Access.'),
   })
+  const pending = useRef(new Set<string>())
+  const mutate = useRef(save.mutate)
+  mutate.current = save.mutate
+  const request = useCallback((requestId: string) => {
+    pending.current.add(requestId)
+  }, [])
+  const settle = useCallback((requestId: string, decision: string) => {
+    if (!pending.current.delete(requestId)) return
+    if (decision === 'allow' || decision === 'allow_session') mutate.current('except_critical')
+  }, [])
   const data = read.data
-  if (!data) return { level: null, failed: read.isError, stopAsking: NO_STOP }
+  if (!data) return { level: null, failed: read.isError, stopAsking: { ...NO_STOP, settle } }
   const options = approvalLevelOptionsWithin(data.limit)
   const level: ChatApprovalLevel = {
     scope: agent ? 'agent' : 'default',
@@ -111,7 +124,8 @@ export function useChatApprovalLevel({
       data.effective === 'ask' &&
       options.some((option) => option.value === 'except_critical') &&
       !save.isPending,
-    stop: () => save.mutate('except_critical'),
+    request,
+    settle,
   }
   return { level, failed: false, stopAsking }
 }

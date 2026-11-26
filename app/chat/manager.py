@@ -12513,6 +12513,7 @@ class ChatManager:
             await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.PREVIEW_REFUSAL)
             return False
         frame["allow_session"] = False
+        frame["always_asks"] = True
         live.slack_post_approvals[request_id] = approval_digest
         return True
 
