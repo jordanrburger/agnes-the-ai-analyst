@@ -15,6 +15,7 @@ type NoteTone = 'danger' | 'warning'
 
 interface ListRowBase {
   title: ReactNode
+  byline?: ReactNode
   mark?: ReactNode
   sub?: ReactNode
   note?: ReactNode
@@ -63,6 +64,7 @@ export type ListRowProps = ListRowButtonProps | ListRowLinkProps
 
 function Body({
   title,
+  byline,
   mark,
   sub,
   note,
@@ -79,6 +81,7 @@ function Body({
     <>
       {mark != null && <span className="list-row__mark">{mark}</span>}
       <span className="list-row__text" style={{ '--list-row-clamp': clamp } as CSSProperties}>
+        {byline != null && <span className="list-row__byline">{byline}</span>}
         <span className="list-row__title" id={ids?.title}>
           {title}
         </span>
@@ -238,6 +241,7 @@ function LinkRow({
 
 function ButtonRow({
   title,
+  byline,
   mark,
   sub,
   note,
@@ -272,6 +276,7 @@ function ButtonRow({
   const body = (
     <Body
       title={title}
+      byline={byline}
       mark={mark}
       sub={sub}
       note={note}
