@@ -348,5 +348,10 @@ def test_a_401_after_the_session_refreshed_the_personal_token_leaves_the_sign_in
     monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
     monkeypatch.setattr(mcp_client, "_resolve_http_headers_async", refreshing_headers)
     with stub_server() as base:
-        _fails(_source(f"{base}/status401", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
+        exc = _fails(_source(f"{base}/status401", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
     assert marked == []
+    from app.api.mcp_policy import connection_error_text
+
+    text = connection_error_text({"id": "s1", "name": "gmail"}, exc.mcp_diagnosis, (False, None), is_admin=False)
+    assert "reconnecting will not fix it" in text
+    assert "/settings/connections" not in text

@@ -1343,6 +1343,11 @@ def _failure_reason(diag: Any, source_id: str) -> str:
             f"Agnes could not load the credential for this source right now ({diag.error_class}). "
             "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
         )
+    if diag.personal_credential and diag.fresh_credential_refused:
+        return (
+            f"the source refused a sign-in it issued moments ago (HTTP {diag.http_status}), "
+            "so reconnecting will not fix it. Ask an Agnes admin to check this source."
+        )
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "

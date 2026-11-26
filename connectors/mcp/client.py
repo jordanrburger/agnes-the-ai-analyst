@@ -1119,30 +1119,33 @@ def _reject_stored_oauth_sign_in(
     caller_user_id: Optional[str],
     caller_agent_id: Optional[str],
     credential_resolved_at: datetime,
-) -> None:
+) -> bool:
     source_id = source.get("id")
     if not source_id or not caller_user_id or (source.get("auth_method") or "").lower() != "oauth":
-        return
+        return False
     try:
         if credential_origin(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id) != "user":
-            return
+            return False
         from src.repositories import mcp_user_oauth_tokens_repo
 
         repo = mcp_user_oauth_tokens_repo()
         row = repo.get(source_id, caller_user_id)
         if row is None:
-            return
+            return False
         written = row.get("updated_at")
         if written is not None and written.tzinfo is None:
             written = written.replace(tzinfo=timezone.utc)
+        if written is not None and written > credential_resolved_at:
+            return False
         if written is not None and credential_resolved_at - written <= _REJECT_AFTER_FRESH_TOKEN:
-            return
+            return True
         if row.get("refresh_token"):
             repo.mark_expired(source_id, caller_user_id, written_before=credential_resolved_at)
         else:
             repo.mark_rejected(source_id, caller_user_id, written_before=credential_resolved_at)
     except Exception:  # noqa: BLE001
         logger.warning("could not record the rejected sign-in for source=%s", source_id, exc_info=True)
+    return False
 
 
 async def _observe_failure(
@@ -1157,10 +1160,11 @@ async def _observe_failure(
     from src import mcp_source_health
 
     personal = False
+    fresh_refused = False
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
         personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
         if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
-            await asyncio.to_thread(
+            fresh_refused = await asyncio.to_thread(
                 _reject_stored_oauth_sign_in,
                 source,
                 caller_user_id,
@@ -1172,6 +1176,7 @@ async def _observe_failure(
         probe.effective_phase(),
         probe.secrets,
         personal_credential=personal,
+        fresh_credential_refused=fresh_refused,
         http_status=probe.http_status,
         credential_failure=probe.resolving_credential,
         retry_after=mcp_source_health.parse_retry_after(probe.retry_after),
