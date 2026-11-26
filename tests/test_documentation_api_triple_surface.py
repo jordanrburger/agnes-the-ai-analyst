@@ -28,6 +28,7 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
+    "/api/brain-pages/read": ("memory page", "brain_page"),
     "/api/v1/monitoring/sets/{set_id}": ("monitoring sets show", "monitoring_set_get"),
     "/api/v1/monitoring/sets/{set_id}/indicators": ("monitoring indicators add", "monitoring_indicator_save"),
     "/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}": (

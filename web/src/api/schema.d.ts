@@ -11519,6 +11519,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/brain-pages/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_page_api_brain_pages_read_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/agnes-api": {
         parameters: {
             query?: never;
@@ -33153,6 +33169,23 @@ export interface components {
             summary: {
                 [key: string]: number;
             };
+        };
+        BrainPageEntryOut: {
+            id: string;
+            in_short: string[];
+            title: string;
+            url?: string | null;
+        };
+        BrainPageOut: {
+            id: string;
+            in_short: string[];
+            text: string;
+            title: string;
+            url?: string | null;
+        };
+        BrainPageReadOut: {
+            page?: components["schemas"]["BrainPageOut"] | null;
+            pages?: components["schemas"]["BrainPageEntryOut"][];
         };
         BrainPageSuggestionOut: {
             action: string;
@@ -95875,6 +95908,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrainPageSuggestionsOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_page_api_brain_pages_read_get: {
+        parameters: {
+            query?: {
+                ref?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainPageReadOut"];
                 };
             };
             401: {

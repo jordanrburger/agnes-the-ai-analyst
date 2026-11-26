@@ -1607,6 +1607,17 @@ class TestBrainPagesSmoke:
         assert c.get("/api/brain-pages/pages/art_x/sentences/bs_0000000000000000", headers=h).status_code == 404
         assert c.get("/api/brain-pages/pages/art_x/sentences", headers=h).status_code == 404
         assert c.get("/api/brain-pages/pages/art_x/suggestions", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/read", headers=h).status_code == 404
+
+    def test_read_lists_pages_under_autopilot(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] == "duckdb":
+            return
+        monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
+        monkeypatch.setattr("src.corporate_memory.delivery.autopilot_on", lambda: True)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.get("/api/brain-pages/read", params={"ref": "No such page"}, headers=h)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"page": None, "pages": []}
 
     def test_unknown_ids(self, seeded_app_both, monkeypatch):
         if seeded_app_both["backend"] == "duckdb":

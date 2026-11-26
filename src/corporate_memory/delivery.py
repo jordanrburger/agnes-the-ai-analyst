@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,8 @@ from src.corporate_memory.source_gaps import defined_term_guard_on
 from src.memory_rules import item_identity, one_line
 from src.repositories import use_pg
 
+logger = logging.getLogger(__name__)
+
 AUDIENCE_ALL = ALL
 DEFINITIONS_COME_FIRST = (
     "These items add to the agreed metric definitions and do not replace them. When an item differs from a "
@@ -24,6 +27,8 @@ GROUP_PREFIX = "group:"
 CHARS_PER_TOKEN = 4
 RECENT_USE_DAYS = 30
 ITEM_ACTIVE = "active"
+DISPUTED_LINE = "Disputed: {who} says {statement}. Being decided."
+UNNAMED_SIDE = "another person"
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,16 @@ def delivery_enabled() -> bool:
     return get_memory_config() is not None and use_pg()
 
 
+def autopilot_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_autopilot"))
+
+
+def _reaches_everyone(audience: DeliveryAudience, item: Mapping) -> bool:
+    return not audience.restricted and str(item.get("scope") or ALL) == ALL and autopilot_on()
+
+
 def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
     return audience.domain_ids is None or domain_id in audience.domain_ids
 
@@ -64,6 +79,8 @@ def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None =
     domains = {str(d) for d in item.get("domain_ids") or []}
     if domain_id is not None:
         return domain_id in domains and _granted(audience, domain_id)
+    if _reaches_everyone(audience, item):
+        return True
     if not domains:
         return not audience.restricted
     return any(_granted(audience, d) for d in domains)
@@ -110,6 +127,7 @@ def bundle_item(item: Mapping) -> dict:
         "domain_ids": list(item.get("domain_ids") or []),
         "updated_at": updated.isoformat() if isinstance(updated, datetime) else updated,
         **({"disputed": True} if item.get("disputed") else {}),
+        **({"disputed_notes": list(item["disputed_notes"])} if item.get("disputed_notes") else {}),
     }
 
 
@@ -210,10 +228,66 @@ def disputed_item_ids() -> frozenset[str]:
     return improvement_proposals_repo().disputed_item_ids(reader=MemoryReader.organisation())
 
 
-def mark_disputed(items: Sequence[dict], disputed: frozenset[str] | None = None) -> list[dict]:
+def _side_visible(audience: DeliveryAudience, proposal: Mapping) -> bool:
+    from src.corporate_memory.proposal_dependencies import readable_candidates
+
+    payload = proposal.get("payload") or {}
+    if not audience.reader.admits(str(payload.get("scope") or ALL)):
+        return False
+    return bool(readable_candidates(audience.scope, [{"proposal_id": str(proposal["id"])}]))
+
+
+def _side_line(proposal: Mapping) -> str | None:
+    from src.corporate_memory.conflict_owner import statement_author
+    from src.repositories import users_repo
+
+    statement = " ".join(str((proposal.get("payload") or {}).get("statement") or "").split())
+    if not statement:
+        return None
+    author = statement_author(dict(proposal))
+    person = users_repo().get_by_id(author) if author else None
+    who = one_line((person or {}).get("name") or "", limit=80) or UNNAMED_SIDE
+    return DISPUTED_LINE.format(who=who, statement=statement.rstrip(". "))
+
+
+def dispute_notes(audience: DeliveryAudience, item_ids: Sequence[str]) -> dict[str, list[str]]:
+    from src.corporate_memory.conflict_owner import contradicted_item_ids, is_conflict
+    from src.repositories import improvement_proposals_repo
+
+    repo = improvement_proposals_repo()
+    org = MemoryReader.organisation()
+    found: dict[str, list[str]] = {}
+    proposals: dict[str, dict | None] = {}
+    for item_id in dict.fromkeys(item_ids):
+        for row in repo.open_for_item(item_id, reader=org):
+            if not is_conflict(row) or item_id not in contradicted_item_ids(row):
+                continue
+            pid = str(row["id"])
+            if pid not in proposals:
+                proposals[pid] = repo.get(pid, reader=org)
+            proposal = proposals[pid]
+            if proposal is None or not _side_visible(audience, proposal):
+                continue
+            line = _side_line(proposal)
+            if line and line not in found.setdefault(item_id, []):
+                found[item_id].append(line)
+    return found
+
+
+def mark_disputed(
+    items: Sequence[dict], disputed: frozenset[str] | None = None, *, audience: DeliveryAudience | None = None
+) -> list[dict]:
     if disputed is None:
         disputed = disputed_item_ids() if items else frozenset()
-    return [{**item, "disputed": item["id"] in disputed} for item in items]
+    marked = [{**item, "disputed": item["id"] in disputed} for item in items]
+    if audience is None or not autopilot_on():
+        return marked
+    try:
+        notes = dispute_notes(audience, [item["id"] for item in marked if item["disputed"]])
+    except Exception:
+        logger.warning("memory delivery: disputed notes unavailable; items stay marked disputed", exc_info=True)
+        return marked
+    return [{**item, "disputed_notes": notes[item["id"]]} if notes.get(item["id"]) else item for item in marked]
 
 
 def select_items(
@@ -228,7 +302,7 @@ def select_items(
     base_reader = audience.reader if overlay is None else MemoryReader.organisation()
     rows = apply_overlay(memory_items_repo().list_active_for_delivery(reader=base_reader), overlay)
     chosen = sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
-    return mark_disputed(chosen) if disputed and overlay is None else chosen
+    return mark_disputed(chosen, audience=audience) if disputed and overlay is None else chosen
 
 
 def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
@@ -244,6 +318,10 @@ def agent_bundle(
     audience = delivery.audience if delivery else audience_for(subject)
     overlay = delivery.overlay if delivery else None
     items = select_items(audience, overlay=overlay, disputed=delivery is None)
+    if delivery is None and autopilot_on():
+        paged = autopilot_bundle(subject, items, budget_tokens=budget_tokens)
+        if paged is not None:
+            return paged
     ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
@@ -260,6 +338,30 @@ def agent_bundle(
     }
 
 
+def pages_budget() -> int:
+    from app.instance_config import get_memory_rules_budget
+    from src.corporate_memory.allocation import ORGANISATION, quota
+
+    return quota(get_memory_rules_budget(), ORGANISATION)
+
+
+def autopilot_bundle(subject: Any, items: Sequence[dict], *, budget_tokens: int | None) -> dict | None:
+    from src.brain_pages.delivery import page_index
+
+    disputed = sorted((item for item in items if item.get("disputed")), key=lambda i: i["id"])
+    disputed_tokens = sum(token_estimate(item) for item in disputed)
+    index = page_index(subject, max(pages_budget() - disputed_tokens, 0))
+    if index is None:
+        return None
+    return {
+        "mandatory": [],
+        "approved": [bundle_item(item) for item in disputed],
+        "pages": {**index.payload(), "refs": [list(ref) for ref in index.refs()]},
+        "token_estimate": disputed_tokens + index.tokens,
+        "token_budget": budget_tokens,
+    }
+
+
 def domain_bundle_from(
     audience: DeliveryAudience,
     domain: Mapping,
@@ -270,6 +372,7 @@ def domain_bundle_from(
     selected = mark_disputed(
         sharepoint_readable(audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]),
         disputed,
+        audience=audience,
     )
     return render_domain_bundle(domain, selected), selected
 

@@ -1,0 +1,69 @@
+from src.brain_pages.delivery import Page, best_page, build_index, find_page
+from src.corporate_memory import delivery
+from src.corporate_memory.scope import MemoryReader
+from src.memory_rules import BRAIN_PAGES_FILENAME, WRITER_SANDBOX, render_rule_files
+
+
+def _page(artifact_id: str, title: str, short: str, body: str = "") -> Page:
+    return Page(
+        artifact_id=artifact_id,
+        title=title,
+        url=f"https://reader.example/p/{artifact_id}",
+        version=1,
+        in_short=(short,),
+        sentences=((0, body),) if body else (),
+        items={f"mi_{artifact_id}": 3},
+        in_short_items=(f"mi_{artifact_id}",),
+    )
+
+
+PAGES = [
+    _page("art_fin", "Finance", "ARR excludes one-off implementation fees.", "ARR is annual recurring revenue."),
+    _page("art_sales", "Sales pipeline", "Deals are staged in the CRM.", "A lead becomes a deal after a demo."),
+    _page("art_hr", "People", "Holidays are booked in the HR tool.", "Each person has 25 days."),
+]
+
+
+def test_index_fits_the_budget_and_drops_summaries_before_pages():
+    full = build_index(PAGES, None)
+    assert full is not None and full.unlisted == 0 and len(full.summarised) == 3
+    assert "ARR excludes one-off implementation fees." in full.text
+    assert sorted(full.refs()) == [("mi_art_fin", 3), ("mi_art_hr", 3), ("mi_art_sales", 3)]
+    tight = build_index(PAGES, full.tokens - 20)
+    assert tight is not None and tight.tokens <= full.tokens - 20
+    assert len(tight.pages) == 3 and len(tight.summarised) < 3
+    assert build_index([], 1000) is None
+
+
+def test_pages_are_found_by_id_title_and_question():
+    assert find_page(PAGES, "art_sales").title == "Sales pipeline"
+    assert find_page(PAGES, "finance").artifact_id == "art_fin"
+    assert find_page(PAGES, "nothing like it") is None
+    assert best_page(PAGES, "Does ARR include implementation fees?").artifact_id == "art_fin"
+
+
+def test_rule_files_carry_the_index_and_the_disputed_note():
+    disputed = {
+        "id": "mi_1",
+        "revision": 2,
+        "title": "ARR",
+        "content": "ARR excludes one-off implementation fees.",
+        "disputed": True,
+        "disputed_notes": ["Disputed: Jana says ARR includes fees on multi-year deals. Being decided."],
+    }
+    files = render_rule_files([], [disputed], writer=WRITER_SANDBOX, pages={"text": "# Brain pages\n"})
+    assert files[BRAIN_PAGES_FILENAME] == "# Brain pages\n"
+    assert "> Disputed: Jana says ARR includes fees on multi-year deals. Being decided." in files["km_approved.md"]
+
+
+def test_autopilot_lifts_the_domain_filter_for_company_items_only(monkeypatch):
+    audience = delivery.DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset())
+    company = {"id": "mi_1", "status": "active", "scope": "all", "domain_ids": ["dom_x"]}
+    group = {"id": "mi_2", "status": "active", "scope": "group:g1", "domain_ids": ["dom_x"]}
+    monkeypatch.setattr(delivery, "autopilot_on", lambda: False)
+    assert not delivery.admits(audience, company)
+    monkeypatch.setattr(delivery, "autopilot_on", lambda: True)
+    assert delivery.admits(audience, company)
+    assert not delivery.admits(audience, group)
+    restricted = delivery.DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(), restricted=True)
+    assert not delivery.admits(restricted, company)

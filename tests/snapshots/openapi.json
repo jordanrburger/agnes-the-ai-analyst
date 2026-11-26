@@ -32681,6 +32681,114 @@
         "title": "BpmnReportOut",
         "type": "object"
       },
+      "BrainPageEntryOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_short": {
+            "items": {
+              "type": "string"
+            },
+            "title": "In Short",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "in_short"
+        ],
+        "title": "BrainPageEntryOut",
+        "type": "object"
+      },
+      "BrainPageOut": {
+        "properties": {
+          "id": {
+            "description": "The page's artifact id.",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_short": {
+            "description": "The page's \"In short\" lines.",
+            "items": {
+              "type": "string"
+            },
+            "title": "In Short",
+            "type": "array"
+          },
+          "text": {
+            "description": "The whole page as Markdown.",
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the page opens in the reader; null when no reader host is set.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "in_short",
+          "text"
+        ],
+        "title": "BrainPageOut",
+        "type": "object"
+      },
+      "BrainPageReadOut": {
+        "properties": {
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainPageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page asked for; null when nothing matched."
+          },
+          "pages": {
+            "description": "Every page the caller may read, when `ref` is empty or matched nothing.",
+            "items": {
+              "$ref": "#/components/schemas/BrainPageEntryOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "title": "BrainPageReadOut",
+        "type": "object"
+      },
       "BrainPageSuggestionOut": {
         "properties": {
           "action": {
@@ -252349,6 +252457,74 @@
           }
         },
         "summary": "Page Suggestions",
+        "tags": [
+          "brain-pages"
+        ]
+      }
+    },
+    "/api/brain-pages/read": {
+      "get": {
+        "operationId": "read_page_api_brain_pages_read_get",
+        "parameters": [
+          {
+            "description": "A page id or title; empty lists every page you may read.",
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A page id or title; empty lists every page you may read.",
+              "maxLength": 300,
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainPageReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Page",
         "tags": [
           "brain-pages"
         ]

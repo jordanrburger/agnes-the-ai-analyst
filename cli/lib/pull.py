@@ -2970,7 +2970,13 @@ def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) ->
         decisions = decisions_resp.json()
 
     approved = bundle.get("approved", []) or []
-    files = render_rule_files(bundle.get("mandatory", []) or [], approved, writer=WRITER_PULL, decisions=decisions)
+    files = render_rule_files(
+        bundle.get("mandatory", []) or [],
+        approved,
+        writer=WRITER_PULL,
+        decisions=decisions,
+        pages=bundle.get("pages") if isinstance(bundle.get("pages"), dict) else None,
+    )
     rules_dir = workspace / ".claude" / "rules"
     rule_count = write_rule_files(rules_dir, files)
     if rule_count if files else not any(rules_dir.glob("km_*.md")):

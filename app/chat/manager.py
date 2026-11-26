@@ -38,6 +38,7 @@ from app.chat import (
     approval_policy,
     approval_preview,
     artifact_state_notes,
+    brain_page_note,
     crash_recovery,
     data_app_edit_notes,
     early_admission,
@@ -1312,6 +1313,7 @@ class LiveSession:
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     memory_notes_told: dict = field(default_factory=dict)
+    brain_page_told: bool = False
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
     settings_card_outcomes_told: dict = field(default_factory=dict)
@@ -10912,6 +10914,7 @@ class ChatManager:
         recent_messages = await self._recent_messages(live)
         artifact_states = await self._artifact_states(live, recent_messages)
         note_states = await self._memory_note_states(live, recent_messages)
+        brain_page = await self._brain_page_note(live, text, recent_messages)
         app_edits = await self._data_app_edits(live)
         routed_runner = await self._wait_for_routing_readiness(
             live,
@@ -10969,6 +10972,9 @@ class ChatManager:
                         text = data_app_edit_notes.note_for(app_edits) + text
                     text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                     text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
+                    if brain_page and not live.brain_page_told:
+                        text = brain_page + text
+                        live.brain_page_told = True
                 else:
                     app_edits = []
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -12187,6 +12193,18 @@ class ChatManager:
         told = {note_id: state for note_id, (state, _replaces) in written.items()}
         told.update({k: v for k, v in live.memory_notes_told.items() if k in told})
         return told, current
+
+    async def _brain_page_note(self, live: LiveSession, text: str, messages: list[Any] | None) -> str:
+        if live.brain_page_told or getattr(live, "channel_seat", False) or not brain_page_note.first_turn(messages):
+            return ""
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(brain_page_note.page_note, live.chat_id, live.user_email, text),
+                brain_page_note.NOTE_TIMEOUT_S,
+            )
+        except Exception:
+            logger.warning("brain page note failed for session %s", live.chat_id, exc_info=True)
+            return ""
 
     @staticmethod
     def _with_memory_state_note(live: LiveSession, text: str, states: tuple[dict, dict]) -> tuple[str, dict]:
