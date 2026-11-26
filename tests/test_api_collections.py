@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import threading
 from datetime import UTC
 
@@ -2810,7 +2811,9 @@ class TestFilePreview:
         fid = self._upload(seeded_app, cid, "terms.html", page, "text/html")
         from app.api.collections import _extracted_text
 
-        indexed = next(line for line in _extracted_text(fid).splitlines() if "renewal" in line).strip()
+        found = re.search(r"The\W+renewal.*?Friday\.", _extracted_text(fid), re.DOTALL)
+        assert found
+        indexed = found.group(0)
         assert indexed not in page.decode()
 
         body = (
