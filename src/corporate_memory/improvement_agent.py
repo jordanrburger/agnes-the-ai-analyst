@@ -11,6 +11,7 @@ from typing import Any
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
+from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
 from src.corporate_memory.check_recovery import same_as_item
 from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
@@ -260,7 +261,8 @@ class _Run:
             for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
         }
         self.reopened: set[str] = set()
-        self.domains = _offered_domains()
+        self.autopilot = autopilot_on()
+        self.domains = [] if self.autopilot else _offered_domains()
         groups = user_groups_repo().list_all()
         self.system_groups = frozenset(g["name"] for g in groups if g.get("is_system"))
         self.group_ids = {g["name"]: g["id"] for g in groups if not g.get("is_system")}
@@ -269,8 +271,13 @@ class _Run:
         loaded_terms = load_defined_terms()
         self.defined_terms = loaded_terms or frozenset()
         self.definitions_unreadable = loaded_terms is None
-        self.knowledge_groups = load_knowledge_groups()
-        self.team_hint_scope = self.knowledge_groups is None and team_hint_scope_on()
+        self.knowledge_groups = None if self.autopilot else load_knowledge_groups()
+        self.team_hint_scope = not self.autopilot and self.knowledge_groups is None and team_hint_scope_on()
+        self.judging = Judging(
+            extractor=extractor,
+            neighbours=lambda query: [c for c, _ in self.index.rank(query) if c.kind == "item"],
+            defined_terms=self.defined_terms,
+        )
         self.active_people: frozenset[str] | None = None
         self.universal_groups: dict[str, bool] = {}
         self.stats = {
@@ -289,6 +296,9 @@ class _Run:
             "matched_rejected": 0,
             "reopened_rejected": 0,
             "auto_applied": 0,
+            "agnes_approved": 0,
+            "agnes_rejected": 0,
+            "held_for_people": 0,
             "teams_picked": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
@@ -313,6 +323,9 @@ class _Run:
             self.touched.append(proposal_id)
 
     def _after_write(self, proposal_id: str) -> None:
+        if self.autopilot:
+            self._settle_by_agnes(proposal_id)
+            return
         if pick_team(proposal_id):
             self.stats["teams_picked"] += 1
         if auto_apply_if_allowed(proposal_id) is not None:
@@ -323,6 +336,16 @@ class _Run:
             return
         if decision_owner(proposal) is None or checks_disabled_reason() is not None:
             file_for_proposal(proposal_id)
+
+    def _settle_by_agnes(self, proposal_id: str) -> None:
+        settled = settle_quietly(proposal_id, self.judging)
+        outcome = settled.outcome if settled is not None else "error"
+        if outcome == APPROVED:
+            self.stats["agnes_approved"] += 1
+        elif outcome == REJECTED:
+            self.stats["agnes_rejected"] += 1
+        elif outcome == "held":
+            self.stats["held_for_people"] += 1
 
     def _definition_hold(self, signal: dict) -> list[str]:
         if _target_kind(signal) != TARGET_KIND_MEMORY:
@@ -877,8 +900,13 @@ class _Run:
                 ranked,
                 self._offered_to(self._author_scope(signal)),
                 self.extractor,
-                policy=with_defined_term_rule(self.policy) if defined_terms else self.policy,
+                policy=(
+                    with_defined_term_rule(self.policy, with_domains=not self.autopilot)
+                    if defined_terms
+                    else self.policy
+                ),
                 timeout_s=remaining,
+                with_domains=not self.autopilot,
             )
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc

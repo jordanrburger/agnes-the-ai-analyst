@@ -1666,6 +1666,24 @@ class TestMemoryReviewSmoke:
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
 
+    def test_autopilot_run_is_admin_only_and_404_while_its_switch_is_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        analyst = c.post("/api/memory/autopilot/runs", json={}, headers=_analyst_headers(seeded_app_both))
+        assert analyst.status_code == 403, analyst.text
+        off = c.post("/api/memory/autopilot/runs", json={}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert off.status_code == 501, off.text
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "brain_autopilot" or real(name))
+        monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"approval_policy": "review"})
+        on = c.post("/api/memory/autopilot/runs", json={"limit": 5}, headers=h)
+        assert on.status_code == 200, on.text
+        assert on.json()["open"] == 0 and on.json()["results"] == []
+
     def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches
 

@@ -1051,6 +1051,10 @@ _Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different thing
 The share of analyzed conversations with a Brain definition that applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found, was cited or was given) where the answer used one without a problem shown, the task succeeded and the user did not react negatively. Shown on Admin › Session analysis behind the `brain_use_metric` switch.
 _Avoid_: Fact use rate, memory hit rate, Brain accuracy
 
+**Brain autopilot**:
+The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people.
+_Avoid_: auto-approve (the older `approval_policy: auto` rule), AI review
+
 **Needs Review**:
 The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
 _Avoid_: Inbox (a different place), to-do

@@ -12601,6 +12601,7 @@ access token.
 - /api/memory-domain-suggestions
 - /api/memory-domain-suggestions/mine
 - /api/memory/admin/detection-runs
+- /api/memory/autopilot/runs
 - /api/memory/bundle
   The token-budgeted bundle of memory items that reach the caller, selected
   from memory items — see `docs/corporate-memory-v2.md` → *Delivery (M3)*;
@@ -13319,6 +13320,21 @@ names the semantic one, and queues its memory checks. The new proposal is
 admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
 for a memory proposal, `409 proposal_not_open` for a decided one and
 `422 empty_statement`. Audited as `memory.proposal_retargeted`.
+
+`POST /api/memory/autopilot/runs` lets Agnes judge the open memory proposals
+now, for an admin only, while `brain_autopilot` is on (`404 not_found`
+otherwise). Body: `{"limit"?}` (default 20, at most 200). It goes through every
+open memory proposal, oldest first, and judges up to `limit` of them with one
+model call each: an approved one is stored with `decided_by`
+`agnes-autopilot` (shown as Agnes), a rejected one closes as `rejected` with the
+reason in `decision_note`. A conflict, a proposal naming an agreed metric or
+glossary term, or one that widens an item is held for people instead (a
+conflict also gets its decision request). The answer counts `approved`,
+`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+proposals this run did not reach) and one row per proposal in `results`
+(`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`). CLI:
+`agnes admin memory autopilot run`, which repeats the call until nothing is
+left. Audited as `memory.autopilot_run`.
 
 `PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
 waiting memory proposal and checks it again. Body: `{"statement",

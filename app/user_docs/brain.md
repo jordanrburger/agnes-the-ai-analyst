@@ -26,6 +26,10 @@ When an admin turns on **Show check results on Brain › Company memory**, each 
 
 With the setting on, an item in use reads **Verified** when its checks passed, and **Applied without checks** when it was approved before its checks passed or could run.
 
+## When Agnes approves on its own
+
+Your admin can let {{ brand }} keep company memory up to date on its own. Then a correction or a fact someone teaches in a conversation is stored for everyone within minutes, with no review queue: {{ brand }} reads the person's own words and approves or rejects the change itself. A proposal shows **Approved by Agnes** or **Rejected by Agnes** with the reason, and Admin › Improvement reads as a log of those decisions. It says no to anything that is not lasting company knowledge, is not backed by what the person actually said, only matters for one task, is sensitive, or looks planted. Memory checks and domain choices are not used. People still decide when new knowledge contradicts what is stored, when it touches an agreed metric or glossary term, or when it would reach more people than an item does now.
+
 ## Who an item applies to
 
 Each learned item says who it applies to: the whole company or one group. With **Show check results on Brain › Company memory** on, the column is called **Reaches**, the same word Review uses. Notes {{ brand }} keeps only for you are in Settings › My memory, not in Brain.

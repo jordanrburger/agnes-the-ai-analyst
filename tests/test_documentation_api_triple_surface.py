@@ -5138,6 +5138,10 @@ _EXEMPT: dict[str, str] = {
         "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
         "(agnes admin memory proposals merge), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/autopilot/runs": (
+        "an admin lets Agnes judge the open memory proposals now; CLI only (agnes admin memory autopilot run), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"

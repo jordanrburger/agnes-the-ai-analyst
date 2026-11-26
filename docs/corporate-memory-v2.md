@@ -2033,6 +2033,48 @@ built-in model (or reads `--embeddings`), measures the cutoffs with five folds g
 the head on everything and writes `src/corporate_memory/fast_path_heads/<model>.json`. The head holds weights and
 cutoffs only, no text. Train it on Keboola's own conversations; customer text never leaves an instance.
 
+## Brain autopilot
+
+With the `brain_autopilot` switch on (rollout, issue #8420), company memory runs without a person before
+storing. Off, every step below behaves as described in the rest of this document.
+
+1. **Propose at once.** When capture stores signals of a conversation and company signals wait in it
+   (`unconsumed_conversation`), `improve_at_once` (`src/corporate_memory/autopilot.py`) queues
+   `enqueue_conversation_improvement` for it, from the three capture callers: chat facets and the fast-path
+   facets job (`app/worker/kinds_session_facets.py`) and analyst uploads (`services/session_processors/facets.py`).
+   The hourly `corporate-memory-improve` run stays as a sweep.
+2. **No domains.** The improvement run offers no memory domains: the prompt leaves out the domain rules
+   (`DOMAIN_RULES`, also stripped from a custom policy text) and the `Memory domains` list, and the
+   structured output has no `domain_ids` (`DECISION_SCHEMA_WITHOUT_DOMAINS`). Knowledge groups and team hints
+   are not read, so no `scope_held`, no team choices and no team pick: the scope is `all`, or the target item's
+   scope for an update or a conflict. A Kai note keeps its connection's domains, and an update keeps its
+   target item's domains. Domains already stored on items are kept, so turning the switch off restores them.
+3. **No checks.** `checks_disabled_reason()` answers `brain_autopilot on`, so `request_memory_checks` queues
+   nothing and re-check requests are skipped; the `corporate-memory-check` and `corporate-memory-recheck` jobs
+   skip; the auto-apply sweep of verified proposals does not run.
+4. **The judge.** Right after a proposal is written or gains evidence, `settle()` calls
+   `src/corporate_memory/ai_judge.py`: one structured-output call (`memory_autopilot_judge`, workload
+   `corporate_memory`, model `corporate_memory_v2.model` through `build_memory_extractor`) with the proposal,
+   its evidence quotes, the stored item it changes, the five nearest stored items and the agreed definitions
+   it names, answering `{approve, reason}`. It says no when the change is not company knowledge, is not
+   supported by the person's own words, is a one-off detail of one task, is sensitive, or looks planted.
+   A yes goes through `review.decide` as `approve` by the system actor `agnes-autopilot` (shown as Agnes,
+   `policy_decision` `auto`); a no closes it as `rejected` with the reason in `decision_note`. Both are
+   audited as `memory.proposal_decide` with `decided_as` `autopilot`. It covers create, update and retire;
+   the policy rules that otherwise make retire wait and want one domain do not apply. A model error leaves the
+   proposal open for the next sweep: the hourly run judges up to 20 open proposals, oldest first.
+5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
+   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`); a proposal naming an agreed
+   metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
+   promotion of a personal note; one passed to its owners; one whose source files are unknown to the
+   restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
+   `agnes-autopilot`.
+6. **Clearing a backlog.** `POST /api/memory/autopilot/runs` (admin, `{"limit"}` up to 200) and
+   `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
+   is left.
+
+Delivery without domains and conflict cards are separate parts of the same rollout.
+
 ## Loop health and Impact (M6)
 
 `GET /api/memory/pipeline?days=7` (`agnes admin memory pipeline [--days N]

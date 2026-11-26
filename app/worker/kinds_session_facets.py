@@ -60,6 +60,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
+from src.corporate_memory.autopilot import improve_at_once
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import TASK_YIELD, UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
@@ -803,13 +804,14 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                capture_memory_signals(
+                captured = capture_memory_signals(
                     result,
                     memory_extractor,
                     model=extractor_model(memory_extractor) or model,
                     arrived_at=record.conversation_end,
                     deadline=deadline,
                 )
+                improve_at_once(record.source, record.thread_id, captured)
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s; the sweep retries it", record.thread_id)
         return True
@@ -1073,13 +1075,14 @@ def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | No
     row["feedback_seen_at"] = feedback_seen_at
     if not session_facets_repo().upsert(row):
         return "newer_stored"
-    capture_memory_signals(
+    captured = capture_memory_signals(
         result,
         memory_extractor,
         model=extractor_model(memory_extractor) or model,
         arrived_at=record.conversation_end,
         deadline=deadline,
     )
+    improve_at_once(record.source, record.thread_id, captured)
     return "analysed"
 
 

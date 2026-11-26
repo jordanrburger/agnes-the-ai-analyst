@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.autopilot import autopilot_on
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,8 @@ def checks_disabled_reason() -> str | None:
     config = get_memory_config()
     if config is None:
         return "corporate_memory_v2 disabled"
+    if autopilot_on():
+        return "brain_autopilot on"
     try:
         _require_postgres()
     except RequiresPostgresBackend:
@@ -207,6 +210,8 @@ def _request_rechecks(ids: list[str]) -> dict:
 
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled", "item_ids": ids}
+    if autopilot_on():
+        return {"status": "skipped", "reason": "brain_autopilot on", "item_ids": ids}
     try:
         items = memory_items_repo()
     except RequiresPostgresBackend:

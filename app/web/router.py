@@ -84,6 +84,7 @@ from app.web.shell_templates import _SilentUndefined, templates
 from app.web.static_assets import static_url
 from app.web.tls_trust import read_agnes_ca_pem
 from src.brain_pages.sync import enabled as brain_pages_enabled
+from src.corporate_memory.autopilot import autopilot_on as brain_autopilot_on
 from src.corporate_memory.delivery import delivery_enabled
 
 
@@ -836,6 +837,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "knowledge_enabled": get_knowledge_enabled(),
         "brain_pages": brain_pages_enabled(),
+        "brain_autopilot": brain_autopilot_on(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).
