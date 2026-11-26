@@ -348,13 +348,17 @@ def own_start_time() -> int | None:
         return None
 
 
-def _wait_for_exit(pid: int, timeout_s: float, started: int | None = None, interval_s: float = 1.0) -> str:
+def _wait_for_exit(pid: int, timeout_s: float, started: int | None = None) -> str:
+    return _wait_for_chain(_staging_chain(pid, started), timeout_s)
+
+
+def _wait_for_chain(chain: list[_Proc], timeout_s: float, interval_s: float = 1.0) -> str:
     try:
         k32, _ = _win_api()
     except (OSError, AttributeError):
         return _UNCHECKED
     end = time.monotonic() + timeout_s
-    for proc in _staging_chain(pid, started):
+    for proc in chain:
         while True:
             gone, h = _open_staging(k32, proc)
             if h:

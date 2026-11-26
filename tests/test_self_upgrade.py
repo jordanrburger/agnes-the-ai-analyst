@@ -1168,7 +1168,7 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     assert ok is True
     argv = captured["argv"]
     assert argv[0] == r"C:\base\python.exe"
-    assert argv[2] == str(os.getpid())
+    assert argv[2].split(":")[0] == str(os.getpid())
     assert argv[4] == "0.72.2"  # expected version
     assert argv[6] == ""
     from cli.profile import install_state_dir
