@@ -24040,11 +24040,7 @@ def policy_builder_columns(
     # found" and only surfacing the real reason once a compile is attempted.
     base_rows, columns_error = _policy_builder_schema_columns(table_id, row, conn, bq)
 
-    # A profile may be keyed by the registry id or the table name depending
-    # on when/how it was saved (mirrors `catalog.py::get_table_profile`'s own
-    # `repo.get(table_name)` lookup -- profiles are keyed by whichever the
-    # caller passed at save time, historically the name).
-    profile = profile_repo().get(table_id) or profile_repo().get(name)
+    profile = profile_repo().get(table_id)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
     # No profile yet -- kick off a one-table on-demand background profile

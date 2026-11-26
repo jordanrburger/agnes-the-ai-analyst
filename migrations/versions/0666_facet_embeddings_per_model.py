@@ -1,7 +1,7 @@
 """session_facet_embeddings: one vector per facet and model
 
-Revision ID: 0665_facet_embeddings_per_model
-Revises: 0664_revoke_orphan_credentials
+Revision ID: 0666_facet_embeddings_per_model
+Revises: 0665_table_profile_owner
 Create Date: 2026-11-25
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0665_facet_embeddings_per_model"
-down_revision: str | Sequence[str] | None = "0664_revoke_orphan_credentials"
+revision: str = "0666_facet_embeddings_per_model"
+down_revision: str | Sequence[str] | None = "0665_table_profile_owner"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

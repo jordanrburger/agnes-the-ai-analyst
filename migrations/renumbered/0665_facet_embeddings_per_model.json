@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0665_table_profile_owner"
+  ],
+  "stamp": "0666_facet_embeddings_per_model"
+}
