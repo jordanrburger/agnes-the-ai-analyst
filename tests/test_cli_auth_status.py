@@ -669,6 +669,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback(tmp_path, monkeyp
     import threading
 
     from cli.commands.auth import _fetch_me
+    from cli.config import get_token
     from tests._cli import run_agnes_main
 
     class _Handler(http.server.BaseHTTPRequestHandler):
@@ -697,6 +698,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback(tmp_path, monkeyp
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("HOME", str(home_dir))
     monkeypatch.setenv("AGNES_SERVER", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr("cli.commands.auth.get_token", get_token)
     monkeypatch.setattr("cli.main.app", lambda: _fetch_me())
     try:
         code, out, err = run_agnes_main(monkeypatch, capsys, "--json")

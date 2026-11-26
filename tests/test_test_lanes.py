@@ -313,12 +313,15 @@ class TestImpactedSelection:
 class TestImpactedSelectionIsNotVacuous:
     """The selector has to be usable end to end, not just importable."""
 
-    def test_the_script_runs_and_reports_a_reason(self, capsys):
-        from scripts.dev.impacted_tests import main
+    def test_the_script_runs_and_reports_a_reason(self, capsys, monkeypatch):
+        import runpy
 
-        code = main(["--json", "--base", "HEAD", "--repo", str(REPO_ROOT)])
+        script = REPO_ROOT / "scripts" / "dev" / "impacted_tests.py"
+        monkeypatch.setattr("sys.argv", [str(script), "--json", "--base", "HEAD", "--repo", str(REPO_ROOT)])
+        with pytest.raises(SystemExit) as exit_info:
+            runpy.run_path(str(script), run_name="__main__")
         out, err = capsys.readouterr()
-        assert code in (0, 1), err
+        assert exit_info.value.code in (0, 1), err
         payload = json.loads(out)
         assert set(payload) == {"paths", "reason"}
         assert payload["reason"]
