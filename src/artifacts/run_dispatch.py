@@ -10,6 +10,7 @@ from concurrent.futures import Future
 from typing import Any, Awaitable, Callable, Iterator
 
 Forward = Callable[..., Awaitable[Any]]
+Identity = Callable[[dict[str, Any], str], str | None]
 
 _KEYED = ("caller_user_id", "caller_agent_id", "reader_credential_only", "max_text_bytes")
 _PER_CALLER = frozenset({*_KEYED, "sessions"})
@@ -17,14 +18,21 @@ _NOT_SHARED = object()
 _ACTIVE: contextvars.ContextVar[SharedDispatch | None] = contextvars.ContextVar("artifact_run_dispatch", default=None)
 
 
+def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
+    from src.artifacts.fetch_live import credential_identity
+
+    return credential_identity(source, user_id)
+
+
 class SharedDispatch:
-    def __init__(self) -> None:
+    def __init__(self, identity: Identity = _credential_identity) -> None:
         self._lock = threading.Lock()
         self._calls: dict[str, Future] = {}
+        self._identity = identity
 
     def forwarding(self, forward: Forward) -> Forward:
         async def shared(source: dict[str, Any], tool_name: str, arguments: Any = None, **kwargs: Any) -> Any:
-            key = _key(source, tool_name, arguments, kwargs)
+            key = await self._key(source, tool_name, arguments, kwargs)
             if key is None:
                 return await forward(source, tool_name, arguments, **kwargs)
             while True:
@@ -63,20 +71,25 @@ class SharedDispatch:
         pending.set_result(copy.deepcopy(result))
         return result
 
-
-def _key(source: Any, tool_name: str, arguments: Any, kwargs: dict[str, Any]) -> str | None:
-    source_id = source.get("id") if isinstance(source, dict) else None
-    if not source_id or kwargs.get("before_call") is not None or set(kwargs) - _PER_CALLER - {"before_call"}:
-        return None
-    try:
-        return json.dumps(
-            [str(source_id), tool_name, arguments or {}, *(kwargs.get(name) for name in _KEYED)],
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-    except (TypeError, ValueError):
-        return None
+    async def _key(self, source: Any, tool_name: str, arguments: Any, kwargs: dict[str, Any]) -> str | None:
+        source_id = source.get("id") if isinstance(source, dict) else None
+        user_id = kwargs.get("caller_user_id")
+        if not source_id or not user_id or kwargs.get("before_call") is not None:
+            return None
+        if set(kwargs) - _PER_CALLER - {"before_call"}:
+            return None
+        credential = await asyncio.to_thread(self._identity, source, str(user_id))
+        if not credential:
+            return None
+        try:
+            return json.dumps(
+                [str(source_id), credential, tool_name, arguments or {}, *(kwargs.get(name) for name in _KEYED)],
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError):
+            return None
 
 
 def active() -> SharedDispatch | None:

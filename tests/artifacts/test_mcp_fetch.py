@@ -1312,6 +1312,10 @@ def test_a_result_names_the_declared_columns_whose_path_was_in_any_row():
 CRM = {"id": "src-crm"}
 
 
+def _signed_in(source, user_id):
+    return f"cred-{source['id']}-{user_id}"
+
+
 def _client(release: threading.Event | None = None, fail_first: bool = False):
     calls: list[tuple] = []
     lock = threading.Lock()
@@ -1337,7 +1341,7 @@ def _send(dispatch, forward, arguments, user="u1"):
 
 def test_an_identical_call_of_one_run_reaches_the_upstream_once():
     forward, calls = _client()
-    dispatch = SharedDispatch()
+    dispatch = SharedDispatch(_signed_in)
 
     async def scenario():
         return [await _send(dispatch, forward, args) for args in ({"page": 1}, {"page": 1}, {"page": 2})]
@@ -1350,25 +1354,44 @@ def test_an_identical_call_of_one_run_reaches_the_upstream_once():
 
 def test_another_reader_or_another_run_never_shares_a_call():
     forward, calls = _client()
-    dispatch = SharedDispatch()
+    dispatch = SharedDispatch(_signed_in)
 
     async def scenario():
         await _send(dispatch, forward, {"page": 1}, user="u1")
         await _send(dispatch, forward, {"page": 1}, user="u2")
-        await _send(SharedDispatch(), forward, {"page": 1}, user="u1")
+        await _send(SharedDispatch(_signed_in), forward, {"page": 1}, user="u1")
 
     asyncio.run(scenario())
     assert [call[2] for call in calls] == ["u1", "u2", "u1"]
 
 
+def test_the_same_call_under_another_credential_is_sent_again():
+    forward, calls = _client()
+    credential = {"u1": "oauth-token-1"}
+    dispatch = SharedDispatch(lambda _source, user_id: credential.get(user_id))
+
+    async def scenario():
+        await _send(dispatch, forward, {"page": 1})
+        credential["u1"] = "oauth-token-2"
+        await _send(dispatch, forward, {"page": 1})
+        credential.pop("u1")
+        await _send(dispatch, forward, {"page": 1})
+        await _send(dispatch, forward, {"page": 1})
+
+    asyncio.run(scenario())
+    assert len(calls) == 4
+
+
 def test_a_concurrent_identical_call_joins_the_one_in_flight():
     release = threading.Event()
     forward, calls = _client(release)
-    dispatch = SharedDispatch()
+    dispatch = SharedDispatch(_signed_in)
 
     async def scenario():
         leader = asyncio.create_task(_send(dispatch, forward, {"page": 1}))
         joiner = asyncio.create_task(_send(dispatch, forward, {"page": 1}))
+        while not calls:
+            await asyncio.sleep(0)
         for _ in range(3):
             await asyncio.sleep(0)
         pending = (leader.done(), joiner.done(), len(calls))
@@ -1380,19 +1403,43 @@ def test_a_concurrent_identical_call_joins_the_one_in_flight():
     assert len(calls) == 1 and first.data == second.data
 
 
-def test_entries_on_their_own_threads_share_one_call_and_a_failure_is_not_shared():
+def test_workers_that_start_the_same_call_together_invoke_the_tool_once():
     release = threading.Event()
-    forward, calls = _client(release, fail_first=True)
-    dispatch = SharedDispatch()
+    together = threading.Barrier(4, action=release.set)
+    forward, calls = _client(release)
+
+    def identity(source, user_id):
+        together.wait(5)
+        return _signed_in(source, user_id)
+
+    dispatch = SharedDispatch(identity)
     outcomes: list = []
 
-    def entry():
+    def worker():
+        outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert len(calls) == 1
+    assert outcomes == [{"items": [{"id": 1}], "args": {"page": 1}}] * 4
+
+
+def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_again():
+    release = threading.Event()
+    forward, calls = _client(release, fail_first=True)
+    dispatch = SharedDispatch(_signed_in)
+    outcomes: list = []
+
+    def worker():
         try:
             outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
         except ConnectionError as exc:
             outcomes.append(exc)
 
-    threads = [threading.Thread(target=entry) for _ in range(4)]
+    threads = [threading.Thread(target=worker) for _ in range(4)]
     for thread in threads:
         thread.start()
     release.set()
@@ -1400,6 +1447,4 @@ def test_entries_on_their_own_threads_share_one_call_and_a_failure_is_not_shared
         thread.join(10)
     assert len(calls) == 2
     assert sum(isinstance(outcome, ConnectionError) for outcome in outcomes) == 1
-    assert [outcome for outcome in outcomes if isinstance(outcome, dict)] == [
-        {"items": [{"id": 1}], "args": {"page": 1}}
-    ] * 3
+    assert [o for o in outcomes if isinstance(o, dict)] == [{"items": [{"id": 1}], "args": {"page": 1}}] * 3
