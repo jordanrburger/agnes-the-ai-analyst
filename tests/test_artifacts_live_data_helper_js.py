@@ -210,10 +210,41 @@ const scenarios = {
     routes['GET /b'] = {get length() { return 2; }, shift: () => snap('b'), 0: null};
     const origRefresh = routes['POST /refresh'];
     routes['POST /refresh'] = {get length() { return 2; }, shift: () => { refreshed = true; return origRefresh[0]; }};
-    const [a, b] = await Promise.all([Agnes.data('a'), Agnes.data('b')]);
+    const [a, b, a2, b2] = await Promise.all([Agnes.data('a'), Agnes.data('b'), Agnes.data('a'), Agnes.data('b')]);
     const first = calls.filter(c => c.key === 'POST /refresh').length;
+    const reads = {a: count('GET /a'), b: count('GET /b')};
     await Agnes.refresh();   // settled -> a later refresh is a new request
-    return {a: a.rows, b: b.rows, first, after: calls.filter(c => c.key === 'POST /refresh').length};
+    return {a: a.rows, b: b.rows, a2: a2.rows, b2: b2.rows, first, reads, after: calls.filter(c => c.key === 'POST /refresh').length};
+  },
+
+  async announce_refetches_only_changed_data() {
+    const manifest = (stamp, stale) => [200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+      {name: 'a', refreshed_at: stamp, stale_seconds: stale}, {name: 'b', refreshed_at: stamp, stale_seconds: stale}]}];
+    routes = {
+      'GET /': [manifest('2026-11-26T17:35:55Z', 5)],
+      'GET /a': [[200, {columns: ['value'], rows: [[1]]}]],
+      'GET /b': [[200, {columns: ['value'], rows: [[2]]}]],
+      'POST /refresh': [[200, {refreshed: false}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    ['a', 'b'].forEach(name => {
+      const kpi = new defined['agnes-kpi']();
+      kpi.setAttribute('query', name);
+      kpi.setAttribute('value', 'value');
+      kpi.connectedCallback();
+    });
+    await settle();
+    const reads = () => ({a: count('GET /a'), b: count('GET /b')});
+    const initial = reads();
+    routes['GET /'] = [manifest('2026-11-26T17:35:55Z', 95)];
+    await window.Agnes.refresh();
+    await settle();
+    const unchanged = reads();
+    routes['GET /'] = [manifest('2026-11-26T17:39:00Z', 1)];
+    await window.Agnes.refresh();
+    await settle();
+    return {initial, unchanged, changed: reads()};
   },
 
   async proactive_renewal() {
@@ -501,9 +532,17 @@ def _run(scenario: str) -> dict:
 
 def test_parallel_cold_panels_share_one_refresh():
     result = _run("parallel_cold_panels")
-    assert result["a"] == [["a"]] and result["b"] == [["b"]]
-    assert result["first"] == 1  # one warehouse run for both panels
-    assert result["after"] == 2  # the in-flight promise cleared once settled
+    assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]
+    assert result["first"] == 1
+    assert result["reads"] == {"a": 2, "b": 2}
+    assert result["after"] == 2
+
+
+def test_an_announce_refetches_rows_only_when_the_data_changed():
+    result = _run("announce_refetches_only_changed_data")
+    assert result["initial"] == {"a": 1, "b": 1}
+    assert result["unchanged"] == {"a": 1, "b": 1}
+    assert result["changed"] == {"a": 2, "b": 2}
 
 
 def test_the_token_is_renewed_before_it_expires():

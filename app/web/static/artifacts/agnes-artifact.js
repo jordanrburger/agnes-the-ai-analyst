@@ -59,6 +59,7 @@
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
+  var rowReads = Object.create(null);
   var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
@@ -670,6 +671,19 @@
     schedule();
   }
 
+  function readRows(name) {
+    var shared = rowReads[name];
+    if (shared && shared.cache === cache) { return shared.promise; }
+    var promise = call("/" + encodeURIComponent(name), { method: "GET" });
+    var entry = { cache: cache, promise: promise };
+    rowReads[name] = entry;
+    var release = function () {
+      if (rowReads[name] === entry) { delete rowReads[name]; }
+    };
+    promise.then(release, release);
+    return promise;
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -685,12 +699,10 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
-      return call("/" + encodeURIComponent(name), { method: "GET" })
+      return readRows(name)
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
-            return Agnes.refresh().then(function () {
-              return call("/" + encodeURIComponent(name), { method: "GET" });
-            });
+            return Agnes.refresh().then(function () { return readRows(name); });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;

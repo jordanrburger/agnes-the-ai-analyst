@@ -30,6 +30,8 @@
   var waiting = [];
   var inflight = new Map();
   var subscribed = false;
+  var dataFingerprint = null;
+  var TICKING_FIELDS = { stale_seconds: true, auto_refresh_due: true };
   var listening = false;
   var expiryTimer = null;
   var expiryAt = 0;
@@ -432,13 +434,28 @@
     }, Math.min(expires - Date.now() + 250, MAX_TIMEOUT_MS));
   }
 
+  function fingerprint(freshness) {
+    var state = freshness || {};
+    var queries = (state.queries || []).map(function (query) {
+      var stable = {};
+      Object.keys(query || {}).forEach(function (field) {
+        if (!TICKING_FIELDS[field]) { stable[field] = query[field]; }
+      });
+      return stable;
+    });
+    return JSON.stringify([state.mode || null, state.held || null, !!state.numbers, queries]);
+  }
+
   function subscribe() {
     if (subscribed) { return; }
     subscribed = true;
     window.Agnes.components = window.AgnesComponents;
     var initial = true;
-    window.Agnes.onData(function () {
-      if (initial) { return; }
+    window.Agnes.onData(function (freshness) {
+      var next = fingerprint(freshness);
+      var changed = next !== dataFingerprint;
+      dataFingerprint = next;
+      if (initial || !changed) { return; }
       inflight = new Map();
       refreshAll();
     });
