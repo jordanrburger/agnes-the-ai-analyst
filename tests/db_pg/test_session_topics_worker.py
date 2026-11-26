@@ -912,3 +912,23 @@ def test_the_serving_model_keeps_assigning_while_the_target_vectors_are_built(
     assert third["refit_enqueued"] == "embedding_model_changed"
     assert third["assigned"] == 0
     assert embeddings.stored_models() == {"bge-m3"}
+
+
+def test_a_target_model_that_does_not_answer_leaves_the_serving_model_assigning(
+    monkeypatch, pg_app, clustering_on, two_models, seed_facets
+):
+    from src.repositories import session_facet_embeddings_repo
+
+    def _embed(texts, model_key=None):
+        if model_key == "bge-m3":
+            return None
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * 382)] for t in texts]
+
+    monkeypatch.setattr(worker, "embed_builtin_texts", _embed)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    result = worker.run_assign({})
+
+    assert result["embedded"] == 2
+    assert result["embedded_target"] == 0
+    assert session_facet_embeddings_repo().stored_models() == {"bge-small"}
