@@ -1965,8 +1965,11 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.
 - Surfaces: REST, `agnes app agent-info | agent-access | views | actions | ui`, and the MCP tools
-  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
-  `data_app_ui_command`. Every read and call is audited without rows, parameters or answers. The Ask
+  `data_app_agent_info`, `data_app_agent_access_set`, `data_app_agent_access_sync`,
+  `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
+  `data_app_ui_command`. Turning access on and syncing take a person: the web UI, their token, or
+  their own chat or MCP connector (`require_person_or_their_agent_surface`), never an agent with
+  its own narrowed scope; in a chat the set call always shows an approval card. Every read and call is audited without rows, parameters or answers. The Ask
   panel's chat profile (`data-app-ask`) may call actions and UI targets too, behind the usual approval card.
 
 An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
