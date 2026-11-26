@@ -66,25 +66,23 @@ For **remote tables**, you MUST either:
 
 ### Exact answers from connected document tables
 
-For an exact answer from connected documents, start with `collections_list`.
-Set `document_calculations_operation` to `join` to find a related record, such
-as an owner, even for one named subject on a specific date. Use `list` for a
-complete list and `sum` for numeric totals, including a total for one named subject.
-Use the requested operation throughout discovery. If none of the returned
+For an exact answer from connected documents, start with `collections_list`
+and set `document_calculations_operation` to `sum` for a total, `list` for a
+complete list, or `join` for a relationship. Choose `sum` when asked how much
+values add up to, including when each subject is named. Use the requested
+operation throughout discovery. If none of the returned
 calculations matches, pass `document_calculations_next_after` as
 `document_calculations_after` with the same operation until the cursor is null.
 When an entry matches, call `collections_prepare_calculation` in the same turn.
-Copy the Collection's `id` to `collection_id`, the matching entry's
-`calculation_id` to `calculation_id`, and its `revision` to `calculation_revision`.
-The fenced `title` and `selection` are labels for reading.
-When `selection_required` is true, copy the complete subject strings from
+Copy its Collection ID, entry key as `calculation_id`, and `revision` as
+`calculation_revision` from the listing. The listing gives you these arguments.
+When the entry describes a selection, copy the complete subject strings from
 the question into `where_values` without shortening, translating or dropping
 prefixes. Pass only these arguments.
 `collections_prepare_calculation` makes a private card. Omit `private_card`.
 Wait for the tool to return `awaiting_reader` before saying the card is ready.
-When the tool reports `unavailable`, follow its hint. If it asks you to
-rediscover, find the current entry with the same operation and copy the full
-subject names again when the current entry requires a selection.
+When the selection is unavailable, rediscover the current entry with the same
+operation and retry with the current revision and full subject names.
 Ask the person to check the names when the card has a selection, then open it.
 Access and completeness are checked when it opens.
 If there is no matching Approved Calculation, use `collections_exhaustive_query`

@@ -552,28 +552,32 @@ def test_mcp_calculation_discovery_resumes_complete_collections_after_budget_spl
             }
         )
     payload = {"items": rows, "document_calculations_next_after": server_cursor}
-    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "12000")
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "0")
+    complete = compact_collection_listing(payload, operation="list")
+    prefix_budget = max(
+        wire_size({**complete, "items": [row], "document_calculations_next_after": "second", "truncated": True})
+        for row in complete["items"]
+    )
+    assert prefix_budget < wire_size(complete)
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", str(prefix_budget))
     first = compact_collection_listing(payload, operation="list")
     assert first["document_calculations_next_after"] == "first"
     (first_row,) = first["items"]
-    assert first_row["id"] == "first" and wire_size(first) <= 12000
+    assert first_row["id"] == "first" and first["truncated"] is True and wire_size(first) <= prefix_budget
     remaining = [row for row in rows if row["id"] > first["document_calculations_next_after"]]
     resumed = compact_collection_listing({**payload, "items": remaining}, operation="list")
     assert resumed["document_calculations_next_after"] == server_cursor
     (resumed_row,) = resumed["items"]
-    assert resumed_row["id"] == "second" and wire_size(resumed) <= 12000
+    assert resumed_row["id"] == "second" and wire_size(resumed) <= prefix_budget
     for row in (first_row, resumed_row):
         entries = row["document_calculations"]
         assert set(entries) == set(definitions)
-        assert all(
-            entry["calculation_id"] == name and entry["selection_required"] is True for name, entry in entries.items()
-        )
+        assert all(set(entry) == {"title", "selection", "operation", "revision"} for entry in entries.values())
+        assert all(entry["selection"].splitlines()[1:-1] == [calculation["selection"]] for entry in entries.values())
     assert compact_collection_listing(payload, operation="join") == {
         "items": [],
         "document_calculations_next_after": server_cursor,
     }
-    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "0")
-    complete = compact_collection_listing(payload, operation="list")
     budget = wire_size({**complete, "truncated": True})
     ordinary = {"id": "ordinary", "name": "Ordinary Collection", "description": "x" * budget}
     monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", str(budget))

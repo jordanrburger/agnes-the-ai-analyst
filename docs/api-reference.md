@@ -9827,9 +9827,8 @@ the MCP tool `collections_list`. The filtered page includes only Collections wit
 calculations. Keep the operation when passing `document_calculations_next_after` back as
 `document_calculations_after`, including when the current page is empty. When the MCP response budget
 shortens a discovery page, it keeps whole Collections and the cursor resumes after the last one
-returned. The MCP tools `collections_list` and `collection_get` include an explicit `calculation_id`
-and a `selection_required` boolean in each calculation entry. The `title` and `selection` labels
-remain fenced. In web chat,
+returned. In MCP, use the map key as `calculation_id` and pass the question's full subject names
+when the entry has a `selection` label. These tools fence `title` and `selection` labels. In web chat,
 `collections_prepare_calculation` checks the caller can read the Collection and the approved calculation
 matches its current revision and selection requirements before creating a private result card. When the entry
 is unavailable, the tool asks the caller to find the current entry again. Preparation returns no calculated
