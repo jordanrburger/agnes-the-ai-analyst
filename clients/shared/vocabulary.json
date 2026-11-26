@@ -4076,6 +4076,71 @@
       "text": "Waiting for you to finish signing in in your browser.",
       "vars": [],
       "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_add_title": {
+      "text": "Add {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_add_body": {
+      "text": "The app will open your browser so you can sign in to {instance}. The servers you already use stay signed in, and you can switch between them from the server menu at the top of the sidebar.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_add_button": {
+      "text": "Add {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_profile_body": {
+      "text": "You are already signed in to {instance}. The app switches to it, and the servers you already use stay signed in.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_profile_button": {
+      "text": "Switch to {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.servers_menu": {
+      "text": "Servers",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_add": {
+      "text": "Add server\u2026",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_sign_out": {
+      "text": "Sign out of {host}",
+      "vars": ["host"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_sign_in_again": {
+      "text": "Sign in again to {host}",
+      "vars": ["host"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_needs_you": {
+      "text": "{host}, {count} need you",
+      "vars": ["host", "count"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_entry": {
+      "text": "{host} ({email})",
+      "vars": ["host", "email"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_add_title": {
+      "text": "Add a server",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
+    "desktop.servers_add_lede": {
+      "text": "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in.",
+      "vars": [],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
     }
   }
 }

@@ -844,6 +844,37 @@ public enum Vocabulary {
   public static let desktopConnectInvalid = "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance."
   public static let desktopConnectCliTooOld = "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again."
   public static let desktopConnectWaiting = "Waiting for you to finish signing in in your browser."
+  public static func desktopConnectAddTitle(instance: CustomStringConvertible) -> String {
+    "Add \(instance)?"
+  }
+  public static func desktopConnectAddBody(instance: CustomStringConvertible) -> String {
+    "The app will open your browser so you can sign in to \(instance). The servers you already use stay signed in, and you can switch between them from the server menu at the top of the sidebar."
+  }
+  public static func desktopConnectAddButton(instance: CustomStringConvertible) -> String {
+    "Add \(instance)"
+  }
+  public static func desktopConnectSwitchProfileBody(instance: CustomStringConvertible) -> String {
+    "You are already signed in to \(instance). The app switches to it, and the servers you already use stay signed in."
+  }
+  public static func desktopConnectSwitchProfileButton(instance: CustomStringConvertible) -> String {
+    "Switch to \(instance)"
+  }
+  public static let desktopServersMenu = "Servers"
+  public static let desktopServersAdd = "Add server…"
+  public static func desktopServersSignOut(host: CustomStringConvertible) -> String {
+    "Sign out of \(host)"
+  }
+  public static func desktopServersSignInAgain(host: CustomStringConvertible) -> String {
+    "Sign in again to \(host)"
+  }
+  public static func desktopServersNeedsYou(host: CustomStringConvertible, count: CustomStringConvertible) -> String {
+    "\(host), \(count) need you"
+  }
+  public static func desktopServersEntry(host: CustomStringConvertible, email: CustomStringConvertible) -> String {
+    "\(host) (\(email))"
+  }
+  public static let desktopServersAddTitle = "Add a server"
+  public static let desktopServersAddLede = "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1312,5 +1343,18 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.connect_invalid", text: "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
     VocabularyException(key: "desktop.connect_cli_too_old", text: "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
     VocabularyException(key: "desktop.connect_waiting", text: "Waiting for you to finish signing in in your browser.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_add_title", text: "Add {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_add_body", text: "The app will open your browser so you can sign in to {instance}. The servers you already use stay signed in, and you can switch between them from the server menu at the top of the sidebar.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_add_button", text: "Add {instance}", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_profile_body", text: "You are already signed in to {instance}. The app switches to it, and the servers you already use stay signed in.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_profile_button", text: "Switch to {instance}", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.servers_menu", text: "Servers", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_add", text: "Add server…", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_sign_out", text: "Sign out of {host}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_sign_in_again", text: "Sign in again to {host}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_needs_you", text: "{host}, {count} need you", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_entry", text: "{host} ({email})", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_add_title", text: "Add a server", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_add_lede", text: "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in.", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
   ]
 }

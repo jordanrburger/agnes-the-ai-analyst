@@ -86,7 +86,8 @@ for debugging, not for everyday use.
   re-runs the probe instead of signing out, so a late error from an earlier
   login cannot overwrite a newer one. `agnes auth status` is not used for this:
   it exits 0 when signed out and reports `verified: null` when it could not
-  check.
+  check. The account state is always the state of the active Server (one CLI
+  profile); see [Several servers](#several-servers).
 - Finds `agnes`, shows its version, and gives a clear executable-path/health
   state when the CLI or a request is unavailable. A CLI too old for a given
   surface shows "Update the Agnes CLI" for that surface only, never a raw CLI
@@ -163,23 +164,82 @@ Signed out with no instance configured (`agnes auth status --json` reports
 `"server": null`), the signed-out pane asks for the instance address, validates
 it (https, or http only for localhost, 127.0.0.1 and [::1]; no credentials,
 path, query or fragment) and runs
-`agnes auth login --profile <profile> --server <origin>`. The CLI owns the PKCE
+`agnes --profile <profile> auth login --server <origin>`. The CLI owns the PKCE
 flow and the token. A CLI that does not report `server` at all behaves as before.
 
 `agnes://connect?server=<origin>` (declared in `Info.plist`) proposes a
 sign-in. The whole outer URL is validated (scheme, host `connect`, no path,
 exactly one `server` item, no fragment or credentials, then the origin by the
-rules above) and the app always shows a confirmation. With no configured
-instance it offers to sign in; for the configured instance, signed in, it only
-brings the window forward; signed out, it offers to sign in; for a different
-instance it names the CLI profile, the current account and instance and the
-proposed one, re-reads `auth status` when confirmed (a changed answer is shown
-again instead of acted on) and runs
-`agnes auth login --profile <profile> --server <origin> --replace`. The CLI
-writes the new server and token only after a successful sign-in, so a cancel or
-a failure keeps the old sign-in. Links arriving while a sign-in runs are
-ignored. The link never carries a code or token and is not an authorization
-callback.
+rules above) and the app always shows a confirmation. It re-reads
+`agnes profile list --json` and `auth status` first, and decides against the
+active Server:
+
+| The link names | The app offers |
+|---|---|
+| no server configured on the active profile | Sign in, on the active profile |
+| the active Server, signed in | nothing; it only brings the window forward |
+| the active Server, signed out | Sign in |
+| a Server another profile is signed in to | Switch to it; nothing is signed in or out |
+| a Server another profile has, signed out | Sign in on that profile, then switch to it |
+| a Server no profile has | Add it: a new profile named after the host, signed in, then made active |
+
+No case replaces the sign-in of an existing profile, so the other Servers stay
+signed in. When confirmed, the decision is made again and a changed answer is
+shown instead of acted on. Links arriving while a sign-in runs are ignored. The
+link never carries a code or token and is not an authorization callback. A CLI
+without `agnes profile list` keeps the earlier single-server behaviour: for a
+different instance it names the CLI profile, the current account and instance
+and runs `agnes --profile <profile> auth login --server <origin> --replace`.
+
+### Several servers
+
+The app can be signed in to several Servers at once and shows one at a time.
+Each Server is one Agnes CLI profile (`agnes profile list --json`); the CLI
+stays the only writer of credentials. The rail's brand row is the server menu:
+every profile with a server (host, email, a check on the active one and, with
+more than one Server, its Needs you count from
+`GET /api/notifications/unread-count`), then Add server… and Sign out of
+<host>. A profile whose sign-in is missing, belongs to another server, or was
+answered 401 by a REST call shows Sign in again instead.
+
+- **Active profile.** The app keeps its own choice in its defaults
+  (`agnesActiveProfile`) and never changes the CLI's default profile. On first
+  launch it adopts the profile the CLI itself resolves (`active` in
+  `agnes profile list`); a stored profile that no longer exists (removed with
+  `agnes profile remove` in a terminal) falls back the same way and is
+  replaced at the next refresh.
+- **Every command is bound.** `AgnesCLIClient` prefixes every command with
+  `--profile <active profile>` (a global option the CLI strips before
+  dispatch), read when the command starts: `agnes --profile work whoami --json`.
+  `agnes --version` and `agnes profile list --json` run unbound. A sign-in runs
+  `agnes --profile <name> auth login --server <origin>` for the profile it signs
+  in, sign-out `agnes --profile <active> auth logout --json`. The chat child is
+  spawned as `agnes --profile <active> chat … --jsonl` and keeps that profile
+  for its whole life.
+- **Switching.** Choosing a Server binds the new profile, drops the account
+  state and announces a workspace change at once, synchronously, so every
+  cache is invalidated, the chat child of the old Server is shut down and any
+  result still arriving from it is dropped by the existing workspace fences;
+  then `whoami` runs for the new Server and the usual sign-in sweep reloads
+  every page. The window subtitle and the brand row name the active Server.
+- **Add server.** Asks for the address (the same validation as above), reuses
+  a profile that already has that Server, reuses the active profile when it has
+  no server yet, or derives a new profile name from the host
+  (`agnes.example.com` becomes `agnes-example-com`, `-2` and on when that name is
+  taken, valid by the CLI's own name rule), runs the browser sign-in with a
+  Cancel, and makes it active only after it succeeded.
+- **REST reading surfaces.** `Sources/AgnesCore/Remote` holds the
+  platform-neutral REST client the new reading surfaces use: `AgnesAccount`
+  (profile, origin, email), `AgnesProfileTokenReader`, which reads that
+  profile's `token.json` fresh for every request (`$AGNES_CONFIG_DIR` or
+  `~/.config/agnes`, `profiles/<name>/` for a profile other than `default`) and
+  refuses it when its `server` is not the profile's origin, and
+  `AgnesRESTClient`: bearer auth, `X-Agnes-Client: macos`, a cookie-less
+  ephemeral session, the token dropped on a cross-origin redirect, typed errors
+  (not signed in, unauthorized, forbidden, not found, conflict, server,
+  offline, too large, decoding) and the artifact, Space, cover, embed code and
+  comment endpoints with lenient JSON models. The token is never logged, never
+  put in a URL and never given to page JavaScript.
 
 ## CLI contract
 
@@ -188,6 +248,7 @@ shell. Read operations use JSON so the native UI can render their data:
 
 ```text
 agnes --version
+agnes profile list --json
 agnes whoami --json
 agnes status --json
 agnes auth status --json | agnes auth login | agnes auth logout --json
@@ -748,7 +809,8 @@ runs its own timer. A refresh fires for one of four reasons:
   only — re-authenticating as the *same* account on the *same* instance
   keeps the same key and is therefore NOT an invalidation on its own,
   despite `AccountIdentity.credential` sitting right next to the
-  `workspaceKey` computed property in that file.
+  `workspaceKey` computed property in that file. Switching Servers is
+  always a workspace change, announced before the new Server answers.
 
 The currently open Chat conversation is reconciled against every refresh
 regardless of which destination is on screen, so a rename or delete made on

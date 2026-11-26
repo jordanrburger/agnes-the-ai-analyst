@@ -13,7 +13,8 @@
           "whoami",
           "auth status",
           "auth login",
-          "auth logout"
+          "auth logout",
+          "profile list"
         ],
         "paths": [
           "cli/client.py",
@@ -35,7 +36,7 @@
           "can_artifacts"
         ]
       },
-      "evidence": "clients/macos/README.md: CLI contract, Capabilities, Minimum CLI version"
+      "evidence": "clients/macos/README.md: CLI contract, Several servers, Capabilities, Minimum CLI version"
     },
     {
       "id": "auth.sign_in_pages",
