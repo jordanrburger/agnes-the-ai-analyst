@@ -42,7 +42,9 @@ export const DataFileDialog = ({
       if (!result) return
       if (register && !result.table_name) {
         toast.warning(
-          `File uploaded, but it could not be set up for querying. It's still attached, so ${brand} can read it in this chat, or save it as CSV and try again.`,
+          result.delivery_warning
+            ? 'File uploaded, but it could not be set up for querying. Save it as CSV and try again.'
+            : `File uploaded, but it could not be set up for querying. It's still attached, so ${brand} can read it in this chat, or save it as CSV and try again.`,
           {
             timeout: 9000,
           },
