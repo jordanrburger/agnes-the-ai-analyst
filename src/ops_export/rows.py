@@ -35,7 +35,6 @@ INSTANCE_TABLES = (
     "search_index",
     "change_events_daily",
     "change_events_recent",
-    "brain_pages_audit_daily",
     STATUS_TABLE,
 )
 

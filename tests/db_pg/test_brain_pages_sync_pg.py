@@ -1195,9 +1195,10 @@ def test_space_is_trashed_when_its_reach_has_no_page(world):
 
 
 def test_reset_trashes_not_purges_and_forgets(world):
-    from datetime import UTC, datetime
+    import sqlalchemy as sa
 
     from src.brain_pages.sync import run_sync_job
+    from src.db_pg import get_engine
     from src.repositories import artifacts_repo, brain_pages_repo
 
     _sync(world.extractor)
@@ -1219,7 +1220,8 @@ def test_reset_trashes_not_purges_and_forgets(world):
     result = run_sync_job({"reset": True})
     assert result["reset"] is True and result["trashed"] == len(owned)
     assert result["forgotten"]["brain_topics"] >= 3
-    assert [row["runs"] for row in brain_pages_repo().audit_daily(datetime(2000, 1, 1, tzinfo=UTC))] == [1]
+    with get_engine().connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM brain_audit_runs")).scalar() == 1
     assert all(_status(a) == "trashed" for a in owned)
     assert artifacts_repo().owned_by([_brain_actor()["id"]]) == []
     assert brain_pages_repo().topics() == [] and brain_pages_repo().areas() == []

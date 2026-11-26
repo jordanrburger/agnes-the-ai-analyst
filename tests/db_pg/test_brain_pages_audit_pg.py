@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -48,7 +47,10 @@ def _repo():
 
 
 def test_audit_stores_findings_and_run_error_rate(world):
+    import sqlalchemy as sa
+
     from src.brain_pages.audit import audit
+    from src.db_pg import get_engine
 
     _sync(world.extractor)
     result = audit(limit=2, extractor=FakeAuditor(flag_first=True))
@@ -58,8 +60,9 @@ def test_audit_stores_findings_and_run_error_rate(world):
     assert len(open_findings) == 1
     (rows,) = open_findings.values()
     assert rows[0]["findings"]["unsupported"] and rows[0]["revision"] >= 1
-    (day,) = _repo().audit_daily(datetime.now(UTC) - timedelta(days=1))
-    assert (day["runs"], day["pages_audited"], day["pages_with_findings"], day["error_rate"]) == (1, 2, 1, 0.5)
+    with get_engine().connect() as conn:
+        run = conn.execute(sa.text("SELECT pages, pages_with_findings, error_rate FROM brain_audit_runs")).one()
+    assert (run.pages, run.pages_with_findings, run.error_rate) == (2, 1, 0.5)
 
 
 def test_page_with_findings_rewritten_next_sync_and_resolved(world):

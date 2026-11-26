@@ -33,14 +33,6 @@ _audit_runs = cast(sa.Table, BrainAuditRun.__table__)
 _page_audits = cast(sa.Table, BrainPageAudit.__table__)
 _artifacts = cast(sa.Table, Artifact.__table__)
 _RUN_COUNTS = ("pages", "pages_with_findings", "claims", "unsupported", "dropped", "blended", "failed")
-_DAILY_SUMS = (
-    ("pages_audited", "pages"),
-    ("pages_with_findings", "pages_with_findings"),
-    ("claims", "claims"),
-    ("unsupported", "unsupported"),
-    ("dropped", "dropped"),
-    ("blended", "blended"),
-)
 TRASHED = "trashed"
 FALLBACK_LAYOUT = "fallback"
 
@@ -586,27 +578,6 @@ class BrainPagesPgRepository:
         )
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).rowcount or 0)
-
-    def audit_daily(self, since: datetime) -> list[dict[str, Any]]:
-        day = sa.cast(sa.func.timezone("UTC", _audit_runs.c.started_at), sa.Date).label("day")
-        query = (
-            sa.select(
-                day,
-                sa.func.count().label("runs"),
-                *(sa.func.coalesce(sa.func.sum(_audit_runs.c[col]), 0).label(name) for name, col in _DAILY_SUMS),
-            )
-            .where(_audit_runs.c.finished_at.is_not(None), _audit_runs.c.started_at >= since)
-            .group_by(day)
-            .order_by(day)
-        )
-        with self._engine.connect() as conn:
-            rows = [dict(r) for r in conn.execute(query).mappings().all()]
-        for row in rows:
-            for name, _ in _DAILY_SUMS:
-                row[name] = int(row[name])
-            row["runs"] = int(row["runs"])
-            row["error_rate"] = error_rate(row["pages_audited"], row["pages_with_findings"])
-        return rows
 
     def forget_all(self) -> dict[str, int]:
         tables = [

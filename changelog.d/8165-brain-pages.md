@@ -24,8 +24,8 @@
   hits of `knowledge_search` carry `page_url`.
 - **Check by a stronger model, on demand.** The `brain-pages-audit` job (not scheduled; run it with
   `agnes admin jobs enqueue brain-pages-audit`) re-reads a sample of pages against their memory
-  with the instance's Opus model, rewrites pages with problems and exports the error rate as
-  `brain_pages_audit_daily`. Pages are written and checked by the model in the new live setting
+  with the instance's Opus model, rewrites pages with problems and records the error rate per run.
+  Pages are written and checked by the model in the new live setting
   `corporate_memory_v2.brain_pages_model` (blank: the standard Sonnet).
 - **Rebuild payload.** `agnes admin jobs enqueue brain-pages-sync --payload '{"reset": true}'` trashes every Brain
   artifact and forgets Brain state (the audit run history stays) so the next sync rebuilds all pages. An instance

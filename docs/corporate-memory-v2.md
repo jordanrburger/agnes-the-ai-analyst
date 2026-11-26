@@ -2367,9 +2367,8 @@ checks, as today.
 a sample of published pages, least recently audited first and never fallback pages, against
 the items at the revisions each page was written from, with the instance's Opus model
 (purpose `brain_pages_audit`). It stores findings (unsupported sentences, dropped facts,
-blended disagreements, repeated facts) and per run the counts and the error rate, exported
-as `brain_pages_audit_daily` in the ops export. A page with findings is rewritten by the next
-sync with the findings given to the writer as problems to fix.
+blended disagreements, repeated facts) and per run the counts and the error rate. A page with
+findings is rewritten by the next sync with the findings given to the writer as problems to fix.
 
 ### Jobs
 
