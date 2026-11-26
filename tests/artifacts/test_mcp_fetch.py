@@ -12,6 +12,7 @@ import pytest
 
 from app.api.mcp_policy import CallerAuthority
 from app.services.passthrough_call import Attribution, PassthroughContext, PassthroughOutcome
+from connectors.mcp.client import ToolCallResult
 from src.artifacts.mcp_fetch import (
     FetchLimits,
     fetch_digest,
@@ -20,6 +21,7 @@ from src.artifacts.mcp_fetch import (
     resolved_args_digest,
     run_fetches,
 )
+from src.artifacts.run_dispatch import SharedDispatch
 
 RUN_DATE = date(2026, 3, 1)
 COLUMNS = [
@@ -1305,3 +1307,99 @@ def test_a_result_names_the_declared_columns_whose_path_was_in_any_row():
     rows.append({"id": 3, "user": {"login": None}})
     result = _run([_fetch()], Upstream(_ok({"items": rows}))).fetches["issues"]
     assert (result.rows[2], result.present_columns) == ((3, None), {"id", "login"})
+
+
+CRM = {"id": "src-crm"}
+
+
+def _client(release: threading.Event | None = None, fail_first: bool = False):
+    calls: list[tuple] = []
+    lock = threading.Lock()
+
+    async def forward(source, tool_name, arguments=None, **kwargs):
+        with lock:
+            calls.append((tool_name, arguments, kwargs.get("caller_user_id")))
+            failing = fail_first and len(calls) == 1
+        if release is not None:
+            await asyncio.to_thread(release.wait, 5)
+        if failing:
+            raise ConnectionError("upstream reset")
+        return ToolCallResult(text="{}", data={"items": [{"id": 1}], "args": arguments}, is_error=False)
+
+    return forward, calls
+
+
+def _send(dispatch, forward, arguments, user="u1"):
+    return dispatch.forwarding(forward)(
+        CRM, "crm_query", arguments=arguments, caller_user_id=user, reader_credential_only=True, max_text_bytes=100
+    )
+
+
+def test_an_identical_call_of_one_run_reaches_the_upstream_once():
+    forward, calls = _client()
+    dispatch = SharedDispatch()
+
+    async def scenario():
+        return [await _send(dispatch, forward, args) for args in ({"page": 1}, {"page": 1}, {"page": 2})]
+
+    first, again, other = asyncio.run(scenario())
+    assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}]
+    assert again.data == first.data and again.data is not first.data
+    assert other.data["args"] == {"page": 2}
+
+
+def test_another_reader_or_another_run_never_shares_a_call():
+    forward, calls = _client()
+    dispatch = SharedDispatch()
+
+    async def scenario():
+        await _send(dispatch, forward, {"page": 1}, user="u1")
+        await _send(dispatch, forward, {"page": 1}, user="u2")
+        await _send(SharedDispatch(), forward, {"page": 1}, user="u1")
+
+    asyncio.run(scenario())
+    assert [call[2] for call in calls] == ["u1", "u2", "u1"]
+
+
+def test_a_concurrent_identical_call_joins_the_one_in_flight():
+    release = threading.Event()
+    forward, calls = _client(release)
+    dispatch = SharedDispatch()
+
+    async def scenario():
+        leader = asyncio.create_task(_send(dispatch, forward, {"page": 1}))
+        joiner = asyncio.create_task(_send(dispatch, forward, {"page": 1}))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        pending = (leader.done(), joiner.done(), len(calls))
+        release.set()
+        return pending, await asyncio.gather(leader, joiner)
+
+    pending, (first, second) = asyncio.run(scenario())
+    assert pending == (False, False, 1)
+    assert len(calls) == 1 and first.data == second.data
+
+
+def test_entries_on_their_own_threads_share_one_call_and_a_failure_is_not_shared():
+    release = threading.Event()
+    forward, calls = _client(release, fail_first=True)
+    dispatch = SharedDispatch()
+    outcomes: list = []
+
+    def entry():
+        try:
+            outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
+        except ConnectionError as exc:
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=entry) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    release.set()
+    for thread in threads:
+        thread.join(10)
+    assert len(calls) == 2
+    assert sum(isinstance(outcome, ConnectionError) for outcome in outcomes) == 1
+    assert [outcome for outcome in outcomes if isinstance(outcome, dict)] == [
+        {"items": [{"id": 1}], "args": {"page": 1}}
+    ] * 3

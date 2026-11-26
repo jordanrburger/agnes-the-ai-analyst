@@ -727,9 +727,12 @@ async def _default_call(
     *,
     before_dispatch: Callable[[], Any] | None = None,
 ) -> Any:
-    from app.services.passthrough_call import call_passthrough
+    from app.services import passthrough_call
+    from src.artifacts import run_dispatch
 
-    return await call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch)
+    sharing = run_dispatch.active()
+    forward = {"call": sharing.forwarding(passthrough_call.call_tool_async)} if sharing is not None else {}
+    return await passthrough_call.call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch, **forward)
 
 
 def _default_context(principal: Any, attribution: Any) -> Any:

@@ -700,3 +700,24 @@ def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, 
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
     assert live.refresh_viewer(pub, viewer=VIEWER)["refreshed"] is True
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [["new"]]
+
+
+def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
+    svc, repos, live, joined, upstream, monkeypatch
+):
+    from src.artifacts import mcp_fetch, run_dispatch
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    seen: list = []
+
+    async def call(*args, **kwargs):
+        seen.append(run_dispatch.active())
+        return await upstream.call(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_fetch, "_default_call", call)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    live.refresh_viewer(pub, viewer=OTHER)
+    assert len(seen) == 4 and None not in seen
+    assert seen[0] is seen[1] and seen[2] is seen[3] and seen[0] is not seen[2]
+    assert run_dispatch.active() is None
