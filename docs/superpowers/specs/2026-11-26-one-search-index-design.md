@@ -58,13 +58,13 @@ No access list is copied onto documents. Every kind supplies a SQL subselect of 
 
 The contract needs one more member than today: "reaches nothing", so a reader with no grants fails closed without running the query.
 
-The isolation test comes first (step 3): for every kind, user A never sees a row that only user B may see, including through the vector path and the word path, and a reader with an empty scope gets nothing.
+The isolation test comes first (step 2 of Delivery): for every kind, user A never sees a row that only user B may see, including through the vector path and the word path, and a reader with an empty scope gets nothing.
 
 ### Indexes
 
 * One partial HNSW per model over `embedding::halfvec(dims)`, `WHERE model = '<key>'`. At most two exist during a model change. Nothing is an index per kind.
 * `kind` and access stay SQL predicates. Measured on a scratch copy: a very selective predicate makes the planner skip HNSW for the btree plus an exact sort (exact result); a medium one stays on HNSW. pgvector applies filters after the index scan, so the widening and the exact fallback that artifact search already has stay.
-* HNSW is not needed for steps 3 and 4. Reads are unchanged until step 5, so the large index is built last, once, on real data (see Risks).
+* HNSW is not needed for steps 2 to 4 of Delivery. Reads are unchanged until step 5, so the large index is built last, once, on real data (see Risks).
 
 ### Adapters
 
@@ -105,7 +105,7 @@ Extrapolated to 18 M rows by size: `vector` about 236 GB for table plus index, `
 ## Risks and open points
 
 * Build at 18 M: the graph must fit in `maintenance_work_mem` to build in reasonable time (pgvector documents this); that is about the index size, 50 GB for 18 M `halfvec`. The build runs once, on the machine that holds the data, and the setting is raised for that one session only.
-* Recall and the HNSW parameters (`m`, `ef_construction`, `ef_search`) are not known at real scale. They are measured on a copy of real data at step 4, before any read is switched. The two instances checked (a lab instance and an R&D instance) hold about 33 k and 19 k real vectors.
+* Recall and the HNSW parameters (`m`, `ef_construction`, `ef_search`) are not known at real scale. They are measured on a copy of real data at step 4 of Delivery, before any read is switched. The two instances checked (a lab instance and an R&D instance) hold about 33 k and 19 k real vectors.
 * Binary quantization (an expression index on `binary_quantize(embedding)::bit(n)` with a re-rank by the stored vector) is the documented way to shrink the index further. It needs no schema change and is added only if the build or the memory is a problem; its recall cost is measured then.
 * Alternative index extensions (StreamingDiskANN, RaBitQ based) sit on the same table, so choosing pgvector now does not lock the data. They are not evaluated here.
 * A separate vector service is rejected: one process, no extra datastore (`docs/architecture.md`), and the on-prem parity rule.
