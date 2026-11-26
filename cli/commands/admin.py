@@ -61,6 +61,7 @@ from cli.commands.admin_teams import admin_teams_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
+from cli.commands.admin_daily_budget import admin_daily_budget_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.agent_connection import access_request_app
@@ -194,10 +195,11 @@ admin_app.add_typer(
     help="Configure and test product-event reporting.",
     rich_help_panel=_SECTION_MONITORING,
 )
+admin_user_app.add_typer(admin_daily_budget_app, name="daily-budget")
 admin_app.add_typer(
     admin_user_app,
     name="user",
-    help="Inspect or erase one user's personal memory or Personal Knowledge Repository.",
+    help="One person's memory, Personal Knowledge Repository or daily AI budget.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(

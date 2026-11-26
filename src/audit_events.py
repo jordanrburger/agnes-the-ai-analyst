@@ -6327,6 +6327,21 @@ CATALOG: dict[str, AuditEvent] = {
         "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
         "reason class, never the arguments.",
     ),
+    "admin.user_daily_budget_read": AuditEvent(
+        "admin.user_daily_budget_read",
+        "read",
+        "An admin read one person's daily AI budget, today's top-up and what they spent today.",
+    ),
+    "user.daily_budget_topup.set": AuditEvent(
+        "user.daily_budget_topup.set",
+        "mutation",
+        "An admin gave one person extra AI budget for the rest of the current UTC day.",
+    ),
+    "user.daily_budget_topup.remove": AuditEvent(
+        "user.daily_budget_topup.remove",
+        "mutation",
+        "An admin removed the extra AI budget given to one person for the current UTC day.",
+    ),
 }
 
 

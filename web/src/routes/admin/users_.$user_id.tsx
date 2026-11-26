@@ -5,6 +5,7 @@ import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   DetailPage,
+  formatUsd,
   type DetailSection,
   type OverflowMenuItem,
 } from '../../patterns'
@@ -17,6 +18,7 @@ import type { AdminUser, LinkResult } from '../../features/admin-users/types'
 import { adminUserDetailApi } from '../../features/admin-user-detail/api'
 import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
 import { RenameDialog } from '../../features/admin-user-detail/RenameDialog'
+import { TopupDialog } from '../../features/admin-user-detail/TopupDialog'
 import {
   UserNotes,
   displayName,
@@ -40,6 +42,7 @@ type Confirm =
   | { kind: 'reset' }
   | { kind: 'remove-group'; membership: Membership }
   | { kind: 'revoke'; token: UserToken }
+  | { kind: 'clear-topup' }
 
 function AdminUserDetailRoute() {
   const { user_id } = Route.useParams()
@@ -56,6 +59,7 @@ function AdminUserDetailRoute() {
   const endsAccount = confirm?.kind === 'deactivate' || confirm?.kind === 'delete'
   const boundApps = useBoundApps(accounts.boundApps, endsAccount ? user_id : null)
   const [renaming, setRenaming] = useState(false)
+  const [toppingUp, setToppingUp] = useState(false)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)
   const [activityOffset, setActivityOffset] = useState(0)
@@ -78,6 +82,10 @@ function AdminUserDetailRoute() {
   })
   const packages = useQuery({ queryKey: ['admin-access-packages'], queryFn: client.allPackages })
   const tokens = useQuery({ queryKey: [...key, 'tokens'], queryFn: () => client.tokens(user_id) })
+  const budget = useQuery({
+    queryKey: [...key, 'daily-budget'],
+    queryFn: () => client.dailyBudget(user_id),
+  })
   const sessions = useQuery({
     queryKey: [...key, 'sessions', sessionsOffset],
     queryFn: () => client.sessions(user_id, sessionsOffset),
@@ -202,12 +210,36 @@ function AdminUserDetailRoute() {
     onError: failed,
   })
 
+  const setTopup = useMutation({
+    mutationFn: ({ amount, reason }: { amount: number; reason: string | null }) =>
+      client.setTopup(user_id, amount, reason),
+    onSuccess: (next) => {
+      toast(`${name} has ${formatUsd(next.effective_cap_usd)} for today`, 'success')
+      setToppingUp(false)
+      queryClient.setQueryData([...key, 'daily-budget'], next)
+    },
+  })
+
+  const clearTopup = useMutation({
+    mutationFn: () => client.clearTopup(user_id),
+    onSuccess: () => {
+      toast(
+        `Extra budget removed; ${name} has ${formatUsd(budget.data?.daily_cap_usd ?? 0)} for today`,
+        'success',
+      )
+      setConfirm(null)
+      return queryClient.invalidateQueries({ queryKey: [...key, 'daily-budget'] })
+    },
+    onError: failed,
+  })
+
   const confirmBusy =
     setActive.isPending ||
     remove.isPending ||
     resetPassword.isPending ||
     removeGroup.isPending ||
-    revoke.isPending
+    revoke.isPending ||
+    clearTopup.isPending
 
   const viewAs = useMutation({
     mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}#library`),
@@ -303,6 +335,14 @@ function AdminUserDetailRoute() {
               busy: revoke.isPending,
               onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
             },
+            budget: {
+              budget,
+              busy: setTopup.isPending || clearTopup.isPending,
+              onEdit: () => {
+                setTopup.reset()
+                setToppingUp(true)
+              },
+            },
             sessions: { page: sessions, offset: sessionsOffset, onOffset: setSessionsOffset },
             activity: { page: activity, offset: activityOffset, onOffset: setActivityOffset },
           }),
@@ -335,6 +375,19 @@ function AdminUserDetailRoute() {
           onSubmit={(value) => rename.mutate(value)}
         />
       )}
+      <TopupDialog
+        name={name}
+        budget={budget.data}
+        open={toppingUp}
+        busy={setTopup.isPending}
+        error={setTopup.error ? refusalText(setTopup.error) : undefined}
+        onCancel={() => setToppingUp(false)}
+        onRemove={() => {
+          setToppingUp(false)
+          setConfirm({ kind: 'clear-topup' })
+        }}
+        onSubmit={(amount, reason) => setTopup.mutate({ amount, reason })}
+      />
       {confirmOwned.dialog}
       <LinkDialog result={link} onClose={() => setLink(null)} />
       <ConfirmAction
@@ -350,7 +403,9 @@ function AdminUserDetailRoute() {
                   ? `Remove from ${confirm.membership.group_display_name || confirm.membership.group_name}?`
                   : confirm?.kind === 'revoke'
                     ? `Revoke ${confirm.token.name}?`
-                    : ''
+                    : confirm?.kind === 'clear-topup'
+                      ? `Remove today's extra budget for ${name}?`
+                      : ''
         }
         body={
           confirm?.kind === 'deactivate'
@@ -363,7 +418,9 @@ function AdminUserDetailRoute() {
                   ? `${name} loses everything that ${confirm.membership.group_display_name || confirm.membership.group_name} grants.`
                   : confirm?.kind === 'revoke'
                     ? 'Anything signing in with this token stops working right away.'
-                    : ''
+                    : confirm?.kind === 'clear-topup'
+                      ? `Their budget for the rest of today goes back to ${formatUsd(budget.data?.daily_cap_usd ?? 0)}. If they have spent more, their next message is refused.`
+                      : ''
         }
         confirmLabel={
           confirm?.kind === 'deactivate'
@@ -374,7 +431,9 @@ function AdminUserDetailRoute() {
                 ? 'Create reset link'
                 : confirm?.kind === 'remove-group'
                   ? 'Remove'
-                  : 'Revoke'
+                  : confirm?.kind === 'clear-topup'
+                    ? 'Remove extra budget'
+                    : 'Revoke'
         }
         busyLabel="Working…"
         busy={confirmBusy}
@@ -387,6 +446,7 @@ function AdminUserDetailRoute() {
           else if (confirm?.kind === 'reset') resetPassword.mutate()
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
+          else if (confirm?.kind === 'clear-topup') clearTopup.mutate()
         }}
       >
         {endsAccount && (
