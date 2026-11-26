@@ -308,9 +308,13 @@ def reset() -> dict:
     return {"reset": True, "trashed": out.trashed, "failed": 0, "forgotten": forgotten}
 
 
+def is_reset_payload(payload: Any) -> bool:
+    return isinstance(payload, dict) and payload.get("reset") is True
+
+
 def run_sync_job(payload: dict) -> dict:
     payload = payload or {}
-    if payload.get("reset") is True:
+    if is_reset_payload(payload):
         return reset()
     if payload.get("revert_restructure"):
         return revert_restructure(str(payload["revert_restructure"]))
