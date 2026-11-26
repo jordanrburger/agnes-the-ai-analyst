@@ -79,3 +79,14 @@ export function askAvailability({
       }
   }
 }
+
+const FOLLOW_UPS: readonly string[] = [
+  'What is driving that?',
+  'Break that down by entity',
+  'What should I do about it?',
+  'How does that compare to last period?',
+]
+
+export function followUpSuggestion(answered: number): string {
+  return FOLLOW_UPS[Math.max(0, answered - 1) % FOLLOW_UPS.length] ?? FOLLOW_UPS[0]!
+}

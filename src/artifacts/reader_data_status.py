@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from src.artifacts.missing_columns import qualified
+
 READER_SELF = "self"
 READER_VIEW_AS = "view_as"
 READER_NON_INTERACTIVE = "non_interactive"
@@ -51,12 +53,17 @@ def summarise(manifest: dict) -> dict[str, Any]:
     truncated = incomplete = stale = False
     last_error: dict[str, Any] | None = None
     refusals: list[dict[str, Any]] = []
+    missing: list[dict[str, Any]] = []
     for query in manifest.get("queries") or []:
         refusal = query.get("refusal") if isinstance(query.get("refusal"), dict) else None
         if query.get("complete") is False and refusal is None:
             incomplete = True
         if query.get("stale"):
             stale = True
+        missing.extend(
+            {"query": _text(query.get("name")), "column": _text(column)}
+            for column in qualified(query.get("missing_columns"))
+        )
         if refusal is not None and refusal.get("kind"):
             refusals.append(
                 {
@@ -93,6 +100,7 @@ def summarise(manifest: dict) -> dict[str, Any]:
         "stale": stale,
         "last_error": last_error,
         "refusals": refusals,
+        "missing_columns": missing,
     }
 
 
@@ -164,7 +172,9 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
         viewer = caller.person if own and hold is None else None
     else:
         viewer = caller.person if own else None
-    manifest = live.manifest_for(reader_pub, viewer=viewer)
+    from src.artifacts.data_approvals import open_manifest
+
+    manifest = open_manifest(reader_pub, reader, live.manifest_for(reader_pub, viewer=viewer))
     per_reader = mode == "shared" or (own and hold is None)
     may_refresh = own and hold is None
     out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None

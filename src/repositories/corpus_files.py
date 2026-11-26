@@ -18,10 +18,10 @@ import duckdb
 from src.source_anchors import not_anchor_sql
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 
-def _readable_ids(scope: ReadScope | None) -> frozenset[str] | None:
+def _readable_ids(scope: RetrievalScope | None) -> frozenset[str] | None:
     return None if scope is None else scope.accessible_collection_ids
 
 
@@ -186,7 +186,7 @@ class CorpusFilesRepository:
         q: str | None = None,
         status: str | None = None,
         order: str = "oldest",
-        scope: ReadScope | None = None,
+        scope: RetrievalScope | None = None,
         folder: str | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
@@ -217,7 +217,7 @@ class CorpusFilesRepository:
         *,
         q: str | None = None,
         status: str | None = None,
-        scope: ReadScope | None = None,
+        scope: RetrievalScope | None = None,
         folder: str | None = None,
     ) -> int:
         """Row count for ``list_for_corpus`` under the same ``q``/``status``
@@ -230,7 +230,7 @@ class CorpusFilesRepository:
         return int(row[0]) if row else 0
 
     def subfolders(
-        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
+        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: RetrievalScope | None = None
     ) -> list[dict[str, Any]]:
         readable = _readable_ids(scope)
         if readable is not None and corpus_id not in readable:
@@ -249,7 +249,7 @@ class CorpusFilesRepository:
             for name, n, updated in rows
         ]
 
-    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: RetrievalScope) -> int:
         row = self.conn.execute(
             "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
             "WHERE corpus_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' LIMIT ?) AS under_folder",
@@ -272,7 +272,7 @@ class CorpusFilesRepository:
         ).fetchone()
         return int(row[0]) if row else 0
 
-    def count_by_corpus(self, scope: ReadScope | None = None) -> dict[str, int]:
+    def count_by_corpus(self, scope: RetrievalScope | None = None) -> dict[str, int]:
         """``corpus_id -> file count`` for every corpus that has files, in ONE
         query.
 
@@ -291,7 +291,7 @@ class CorpusFilesRepository:
         return {r[0]: int(r[1]) for r in rows if readable is None or r[0] in readable}
 
     def list_for_corpora(
-        self, corpus_ids: list[str], *, scope: ReadScope | None = None
+        self, corpus_ids: list[str], *, scope: RetrievalScope | None = None
     ) -> dict[str, list[dict[str, Any]]]:
         readable = _readable_ids(scope)
         ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
@@ -309,7 +309,9 @@ class CorpusFilesRepository:
             out[str(row["corpus_id"])].append(row)
         return out
 
-    def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
+    def search_across_corpora(
+        self, q: str, *, limit: int = 50, scope: RetrievalScope | None = None
+    ) -> list[dict[str, Any]]:
         """Files across EVERY corpus whose filename or path matches ``q``.
 
         The bounded, on-demand counterpart to the admin ``/access`` overview
@@ -348,7 +350,7 @@ class CorpusFilesRepository:
 
     def match_filenames(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         needles: list[str],
         *,
         extra_file_ids: list[str] | None = None,

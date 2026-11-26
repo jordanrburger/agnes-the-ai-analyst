@@ -38,6 +38,35 @@ describe('parseView', () => {
     expect(parsed?.dropped).toBe(2)
   })
 
+  it('leaves out a block with nothing in it without calling it broken', () => {
+    const parsed = parseView(
+      view([
+        { type: 'chart', kind: 'bar', x: 'day', series: ['orders'], data: [] },
+        { type: 'checklist', items: [] },
+        { type: 'note', text: 'Nothing matched last week.' },
+      ]),
+    )
+    expect(parsed?.view.blocks).toEqual([{ type: 'note', text: 'Nothing matched last week.' }])
+    expect(parsed?.dropped).toBe(0)
+    const allEmpty = parseView(
+      view([{ type: 'chart', kind: 'bar', x: 'day', series: ['orders'], data: [] }]),
+    )
+    expect(allEmpty?.view.blocks).toHaveLength(1)
+    expect(allEmpty?.view.blocks[0]?.type).toBe('note')
+    expect(parseView(view([{ type: 'list', items: [] }]))?.view.blocks[0]?.type).toBe('list')
+    const nested = parseView(
+      view([
+        {
+          type: 'section',
+          title: 'Trend',
+          blocks: [{ type: 'chart', kind: 'bar', x: 'day', series: ['n'], data: [] }],
+        },
+      ]),
+    )
+    expect(nested?.dropped).toBe(0)
+    expect(nested?.view.blocks[0]?.type).toBe('note')
+  })
+
   it('refuses unsafe links and javascript urls', () => {
     const parsed = parseView(
       view([

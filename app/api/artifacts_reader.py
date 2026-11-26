@@ -64,7 +64,7 @@ from fastapi.routing import APIRoute
 from starlette.datastructures import QueryParams
 from starlette.requests import HTTPConnection
 
-from app.artifacts import embed_support, pages, version_watch, viewer_links
+from app.artifacts import app_links, embed_support, pages, version_watch, viewer_links
 from app.artifacts.access import artifacts_enabled, person_label
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
@@ -1687,7 +1687,7 @@ def _route_catalogue() -> list[dict]:
         if not isinstance(route, APIRoute):
             continue
         path = route.path[len(INTERNAL_PREFIX) :] or "/"
-        if path.startswith("/_"):
+        if path.startswith("/_") or path == app_links.ASSOCIATION_PATH:
             continue  # internal plumbing: /_handoff, /_static
         out.append(
             {
@@ -1790,6 +1790,17 @@ def favicon() -> Response:
     response = FileResponse(path, media_type=media_type)
     apply_static_headers(response)
     response.headers["cache-control"] = "public, max-age=300"
+    return response
+
+
+@router.get(app_links.ASSOCIATION_PATH, dependencies=[Depends(_require_host_scope)])
+def apple_app_site_association() -> Response:
+    payload = app_links.association()
+    if payload is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    response = JSONResponse(payload)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = app_links.CACHE_CONTROL
     return response
 
 
@@ -2163,6 +2174,7 @@ def _menu_tail(
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
     context_query = pages.space_context_query(space_parent) if space_parent else {}
+    nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
     if manage_url:
         manage_query = {**context_query, **({"page": str(page["id"])} if page is not None else {})}
         if number is not None and not head:
@@ -2203,6 +2215,7 @@ def _menu_tail(
         hidden=hidden,
         manage_url=manage_url,
         sharing_url=sharing_url,
+        nearby_url=nearby_url,
         edit_url=edit_url,
         edit_label=edit_label,
         brand=get_instance_brand_short(),
@@ -2226,6 +2239,24 @@ def _menu_tail(
         else None,
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _nearby_url(ctx: ReaderContext, page: dict | None, context_query: dict) -> str | None:
+    from app.artifacts.access import at_least, effective_level
+    from app.switches import switch_value
+
+    if page is not None or ctx.actor is None or ctx.read_only or ctx.user is None:
+        return None
+    if not switch_value("better_search"):
+        return None
+    pub = ctx.artifact
+    if not at_least(effective_level(ctx.user, pub), "read"):
+        return None
+    origin = main_origin()
+    if not origin:
+        return None
+    query = urlencode({**context_query, "view": "connections"})
+    return f"{origin}/artifacts/{quote(str(pub['id']), safe='')}?{query}#pd-nearby"
 
 
 def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
@@ -5912,7 +5943,11 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     state — not even a row count — plus ``held`` with the reason the reader
     chrome shows."""
     hold = _viewer_hold(ctx)
-    manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    from src.artifacts.data_approvals import open_manifest
+
+    manifest = open_manifest(
+        ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    )
     if hold or ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
         # A public-snapshot reader reads; it never refreshes. Nor does a
         # view-as session on a shared snapshot (read-only by design), nor a
@@ -6018,7 +6053,11 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
     if ctx.user is not None and (ctx.artifact.get("data_mode") or "none") == "viewer":
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
+    from src.artifacts.data_approvals import result_closed
+
     snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
+    if snapshot is not None and result_closed(ctx.artifact, ctx.reader, name, snapshot.get("generation")):
+        snapshot = None
     if snapshot is None:
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
             raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
@@ -6062,8 +6101,10 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
         return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending
 
+    from src.artifacts.data_approvals import open_manifest
+
     if shared_refresh_pending(live, ctx.artifact) is not None:
-        manifest = live.manifest_for(ctx.artifact, viewer=ctx.user)
+        manifest = open_manifest(ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=ctx.user))
         return _data_json(
             {
                 "refreshed": False,
@@ -6178,7 +6219,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
         requested_by=ctx.user_id,
         http_request=request,
         raw_params=body.get("params"),
-        reader=ctx.user,
+        reader=ctx.reader,
     )
     log_safe(
         user_id=ctx.user_id,
@@ -6207,7 +6248,7 @@ def data_filtered_run_result(
         from src.artifacts.code_review import hold_error
 
         raise hold_error(hold)
-    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request, reader=ctx.user)
+    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request, reader=ctx.reader)
     return _data_json(
         {**payload, "result_url": _run_result_url(ctx, name, run_key)},
         status_code=202 if payload["status"] == "running" else 200,
@@ -6244,7 +6285,15 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
         item["error"] = message
         item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
         return item
-    if snapshot is None:
+    from app.artifacts.reader_auth import bound_reader
+    from src.artifacts.data_approvals import result_closed
+
+    if snapshot is None or result_closed(
+        artifact,
+        bound_reader(ctx.user, ctx.binding, view_as=ctx.read_only),
+        query.name,
+        snapshot.get("generation"),
+    ):
         return _pending_item(query, mode)
     item["verification"] = snapshot["verification"]
     item["error"] = snapshot.get("last_error")
@@ -6365,6 +6414,7 @@ def numbers(
     Needs a signed-in reader session: an anonymous caller, and the data
     token the document's own script holds, are refused. SQL and the tables it
     read are shown only to a reader who may read every one of those tables."""
+    from app.artifacts.reader_auth import bound_reader
     from app.instance_config import get_instance_brand_short, get_metric_governance_enabled
     from src.artifacts.audience import require_audience
 
@@ -6383,9 +6433,10 @@ def numbers(
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"
     if data_mode == "shared":
-        require_audience(artifact, reader=ctx.user)
+        reader = bound_reader(ctx.user, ctx.binding, view_as=ctx.read_only)
+        require_audience(artifact, reader=reader)
         if result:
-            items = [runs.numbers_item(artifact, result, ctx.user)]
+            items = [runs.numbers_item(artifact, result, ctx.user, disclosed_to=reader)]
         else:
             items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
     elif data_mode == "viewer":

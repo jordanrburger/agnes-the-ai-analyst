@@ -64,11 +64,7 @@ def _positive_setting(key: str, default: int) -> int:
     return max(1, value)
 
 
-def resolve_limits() -> tuple[int, int] | None:
-    from app.switches import switch_value
-
-    if not switch_value("extraction_facts_table_parts"):
-        return None
+def resolve_limits() -> tuple[int, int]:
     return (
         _positive_setting("table_part_rows", DEFAULT_TABLE_PART_ROWS),
         _positive_setting("table_part_chars", DEFAULT_TABLE_PART_CHARS),
@@ -261,8 +257,7 @@ def messages_of(works: Sequence[_Work]) -> dict[str, str]:
 def _empty_reply_guarded(work: _Work) -> bool:
     from connectors.sharepoint import facts_empty_reply
 
-    threshold = facts_empty_reply.min_chars()
-    return threshold is not None and work.sent_chars >= threshold
+    return work.sent_chars >= facts_empty_reply.min_chars()
 
 
 def _one_part(work: _Work, text: str, limits: tuple[int, int], reask: TableReask) -> _Work:

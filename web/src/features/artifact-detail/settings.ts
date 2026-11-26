@@ -79,14 +79,21 @@ export const readersValues = (artifact: ArtifactDetail, items: ReaderMenuItem[])
   ...Object.fromEntries(items.map((item) => [`${MENU_FIELD}${item.key}`, item.checked])),
 })
 
-export const readersBody = (values: FormValues, items: ReaderMenuItem[]): SettingsUpdate => ({
+export const readersBody = (
+  values: FormValues,
+  items: ReaderMenuItem[],
+  storedHidden: readonly string[] | null | undefined = [],
+): SettingsUpdate => ({
   presentation: text(values.presentation),
   reader_menu: flag(values.reader_menu),
   ...(flag(values.reader_menu)
     ? {
-        reader_menu_hidden: items
-          .filter((item) => !flag(values[`${MENU_FIELD}${item.key}`]))
-          .map((item) => item.key),
+        reader_menu_hidden: [
+          ...(storedHidden ?? []).filter((key) => !items.some((item) => item.key === key)),
+          ...items
+            .filter((item) => !flag(values[`${MENU_FIELD}${item.key}`]))
+            .map((item) => item.key),
+        ],
       }
     : {}),
 })

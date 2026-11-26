@@ -32,6 +32,11 @@ DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
 MAX_ACTIONS = 20
+MAX_ONE_OF = 100
+MAX_UI_TARGETS = 30
+UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
+UI_KEYS = frozenset({"targets"})
+UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
 ACTION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
@@ -60,9 +65,12 @@ class ViewParameter:
     required: bool = False
     default: Any = None
     description: str = ""
+    one_of: tuple[str | int | float, ...] = ()
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"name": self.name, "type": self.type, "required": self.required}
+        if self.one_of:
+            out["oneOf"] = list(self.one_of)
         if self.default is not None:
             out["default"] = self.default
         if self.description:
@@ -163,6 +171,7 @@ class ActionDeclaration:
     path: str
     parameters: tuple[ViewParameter, ...]
     tab: str = ""
+    read_only: bool = False
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -170,6 +179,29 @@ class ActionDeclaration:
             "description": self.description,
             "method": self.method,
             "parameters": [p.public() for p in self.parameters],
+            "read_only": self.read_only,
+        }
+        if self.tab:
+            out["tab"] = self.tab
+        return out
+
+
+@dataclass(frozen=True)
+class UiTargetDeclaration:
+    name: str
+    description: str
+    kind: str
+    parameters: tuple[ViewParameter, ...] = ()
+    destructive: bool = False
+    tab: str = ""
+
+    def public(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "kind": self.kind,
+            "parameters": [p.public() for p in self.parameters],
+            "destructive": self.destructive,
         }
         if self.tab:
             out["tab"] = self.tab
@@ -185,12 +217,22 @@ class ViewsDeclaration:
     charts: tuple[ChartDeclaration, ...] = ()
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
+    ui_targets: tuple[UiTargetDeclaration, ...] = ()
+
+    def get_ui_target(self, name: str) -> UiTargetDeclaration | None:
+        return next((t for t in self.ui_targets if t.name == name), None)
 
     def get(self, name: str) -> ViewDeclaration | None:
         return next((v for v in self.views if v.name == name), None)
 
     def get_action(self, name: str) -> ActionDeclaration | None:
         return next((a for a in self.actions if a.name == name), None)
+
+
+def _expected(parameter: ViewParameter) -> str:
+    if parameter.one_of:
+        return "one of: " + ", ".join(str(choice) for choice in parameter.one_of)
+    return parameter.type
 
 
 def _invalid(code: str, **detail: Any) -> ViewsError:
@@ -213,6 +255,13 @@ def _coerce_number(value: Any) -> int | float:
         text = value.strip().lstrip("+")
         return int(text) if re.fullmatch(r"-?\d+", text) else number
     raise ValueError("not a number")
+
+
+def coerce_choice(parameter: ViewParameter, value: Any) -> str | int | float:
+    coerced = coerce_value(parameter.type, value)
+    if parameter.one_of and coerced not in parameter.one_of:
+        raise ValueError("not an allowed value")
+    return coerced
 
 
 def coerce_value(parameter_type: str, value: Any) -> str | int | float:
@@ -250,7 +299,20 @@ def _parse_parameter(raw: Any, view: str) -> ViewParameter:
             default = coerce_value(ptype, default)
         except (ValueError, TypeError) as exc:
             raise _invalid("view_parameter_invalid", view=view, parameter=name, field="default") from exc
-    return ViewParameter(name=name, type=ptype, required=required, default=default, description=description)
+    raw_choices = raw.get("oneOf", raw.get("enum"))
+    one_of: tuple[str | int | float, ...] = ()
+    if raw_choices is not None:
+        if not isinstance(raw_choices, list) or not raw_choices or len(raw_choices) > MAX_ONE_OF:
+            raise _invalid("view_parameter_invalid", view=view, parameter=name, field="oneOf", max=MAX_ONE_OF)
+        try:
+            one_of = tuple(coerce_value(ptype, choice) for choice in raw_choices)
+        except (ValueError, TypeError) as exc:
+            raise _invalid("view_parameter_invalid", view=view, parameter=name, field="oneOf") from exc
+        if default is not None and default not in one_of:
+            raise _invalid("view_parameter_invalid", view=view, parameter=name, field="default")
+    return ViewParameter(
+        name=name, type=ptype, required=required, default=default, description=description, one_of=one_of
+    )
 
 
 def _placeholder_names(tree: exp.Query) -> set[str]:
@@ -514,9 +576,74 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     tab = raw.get("tab", "")
     if not isinstance(tab, str):
         raise _invalid("action_tab_unknown", action=name, tab=tab)
+    read_only = raw.get("read_only", False)
+    if not isinstance(read_only, bool):
+        raise _invalid("action_invalid", action=name, field="read_only")
     return ActionDeclaration(
-        name=name, description=description, method=method.upper(), path=path, parameters=parameters, tab=tab
+        name=name,
+        description=description,
+        method=method.upper(),
+        path=path,
+        parameters=parameters,
+        tab=tab,
+        read_only=read_only,
     )
+
+
+def _parse_ui_target(raw: Any) -> UiTargetDeclaration:
+    if not isinstance(raw, dict):
+        raise _invalid("ui_target_invalid", expected="each target is an object")
+    unknown = sorted(str(k) for k in set(raw) - UI_TARGET_KEYS)
+    if unknown:
+        raise _invalid("ui_target_invalid", keys=unknown, allowed=sorted(UI_TARGET_KEYS))
+    name = raw.get("name")
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise _invalid("ui_target_name_invalid", target=name if isinstance(name, str) else None)
+    description = raw.get("description", "")
+    if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION_CHARS:
+        raise _invalid("ui_target_description_invalid", target=name)
+    kind = raw.get("kind")
+    if kind not in UI_TARGET_KINDS:
+        raise _invalid("ui_target_kind_invalid", target=name, allowed=list(UI_TARGET_KINDS))
+    raw_params = raw.get("parameters", [])
+    if not isinstance(raw_params, list) or len(raw_params) > MAX_PARAMETERS:
+        raise _invalid("ui_target_parameters_invalid", target=name, max=MAX_PARAMETERS)
+    parameters = tuple(_parse_parameter(p, name) for p in raw_params)
+    if len({p.name for p in parameters}) != len(parameters):
+        raise _invalid("ui_target_parameter_duplicate", target=name)
+    destructive = raw.get("destructive", False)
+    if not isinstance(destructive, bool):
+        raise _invalid("ui_target_invalid", target=name, field="destructive")
+    tab = _tab_ref(raw, "ui_target_invalid", target=name)
+    if tab and kind != "navigate":
+        raise _invalid("ui_target_invalid", target=name, field="tab", expected="only a navigate target names a tab")
+    return UiTargetDeclaration(
+        name=name,
+        description=description.strip(),
+        kind=kind,
+        parameters=parameters,
+        destructive=destructive,
+        tab=tab,
+    )
+
+
+def _parse_ui(raw: Any) -> tuple[UiTargetDeclaration, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise _invalid("views_file_invalid_shape", expected='"ui" is an object with a "targets" list')
+    unknown = sorted(str(k) for k in set(raw) - UI_KEYS)
+    if unknown:
+        raise _invalid("ui_invalid", keys=unknown, allowed=sorted(UI_KEYS))
+    raw_targets = raw.get("targets", [])
+    if not isinstance(raw_targets, list):
+        raise _invalid("views_file_invalid_shape", expected='"ui.targets" is a list')
+    if len(raw_targets) > MAX_UI_TARGETS:
+        raise _invalid("views_file_too_many_ui_targets", max=MAX_UI_TARGETS)
+    targets = tuple(_parse_ui_target(t) for t in raw_targets)
+    if len({t.name for t in targets}) != len(targets):
+        raise _invalid("ui_target_name_duplicate")
+    return targets
 
 
 def _parse_identity_headers(raw: Any) -> tuple[tuple[str, str], ...]:
@@ -581,8 +708,15 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
+    ui_targets = _parse_ui(data.get("ui"))
     tab_ids = {t.id for t in tabs}
-    for kind, items in (("view", views), ("metric", metrics), ("chart", charts), ("action", actions)):
+    for kind, items in (
+        ("view", views),
+        ("metric", metrics),
+        ("chart", charts),
+        ("action", actions),
+        ("ui_target", ui_targets),
+    ):
         for item in items:
             if item.tab and item.tab not in tab_ids:
                 raise _invalid(f"{kind}_tab_unknown", **{kind: item.name}, tab=item.tab)
@@ -594,7 +728,30 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         charts=charts,
         actions=actions,
         identity_headers=identity_headers,
+        ui_targets=ui_targets,
     )
+
+
+def bind_ui_target(target: UiTargetDeclaration, supplied: Mapping[str, Any] | None) -> dict[str, str | int | float]:
+    supplied = dict(supplied or {})
+    declared = {p.name: p for p in target.parameters}
+    unknown = sorted(set(supplied) - set(declared))
+    if unknown:
+        raise _invalid("unknown_parameter", target=target.name, parameters=unknown)
+    values: dict[str, str | int | float] = {}
+    for parameter in target.parameters:
+        if parameter.name in supplied and supplied[parameter.name] is not None:
+            try:
+                values[parameter.name] = coerce_choice(parameter, supplied[parameter.name])
+            except (ValueError, TypeError) as exc:
+                raise _invalid(
+                    "invalid_parameter", target=target.name, parameter=parameter.name, expected=_expected(parameter)
+                ) from exc
+        elif parameter.default is not None:
+            values[parameter.name] = parameter.default
+        elif parameter.required:
+            raise _invalid("missing_parameter", target=target.name, parameter=parameter.name)
+    return values
 
 
 def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -> tuple[str, dict[str, Any]]:
@@ -607,10 +764,10 @@ def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -
     for parameter in action.parameters:
         if parameter.name in supplied and supplied[parameter.name] is not None:
             try:
-                values[parameter.name] = coerce_value(parameter.type, supplied[parameter.name])
+                values[parameter.name] = coerce_choice(parameter, supplied[parameter.name])
             except (ValueError, TypeError) as exc:
                 raise _invalid(
-                    "invalid_parameter", action=action.name, parameter=parameter.name, expected=parameter.type
+                    "invalid_parameter", action=action.name, parameter=parameter.name, expected=_expected(parameter)
                 ) from exc
         elif parameter.default is not None:
             values[parameter.name] = parameter.default
@@ -646,10 +803,10 @@ def bind_parameters(view: ViewDeclaration, supplied: Mapping[str, Any] | None) -
     for parameter in view.parameters:
         if parameter.name in supplied and supplied[parameter.name] is not None:
             try:
-                values[parameter.name] = coerce_value(parameter.type, supplied[parameter.name])
+                values[parameter.name] = coerce_choice(parameter, supplied[parameter.name])
             except (ValueError, TypeError) as exc:
                 raise _invalid(
-                    "invalid_parameter", view=view.name, parameter=parameter.name, expected=parameter.type
+                    "invalid_parameter", view=view.name, parameter=parameter.name, expected=_expected(parameter)
                 ) from exc
         elif parameter.default is not None:
             values[parameter.name] = parameter.default

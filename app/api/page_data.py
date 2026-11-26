@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
+from app.api.package_access_requests import PackageAccessRequestState
 from app.auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/page-data", tags=["page-data"])
@@ -93,7 +94,6 @@ class ChatPageData(BaseModel):
     stream_block_sealing: bool
     merge_follow_ups: bool
     quick_choices: bool
-    approval_ask_again: bool
     question_offers: bool = False
     decision_offers: bool = False
     message_max_chars: int
@@ -115,6 +115,8 @@ class NotSharedReason(BaseModel):
     kind: Literal["not_shared"]
     object_kind: str
     name: str
+    request_destination: Literal["url", "webhook"] | None = None
+    request: PackageAccessRequestState | None = None
 
 
 class ArtifactUnavailableReason(BaseModel):
@@ -218,7 +220,6 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
-        "approval_ask_again": bool(switch_value("approval_ask_again")),
         "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
         "decision_offers": bool(
             switch_value("corporate_memory_v2")

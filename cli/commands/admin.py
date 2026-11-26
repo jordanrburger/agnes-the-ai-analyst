@@ -7,6 +7,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
+from cli.commands.admin_access_requests import admin_access_requests_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
 from cli.commands.session_ratings import sensitivity_backfill
@@ -253,6 +254,12 @@ admin_app.add_typer(
     name="kai",
     help="Configure the Kai agent engine: the E2B key and domain.",
     rich_help_panel=_SECTION_AI,
+)
+admin_app.add_typer(
+    admin_access_requests_app,
+    name="access-requests",
+    help="Set up the access request webhook's signing secret.",
+    rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
     admin_ai_key_app,
@@ -2135,7 +2142,7 @@ def _fail_membership(resp) -> None:
     if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
         typer.echo(
             "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
-            "hold transcript access or audit log access.",
+            "hold transcript access, audit log access or full data access.",
             err=True,
         )
         raise typer.Exit(1)
@@ -2145,7 +2152,7 @@ def _fail_membership(resp) -> None:
 _ACCOUNT_REFUSALS = {
     (403, "super_admin_required"): (
         "Refused: only a super admin changes a super admin's account or the account of someone who holds "
-        "transcript access or audit log access, sets another person's password, or prepares an account for an "
+        "transcript access, audit log access or full data access, sets another person's password, or prepares an account for an "
         "address listed in access.super_admins."
     ),
     (409, "link_needs_super_admin"): (
@@ -2426,7 +2433,7 @@ def group_add_member(
     """Add a user to a group (source='admin' — survives Google sync).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email}, **_owned_params(force))
     if resp.status_code != 201:
@@ -2443,7 +2450,7 @@ def group_remove_member(
     """Remove a user from a group (only admin-source rows can be removed this way).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}", **_owned_params(force))

@@ -62,6 +62,7 @@ export const useArtifactDock = ({
   const pending = useRef<readonly PendingCapture[]>([])
   const modeChangedAt = useRef(Number.NEGATIVE_INFINITY)
   const live = useRef({ mode, selection, target })
+  const frameShown = useRef(true)
 
   useEffect(() => {
     live.current = { mode, selection, target }
@@ -153,6 +154,7 @@ export const useArtifactDock = ({
         postMode(live.current.mode)
         return
       }
+      if (!frameShown.current) return
       if (data.type === 'open-numbers') {
         const result =
           typeof data.result === 'string' && RESULT_ID.test(data.result) ? data.result : ''
@@ -187,6 +189,11 @@ export const useArtifactDock = ({
     )
   }, [])
 
+  const setFrameShown = useCallback((shown: boolean) => {
+    frameShown.current = shown
+    if (!shown) pending.current = []
+  }, [])
+
   return {
     target,
     status,
@@ -198,6 +205,7 @@ export const useArtifactDock = ({
     show,
     hide,
     setMode,
+    setFrameShown,
     canRestore,
   }
 }

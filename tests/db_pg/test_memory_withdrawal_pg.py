@@ -552,6 +552,7 @@ def _read(rows, *, version, end=T0, thread="s1"):
         conversation_end=end,
         prompt_version=version,
         rows=rows,
+        still_quoted=lambda evidence: False,
     )
 
 
@@ -756,31 +757,13 @@ def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(st
     assert gap_after["support_distinct_users"] == 1
 
 
-def test_a_re_read_of_a_longer_conversation_leaves_earlier_evidence_alone(store):
-    from datetime import timedelta
-
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
-
-    proposals, _ = store
-    _read([_signal_row(0, "fiscal year", FISCAL)], version=SIGNALS_PROMPT_VERSION - 1)
-    proposal = proposals.create(
-        action="create", subject="fiscal year", payload=_payload(FISCAL), evidence=[_signal_evidence(FISCAL)]
-    )
-
-    _read([], version=SIGNALS_PROMPT_VERSION, end=T0 + timedelta(hours=1))
-
-    after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
-    assert after["evidence"][0]["withdrawn_at"] is None
-    assert after["support_distinct_users"] == 1
-
-
 def _captured_and_consumed(proposals, monkeypatch):
     from src.corporate_memory import capture
     from src.repositories import memory_signals_repo
     from src.session_analysis.extract import extract_facets
     from tests.corporate_memory.test_capture import FACETS_REPLY, SIGNAL_REPLY, Sequenced, _record
 
-    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True, "keep_unchanged_capture": True})
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True})
     record = _record()
     facets = extract_facets(record, Sequenced(FACETS_REPLY), model="m", knowledge_signals=True, personal_signals=True)
     assert capture.capture_memory_signals(facets, Sequenced(SIGNAL_REPLY), model="m") is capture.CaptureStatus.STORED
@@ -856,7 +839,7 @@ def test_an_analyst_session_read_again_at_the_same_end_is_still_captured(store, 
     from src.session_analysis.extract import extract_facets
     from tests.corporate_memory.test_capture import FACETS_REPLY, SIGNAL_REPLY, Sequenced, _record
 
-    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True, "keep_unchanged_capture": True})
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True})
     record = replace(_record(), source="analyst", user_id=None)
     reworded = "Bench is whoever has the is_bench flag set in staffing assignments."
     for reply in (SIGNAL_REPLY, {**SIGNAL_REPLY, "statement": reworded}):
@@ -989,16 +972,7 @@ RELEASE_LATER = "A release ticket stays open until the customer rollout has happ
 RELEASE_QUOTE = "a release ticket is only done once it is live for the customer"
 
 
-def _earlier_captures_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "memory_reconcile_earlier_captures" else real(name)
-    )
-
-
-def _analyst_capture(rows, *, end, still_quoted=None):
+def _analyst_capture(rows, *, end, still_quoted=lambda evidence: False):
     from src.corporate_memory.capture import store_signals
     from src.repositories import memory_signals_repo
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
@@ -1036,7 +1010,6 @@ def test_two_captures_of_a_growing_analyst_session_leave_one_backed_evidence_row
     from src.repositories import audit_repo
     from src.session_analysis.record import Message
 
-    _earlier_captures_on(monkeypatch)
     proposals, _ = store
     first, second = T0, T0 + timedelta(minutes=36)
     _analyst_capture([{**_signal_row(0, "release ticket done", RELEASE_EARLY), "evidence_quote": RELEASE_QUOTE}], end=first)
@@ -1075,7 +1048,6 @@ def test_a_later_capture_repoints_only_the_same_wording_and_leaves_a_same_subjec
 
     from src.corporate_memory.evidence_attach import attach_evidence
 
-    _earlier_captures_on(monkeypatch)
     proposals, _ = store
     first, second = T0, T0 + timedelta(hours=1)
     _analyst_capture(
@@ -1107,7 +1079,6 @@ def test_a_later_capture_repoints_only_the_same_wording_and_leaves_a_same_subjec
 def test_a_later_capture_never_revives_a_withdrawn_row_its_new_wording_lands_on(store, monkeypatch):
     from datetime import timedelta
 
-    _earlier_captures_on(monkeypatch)
     proposals, _ = store
     first, second = T0, T0 + timedelta(hours=1)
     _analyst_capture([_signal_row(0, "fiscal year", FISCAL)], end=first)
@@ -1131,7 +1102,6 @@ def test_a_later_capture_withdraws_lost_evidence_and_leaves_other_proposals_from
     from src.corporate_memory.withdrawal import quoted_in
     from src.session_analysis.record import Message
 
-    _earlier_captures_on(monkeypatch)
     proposals, _ = store
     first, second = T0, T0 + timedelta(hours=1)
     warehouse = "The warehouse refreshes at 6 am."

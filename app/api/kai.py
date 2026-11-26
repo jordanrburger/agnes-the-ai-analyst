@@ -81,7 +81,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
@@ -103,6 +103,7 @@ from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.source_access import outside_text
 from src.service_accounts import is_system_identity
 from src.source_access.session_origin import origin_for_request
 
@@ -422,6 +423,8 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
     if is_channel_seat(session):
         return {**(claim or {}), "allow_out": []}
+    if outside_text.session_is_outside_text(session):
+        return {k: v for k, v in (claim or {}).items() if k not in ("allow_out", "git")} | {"allow_out": []}
     # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
     # `sandbox_profile.git is true`, so the flag rides here under the same
     # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
@@ -924,6 +927,9 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
         if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
+        from src.source_access.channel_reach import channel_claims
+
+        extra_claims.update(channel_claims(session))
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],
@@ -1000,6 +1006,12 @@ async def kai_mcp(
     seat_session = await asyncio.to_thread(chat_session_repo().get_session, row["session_id"])
     if is_channel_seat(seat_session):
         return await handle_channel_mcp(request, row)
+    outside_refused = await asyncio.to_thread(
+        outside_text.refused_tool_calls, request.app, seat_session, await request.body()
+    )
+    if outside_refused:
+        answers = outside_text.refusal_response(outside_refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
     return await _forward_mcp_request(request, token)
 
@@ -1231,13 +1243,17 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     agent_id = getattr(session, "agent_id", None)
     agent = None
     access_reader = None
-    if agent_id:
-        from app.chat.session_identity import narrowed_reader
-        from src.repositories import agents_repo
+    from src.source_access.channel_reach import is_channel_session
 
-        agent = agents_repo().get_by_id(agent_id)
-        if agent is None or agent.get("deleted_at") is not None:
-            return None
+    if agent_id or is_channel_session(session):
+        from app.chat.session_identity import narrowed_reader
+
+        if agent_id:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(agent_id)
+            if agent is None or agent.get("deleted_at") is not None:
+                return None
         resolved, access_reader = narrowed_reader(session)
         if not resolved:
             return None
@@ -1506,7 +1522,9 @@ def _data_overview_members(
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
-    if getattr(session, "agent_id", None):
+    from src.source_access.channel_reach import is_channel_session
+
+    if getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
         from app.chat.session_identity import content_principal, narrows_the_caller
@@ -2032,6 +2050,9 @@ def _build_workspace_archive_once(
     marketplace_identity = _marketplace_identity(session, owner)
     overlay, hooks, mcp_servers = _marketplace_components(conn, marketplace_identity)
     plugin_roots = _marketplace_plugin_roots(conn, marketplace_identity)
+    if outside_text.session_is_outside_text(session):
+        mcp_servers = {}
+        plugin_roots = None
     if profile_members:
         # A profiled session drops the workspace's BUNDLED skills — they are
         # written for a chat user and out-shout the persona — exactly as

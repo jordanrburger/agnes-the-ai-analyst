@@ -340,8 +340,12 @@
   font-size: var(--fs-13, 13px);
 }
 
+.chat-view .chat-data__table .chat-view-table__nowrap {
+  white-space: nowrap;
+}
+
 .chat-view-table__sort {
-  margin: -4px -8px;
+  margin: -4px -13px;
   color: inherit;
   font: inherit;
 }
@@ -443,6 +447,20 @@
   line-height: var(--lhr-12, 1.4);
 }
 
+@container (min-width: 561px) {
+  .chat-metrics[data-count='4'] > .chat-metrics__cell:last-child:nth-child(4n + 1) {
+    grid-column: span 4;
+  }
+
+  .chat-metrics[data-count='4'] > .chat-metrics__cell:last-child:nth-child(4n + 2) {
+    grid-column: span 3;
+  }
+
+  .chat-metrics[data-count='4'] > .chat-metrics__cell:last-child:nth-child(4n + 3) {
+    grid-column: span 2;
+  }
+}
+
 @container (max-width: 560px) {
   .chat-metrics {
     --metric-cols: 2;
@@ -450,6 +468,10 @@
 
   .chat-metrics[data-count='1'] {
     --metric-cols: 1;
+  }
+
+  .chat-metrics[data-count='4'] > .chat-metrics__cell:last-child:nth-child(odd) {
+    grid-column: span 2;
   }
 }
 
@@ -1074,6 +1096,7 @@ thead .chat-compare__cell {
 .chat-view__control-label {
   color: var(--ds-text-muted);
   font-size: var(--fs-13, 13px);
+  white-space: nowrap;
 }
 
 .chat-metrics .chat-metrics__cell > dt,
@@ -1269,7 +1292,7 @@ thead .chat-compare__cell {
   --view-inset-end: 16px;
 }
 
-.chat-view :is(ul, ol, li) {
+:where(.chat-view) :where(ul, ol, li) {
   margin: 0;
   padding-left: 0;
 }
@@ -1420,9 +1443,23 @@ thead .chat-compare__cell {
 }
 
 .chat-view .chat-compare__card[data-picked] {
+  position: relative;
   border-color: var(--ds-border-light, var(--ds-border));
-  box-shadow: inset 3px 0 0 var(--ds-text-primary);
-  padding-left: 12px;
+}
+
+.chat-view .chat-compare__card[data-picked]::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 8px;
+  left: -7px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ds-text-primary);
+}
+
+.chat-view .chat-compare__card[data-picked]:first-child::before {
+  top: 0;
 }
 
 .chat-schedule .chat-schedule__days {
@@ -1542,6 +1579,7 @@ thead .chat-compare__cell {
   color: var(--ds-text-secondary);
   font-size: var(--fs-12, 12px);
   line-height: 18px;
+  white-space: nowrap;
 }
 
 .chat-view .chat-data__table .chat-view-table__act {
@@ -1628,7 +1666,7 @@ thead .chat-compare__cell {
 }
 
 @container (max-width: 560px) {
-  .chat-view .chat-view-frame .chat-data__body {
+  .chat-view .chat-view-frame .chat-data__body:not(.chat-data__body--keep) {
     display: none;
   }
 

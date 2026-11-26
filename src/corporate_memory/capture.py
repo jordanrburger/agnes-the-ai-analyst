@@ -36,9 +36,7 @@ from src.corporate_memory.signal_pass import (
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
 from src.corporate_memory.withdrawal import (
     KEPT_REASON,
-    earlier_captures_on,
     finish_superseded,
-    keep_quoted_on,
     quoted_in,
     reconcile_superseded,
 )
@@ -301,10 +299,9 @@ def store_signals(
     knowledge_signals: list[dict[str, Any]] | None = None,
     agent_rows: Sequence[dict[str, Any]] = (),
     recapture: bool = False,
-    still_quoted: Callable[[dict], bool] | None = None,
+    still_quoted: Callable[[dict], bool],
 ) -> bool:
     superseded: list[dict[str, Any]] = []
-    earlier_ends = earlier_captures_on()
 
     def reconcile(conn: Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
         if conversation_end is None:
@@ -319,7 +316,6 @@ def store_signals(
                 conversation_end=conversation_end,
                 prompt_version=prompt_version,
                 still_quoted=still_quoted,
-                **({"earlier_ends": True} if earlier_ends else {}),
             )
         except Exception as exc:
             raise ReconcileFailed(f"{source}/{thread_id}") from exc
@@ -335,8 +331,7 @@ def store_signals(
         knowledge_signals=knowledge_signals,
         agent_rows=agent_rows,
         **({"same_end_recapture": True} if recapture else {}),
-        **({"reconcile_without_superseded": True} if still_quoted is not None else {}),
-        **({"earlier_ends": True} if earlier_ends else {}),
+        reconcile_without_superseded=True,
     )
     for result in superseded:
         outcome = finish_superseded(result)
@@ -436,9 +431,7 @@ def capture_signals(
                     for draft in dispatch.lessons
                 ],
                 recapture=recapture,
-                still_quoted=(
-                    quoted_in(record.messages, min_chars=memory_keep_quoted_min_chars()) if keep_quoted_on() else None
-                ),
+                still_quoted=quoted_in(record.messages, min_chars=memory_keep_quoted_min_chars()),
             )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
@@ -460,10 +453,7 @@ def capture_signals(
 
 
 def _keeps_unchanged_capture(repo: Any, record: ConversationRecord, prompt_version: int) -> bool:
-    config = get_memory_config()
-    if not (config and config.get("keep_unchanged_capture")) or record.conversation_end is None:
-        return False
-    if record.source != CHAT_SOURCE:
+    if record.conversation_end is None or record.source != CHAT_SOURCE:
         return False
     return bool(
         repo.captured_at_end(

@@ -34,6 +34,7 @@ from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.missing_columns import qualified
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from src.artifacts.share_markdown import with_share_markdown
 
@@ -2599,8 +2600,8 @@ _BLOCKER_WORDS = {
     "public_link": "the public link",
 }
 _APPROVAL_STEP = (
-    "Ask an admin to add them to a group the live-data service account may serve, "
-    "or switch live data to per-reader (viewer) mode."
+    "An admin can allow them the data in Share, where that is turned on, "
+    "or add them to a group the live-data service account may serve. Or switch live data to per-reader (viewer) mode."
 )
 
 
@@ -3856,6 +3857,7 @@ def data(
         rows = snap.get("row_count")
         typer.echo(
             f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
+            f"{_missing_columns_suffix(q.get('missing_columns'))}"
         )
 
 
@@ -3863,7 +3865,13 @@ def _verification_label(verification: dict | None) -> str:
     if not verification or not verification.get("status"):
         return ""
     reason = verification.get("reason")
-    return f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    label = f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    return label + _missing_columns_suffix(verification.get("missing_columns"))
+
+
+def _missing_columns_suffix(missing: dict[str, list[str]] | None) -> str:
+    names = qualified(missing)
+    return f", input columns missing in every row: {', '.join(names)}" if names else ""
 
 
 def _verification_suffix(verification: dict | None) -> str:
@@ -3936,6 +3944,12 @@ def data_settings(
         "--public-snapshot/--no-public-snapshot",
         help="Serve the shared snapshot to public-link visitors (shared mode only)",
     ),
+    lock: list[str] = typer.Option(
+        [], "--lock", help="Keep this certified query entry on its currently certified version (repeatable)"
+    ),
+    unlock: list[str] = typer.Option(
+        [], "--unlock", help="Let this certified query entry follow the newest certified version again (repeatable)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show (no flags) or update the artifact's live-data settings."""
@@ -3950,6 +3964,12 @@ def data_settings(
         fields["remote_allowed"] = remote
     if public_snapshot is not None:
         fields["public_snapshot_allowed"] = public_snapshot
+    both = sorted(set(lock) & set(unlock))
+    if both:
+        typer.echo(f"--lock and --unlock name the same query: {', '.join(both)}", err=True)
+        raise typer.Exit(2)
+    if lock or unlock:
+        fields["certified_locks"] = {**dict.fromkeys(lock, True), **dict.fromkeys(unlock, False)}
     if fields:
         resp = api_put(f"{_BASE}/{artifact_id}/data-settings", json=fields)
     else:
@@ -3965,6 +3985,16 @@ def data_settings(
         f"cadence={row.get('refresh_min_interval_s')}s remote_allowed={row.get('remote_allowed')} "
         f"public_snapshot_allowed={row.get('public_snapshot_allowed')}"
     )
+    for held in row.get("certified_locks") or []:
+        notes = [
+            text for key, text in (("behind", "earlier version"), ("revoked", "certification revoked")) if held.get(key)
+        ]
+        if not held.get("in_use"):
+            notes.append("not used by the current version")
+        typer.echo(
+            f"locked {held.get('query_name')} certified_query={held.get('certified_query_slug')} "
+            f"certified_at={held.get('certified_at')}" + (f" ({', '.join(notes)})" if notes else "")
+        )
 
 
 @artifact_app.command("reads", rich_help_panel=_SECTION_SHARING)
@@ -4102,7 +4132,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment,expiry,final,engagement (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed)",
+        help="Comma-separated subset of read,version,comment,expiry,final,engagement,certification (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed; certification: opt-in, a certified query it uses was certified again)",
     ),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),

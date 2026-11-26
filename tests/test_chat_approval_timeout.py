@@ -17,22 +17,20 @@ HOOK_TEXT = (
 )
 
 
-def _switches(monkeypatch, *, ask_again: bool) -> None:
+def _switches(monkeypatch) -> None:
     from app import switches
 
     real = switches.switch_value
-    values = {"approval_ask_again": ask_again, "plain_approval_cards": True}
+    values = {"plain_approval_cards": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: values.get(name, real(name)))
 
 
-def _timed_out_turn(
-    tmp_path, monkeypatch, *, ask_again: bool, decision: str = "timeout", call_after_resolution: bool = False
-):
+def _timed_out_turn(tmp_path, monkeypatch, *, decision: str = "timeout", call_after_resolution: bool = False):
     from tests.chat_fakes import FakeWS
     from tests.test_chat_approval_preview import _manager
     from tests.test_chat_manager import _attach_fake_live_with_fake_handle
 
-    _switches(monkeypatch, ask_again=ask_again)
+    _switches(monkeypatch)
     mgr = _manager(tmp_path)
     tool = "mcp__agnes-foundation__create_agent_from_conversation"
     arguments = {"name": "Access Auditor"}
@@ -80,7 +78,7 @@ def _timed_out_turn(
 
 
 def test_a_timed_out_step_shows_a_plain_line_and_keeps_what_was_not_done(tmp_path, monkeypatch):
-    out = _timed_out_turn(tmp_path, monkeypatch, ask_again=True)
+    out = _timed_out_turn(tmp_path, monkeypatch)
     part = out["parts"][0]
     assert part["approval"] == "timeout"
     assert "Access Auditor" in part["approval_action"]
@@ -89,26 +87,24 @@ def test_a_timed_out_step_shows_a_plain_line_and_keeps_what_was_not_done(tmp_pat
 
 
 def test_a_resolution_that_beats_its_call_still_keeps_what_was_not_done(tmp_path, monkeypatch):
-    out = _timed_out_turn(tmp_path, monkeypatch, ask_again=True, call_after_resolution=True)
+    out = _timed_out_turn(tmp_path, monkeypatch, call_after_resolution=True)
     part = out["parts"][0]
     assert part["approval"] == "timeout"
     assert "Access Auditor" in part["approval_action"]
 
 
 @pytest.mark.parametrize("decision", ["deny", runner.UNATTENDED])
-def test_the_plain_step_line_needs_no_switch_and_no_card_comes_back_without_one(tmp_path, monkeypatch, decision):
-    out = _timed_out_turn(tmp_path, monkeypatch, ask_again=False, decision=decision)
+def test_a_denied_or_unattended_step_gets_the_plain_line_and_no_card(tmp_path, monkeypatch, decision):
+    out = _timed_out_turn(tmp_path, monkeypatch, decision=decision)
     assert out["sent"][0]["result"] != HOOK_TEXT
     assert "approval_action" not in out["parts"][0]
 
 
 def test_the_agent_is_told_how_to_end_the_turn_by_surface(monkeypatch):
-    _switches(monkeypatch, ask_again=True)
+    _switches(monkeypatch)
     assert approval_timeout.reply_mode(Surface.WEB) == runner.TIMEOUT_REPLY_CARD
     assert approval_timeout.reply_mode(Surface.SLACK_THREAD) == runner.TIMEOUT_REPLY_SENTENCE
     assert approval_timeout.reply_mode(Surface.TEAMS_DM) == runner.TIMEOUT_REPLY_SENTENCE
-    _switches(monkeypatch, ask_again=False)
-    assert approval_timeout.reply_mode(Surface.WEB) == ""
 
 
 def test_the_kai_engine_closing_a_card_after_its_window_is_a_timeout():
@@ -170,7 +166,7 @@ def test_a_resumed_engine_handle_keeps_the_reply_mode_of_its_surface(monkeypatch
 
     from app.chat.manager import ChatManager
 
-    _switches(monkeypatch, ask_again=True)
+    _switches(monkeypatch)
     mgr = ChatManager.__new__(ChatManager)
     mgr._config = SimpleNamespace(approval_timeout_seconds=40, question_timeout_seconds=2, approvals_enabled=True)
 

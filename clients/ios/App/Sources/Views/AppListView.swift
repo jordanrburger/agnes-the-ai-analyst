@@ -40,6 +40,8 @@ final class AppListModel {
       let apiError = error as? APIError ?? .transport(error.localizedDescription)
       if apiError == .unauthorized {
         onUnauthorized()
+      } else if apiError.isServerAway, phase == .loaded, key == "\(scope.rawValue)|\(query)" {
+        return
       } else {
         phase = .failed(apiError.userMessage)
       }
@@ -71,7 +73,9 @@ struct AppListView: View {
       .background(Paper.canvas)
       .navigationTitle(PhoneText.appsTitle)
       .searchable(text: $query, prompt: PhoneText.searchApps)
+      .serverBanner(shown: model.phase == .loaded)
       .refreshable { await reload() }
+      .onServerReturn(visible: app.tab == .apps) { Task { await reload() } }
       .task(id: "\(scope.rawValue)|\(query)") {
         guard !model.shows("\(scope.rawValue)|\(query)") else { return }
         if !query.isEmpty {
@@ -96,10 +100,7 @@ struct AppListView: View {
         SkeletonRow().listRowBackground(Paper.surface)
       }
     case .failed(let message):
-      ListMessage(
-        title: nil, message: "\(PhoneText.loadFailed) \(message)", tone: Paper.dangerInk,
-        actionTitle: PhoneText.tryAgain
-      ) { Task { await reload() } }
+      LoadFailure(message: message) { Task { await reload() } }
       .listRowBackground(Color.clear)
     case .loaded:
       if model.refreshing {
@@ -119,7 +120,7 @@ struct AppListView: View {
         ForEach(model.rows) { row in
           let target = openURL(row)
           Button {
-            if let target { UIApplication.shared.open(target) }
+            if let target { HandOffs.shared.open(target) }
           } label: {
             AppRowView(row: row, loader: loader, openable: target != nil)
           }

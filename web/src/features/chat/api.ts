@@ -25,6 +25,11 @@ export type RailConversation = components['schemas']['RailConversationOut']
 export type MemoryRow = components['schemas']['MemoryRow']
 export type JourneySample = components['schemas']['WebJourneySampleIn']
 
+export type AdminChangeView = components['schemas']['AdminChangeView']
+export type AdminChangeDecision = components['schemas']['AdminChangeDecisionResponse']
+export type OutsideContent = components['schemas']['OutsideContentState']
+export type OutsideContentCleared = components['schemas']['OutsideContentCleared']
+
 export interface HistoryPage {
   messages: HistoryMessage[]
   nextCursor: string | null
@@ -129,6 +134,42 @@ export const chatApi = (api: ApiClient) => {
           }),
         ),
       ),
+    adminChanges: async (chatId: string): Promise<AdminChangeView[]> =>
+      (
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/admin-changes', { params: { path: path(chatId) } }),
+        )
+      ).changes,
+    decideAdminChange: (
+      id: string,
+      decision: 'run' | 'decline',
+      digest: string,
+    ): Promise<AdminChangeDecision> =>
+      call(
+        api.POST('/api/chat/admin-changes/{change_id}/decision', {
+          params: { path: { change_id: id } },
+          body: { decision, digest },
+        }),
+      ),
+    outsideContent: (chatId: string): Promise<OutsideContent> =>
+      call(
+        api.GET('/api/chat/sessions/{chat_id}/outside-content', { params: { path: path(chatId) } }),
+      ),
+    clearOutsideContent: (chatId: string, seenUpTo?: string): Promise<OutsideContentCleared> =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/outside-content/clear', {
+          params: { path: path(chatId) },
+          body: seenUpTo ? { seen_up_to: seenUpTo } : {},
+        }),
+      ),
+    myAdminChanges: async (before?: string): Promise<AdminChangeView[]> =>
+      (
+        await call(
+          api.GET('/api/me/admin-changes', {
+            params: { query: before ? { before } : {} },
+          }),
+        )
+      ).changes,
     older: async (chatId: string, cursor: string): Promise<HistoryPage> =>
       pageOf(
         await call(
@@ -201,14 +242,22 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
-    createDataAppAsk: (slug: string, tab: string | null): Promise<CreatedSession> =>
+    createDataAppAsk: (
+      slug: string,
+      tab: string | null,
+      question?: string,
+    ): Promise<CreatedSession> =>
       call(
         api.POST('/api/chat/sessions', {
           body: {
             surface: 'web',
             memory_off: false,
             profile: 'data-app-ask',
-            profile_context: tab ? { data_app_slug: slug, tab_id: tab } : { data_app_slug: slug },
+            profile_context: {
+              data_app_slug: slug,
+              ...(tab ? { tab_id: tab } : {}),
+              ...(question ? { question: question.slice(0, 2000) } : {}),
+            },
           },
         }),
       ),
@@ -291,6 +340,12 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    followUp: async (chatId: string): Promise<string | null> =>
+      (
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/follow-up', { params: { path: path(chatId) } }),
+        )
+      ).suggestion ?? null,
     prepare: async (chatId: string): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/prepare', { params: { path: path(chatId) } }),

@@ -1,0 +1,10 @@
+{
+  "apply": [
+    "0646_artifact_data_approvals",
+    "0647_cq_recertified_notices",
+    "0648_ops_llm_account_id",
+    "0649_ops_llm_user_daily_filter",
+    "0650_artifact_certified_locks"
+  ],
+  "stamp": "0651_chat_card_parked_frame"
+}

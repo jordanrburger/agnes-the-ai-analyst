@@ -1,7 +1,7 @@
 import AgnesCore
 import Foundation
 
-enum CommentStatus: String, CaseIterable, Identifiable, Sendable {
+enum CommentStatus: String, Codable, CaseIterable, Identifiable, Sendable {
   case open
   case addressed
   case dismissed
@@ -17,12 +17,13 @@ enum CommentStatus: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-struct CommentReply: Identifiable, Equatable, Sendable {
+struct CommentReply: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let body: String
   let authorID: String?
   let authorName: String
   let createdAt: String?
+  var mentions: [String]?
 
   static func decode(_ value: JSONValue) -> CommentReply? {
     guard let id = commentText(value["id"]) else { return nil }
@@ -31,11 +32,11 @@ struct CommentReply: Identifiable, Equatable, Sendable {
       body: value["body"]?.stringValue ?? "",
       authorID: commentText(value["author_user_id"]),
       authorName: commentText(value["author_name"]) ?? CommentText.unknownAuthor,
-      createdAt: commentText(value["created_at"]))
+      createdAt: commentText(value["created_at"]), mentions: commentMentions(value))
   }
 }
 
-struct CommentThread: Identifiable, Equatable, Sendable {
+struct CommentThread: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let pageID: String?
   let pageCanonicalID: String?
@@ -52,8 +53,12 @@ struct CommentThread: Identifiable, Equatable, Sendable {
   let mine: Bool
   var stale: Bool
   let replies: [CommentReply]
+  var prefix = ""
+  var suffix = ""
+  var mentions: [String]?
 
   var isPassage: Bool { quote != nil }
+  var anchor: PassageAnchor? { quote.map { PassageAnchor(exact: $0, prefix: prefix, suffix: suffix) } }
   var shelf: CommentStatus { status ?? .open }
 
   static func decode(_ value: JSONValue) -> CommentThread? {
@@ -75,7 +80,9 @@ struct CommentThread: Identifiable, Equatable, Sendable {
       origin: commentText(value["origin"]),
       mine: value["mine"]?.boolValue ?? false,
       stale: value["anchor_stale"]?.boolValue ?? false,
-      replies: (value["replies"]?.arrayValue ?? []).compactMap(CommentReply.decode))
+      replies: (value["replies"]?.arrayValue ?? []).compactMap(CommentReply.decode),
+      prefix: value["selector"]?["prefix"]?.stringValue ?? "",
+      suffix: value["selector"]?["suffix"]?.stringValue ?? "", mentions: commentMentions(value))
   }
 }
 
@@ -84,6 +91,21 @@ struct CommentListing: Equatable, Sendable {
   let seesEveryone: Bool
   let mayComment: Bool
   let mayModerate: Bool
+
+  var passageMarks: [PassageMark] {
+    threads.compactMap { thread in
+      thread.anchor.map { PassageMark(id: thread.id, anchor: $0, open: thread.status == .open) }
+    }
+    .sorted { $0.open && !$1.open }
+  }
+
+  func threadID(for link: CommentLink) -> String? {
+    switch link {
+    case .list: nil
+    case .thread(let id): threads.first { $0.id == id }?.id
+    case .reply(let id): threads.first { $0.replies.contains { $0.id == id } }?.id
+    }
+  }
 
   var openCount: Int { threads.filter { $0.status == .open }.count }
 
@@ -123,9 +145,10 @@ struct CommentTarget: Equatable, Sendable {
   let pageID: String?
   let pageTitle: String
   var version: Int
+  var anchor: PassageAnchor? = nil
 
   func matches(_ thread: CommentThread) -> Bool {
-    guard !thread.isPassage, thread.mine, thread.version == version else { return false }
+    guard thread.anchor == anchor, thread.mine, thread.version == version else { return false }
     guard let pageID else { return thread.pageID == nil || thread.pageID == "home" }
     return thread.pageID == pageID || thread.pageCanonicalID == pageID
   }
@@ -239,6 +262,10 @@ enum MentionToken {
   private static func isWord(_ character: Character) -> Bool {
     character.isLetter || character.isNumber || character == "_"
   }
+}
+
+private func commentMentions(_ value: JSONValue) -> [String]? {
+  value["mentions"]?.arrayValue.map { $0.compactMap { $0["user_id"]?.stringValue } }
 }
 
 private func commentText(_ value: JSONValue?) -> String? {

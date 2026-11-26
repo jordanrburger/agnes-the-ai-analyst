@@ -40,6 +40,7 @@ from app.api.mcp_policy import (
     tool_error_text,
     upstream_failure_text,
 )
+from app.chat import slack_post_approval
 from connectors.mcp.client import (
     PerUserCredentialUnavailable,
     ReaderCredentialRequired,
@@ -177,6 +178,7 @@ def _authorize_call(
     caller_agent_id: Optional[str],
     row: Optional[Dict[str, Any]],
     headers: Any,
+    chat_session_id: Optional[str] = None,
 ) -> _AuthorizedCall:
     if tool_id is None:
         return _AuthorizedCall(
@@ -218,6 +220,7 @@ def _authorize_call(
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
+    raw_arguments = arguments
     shaped = {"arguments": arguments}
 
     def validate_request() -> None:
@@ -248,7 +251,8 @@ def _authorize_call(
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
     except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
         raise PassthroughRefusal(str(exc)) from exc
-    forwarded_agent_id = forward_agent_id(authority, caller_agent_id)
+    slack_post = slack_post_approval.is_slack_post(live_source, fresh)
+    forwarded_agent_id = None if slack_post else forward_agent_id(authority, caller_agent_id)
     try:
         enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
@@ -260,6 +264,12 @@ def _authorize_call(
     except PerUserCredentialUnavailable as exc:
         note_denial(authority, fresh, "PerUserCredentialUnavailable")
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
+    if slack_post:
+        try:
+            arguments = slack_post_approval.post_arguments(fresh, raw_arguments)
+        except slack_post_approval.InvalidPostArguments as exc:
+            note_denial(authority, fresh, "slack_post_invalid_arguments")
+            raise PassthroughRefusal(str(exc)) from exc
     try:
         enforce_agent_tool_arguments(fresh, authority, arguments)
     except GrantDenied as exc:
@@ -268,6 +278,16 @@ def _authorize_call(
         guard = prepare_guard(authority, fresh, live_source, arguments, action_recheck(authority))
     except DispatchRefused as exc:
         raise PassthroughRefusal(exc.message) from exc
+    if slack_post and not slack_post_approval.take(
+        live_source,
+        fresh,
+        arguments,
+        session_id=chat_session_id,
+        user_id=forward_user_id,
+        actor_user_id=authority.rate_limit_user_id,
+    ):
+        note_denial(authority, fresh, "slack_post_approval_required")
+        raise PassthroughRefusal(slack_post_approval.REFUSAL)
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
@@ -277,7 +297,7 @@ def _authorize_call(
         forward_user_id=forward_user_id,
         caller_is_admin=authority.is_admin,
         pii_fields=pii if isinstance(pii, list) else None,
-        reader_credential_only=authority.action_mode,
+        reader_credential_only=authority.action_mode or slack_post,
         dispatch_guard=guard,
     )
 
@@ -310,6 +330,7 @@ async def _forward_with_gates(
     caller_agent_id: Optional[str] = None,
     row: Optional[Dict[str, Any]] = None,
     headers: Any = None,
+    chat_session_id: Optional[str] = None,
 ) -> CallToolResult:
     call = await asyncio.to_thread(
         _authorize_call,
@@ -321,6 +342,7 @@ async def _forward_with_gates(
         caller_agent_id=caller_agent_id,
         row=row,
         headers=headers,
+        chat_session_id=chat_session_id,
     )
     images_policy = image_policy()
     try:
@@ -381,7 +403,7 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
+    text, data = await asyncio.to_thread(cap_passthrough_result, text, data, tool_name=call.original_name)
     return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 
@@ -465,12 +487,16 @@ def passthrough_catalog(is_taken: Optional[Callable[[str], bool]] = None) -> Pas
     )
 
 
-def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None) -> MCPTool:
+def passthrough_mcp_tool(
+    row: Dict[str, Any], source_name: Optional[str] = None, *, source: Optional[Dict[str, Any]] = None
+) -> MCPTool:
+    from app.services.slack_mcp import description
+
     schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else None
-    description = row.get("description") or f"Passthrough to {source_name or row['source_id']}.{row['original_name']}"
+    base = row.get("description") or f"Passthrough to {source_name or row['source_id']}.{row['original_name']}"
     return MCPTool(
         name=row["exposed_name"],
-        description=description,
+        description=description(source or {}, row, base) or base,
         input_schema=schema or dict(OPEN_ARGUMENTS_SCHEMA),
         annotations=passthrough_annotations(row.get("mutating")),
     )
@@ -579,13 +605,21 @@ def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) ->
     return set(GRAPH_TOOL_NAMES)
 
 
-def current_admin_hidden_tool_names() -> set[str]:
+def current_admin_hidden_tool_names(mcp_instance: Optional[MCPServer] = None) -> set[str]:
     try:
-        from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
+        from app.api.mcp_streamable import _admin_gate_closed, _admin_reads_only, _current_caller_id
 
         if _admin_gate_is_closed(_admin_gate_closed):
             return _admin_hidden_tool_names(None)
         caller_user_id = _current_caller_id()
+        if caller_user_id and _admin_gate_reads_only(_admin_reads_only):
+            writes = (
+                _admin_write_tool_names(mcp_instance)
+                - _noted_admin_write_tool_names(mcp_instance, _chat_admin_writes_open)
+                if mcp_instance is not None
+                else _admin_hidden_tool_names(None)
+            )
+            return _lifted_admin_hidden_tool_names(caller_user_id) | writes
         if caller_user_id:
             return _admin_hidden_tool_names(caller_user_id)
     except Exception:
@@ -610,6 +644,99 @@ def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool
     except Exception:
         logger.exception("admin gate resolution failed; hiding every admin-gated tool")
         return True
+
+
+def _admin_gate_reads_only(admin_reads_only_fn: Optional[Callable[[], bool]]) -> bool:
+    if admin_reads_only_fn is None:
+        return False
+    try:
+        return bool(admin_reads_only_fn())
+    except Exception:
+        logger.exception("admin read resolution failed; listing no admin tools for a chat")
+        return False
+
+
+def _lifted_admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
+    from app.auth.admin_gate import run_with_gate_state
+
+    return run_with_gate_state(None, _admin_hidden_tool_names, caller_user_id)
+
+
+def _read_only_names(tools: list[Any]) -> frozenset[str]:
+    return frozenset(
+        tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
+    )
+
+
+def _admin_write_tool_names(mcp_instance: MCPServer) -> set[str]:
+    try:
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        return set(ADMIN_TOOL_NAMES) - _read_only_names(mcp_instance._tool_manager.list_tools())
+    except Exception:
+        logger.exception("admin write tools/list filtering failed; hiding every admin-gated tool")
+        return _admin_hidden_tool_names(None)
+
+
+ADMIN_CHANGE_CARD_NOTE = "Some changes wait for the person on a card in the chat."
+ADMIN_CHANGE_WAIT_TOOL = "admin_change_wait"
+
+
+def _chat_admin_writes_open() -> bool:
+    try:
+        from mcp.server.auth.middleware.auth_context import get_access_token
+
+        from app.auth.admin_gate import chat_admin_change_eligibility
+        from app.auth.jwt import verify_token
+        from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+        access = get_access_token()
+        if access is None or not access.token or getattr(access, "client_id", None) != NATIVE_SANDBOX_BROKER_CLIENT_ID:
+            return False
+        return chat_admin_change_eligibility(verify_token(access.token), "POST") == "eligible"
+    except Exception:
+        logger.exception("admin write eligibility failed; listing no admin write tools for a chat")
+        return False
+
+
+def _call_writes_open(admin_writes_open_fn: Optional[Callable[[], bool]]) -> bool:
+    if admin_writes_open_fn is None:
+        return False
+    try:
+        return bool(admin_writes_open_fn())
+    except Exception:
+        logger.exception("admin write eligibility failed; listing no admin write tools for a chat")
+        return False
+
+
+def _noted_admin_write_tool_names(
+    mcp_instance: MCPServer, admin_writes_open_fn: Optional[Callable[[], bool]]
+) -> set[str]:
+    if not _call_writes_open(admin_writes_open_fn):
+        return set()
+    try:
+        return _policy_listed_admin_write_tool_names() & _admin_write_tool_names(mcp_instance)
+    except Exception:
+        logger.exception("admin write tool policy listing failed; listing no admin write tools for a chat")
+        return set()
+
+
+def _policy_listed_admin_write_tool_names() -> set[str]:
+    from src.chat_admin_categories import ADMIN_WRITE_TOOL_CATEGORIES
+    from src.chat_admin_policy import policy_for
+
+    return {
+        name
+        for name, categories in ADMIN_WRITE_TOOL_CATEGORIES.items()
+        if any(policy_for(category) != "deny" for category in categories)
+    }
+
+
+def _with_card_note(tool: Any) -> Any:
+    description = getattr(tool, "description", None) or ""
+    if ADMIN_CHANGE_CARD_NOTE in description or not hasattr(tool, "model_copy"):
+        return tool
+    return tool.model_copy(update={"description": f"{description} {ADMIN_CHANGE_CARD_NOTE}".strip()})
 
 
 def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
@@ -769,6 +896,8 @@ def _foundation_hidden(
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
+    admin_reads_only_fn: Optional[Callable[[], bool]] = None,
+    admin_writes_open_fn: Optional[Callable[[], bool]] = None,
 ) -> set[str]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -782,7 +911,10 @@ def _foundation_hidden(
     except Exception:
         logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
         hidden = set()
-    hidden |= _admin_hidden_tool_names(caller_user_id)
+    if not _admin_gate_is_closed(admin_closed_fn) and _admin_gate_reads_only(admin_reads_only_fn):
+        hidden |= _lifted_admin_hidden_tool_names(caller_user_id)
+    else:
+        hidden |= _admin_hidden_tool_names(caller_user_id)
     if _admin_gate_is_closed(admin_closed_fn):
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
@@ -794,6 +926,8 @@ def _foundation_hidden(
     hidden |= _person_agent_hidden_tool_names(caller_has_interactive_session_fn, caller_is_person_fn)
     hidden |= _person_parity_hidden_tool_names(caller_is_person_fn)
     hidden |= _agent_computer_hidden_tool_names(caller_is_person_fn)
+    if not _call_writes_open(admin_writes_open_fn):
+        hidden.add(ADMIN_CHANGE_WAIT_TOOL)
     return hidden
 
 
@@ -811,7 +945,11 @@ def install_passthrough(
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
+    admin_reads_only_fn: Optional[Callable[[], bool]] = None,
+    admin_writes_open_fn: Optional[Callable[[], bool]] = None,
+    chat_session_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[[], Any]:
+    writes_open_fn = admin_writes_open_fn or _chat_admin_writes_open
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
         _SDK_CALL_TOOL_ATTR, mcp_instance.__dict__.get(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
@@ -832,7 +970,9 @@ def install_passthrough(
             catalog = passthrough_catalog(_is_foundation)
             rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
             return [
-                passthrough_mcp_tool(row, (catalog.sources.get(row["source_id"]) or {}).get("name")) for row in rows
+                passthrough_mcp_tool(row, source.get("name"), source=source)
+                for row in rows
+                if (source := catalog.sources.get(row["source_id"])) is not None
             ]
         except Exception:
             logger.exception("passthrough tools/list failed; listing no passthrough tools")
@@ -861,11 +1001,23 @@ def install_passthrough(
             caller_has_interactive_session_fn,
             caller_has_shared_notes_fn,
             caller_is_person_fn,
+            admin_reads_only_fn,
+            writes_open_fn,
         )
+
+    def _listed_write_names() -> set[str]:
+        if not _admin_gate_reads_only(admin_reads_only_fn):
+            return set()
+        return _noted_admin_write_tool_names(mcp_instance, writes_open_fn)
 
     def _visible(tools: list[Any]) -> list[Any]:
         hidden = _hidden()
-        return [tool for tool in tools if tool.name not in hidden] if hidden else tools
+        noted: set[str] = set()
+        if _admin_gate_reads_only(admin_reads_only_fn):
+            noted = _listed_write_names()
+            hidden |= _admin_write_tool_names(mcp_instance) - noted
+        kept = [tool for tool in tools if tool.name not in hidden] if hidden else tools
+        return [_with_card_note(tool) if tool.name in noted else tool for tool in kept] if noted else kept
 
     def _edge_visible(tools: list[Any]) -> list[Any]:
         permits = _edge_permits(_hidden())
@@ -886,9 +1038,21 @@ def install_passthrough(
         sdk_tools = await sdk_list_tools()
         return sdk_tools + await asyncio.to_thread(_passthrough_tools)
 
+    def _outside_text_call() -> bool:
+        from mcp.server.auth.middleware.auth_context import get_access_token
+
+        from src.source_access.outside_text import token_is_outside_text
+
+        access = get_access_token()
+        return access is not None and token_is_outside_text(access.token)
+
     async def _call_passthrough(
         name: str, row: Dict[str, Any], arguments: Dict[str, Any], context: Any
     ) -> CallToolResult:
+        if await asyncio.to_thread(_outside_text_call):
+            from src.source_access.outside_text import REFUSAL_MESSAGE
+
+            raise ToolError(REFUSAL_MESSAGE)
         try:
             return await _forward_with_gates(
                 arguments=arguments,
@@ -897,6 +1061,7 @@ def install_passthrough(
                 caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
                 row=row,
                 headers=_request_headers(context),
+                chat_session_id=_chat_session_of(chat_session_fn),
             )
         except (ToolError, MCPError):
             raise
@@ -938,7 +1103,17 @@ def install_passthrough(
             tool.name
             for tool in await asyncio.to_thread(_hide, [SimpleNamespace(name=entry.get("name")) for entry in listed])
         }
-        return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
+        noted = set() if edge else await asyncio.to_thread(_listed_write_names)
+        return {
+            **result,
+            "tools": [
+                {**entry, "description": f"{entry.get('description') or ''} {ADMIN_CHANGE_CARD_NOTE}".strip()}
+                if entry.get("name") in noted
+                else entry
+                for entry in listed
+                if entry.get("name") in keep
+            ],
+        }
 
     async def _add_source_instructions(result: Any) -> Any:
         from src.mcp_source_instructions import with_source_block
@@ -970,6 +1145,7 @@ def install_passthrough(
 def install_tool_call_audit(
     mcp_instance: MCPServer,
     caller_id_fn: Optional[Callable[[], Any]] = None,
+    chat_session_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
@@ -1000,7 +1176,16 @@ def install_tool_call_audit(
     writing one under ``user_id=None``, matching the fallback middleware's
     own unauthenticated-skip rule (Task 2).
     """
-    base_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
+    raw_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
+
+    async def base_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
+        from app.api.mcp.foundation_tools import current_tool_name
+
+        token = current_tool_name.set(name)
+        try:
+            return await raw_call_tool(name, arguments, context)
+        finally:
+            current_tool_name.reset(token)
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
@@ -1041,6 +1226,7 @@ def install_tool_call_audit(
             args_hash = None if private else hash_args(arguments)
             user_agent = _user_agent_of(context)
             edge_params = _edge_audit_params(context) if edge else {}
+            chat_session_id = _chat_session_of(chat_session_fn)
 
             def _record() -> None:
                 client = _current_client_name() or ("edge" if edge else None)
@@ -1053,6 +1239,7 @@ def install_tool_call_audit(
                         **({"args_hash": args_hash} if args_hash is not None else {}),
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
+                        **({"chat_session_id": chat_session_id} if chat_session_id else {}),
                         **edge_params,
                         **image_params,
                     },
@@ -1079,6 +1266,17 @@ def install_tool_call_audit(
 
     mcp_instance.call_tool = _audited_call_tool  # type: ignore[method-assign]
     return _audited_call_tool
+
+
+def _chat_session_of(chat_session_fn: Optional[Callable[[], Optional[str]]]) -> str | None:
+    if chat_session_fn is None:
+        return None
+    try:
+        session_id = chat_session_fn()
+    except Exception:
+        logger.debug("MCP tool-call audit: chat session unavailable", exc_info=True)
+        return None
+    return session_id if isinstance(session_id, str) and session_id else None
 
 
 def _current_client_name() -> str | None:

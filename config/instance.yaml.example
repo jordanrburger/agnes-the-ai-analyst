@@ -592,8 +592,6 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
-#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
-#   keep_unchanged_capture: false   # keep captured lessons when an unchanged conversation is read again
 
 # company_decisions:
 #   enabled: false
@@ -678,8 +676,6 @@ auth:
 #                                    # connections. Off (default): they stay in Library.
 #   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
 #                                    # memory; Library keeps data and files. Off by default.
-#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
-#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -1170,6 +1166,12 @@ ai:
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50
 #
+#   # Per-user cap on new LLM reviews started by the Library pre-submit
+#   # dry-run in any hour; half is available at once, the rest refills
+#   # evenly. A dry-run that reuses a verdict from the last 15 minutes
+#   # does not count. Set to 0 to disable. Default 30.
+#   dryrun_reviews_per_hour: 30
+#
 #   # How many days to keep blocked bundle bytes on disk before the
 #   # daily TTL job purges them. Submission row + sha256 + size always
 #   # survive — only the bundle bytes go. Set to 0 to retain forever
@@ -1639,6 +1641,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
+  facet_types: []
   library_read_timeout_s: 20
   exact_answers: false
   typed_values: false
@@ -1646,7 +1649,6 @@ graph:
   document_status_attributes: ["document_status", "doc_status", "status"]
   provisional_document_statuses: ["draft", "proposed", "superseded"]
   document_status_routes: ["source", "node", "status_line", "heading", "filename"]
-  type_first_edges: false
   source_anchors_document_mode: false
   aggregate_max_concurrent: 4
 

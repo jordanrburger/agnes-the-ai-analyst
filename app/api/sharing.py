@@ -85,6 +85,7 @@ from src.artifacts.access_ends import (
     parse_access_end,
     plan_ends,
 )
+from src.artifacts.data_approvals import DataTables, grant_in
 from src.artifacts.errors import ArtifactError
 from src.artifacts.events import enqueue_sequencer, record_share_events
 from src.artifacts.follows import follow_recipients
@@ -360,6 +361,7 @@ def _share_users(resource_id: str) -> list[dict[str, Any]]:
     from src.repositories import artifacts_repo
 
     ends = {row["target_id"]: row for row in access_end_rows(resource_id) if row["target_kind"] == "user"}
+    approvals = _share_data_approvals(resource_id)
     return [
         {
             "user_id": g["user_id"],
@@ -368,9 +370,30 @@ def _share_users(resource_id: str) -> list[dict[str, Any]]:
             "level": g["level"],
             "ends_at": (ends.get(g["user_id"]) or {}).get("ends_at"),
             "ended": bool((ends.get(g["user_id"]) or {}).get("ended")),
+            "data_approval": approvals.get(g["user_id"]),
         }
         for g in artifacts_repo().user_grants_for(resource_id)
     ]
+
+
+def _share_data_approvals(resource_id: str) -> dict[str, dict[str, Any]]:
+    from src.artifacts.audience import data_approvals_enabled
+    from src.artifacts.data_approvals import open_approvals
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(resource_id) if data_approvals_enabled() else None
+    if artifact is None:
+        return {}
+    return {
+        uid: {
+            "id": row["id"],
+            "state": "valid" if row["why"] is None else "not_valid",
+            "reason": row["why"],
+            "decided_by": row["decided_by_name"] or row["decided_by_email"],
+            "ends_at": row["ends_at"],
+        }
+        for uid, row in open_approvals(artifact).items()
+    }
 
 
 def _group_end_instructions(raw: dict[str, str | None] | None) -> dict[tuple[str, str], datetime | None]:
@@ -427,6 +450,14 @@ class ShareEndOut(BaseModel):
     ended: bool = Field(description="The end has passed: this access grants nothing, though the row stays.")
 
 
+class ShareDataApprovalOut(BaseModel):
+    id: str
+    state: Literal["valid", "not_valid"]
+    reason: str | None = Field(default=None, description="Why it does not hold; null while it does.")
+    decided_by: str | None = None
+    ends_at: datetime | None = None
+
+
 class ShareUserOut(BaseModel):
     user_id: str
     email: str | None = None
@@ -434,6 +465,9 @@ class ShareUserOut(BaseModel):
     level: str
     ends_at: datetime | None = Field(default=None, description="When this person's access ends; null = no end.")
     ended: bool = False
+    data_approval: ShareDataApprovalOut | None = Field(
+        default=None, description="The admin's approval of the live data for this person, when there is one."
+    )
 
 
 class DeclinedShareOut(BaseModel):
@@ -479,6 +513,22 @@ class SharePersonOutcome(BaseModel):
     effective_level: str | None = Field(
         default=None, description="The role the person holds after the save; null when they hold none."
     )
+    approved_by: str | None = Field(
+        default=None, description="Who allowed this person the live data; null when nobody had to."
+    )
+    approved_until: datetime | None = Field(
+        default=None, description="When the admin's approval of the live data ends; null without an end date."
+    )
+
+
+class ShareDataTable(BaseModel):
+    id: str
+    name: str
+
+
+class ShareDataTables(BaseModel):
+    tables: list[ShareDataTable] = Field(description="Every table and view the live data is read from.")
+    fingerprint: str = Field(description="Pass it back as expected_tables when allowing the data.")
 
 
 class ShareDataBlocker(BaseModel):
@@ -502,6 +552,11 @@ class ShareOutcomeResponse(BaseModel):
         default_factory=list,
         description="What would stop the live data for everyone after the save. Covers this request and the saved "
         "link settings, not link settings still being edited.",
+    )
+    data_tables: ShareDataTables | None = Field(
+        default=None,
+        description="Admins only, with artifact_data_approvals on: what the live data is read from, for deciding "
+        "whether to allow it. Null when it cannot be worked out.",
     )
 
 
@@ -546,6 +601,9 @@ class ShareStateResponse(BaseModel):
     blockers: list[ShareDataBlocker] | None = Field(
         default=None, description="Artifacts saved with skip_uncovered: what stops the live data for everyone."
     )
+    approved_data: list[str] | None = Field(
+        default=None, description="Artifacts saved with approve_data: ids of the people now allowed the live data."
+    )
 
 
 class ShareUser(BaseModel):
@@ -558,6 +616,14 @@ class ShareUser(BaseModel):
             "the stored end untouched; null = remove it. A date alone or a time without an offset is 422 "
             "invalid_access_end."
         ),
+    )
+
+
+class ShareDataApproval(BaseModel):
+    email: str | None = Field(default=None, max_length=320)
+    user_id: str | None = Field(default=None, max_length=64)
+    ends_at: str | None = Field(
+        default=None, max_length=64, description="ISO 8601 instant with an offset; null lasts as long as the share."
     )
 
 
@@ -624,6 +690,23 @@ class SetSharesRequest(BaseModel):
             "may not serve, save everything else and list them in outcomes and not_added. Such a person keeps the "
             "stored role and end. A group, everyone or an unknown email still refuses the whole request. Omitted: "
             "one such person refuses the whole request with 409 audience_exceeded."
+        ),
+    )
+    approve_data: list[ShareDataApproval] | None = Field(
+        default=None,
+        max_length=50,
+        description=(
+            "Artifacts only, admins only, from a browser session, with artifact_data_approvals on: people of this "
+            "request (by email or user_id) who may see the service-account live data although the account may not "
+            "serve them. Needs expected_tables; 422 approval_without_access for a person without a direct share."
+        ),
+    )
+    expected_tables: str | None = Field(
+        default=None,
+        max_length=64,
+        description=(
+            "With approve_data: the data_tables.fingerprint of the sharing check the decision was made from. When "
+            "what the artifact reads has changed, nothing is written and the answer is 409 data_tables_changed."
         ),
     )
     # Data-app sharing guardrail (issue #2554) — see `_guard_data_app_broad_
@@ -702,9 +785,13 @@ def _admin_shares_for_others(user: dict, resource_type: str, resource_id: str, o
     from app.auth.elevation import admin_reach
     from app.auth.super_admin import owned_by_another_person
 
+    from app.auth.super_admin import admin_blocked_from_resource
+
     if not is_user_admin(user["id"]) or not user_reaches_private_content(user["id"]):
         return False
-    if admin_reach(user, rolling_out=True):
+    if admin_blocked_from_resource(user, resource_type, resource_id):
+        return False
+    if admin_reach(user):
         return True
     return not owned_by_another_person(owner_id, user["id"]) and _credential_reads(resource_type, resource_id, user)
 
@@ -854,7 +941,7 @@ async def get_share_state(
         "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _share_levels(resource_type, resource_id),
-        "users": _share_users(resource_id) if resource_type == "artifact" else None,
+        "users": await run_in_threadpool(_share_users, resource_id) if resource_type == "artifact" else None,
         "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
         "share_generation": generation,
         "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
@@ -1100,12 +1187,33 @@ def _prospective_groups(
     return prospective
 
 
+def _approving(payload: SetSharesRequest, artifact: dict, share: _ArtifactShare) -> dict[str, datetime | None]:
+    from app.api.admin_artifact_data_approvals import parse_approval_end
+    from src.artifacts.data_approvals import require_needed, without_access
+    from src.repositories import users_repo
+
+    desired = share.user_grants or {}
+    people: dict[str, datetime | None] = {}
+    for entry in payload.approve_data or []:
+        row = users_repo().get_by_email_ci(entry.email.strip()) if entry.email else None
+        user_id = str(row["id"]) if row is not None else entry.user_id
+        if not user_id or (entry.user_id and entry.user_id != user_id) or user_id not in desired:
+            raise without_access([user_id] if user_id else [])
+        if user_id in people:
+            raise ArtifactError("duplicate_person", 422, "a person is named more than once in approve_data")
+        people[user_id] = parse_approval_end(entry.ends_at)
+    require_needed(artifact, list(people))
+    return people
+
+
 def _guard_artifact_audience(
     resource_id: str,
     group_ids: list[str] | None,
     user_grants: dict[str, str] | None = None,
     shareable: set[str] | None = None,
     removed: set[str] | None = None,
+    *,
+    approving: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     """Refuse a share that would hand an artifact's ``shared``-mode backing
     account's authority to a group outside its audience (Task 4, spec §2.1).
@@ -1168,7 +1276,7 @@ def _guard_artifact_audience(
         return
     stored = {g["user_id"]: HeldGrant(g["level"]) for g in artifacts_repo().user_grants_for(resource_id)}
     widened = [uid for uid, level in user_grants.items() if role_widens(stored.get(uid), level)]
-    uncovered = _uncovered_people(artifact, widened) if widened else []
+    uncovered = _uncovered_people(artifact, [uid for uid in widened if uid not in approving]) if widened else []
     if uncovered:
         # Only the people this request adds or raises are judged, so only
         # they are named — a stored group it leaves alone is not the reason.
@@ -1189,10 +1297,10 @@ def _raise_audience_exceeded(gap: dict[str, Any]) -> None:
 def _uncovered_people(artifact: dict, user_ids: list[str] | None) -> list[dict[str, Any]]:
     """``[{user_id, name}]`` for the direct grantees the backing account's
     audience does not cover — ids and display names only, never an email."""
-    from src.artifacts.audience import people_not_covered
+    from src.artifacts.audience import people_without_data
     from src.repositories import users_repo
 
-    ids = people_not_covered(artifact, user_ids or [])
+    ids = people_without_data(artifact, user_ids or [])
     if not ids:
         return []
     info = users_repo().get_info_by_ids(ids)
@@ -1274,6 +1382,7 @@ class _ArtifactShare:
     removes: set[str] = field(default_factory=set)
     also_manage: set[str] = field(default_factory=set)
     plan: PeoplePlan | None = None
+    approving: dict[str, datetime | None] = field(default_factory=dict)
 
     def people_ends(self) -> dict[str, datetime | None]:
         return {tid: end for (kind, tid), end in self.ends.items() if kind == USER}
@@ -1287,13 +1396,12 @@ class _ArtifactShare:
         return sum(1 for n in self.named if n.user_id is None)
 
     def leave_out_uncovered(self, artifact: dict) -> None:
-        from src.artifacts.audience import people_not_covered
+        from src.artifacts.audience import people_without_data
 
         if self.user_grants is None:
             return
-        self.plan = plan_people(
-            self.held, self.user_grants, self.people_ends(), set(people_not_covered(artifact, self.user_grants))
-        )
+        uncovered = set(people_without_data(artifact, self.user_grants)) - set(self.approving)
+        self.plan = plan_people(self.held, self.user_grants, self.people_ends(), uncovered)
         self.user_grants = self.plan.grants
         self.ends = {
             **{key: end for key, end in self.ends.items() if key[0] != USER},
@@ -1458,8 +1566,9 @@ def _share_outcomes(
         data_blockers,
         everyone_group_id,
         live_reach,
-        people_not_covered,
+        people_without_data,
     )
+    from src.artifacts.data_approvals import approved_people
     from src.repositories import artifact_access_ends_repo, artifacts_repo, users_repo
 
     resource_id = str(artifact["id"])
@@ -1505,7 +1614,13 @@ def _share_outcomes(
     judged = artifact_part(reach) if data_approvals_enabled() else reach
     refused = bool(widened or extended) and not audience_covers(artifact, **judged)
 
-    uncovered = set(people_not_covered(artifact, levels))
+    uncovered = set(people_without_data(artifact, levels)) - set(share.approving)
+    allowed: dict[str, tuple[str | None, datetime | None]] = {}
+    if data_approvals_enabled():
+        for uid, row in approved_people(artifact).items():
+            allowed[uid] = (row["decided_by_name"] or row["decided_by_email"] or "a former admin", row["ends_at"])
+    for uid, until in share.approving.items():
+        allowed[uid] = (user.get("name") or user.get("email"), until)
     plans = {p.user_id: p for p in share.plan.people} if share.plan is not None else {}
     uncovered |= {p.user_id for p in plans.values() if p.disposition == "skip"}
     people: list[dict] = []
@@ -1539,10 +1654,32 @@ def _share_outcomes(
                 active=bool(accounts.get(entry.user_id, {}).get("active")),
             )
             out.update(data=data, reason=reason, effective_level=levels.get(entry.user_id))
+            out["approved_by"], out["approved_until"] = allowed.get(entry.user_id, (None, None))
             if person is not None:
                 out.update(disposition=person.disposition, requested_level=person.requested_level)
         people.append(out)
     return people, blockers, refused
+
+
+def _prepare_data_approvals(
+    payload: SetSharesRequest, artifact: dict, share: _ArtifactShare, user: dict, admin: bool
+) -> DataTables:
+    from app.auth.elevation import elevation_paused
+    from src.artifacts.data_approvals import expected_tables
+    from src.repositories import artifact_data_approvals_repo
+
+    if not admin or elevation_paused(user["id"]):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    artifact_data_approvals_repo()
+    try:
+        with without_request_memo():
+            if not payload.expected_tables:
+                raise ArtifactError("expected_tables_required", 422, "approve_data needs expected_tables")
+            found = expected_tables(artifact, payload.expected_tables)
+            share.approving = _approving(payload, artifact, share)
+    except ArtifactError as exc:
+        raise _end_http(exc) from exc
+    return found
 
 
 def _validate_and_write_artifact_shares(
@@ -1578,13 +1715,18 @@ def _validate_and_write_artifact_shares(
 
     share = _prepare_artifact_share(artifact, payload, artifact_levels, read_groups, user, admin)
     outcomes: tuple[list[dict], list[dict], bool] | None = None
+    found = None
+    if payload.approve_data:
+        found = _prepare_data_approvals(payload, artifact, share, user, admin)
     if payload.skip_uncovered:
         with without_request_memo():
             share.leave_out_uncovered(artifact)
     user_grants, end_instructions = share.user_grants, share.ends
     group_ids, artifact_levels = share.group_ids, share.levels
     shareable, also_manage = share.shareable, share.also_manage
-    _guard_artifact_audience(resource_id, share.audience_groups, user_grants, shareable, share.removes)
+    _guard_artifact_audience(
+        resource_id, share.audience_groups, user_grants, shareable, share.removes, approving=set(share.approving)
+    )
     if payload.skip_uncovered:
         with without_request_memo():
             outcomes = _share_outcomes(artifact, share, user, admin)
@@ -1601,6 +1743,7 @@ def _validate_and_write_artifact_shares(
     levels_after: dict[str, str] = {}
     users_after: set[str] = set()
     end_outcome = EndsOutcome()
+    approved: list[dict[str, Any]] = []
     read_before: set[str] = set()
     levels_before_ends: dict[str, str] = {}
     if manages_ends:
@@ -1652,7 +1795,10 @@ def _validate_and_write_artifact_shares(
                     users_after=users_after,
                     read_before=read_before,
                     levels_before=levels_before_ends,
+                    approving=set(share.approving),
                 )
+            if found is not None:
+                approved = grant_in(conn, artifact, share.approving, found, decided_by=str(user["id"]))
             unchanged = (
                 payload.skip_uncovered
                 and not (result and (result["added"] or result["removed"]))
@@ -1667,6 +1813,8 @@ def _validate_and_write_artifact_shares(
         # Stable machine token: a group the caller may not share into, or an
         # out-of-vocabulary level. 403 (not 404) — the item itself is theirs.
         raise HTTPException(status_code=403, detail=str(e)) from e
+    except ArtifactError as e:
+        raise _end_http(e) from e
     enqueue_sequencer()
     # Re-read after commit: `set_shares` could only report what it computed
     # inside the transaction.
@@ -1677,7 +1825,7 @@ def _validate_and_write_artifact_shares(
     if result is None:
         result = {"added": [], "removed": [], "pending_group_ids": [], "queued_group_ids": []}
     committed["levels_changed"] = levels_before is not None and _artifact_levels(resource_id) != levels_before
-    saved = {**result, **committed, "end_changes": end_outcome.audit()}
+    saved = {**result, **committed, "end_changes": end_outcome.audit(), "approved": approved}
     if outcomes is not None:
         people, blockers, _refused = outcomes
         skipped = [p for p in people if p["disposition"] == "skip"]
@@ -1705,6 +1853,7 @@ def _write_access_ends(
     users_after: set[str],
     read_before: set[str],
     levels_before: dict[str, str],
+    approving: set[str],
 ) -> EndsOutcome:
     from src.artifacts.audience import (
         artifact_part,
@@ -1751,7 +1900,7 @@ def _write_access_ends(
             _raise_audience_exceeded(audience_gap(artifact, **reach))
         if not approvals:
             return outcome
-    uncovered = _uncovered_people(artifact, widened_users)
+    uncovered = _uncovered_people(artifact, [uid for uid in widened_users if uid not in approving])
     if uncovered:
         _raise_audience_exceeded({"uncovered_groups": [], "uncovered_people": uncovered, "owner_uncovered": False})
     return outcome
@@ -1892,6 +2041,15 @@ def _reconcile_access_request_notices(artifact_id: str) -> None:
     reconcile_open_notices(artifact_id=artifact_id)
 
 
+def _notify_data_approved(resource_id: str, user_ids: list[str], decider: dict) -> None:
+    from src.artifacts.data_approvals import notify_granted
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(resource_id)
+    if artifact is not None:
+        notify_granted(artifact, user_ids, decider)
+
+
 def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
     """Post-commit hook for an artifact share: the ONE place that acts on
     the committed direct-grant diff (telling a person they were given access,
@@ -1961,6 +2119,13 @@ def _locked_validate_and_write_shares(
         )
 
 
+def _require_data_approver(request: Request, user: dict) -> None:
+    from app.api.admin_artifact_data_approvals import require_data_approver
+    from app.auth.access import require_admin
+
+    require_data_approver(request, require_admin(user, None))
+
+
 def _widens_to_everyone(resource_type: str, resource_id: str, payload: SetSharesRequest) -> bool:
     from src.grant_scopes import carrier_group_id
 
@@ -2012,6 +2177,10 @@ async def put_share_state(
         raise HTTPException(status_code=422, detail="users_not_supported_for_resource_type")
     if resource_type != "artifact" and payload.group_ends_at:
         raise HTTPException(status_code=422, detail="access_ends_not_supported_for_resource_type")
+    if payload.approve_data:
+        if resource_type != "artifact":
+            raise HTTPException(status_code=422, detail="approve_data_not_supported_for_resource_type")
+        await run_in_threadpool(_require_data_approver, request, user)
     admin = is_user_admin(user["id"])
     if resource_type != "artifact" and payload.group_ids is None:
         # Only an artifact reads an omitted `group_ids` as "untouched";
@@ -2125,7 +2294,7 @@ async def put_share_state(
 
         sync_template_declines(resource_id)
     levels = _share_levels(resource_type, resource_id)
-    users = _share_users(resource_id) if resource_type == "artifact" else None
+    users = await run_in_threadpool(_share_users, resource_id) if resource_type == "artifact" else None
     if collection_levels_wanted is not None:
         log_safe(
             user_id=user.get("id"),
@@ -2162,6 +2331,9 @@ async def put_share_state(
             _reconcile_access_request_notices(resource_id)
         _after_share_commit(resource_id, diff, user, background)
         _emit_share_telemetry(resource_id, result, users, diff, user)
+        created = [a["user_id"] for a in result.get("approved") or [] if a["created"]]
+        if created:
+            background.add_task(_notify_data_approved, resource_id, created, user)
     return {
         "resource_type": resource_type,
         "resource_id": resource_id,
@@ -2172,6 +2344,7 @@ async def put_share_state(
         "levels": levels,
         "users": users,
         "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
+        "approved_data": sorted(a["user_id"] for a in result.get("approved") or []) or None,
         **(partial or {}),
     }
 
@@ -2316,4 +2489,18 @@ def _share_outcome(
         "refused": "audience_exceeded" if over else "unknown_user" if unknown else None,
         "people": outcomes,
         "blockers": blockers,
+        "data_tables": _outcome_data_tables(artifact, user, admin),
     }
+
+
+def _outcome_data_tables(artifact: dict, user: dict, admin: bool) -> dict[str, Any] | None:
+    from app.auth.elevation import elevation_paused
+    from src.artifacts.audience import data_approvals_enabled
+    from src.artifacts.data_approvals import data_tables, table_labels
+
+    if not data_approvals_enabled() or not admin or elevation_paused(user["id"]):
+        return None
+    found = data_tables(artifact)
+    if found is None:
+        return None
+    return {"tables": table_labels(found.tables), "fingerprint": found.fingerprint}

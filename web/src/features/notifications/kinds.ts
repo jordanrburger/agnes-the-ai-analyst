@@ -114,6 +114,11 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   metric_owner: { label: 'Metric needs your attention', glyph: 'metric', tone: 'neutral' },
+  certified_query_recertified: {
+    label: 'Certified query certified again',
+    glyph: 'metric',
+    tone: 'neutral',
+  },
   certification_request_resolved: {
     label: 'Your certification request',
     glyph: 'metric',

@@ -177,3 +177,23 @@ def test_caller_less_path_is_noop_even_for_oauth(oauth_db):
 
 def test_shared_scope_is_noop_even_with_oauth_auth_method(oauth_db):
     assert enforce_per_user_credential({**_SOURCE, "scope": "shared"}, "user1") is None
+
+
+def test_rejected_sign_in_is_missing_until_a_new_sign_in(oauth_db, monkeypatch):
+    class _Rejected(MCPUserOAuthTokenRepository):
+        def get(self, source_id, user_id):
+            row = super().get(source_id, user_id)
+            return {**row, "rejected_at": datetime.now(timezone.utc)} if row else row
+
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: _Rejected(oauth_db))
+    _Rejected(oauth_db).upsert("src_oauth1", "user1", "at-1", expires_at=None)
+    with pytest.raises(PerUserCredentialMissing):
+        enforce_per_user_credential(_SOURCE, "user1")
+
+
+def test_reconnect_href_is_the_one_settings_link():
+    from app.api.mcp_policy import reconnect_href
+    from app.services.per_user_connections import connection_fix_href
+
+    assert reconnect_href("a b") == "/settings/connections?source=a%20b"
+    assert connection_fix_href("a b") == reconnect_href("a b")

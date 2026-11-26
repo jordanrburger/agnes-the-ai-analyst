@@ -62,7 +62,7 @@ from typing import TextIO, cast
 
 import typer
 
-from cli.config import _config_dir, get_server_url, get_token, get_workspace_root, load_config
+from cli.config import _config_dir, base_token, get_server_url, get_token, get_workspace_root, load_config
 
 update_app = typer.Typer(
     name="update",
@@ -1189,7 +1189,7 @@ def update(
         workspace: Path | None = None
         try:
             server_url = get_server_url()
-            token = get_token()
+            token = base_token(get_token())
             workspace = _resolve_workspace()
         except Exception as exc:  # noqa: BLE001 — best-effort, mirror _run_step
             report.append({"stage": "config", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})

@@ -10,7 +10,7 @@ import time
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
+from app.api.access_policy_http import assert_no_empty_policy_mapping
 from app.api.v2_cache import TTLCache
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.auth.dependencies import _get_db, get_current_user
@@ -586,7 +586,7 @@ def build_sample(
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if bq_relation.policied:
-                if bigquery_passthrough or not policied_remote_surfaces_enabled():
+                if bigquery_passthrough:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
                 assert_no_empty_policy_mapping(table_id=bq_relation.table_id, row=row)
                 rows = _fetch_policied_remote_sample(conn, user, row, table_id, n, bq=bq)
@@ -622,8 +622,6 @@ def build_sample(
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if remote_relation.policied:
-                if not policied_remote_surfaces_enabled():
-                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
                 assert_no_empty_policy_mapping(table_id=remote_relation.table_id, row=row)
                 rows = _fetch_policied_remote_view_sample(table_id, row, n, user)
                 row_scope = row_scope_payload([remote_relation.table_id])

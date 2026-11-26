@@ -580,7 +580,7 @@ def test_overview_is_audited_as_a_server_config_read(seeded_app, quiet):
 def _log(action, params, user_id=None):
     from src.repositories import audit_repo
 
-    audit_repo().log(user_id=user_id, action=action, resource="instance.yaml", params=params)
+    return audit_repo().log(user_id=user_id, action=action, resource="instance.yaml", params=params)
 
 
 def _history(seeded_app, **query) -> list[dict]:
@@ -659,6 +659,15 @@ def test_history_card_actions_use_fixed_phrases(seeded_app):
     assert "Chat key: updated" in items
     assert "Restart requested: worker" in items
     assert len(items) == 3
+
+
+def test_history_leaves_out_refused_requests(seeded_app):
+    saved = _log("ai.key.update", {"removed": ["api_key"]})
+    for _ in range(4):
+        _log("ai.key.update", {"status": 403})
+    _log("chat.secrets.update", {"status": 403})
+    assert [e["id"] for e in _history(seeded_app, limit=1)] == [saved]
+    assert [e["id"] for e in _history(seeded_app)] == [saved]
 
 
 def test_history_area_filter_and_limit(seeded_app):
@@ -844,6 +853,7 @@ def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_ap
     ):
         body = {"connection": connection, "ok": True, "text": "Working."}
         seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    audit_repo().log(user_id="analyst1", action="chat.secrets.update", resource="chat", params={"status": 403})
     results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
     assert results["card-chat-section"]["stale"] is False
     audit_repo().log(
@@ -904,14 +914,16 @@ def test_the_computers_area_says_whether_computers_can_take_a_conversation(monke
     from types import SimpleNamespace
 
     from app.api import server_config_overview as overview
+    from app.version import APP_VERSION
 
     class Runner:
         reachable = False
+        images: list[str] = []
 
         def probe(self):
             if not self.reachable:
                 raise OSError("no sidecar")
-            return {}
+            return {"kvm": False, "images": self.images}
 
     runner = Runner()
     rows = [{"status": "running"}, {"status": "hibernated"}]
@@ -924,6 +936,9 @@ def test_the_computers_area_says_whether_computers_can_take_a_conversation(monke
     assert overview._computers_area(SimpleNamespace(provider="kai-agent")).status == "warn"
     assert "setting computers up" in overview._computers_area(docker).summary
     runner.reachable = True
+    runner.images = [f"agnes-computer/{APP_VERSION.replace('+', '_')}"]
+    assert overview._computers_area(docker).status == "warn"
+    runner.images.append(f"{runner.images[0]}/container")
     assert overview._computers_area(docker).model_dump() == {"status": "ok", "summary": "On, 2 computers, 1 running"}
 
 

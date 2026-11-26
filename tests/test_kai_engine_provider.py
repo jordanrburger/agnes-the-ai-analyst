@@ -6575,3 +6575,42 @@ def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(
         assert image not in json.dumps(frames)
 
     asyncio.run(_run())
+
+
+def _approval_for(tool_name, outside, monkeypatch):
+    import app.chat.kai_engine_provider as provider_mod
+
+    monkeypatch.setattr(provider_mod, "session_id_is_outside_text", lambda chat_id: outside)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": _remember_turn(tool_name)}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        env = {"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"}
+        handle = await provider.spawn(workdir=Path("/tmp"), env=env, argv=[])
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await _until(lambda: engine.approvals)
+        await _read_trailing(handle)
+        await handle.kill()
+        return engine.approvals[0]["approved"]
+
+    return asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "mcp__host__remember",
+        "mcp__host__apify_call_actor",
+        "mcp__host__wallet_paid_fetch",
+        "mcp__host__my_schedule_set",
+    ],
+)
+def test_an_outside_text_session_is_refused_what_it_may_not_run_unasked(tool, monkeypatch):
+    assert _approval_for(tool, True, monkeypatch) is False
+    assert _approval_for(tool, False, monkeypatch) is True
+
+
+def test_an_outside_text_session_still_reports(monkeypatch):
+    assert _approval_for("mcp__host__post_to_conversation", True, monkeypatch) is True

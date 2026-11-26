@@ -150,7 +150,7 @@ _GROUP_EXPR: dict[str, str] = {
 
 _TRANSCRIPT_READABLE = (
     "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
-    "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+    "AND chat_sessions.knowledge_repository_touched_at IS NULL AND chat_sessions.private_since IS NULL)"
 )
 
 
@@ -680,6 +680,19 @@ class LlmCallsPgRepository:
         with self._engine.connect() as own:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
+
+    def cost_usd_by_job(self, job_ids: Sequence[str], *, since: datetime) -> dict[str, float]:
+        if not job_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT job_id, COALESCE(SUM(cost_usd), 0) AS cost FROM llm_calls "
+                    "WHERE job_id = ANY(:job_ids) AND created_at >= :since GROUP BY job_id"
+                ),
+                {"job_ids": list(job_ids), "since": since},
+            ).all()
+        return {str(job_id): float(cost or 0) for job_id, cost in rows}
 
     def purpose_totals_since(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
         stmt = sa.text(

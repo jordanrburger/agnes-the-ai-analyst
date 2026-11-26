@@ -15,7 +15,6 @@ from fastapi import Request
 
 from app.instance_config import (
     get_agent_profiles_enabled,
-    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
@@ -184,6 +183,13 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
+def _artifact_data_approvals_nav_enabled() -> bool:
+    from app.web.nav_availability import artifacts_nav_enabled
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _app_usage_nav_enabled() -> bool:
     from app.switches import switch_value
 
@@ -203,7 +209,6 @@ templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
-templates.env.globals["agents_inbox_next_enabled"] = get_agents_inbox_next_enabled
 
 
 @jinja2.pass_context
@@ -766,6 +771,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         "can_app_usage": _app_usage_nav_enabled(),
+        "can_artifact_data_approvals": _artifact_data_approvals_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),
@@ -788,7 +794,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
-        "notifications_bell": _notifications_bell(user, _agents_waiting if get_agents_inbox_next_enabled() else None),
+        "notifications_bell": _notifications_bell(user, _agents_waiting),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.

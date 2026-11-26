@@ -120,7 +120,7 @@ def _by_public_id(user: Mapping[str, Any], public_id: str) -> OpenItem | None:
 def _admin(user_id: str) -> bool:
     from app.auth.elevation import admin_reach
 
-    return bool(admin_reach(user_id, rolling_out=True))
+    return bool(admin_reach(user_id))
 
 
 def _curated(user_id: str) -> set[str] | None:

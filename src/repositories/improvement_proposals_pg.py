@@ -255,8 +255,8 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
-def _captured_by(column: Any, conversation_end: datetime, earlier_ends: bool) -> Any:
-    return column <= conversation_end if earlier_ends else column == conversation_end
+def _captured_by(column: Any, conversation_end: datetime) -> Any:
+    return column <= conversation_end
 
 
 class ImprovementProposalsPgRepository:
@@ -417,14 +417,13 @@ class ImprovementProposalsPgRepository:
         conn: Connection,
         keep: Callable[[dict[str, Any]], bool] | None = None,
         subjects: Mapping[tuple[str, str], str | None] | None = None,
-        earlier_ends: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
         evidence = self._evidence
         candidates = sa.and_(
             evidence.c.source == source,
             evidence.c.thread_id == thread_id,
             evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
-            _captured_by(evidence.c.conversation_end, conversation_end, earlier_ends),
+            _captured_by(evidence.c.conversation_end, conversation_end),
             evidence.c.withdrawn_at.is_(None),
         )
         conn.execute(
@@ -452,8 +451,7 @@ class ImprovementProposalsPgRepository:
                 values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
                 values["statement"] = values["statement"] or ""
                 values["evidence_quote"] = values["evidence_quote"] or ""
-                if earlier_ends:
-                    values["conversation_end"] = conversation_end
+                values["conversation_end"] = conversation_end
                 if row["kept_reason"] is None and all(values[field] == row[field] for field in values):
                     continue
                 values["kept_reason"] = None
@@ -467,7 +465,7 @@ class ImprovementProposalsPgRepository:
                     )
                     held.pop(row["evidence_key"], None)
                     held[new_key] = {"id": row["id"], "withdrawn": False}
-                elif holder["withdrawn"] and earlier_ends and row["conversation_end"] != conversation_end:
+                elif holder["withdrawn"] and row["conversation_end"] != conversation_end:
                     conn.execute(
                         sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
                     )
@@ -514,7 +512,6 @@ class ImprovementProposalsPgRepository:
         conversation_end: datetime,
         conn: Connection,
         reader: MemoryReader,
-        earlier_ends: bool = False,
     ) -> list[dict[str, Any]]:
         reader.require_organisation()
         evidence = self._evidence
@@ -526,7 +523,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
-                _captured_by(evidence.c.conversation_end, conversation_end, earlier_ends),
+                _captured_by(evidence.c.conversation_end, conversation_end),
                 evidence.c.withdrawn_at.is_(None),
                 evidence.c.kept_reason.is_not(None),
             )
@@ -1640,7 +1637,6 @@ class ImprovementProposalsPgRepository:
         max_evaluations: int,
         reader: MemoryReader,
         target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
-        recovering: bool = False,
         uncounted_reasons: Collection[str] = (),
     ) -> list[dict]:
         reader.require_organisation()
@@ -1654,14 +1650,14 @@ class ImprovementProposalsPgRepository:
             .limit(1)
             .scalar_subquery()
         )
-        skipped = {*uncounted_reasons, *((waiting_reason,) if recovering else ())}
+        skipped = {*uncounted_reasons, waiting_reason}
         counted = (
             sa.and_(own, sa.or_(evaluations.c.reason.is_(None), evaluations.c.reason.not_in(sorted(skipped))))
             if skipped
             else own
         )
         evaluated = sa.select(sa.func.count()).select_from(evaluations).where(counted).scalar_subquery()
-        unflagged = proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None) if recovering else sa.true()
+        unflagged = proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None)
         stmt = (
             sa.select(proposals.c.id, proposals.c.status)
             .where(

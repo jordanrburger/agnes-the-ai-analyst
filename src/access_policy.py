@@ -242,6 +242,9 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     if is_admin_bypass(principal):
+        from src.audit_context import note_admin_bypass
+
+        note_admin_bypass(tables=[resolved_id])
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
@@ -551,8 +554,13 @@ def is_admin_bypass(principal) -> bool:
     "never admin" — the same rule ``can_access_table`` applies.
     """
     from app.auth.elevation import admin_reach
+    from app.auth.super_admin import holds_full_data_access
 
-    return isinstance(principal, dict) and admin_reach(principal, rolling_out=True)
+    return (
+        isinstance(principal, dict)
+        and admin_reach(principal)
+        and holds_full_data_access(str(principal.get("id") or ""))
+    )
 
 
 def _resolve_identity(principal, *, table_id: str):
@@ -1303,6 +1311,11 @@ def row_scope_payload(
         urls = [p["url"] for r in restricted for p in r.get("request_access_packages", [])[:1]]
         if urls:
             payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
+        payload["note"] += (
+            ". In a web chat the `query` tool shows a Request access card by itself: say in one sentence that it "
+            "is shown, do not call package_access_offer and do not repeat its link. If you ran this through "
+            "`agnes query` in Bash, call package_access_offer in a web chat; elsewhere give the package page link"
+        )
     return payload
 
 

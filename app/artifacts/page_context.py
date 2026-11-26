@@ -244,7 +244,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "has_pages": has_pages,
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),
-        "is_page_admin": admin_reach(user, rolling_out=True),
+        "is_page_admin": admin_reach(user),
         "owner_label": owner_label,
         "threads_open": int(comments["counts"].get("open") or 0),
         "my_tags": _my_tags(user, pub),
@@ -353,7 +353,7 @@ def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
         settings = None
     accounts = artifact_backing_accounts()
     mark_unreadable_tables(accounts, svc, pub)
-    page_admin = admin_reach(user, rolling_out=True)
+    page_admin = admin_reach(user)
     return {
         "settings": settings,
         "backing_accounts": [

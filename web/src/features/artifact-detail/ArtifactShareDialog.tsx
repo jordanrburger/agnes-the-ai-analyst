@@ -6,23 +6,27 @@ import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { copyText } from '../../patterns/useCopy'
+import type { ApiClient } from '../../api/client'
 import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext } from './api'
 import type { Reach } from './access'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { GuestsSection } from './GuestsSection'
 import {
   AfterSaving,
+  AllowDataNote,
   BlockedNote,
   CheckFailedNote,
   LeftOutNote,
   OutcomeText,
 } from '../share-dialog/OutcomeNotes'
 import { AccessRow } from './AccessRow'
+import { DataDecisions, RevokeDataButton } from './DataDecisions'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import { useArtifactSharing } from './useArtifactSharing'
 
 export interface ArtifactShareDialogProps {
   open: boolean
+  api: ApiClient
   client: ArtifactDetailApi
   artifact: ArtifactDetail
   context: PageContext
@@ -65,6 +69,7 @@ function AudienceIcon({ audience }: { audience: Reach }) {
 
 export function ArtifactShareDialog({
   open,
+  api,
   client,
   artifact,
   context,
@@ -95,6 +100,7 @@ export function ArtifactShareDialog({
   const audiences = audienceItems(brand, sharing.publicLinks || draft?.audience === 'public')
   const audienceHint = audiences.find((item) => item.value === draft?.audience)?.hint
   const close = () => {
+    if (sharing.busy || sharing.allowing || sharing.revoking) return
     sharing.cancel()
     onClose()
   }
@@ -131,6 +137,11 @@ export function ArtifactShareDialog({
         <LeftOutNote people={sharing.leftOut} onDismiss={sharing.dismissLeftOut} />
         <BlockedNote check={sharing.check} linkPending={sharing.linkPending} linkFirst />
         <CheckFailedNote check={sharing.check} />
+        <AllowDataNote
+          count={sharing.waitingCount}
+          saveFirst={sharing.linkUnsaved}
+          onAllow={sharing.startAllowing}
+        />
       </>
       <Combobox<ShareTargetOption>
         key={pickerKey}
@@ -233,31 +244,34 @@ export function ArtifactShareDialog({
                     Undo
                   </Button>
                 ) : (
-                  <div className="tw:w-36">
-                    <Select
-                      aria-label={`Role for ${grant.name}`}
-                      items={[
-                        ...SHARING_ROLES.filter((role) =>
-                          sharing.allowedRoles(grant).some((level) => level === role.value),
-                        ),
-                        ...(!grant.locked
-                          ? [
-                              {
-                                value: 'remove',
-                                label: 'Remove access',
-                                hint: 'Other access may remain',
-                              },
-                            ]
-                          : []),
-                      ]}
-                      value={grant.level}
-                      disabled={disabled || grant.locked}
-                      onValueChange={(value) => {
-                        if (value === 'read' || value === 'contribute' || value === 'manage')
-                          sharing.changeRole(grant.key, value)
-                        else if (value === 'remove') sharing.remove(grant.key)
-                      }}
-                    />
+                  <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
+                    <RevokeDataButton sharing={sharing} grant={grant} />
+                    <div className="tw:w-36">
+                      <Select
+                        aria-label={`Role for ${grant.name}`}
+                        items={[
+                          ...SHARING_ROLES.filter((role) =>
+                            sharing.allowedRoles(grant).some((level) => level === role.value),
+                          ),
+                          ...(!grant.locked
+                            ? [
+                                {
+                                  value: 'remove',
+                                  label: 'Remove access',
+                                  hint: 'Other access may remain',
+                                },
+                              ]
+                            : []),
+                        ]}
+                        value={grant.level}
+                        disabled={disabled || grant.locked}
+                        onValueChange={(value) => {
+                          if (value === 'read' || value === 'contribute' || value === 'manage')
+                            sharing.changeRole(grant.key, value)
+                          else if (value === 'remove') sharing.remove(grant.key)
+                        }}
+                      />
+                    </div>
                   </div>
                 )
               }
@@ -305,55 +319,58 @@ export function ArtifactShareDialog({
     </div>
   )
   return (
-    <DialogShell
-      open={open}
-      title={title}
-      size="large"
-      dirty={sharing.dirty || guestDraft}
-      error={draft ? (sharing.error ?? undefined) : undefined}
-      onDismiss={close}
-      handOff={leaving ? onMoreOptions : null}
-      body={body}
-      actions={
-        <>
-          <Button
-            variant="secondary"
-            disabled={!link}
-            disabledReason={link ? undefined : 'This artifact has no published version yet.'}
-            onClick={() => void copyText(link, { copied: 'Link copied' })}
-          >
-            Copy link
-          </Button>
-          <Button
-            variant="invisible"
-            disabled={sharing.busy || sharing.dirty}
-            disabledReason={
-              sharing.busy
-                ? 'Wait until saving finishes.'
-                : sharing.dirty
-                  ? 'Save or undo your changes first.'
-                  : undefined
-            }
-            onClick={() => {
-              setLeaving(true)
-              close()
-            }}
-          >
-            More options
-          </Button>
-          {sharing.dirty ? (
+    <>
+      <DialogShell
+        open={open}
+        title={title}
+        size="large"
+        dirty={sharing.dirty || guestDraft}
+        error={draft ? (sharing.error ?? undefined) : undefined}
+        onDismiss={close}
+        handOff={leaving ? onMoreOptions : null}
+        body={body}
+        actions={
+          <>
             <Button
-              disabled={sharing.busy}
-              disabledReason={sharing.refusal}
-              onClick={() => void sharing.save()}
+              variant="secondary"
+              disabled={!link}
+              disabledReason={link ? undefined : 'This artifact has no published version yet.'}
+              onClick={() => void copyText(link, { copied: 'Link copied' })}
             >
-              {sharing.busy ? 'Saving…' : 'Save'}
+              Copy link
             </Button>
-          ) : (
-            <Button onClick={close}>Done</Button>
-          )}
-        </>
-      }
-    />
+            <Button
+              variant="invisible"
+              disabled={sharing.busy || sharing.dirty}
+              disabledReason={
+                sharing.busy
+                  ? 'Wait until saving finishes.'
+                  : sharing.dirty
+                    ? 'Save or undo your changes first.'
+                    : undefined
+              }
+              onClick={() => {
+                setLeaving(true)
+                close()
+              }}
+            >
+              More options
+            </Button>
+            {sharing.dirty ? (
+              <Button
+                disabled={sharing.busy}
+                disabledReason={sharing.refusal}
+                onClick={() => void sharing.save()}
+              >
+                {sharing.busy ? 'Saving…' : 'Save'}
+              </Button>
+            ) : (
+              <Button onClick={close}>Done</Button>
+            )}
+          </>
+        }
+      />
+      <DataDecisions api={api} sharing={sharing} />
+    </>
   )
 }

@@ -12,8 +12,8 @@ wins; fix the skill.
 
 One instance embeds artifact search and collections with one model at a time. A
 configured endpoint (`search.embeddings.url` and `.model`) serves both; empty, the
-built-in model of the image does (`search.embeddings.builtin_model`: `bge-m3`
-default, `bge-small` legacy). Notes, corporate memory and session analysis always
+built-in model of the image does (`search.embeddings.builtin_model`: `bge-small`
+while the rollout switch `bge_m3_default` is off, `bge-m3` once it is on or set explicitly). Notes, corporate memory and session analysis always
 use the built-in model, so their text stays on the instance; say so when the
 person asks what leaves the instance.
 
@@ -25,6 +25,11 @@ person asks what leaves the instance.
 - Put a host name, address or key of an instance in a shipped file.
 - Change an instance without the approval below, or run a command against an
   instance the person did not name. Check with `agnes whoami` first.
+- Let `better_search` go on, or tell the person to turn it on, without the
+  pgvector warning in step 8. On a database whose section column is still an
+  array and whose server offers the `vector` extension, the first sweep deletes
+  the section index rows and converts the column; nothing converts it back.
+  Without the extension nothing is converted or deleted.
 
 ## Steps
 
@@ -69,7 +74,12 @@ person asks what leaves the instance.
    searches skip that model for a while (a good check ends it). Fix it before going on.
 8. **Verify the effect.** `features.better_search` is a separate rollout switch,
    off by default. This skill never turns it on or off: that belongs to a staged
-   rollout the person runs, with approval. With the switch on, `agnes artifact list
+   rollout the person runs, with approval. Before that person flips it on an
+   instance, say that a section index still stored as arrays is converted once
+   when the server offers the `vector` extension, and cannot be converted back
+   (the page, *The pgvector step*), that every artifact is embedded again
+   afterwards, and that step 1 gives hours for the collection backlog only, not
+   for the artifacts; the person approves that for the named instance. With the switch on, `agnes artifact list
    "<a phrase from one artifact>" --json --envelope` carries `"search_mode":
    "semantic"` (`degraded` means words only; the model check can be healthy
    while searches degrade, so read it in real answers). With it off, there is

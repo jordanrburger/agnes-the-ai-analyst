@@ -6,6 +6,214 @@ import XCTest
 @testable import AgnesPhone
 
 final class ListDetailTests: XCTestCase {
+  @MainActor
+  private func openPanel(_ path: [CommentRoute], in container: CommentsContainer = .column) -> CommentsPanel {
+    let panel = CommentsPanel()
+    panel.move(to: container)
+    panel.open(path)
+    return panel
+  }
+
+  @MainActor
+  func testFoldingKeepsTheOpenCommentAndFilterAndNeverShowsTwoContainers() {
+    let panel = openPanel([.thread("t1")])
+    panel.status = .addressed
+    XCTAssertTrue(panel.showsColumn)
+    XCTAssertFalse(panel.showsSheet)
+    panel.move(to: .sheet)
+    XCTAssertTrue(panel.showsSheet)
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetAppeared()
+    panel.setPath([], from: .column)
+    XCTAssertEqual(panel.path, [.thread("t1")])
+    panel.move(to: .column)
+    XCTAssertFalse(panel.showsSheet)
+    XCTAssertFalse(panel.showsColumn)
+    panel.setPath([], from: .sheet)
+    panel.sheetDismissed()
+    XCTAssertTrue(panel.showsColumn)
+    XCTAssertEqual(panel.path, [.thread("t1")])
+    XCTAssertEqual(panel.status, .addressed)
+  }
+
+  @MainActor
+  func testTheColumnWaitsForASheetThatWasAskedForAndForOneThatIsStillLeaving() async {
+    let panel = CommentsPanel(sheetGrace: .milliseconds(20))
+    panel.open([.thread("t1")])
+    panel.move(to: .column)
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetAppeared()
+    XCTAssertFalse(panel.showsColumn)
+    panel.move(to: .sheet)
+    panel.sheetDismissed()
+    panel.move(to: .column)
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetAppeared()
+    try? await Task.sleep(for: .milliseconds(60))
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetDismissed()
+    XCTAssertTrue(panel.showsColumn)
+
+    let never = CommentsPanel(sheetGrace: .milliseconds(20))
+    never.open()
+    never.move(to: .column)
+    let shown = await eventually { never.showsColumn }
+    XCTAssertTrue(shown)
+    never.sheetAppeared()
+    XCTAssertFalse(never.showsColumn)
+  }
+
+  @MainActor
+  func testALatePhraseAnswerNeverReplacesWhatWasOpenedMeanwhileButSurvivesAFold() {
+    let selection = PassageSelection(anchor: PassageAnchor(exact: "one"))
+    let panel = openPanel([])
+    let old = panel.turn
+    panel.close()
+    panel.open()
+    panel.setPath([.compose], from: .column)
+    panel.found(selection, turn: old)
+    XCTAssertEqual(panel.path, [.compose])
+    let current = panel.turn
+    panel.move(to: .sheet)
+    panel.found(selection, turn: current)
+    XCTAssertEqual(panel.path, [.passage(selection)])
+  }
+
+  @MainActor
+  func testASentCommentLeavesItsOwnComposerInAnyContainerAndNoOther() {
+    let one = PassageAnchor(exact: "one")
+    let panel = openPanel([.compose], in: .sheet)
+    panel.status = .addressed
+    panel.sheetAppeared()
+    panel.move(to: .column)
+    panel.sent(one)
+    XCTAssertEqual(panel.path, [.compose])
+    panel.sent(nil)
+    XCTAssertEqual(panel.path, [])
+    XCTAssertEqual(panel.status, .open)
+    panel.open([.passage(PassageSelection(anchor: one, threadIDs: ["t1"]))])
+    panel.sent(nil)
+    XCTAssertEqual(panel.path.count, 1)
+    panel.sent(one)
+    XCTAssertEqual(panel.path, [])
+    panel.open([.thread("t1")])
+    panel.sent(nil)
+    XCTAssertEqual(panel.path, [.thread("t1")])
+  }
+
+  @MainActor
+  func testAnUnfinishedPhraseSurvivesAFoldAndALinkQuestionEndsWithIt() throws {
+    let panel = openPanel([])
+    panel.askingPhrase = true
+    panel.phrase = "monthly revenue"
+    panel.link = try XCTUnwrap(URL(string: "https://example.com"))
+    panel.refusal = "busy"
+    panel.move(to: .sheet)
+    XCTAssertNil(panel.link)
+    panel.move(to: .column)
+    XCTAssertTrue(panel.askingPhrase)
+    XCTAssertEqual(panel.phrase, "monthly revenue")
+    panel.link = try XCTUnwrap(URL(string: "https://example.com"))
+    XCTAssertNotNil(panel.refusal)
+    XCTAssertTrue(panel.notFound("missing", turn: panel.turn))
+    panel.move(to: .sheet)
+    XCTAssertEqual(panel.phraseMessage, "missing")
+    panel.link = URL(string: "https://example.com")
+    let old = panel.turn
+    panel.setPath([.thread("t1")], from: .sheet)
+    XCTAssertFalse(panel.askingPhrase)
+    XCTAssertNil(panel.link)
+    XCTAssertNil(panel.refusal)
+    XCTAssertEqual(panel.phrase, "monthly revenue")
+    XCTAssertFalse(panel.notFound("late", turn: old))
+    panel.close()
+    XCTAssertEqual(panel.phrase, "")
+    XCTAssertNil(panel.phraseMessage)
+    let replaced = openPanel([])
+    replaced.askingPhrase = true
+    replaced.phrase = "monthly"
+    replaced.documentReplaced()
+    XCTAssertFalse(replaced.askingPhrase)
+    XCTAssertEqual(replaced.phrase, "")
+  }
+
+  @MainActor
+  func testAnUnfinishedStatusNoteSurvivesAFoldAndIsDroppedWithItsThread() {
+    let model = ArtifactCommentsModel(
+      target: Make.target(), backend: FakeComments(Make.listing()), drafts: nil, onUnauthorized: {})
+    let panel = openPanel([.thread("t1")])
+    panel.model = model
+    model.asking = CommentAsk(threadID: "t1", action: .dismiss)
+    model.askNote = "Superseded"
+    panel.move(to: .sheet)
+    panel.move(to: .column)
+    XCTAssertEqual(model.asking?.action, .dismiss)
+    XCTAssertEqual(model.askNote, "Superseded")
+    panel.open([.thread("t2")])
+    XCTAssertNil(model.asking)
+    model.asking = CommentAsk(threadID: "t2", action: .dismiss)
+    panel.close()
+    XCTAssertNil(model.asking)
+  }
+
+  @MainActor
+  func testBesideTheDocumentAnotherPassageOrMarkTakesThePanelButNotTheSheet() {
+    let column = openPanel([.passage(PassageSelection(anchor: PassageAnchor(exact: "one")))])
+    let next = CommentRoute.passage(PassageSelection(anchor: PassageAnchor(exact: "two")))
+    column.open([next])
+    XCTAssertEqual(column.path, [next])
+    column.open([.thread("t1")])
+    XCTAssertEqual(column.path, [.thread("t1")])
+    let sheet = openPanel([.compose], in: .sheet)
+    sheet.open([.thread("t1")])
+    XCTAssertEqual(sheet.path, [.compose])
+    sheet.close()
+    sheet.status = .dismissed
+    sheet.open()
+    XCTAssertEqual(sheet.status, .open)
+  }
+
+  @MainActor
+  func testAPageSwitchMovesThePanelToTheListAndClosesTheSheet() {
+    let column = openPanel([.thread("t1")])
+    column.status = .addressed
+    column.documentReplaced()
+    XCTAssertTrue(column.showsColumn)
+    XCTAssertEqual(column.path, [])
+    XCTAssertEqual(column.status, .open)
+    let sheet = openPanel([.thread("t1")], in: .sheet)
+    sheet.documentReplaced()
+    XCTAssertFalse(sheet.isOpen)
+  }
+
+  @MainActor
+  func testTheColumnShowsOnlyThePanelOfTheArtifactOnTopAndClosesItWhenThatChanges() {
+    let artifact = ArtifactRoute(id: "a1", title: "Plan")
+    let other = ArtifactRoute(id: "a2", title: "Other")
+    for next in [[ScreenRoute](), [.artifact(other)], [.artifact(artifact), .artifact(other)]] {
+      let column = CommentsColumn()
+      column.pathChanged([.artifact(artifact)])
+      let panel = openPanel([])
+      column.claim(panel, route: artifact)
+      XCTAssertTrue(column.shown === panel)
+      column.pathChanged([.artifact(artifact)])
+      XCTAssertTrue(column.shown === panel)
+      column.pathChanged(next)
+      XCTAssertNil(column.shown)
+      XCTAssertFalse(panel.isOpen)
+    }
+    let column = CommentsColumn()
+    column.pathChanged([.artifact(other)])
+    let late = openPanel([])
+    column.claim(late, route: artifact)
+    XCTAssertNil(column.shown)
+    XCTAssertFalse(late.isOpen)
+    let done = openPanel([])
+    column.claim(done, route: other)
+    done.close()
+    XCTAssertNil(column.shown)
+  }
+
   func testColumnsDivideAtTheHinge() {
     let open = CGSize(width: 951, height: 669)
     let plain = ColumnSplit(listLength: 320, gap: 1)
@@ -18,7 +226,20 @@ final class ListDetailTests: XCTestCase {
     XCTAssertEqual(
       ColumnSplit.make(
         size: CGSize(width: 669, height: 951), divisions: [CGRect(x: 0, y: 456, width: 669, height: 40)]),
-      ColumnSplit(vertical: true, listLength: 456, gap: 40))
+      ColumnSplit(vertical: true, listLength: 455, gap: 40))
+  }
+
+  func testAHorizontalHingeLeavesTheReaderAboveTheListBelowAndNothingOverIt() {
+    let hinge = CGRect(x: 0, y: 456, width: 669, height: 40)
+    let bounds = CGRect(x: 0, y: 0, width: 669, height: 951)
+    let halfOpen = ColumnSplit.make(size: bounds.size, divisions: [hinge]).frames(in: bounds)
+    XCTAssertEqual(halfOpen.gap, hinge)
+    XCTAssertEqual(halfOpen.detail, CGRect(x: 0, y: 0, width: 669, height: 456))
+    XCTAssertEqual(halfOpen.list, CGRect(x: 0, y: 496, width: 669, height: 455))
+    let open = CGRect(x: 0, y: 0, width: 951, height: 669)
+    let book = ColumnSplit.make(size: open.size, divisions: [CGRect(x: 456, y: 0, width: 40, height: 669)]).frames(in: open)
+    XCTAssertEqual(book.list.maxX, 456)
+    XCTAssertEqual(book.detail.minX, 496)
   }
 
   @MainActor

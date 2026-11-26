@@ -29,6 +29,7 @@ READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
     "versions": ("read", "Version history"),
     "markdown": ("read", "Download Markdown"),
     "xlsx": ("read", "Download xlsx"),
+    "nearby": ("read", "Nearby artifacts"),
     "chat": ("ai", "Ask {brand} / {brand} chat"),
     "copy_for_ai": ("ai", "Copy for an AI assistant"),
     "about": ("footer", "About artifacts"),
@@ -150,16 +151,21 @@ def reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
         return "Shown to readers who may comment"
     if key == "chat":
         return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
+    if key == "nearby":
+        return "Shown to signed-in readers who can open this artifact's page"
     return None
 
 
 def reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
+    from app.switches import switch_value
     from src.artifacts.reader_menu import READER_MENU_ITEMS
 
     hidden = set(pub.get("reader_menu_hidden") or [])
     items = []
     for key in READER_MENU_ITEMS:
         if key == "xlsx" and pub.get("content_kind") != "sheet":
+            continue
+        if key == "nearby" and not switch_value("better_search"):
             continue
         group, _ = READER_MENU_ITEM_META[key]
         items.append(
@@ -269,7 +275,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     from src.repositories import RequiresPostgresBackend, agents_repo
 
     me = human_id(user)
-    page_admin = admin_reach(user, rolling_out=True)
+    page_admin = admin_reach(user)
     decorated = svc._decorated(pub)
     owner_label = owner_label_for(pub)
     shared_with = artifact_shared_with(svc.repo, pub["id"])

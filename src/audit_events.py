@@ -512,6 +512,51 @@ CATALOG: dict[str, AuditEvent] = {
         "An agent conversation's sandbox was renewed between turns after a runtime limit was reached.",
     ),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
+    "chat.admin_change.run": AuditEvent(
+        "chat.admin_change.run",
+        "mutation",
+        "An admin change made by a chat ran, either allowed by policy or after the person approved it.",
+    ),
+    "chat.admin_change.request": AuditEvent(
+        "chat.admin_change.request",
+        "mutation",
+        "A chat asked to make an admin change and is waiting for the person to decide.",
+    ),
+    "chat.admin_change.approve": AuditEvent(
+        "chat.admin_change.approve",
+        "mutation",
+        "A person approved an admin change a chat had asked for.",
+    ),
+    "chat.admin_change.decline": AuditEvent(
+        "chat.admin_change.decline",
+        "mutation",
+        "A person declined an admin change a chat had asked for.",
+    ),
+    "chat.admin_change.expire": AuditEvent(
+        "chat.admin_change.expire",
+        "mutation",
+        "An admin change a chat had asked for expired before the person decided.",
+    ),
+    "chat.admin_change.refuse": AuditEvent(
+        "chat.admin_change.refuse",
+        "mutation",
+        "An admin change a chat attempted was refused.",
+    ),
+    "chat.admin_change.read": AuditEvent(
+        "chat.admin_change.read",
+        "read",
+        "A person or a chat read the result of an admin change a chat had asked for.",
+    ),
+    "chat.outside_content.taint": AuditEvent(
+        "chat.outside_content.taint",
+        "mutation",
+        "A chat conversation read content from outside Agnes, so its admin changes now ask the person.",
+    ),
+    "chat.outside_content.clear": AuditEvent(
+        "chat.outside_content.clear",
+        "mutation",
+        "A person confirmed they had checked the outside content a chat conversation read.",
+    ),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
     # --- node graph (2026-09-22 vocabulary alignment) --------------------
     # The retired `facts.*` keys further down stay in this CATALOG,
@@ -1349,6 +1394,11 @@ CATALOG: dict[str, AuditEvent] = {
         "broker_exchange_answer_write_rejected",
         "system",
         "The broker refused a write from a run that prepares an answer for another person's agent.",
+    ),
+    "broker_outside_text_write_rejected": AuditEvent(
+        "broker_outside_text_write_rejected",
+        "system",
+        "The broker refused a write from a run started by text from outside Agnes (a webhook or an artifact watch).",
     ),
     "broker_action_mode_path_rejected": AuditEvent(
         "broker_action_mode_path_rejected",
@@ -2341,6 +2391,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_run.unacknowledge": AuditEvent(
+        "agent_run.unacknowledge",
+        "mutation",
+        "A human took back their dismissal of an agent run, so it asks for them again.",
+    ),
     "agent_run.cancel": AuditEvent(
         "agent_run.cancel",
         "mutation",
@@ -2453,6 +2508,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
+    "agent.listing.update": AuditEvent(
+        "agent.listing.update",
+        "mutation",
+        "A person added an agent shared with them to their Agents list, or took it off; the share is unchanged.",
     ),
     "home.day.brief": AuditEvent(
         "home.day.brief",
@@ -2899,6 +2959,32 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "data_package.quality_report.delete": AuditEvent(
         "data_package.quality_report.delete", "mutation", "A data package's stored quality report was removed."
+    ),
+    "package_access_request.create": AuditEvent(
+        "package_access_request.create",
+        "mutation",
+        "A reader asked for access to restricted tables of a data package through the operator's configured destination.",
+    ),
+    "package_access_request.deliver": AuditEvent(
+        "package_access_request.deliver",
+        "mutation",
+        "One delivery attempt of a data package access request to the operator's webhook, with its outcome.",
+    ),
+    "package_access_request.decide": AuditEvent(
+        "package_access_request.decide",
+        "mutation",
+        "The operator's approval process reported a decision on a data package access request; the request was "
+        "closed and no access was granted.",
+    ),
+    "access_requests.webhook_secret.update": AuditEvent(
+        "access_requests.webhook_secret.update",
+        "mutation",
+        "The signing secret of the access request webhook was set or removed.",
+    ),
+    "access_requests.webhook_secret.read": AuditEvent(
+        "access_requests.webhook_secret.read",
+        "read",
+        "Whether the access request webhook has a signing secret was read.",
     ),
     "prompt.delete": AuditEvent(
         "prompt.delete", "mutation", "An admin-authored system prompt override was reset to its default."
@@ -3852,6 +3938,14 @@ CATALOG: dict[str, AuditEvent] = {
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
     ),
+    "data_app.agent_ui_command": AuditEvent(
+        "data_app.agent_ui_command",
+        "mutation",
+        "An agent asked the person's open view of a hosted data app to run a declared UI target: navigate, open, "
+        "fill or click. Params carry the target name and kind, whether it is destructive, the outcome status, the "
+        "agent id when an agent asked, the person it acted for and the surface, never the parameter values or "
+        "what the app answered. A refused command carries the refusal code.",
+    ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
         "mutation",
@@ -4544,6 +4638,11 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.connector_answered": AuditEvent(
         "issue.connector_answered", "mutation", "The answer-first Issue Connector answered a held report."
     ),
+    "issue.connector_followup_added": AuditEvent(
+        "issue.connector_followup_added",
+        "mutation",
+        "The answer-first Issue Connector added a follow-up answer to a report it answered.",
+    ),
     "issue.connector_acked": AuditEvent(
         "issue.connector_acked", "mutation", "An Issue Connector acked the events it posted to its threads."
     ),
@@ -4693,6 +4792,32 @@ CATALOG: dict[str, AuditEvent] = {
         "Someone who may share an artifact checked who would get its live data under a sharing they were preparing. "
         "Nothing was changed (params: user_ids of the people who would gain access, people, skipped, blockers, or the "
         "error of a refused check — ids and counts only, never emails).",
+    ),
+    "artifact.data_approval.granted": AuditEvent(
+        "artifact.data_approval.granted",
+        "mutation",
+        "An admin allowed one person an artifact's service-account live data (params: approval_id, user_id, "
+        "account_id, tables, ends_at, replaces).",
+    ),
+    "artifact.data_approval.revoked": AuditEvent(
+        "artifact.data_approval.revoked",
+        "mutation",
+        "An admin took one person's approval for an artifact's live data away.",
+    ),
+    "artifact.data_approval.lapsed": AuditEvent(
+        "artifact.data_approval.lapsed",
+        "mutation",
+        "An approval for an artifact's live data stopped holding: it ended, or what it was given for changed.",
+    ),
+    "artifact.data_approval.list": AuditEvent(
+        "artifact.data_approval.list",
+        "read",
+        "An admin read who may see which artifact's live data.",
+    ),
+    "artifact.data_approval.repeat": AuditEvent(
+        "artifact.data_approval.repeat",
+        "mutation",
+        "An admin repeated a decision about an artifact's live data that already held; nothing changed.",
     ),
     "artifact.access.ended": AuditEvent(
         "artifact.access.ended",

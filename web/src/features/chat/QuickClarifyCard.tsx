@@ -2,7 +2,6 @@ import { Button, Card, type QuestionAnswers, type QuestionStep } from '@keboola/
 import { useRef, type KeyboardEvent } from 'react'
 import { KeyHints } from '../../patterns'
 import { ClarifyOptions } from './ClarifyOptions'
-import { ClarifyOwnAnswer } from './ClarifyOwnAnswer'
 import { clarifyHints, clarifySubmitLabel, questionEyebrow } from './clarifyCopy'
 import { cardArmed, focusCard } from './quickFocus'
 import { clarifyAction, quickKey, startsOwnAnswer } from './quickKeys'
@@ -56,6 +55,8 @@ export const QuickClarifyCard = ({
       selections: { ...was.selections, [current]: toggled(chosen, id, multi) },
       typed: multi ? was.typed : { ...was.typed, [current]: '' },
     }))
+  const clearPick = () =>
+    setDraft((was) => ({ ...was, selections: { ...was.selections, [current]: [] } }))
   const write = (value: string) =>
     setDraft((was) => ({
       ...was,
@@ -105,7 +106,7 @@ export const QuickClarifyCard = ({
         tabIndex={-1}
         role="group"
         aria-label={`${title}: ${step.question}`}
-        className="tw:rounded-xl tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        className="chat-quick-focus tw:p-0.5 tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       >
         <Card bordered padding="medium">
           <div className="tw:flex tw:flex-col tw:gap-4">
@@ -125,15 +126,14 @@ export const QuickClarifyCard = ({
               multi={multi}
               chosen={chosen}
               disabled={sending}
+              own={{
+                inputRef: ownRef,
+                value: own,
+                onChange: write,
+                onConfirm: advance,
+                onActivate: clearPick,
+              }}
               onPick={pick}
-            />
-            <ClarifyOwnAnswer
-              inputRef={ownRef}
-              digit={step.options.length + 1}
-              value={own}
-              disabled={sending}
-              onChange={write}
-              onConfirm={advance}
             />
             <div className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:bg-card tw:pb-1 tw:pt-2">
               <div className="chat-decision-hints tw:flex-1">

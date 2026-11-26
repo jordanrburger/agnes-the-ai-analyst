@@ -210,7 +210,7 @@ class ArtifactErrorResponse(BaseModel):
     detail: ArtifactErrorDetail
 
 
-class DataSettingsUpdate(BaseModel):
+class _DataSettingsFields(BaseModel):
     data_mode: Literal["none", "shared", "viewer"] | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = Field(
@@ -228,7 +228,19 @@ class DataSettingsUpdate(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
-class CreateDataSettings(DataSettingsUpdate):
+class DataSettingsUpdate(_DataSettingsFields):
+    certified_locks: dict[str, bool] | None = Field(
+        default=None,
+        description=(
+            "Version locks of certified query entries, by query name: true keeps the entry on the version of its query "
+            "that is certified now (already locked: no change), false removes the lock kept under that name, so the "
+            "entry follows the newest certified version again. Names you leave out keep their state. A name the "
+            "current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`)."
+        ),
+    )
+
+
+class CreateDataSettings(_DataSettingsFields):
     model_config = ConfigDict(extra="forbid")
 
 
@@ -607,7 +619,7 @@ def _list_filters(
         if pub_access.admin_level_narrowed(user):
             raise HTTPException(
                 status_code=403,
-                detail={"error": "admin_required", "message": pub_access.NARROWED_ADMIN_MESSAGE},
+                detail={"error": "admin_required", "message": pub_access.narrowed_admin_message(user)},
             )
         raise HTTPException(
             status_code=403,
@@ -1438,9 +1450,21 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            **data_settings,
+            **_lock_params(body.queries),
+        },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
+
+
+def _lock_params(queries: Any) -> dict[str, Any]:
+    from src.artifacts.queries import lock_choices_of
+
+    choices = lock_choices_of(queries)
+    return {"certified_locks": choices} if choices else {}
 
 
 def _refuse_mixed_parts(body: Any) -> None:
@@ -1496,6 +1520,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
             "composed": True,
             "datasets": len((pub.get("composed") or {}).get("data") or {}),
             **data_settings,
+            **_lock_params(body.queries),
         },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
@@ -1517,6 +1542,7 @@ def get_artifact(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
+    from app.switches import switch_value
     from src.artifacts.code_review import as_seen_at
 
     user, pub, level = ctx
@@ -1525,6 +1551,7 @@ def get_artifact(
     out.update(svc.cover_view({**out, "password_hash": seen.get("password_hash")}, audience=previews.MEMBER))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    out["offline_copies"] = bool(switch_value("artifact_offline_copies"))
     _add_ownership_transfer(out, pub, user)
     if include in ("viewer", "settings"):
         out["viewer"] = _viewer_context(request, user, pub, seen, level, svc)
@@ -1643,7 +1670,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "my_tags": my_tags,
         "ai_available": _ai_available(),
         "level": level,
-        "is_admin": admin_reach(user, rolling_out=True),
+        "is_admin": admin_reach(user),
         "owner_name": pub_access.person_label(owner, signed_in=True, fallback=None),
         "ask_url": ask_url,
         "agnes_panel": _viewer_agnes_panel(pub, level, may_chat),
@@ -1987,7 +2014,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"]},
+        params={"number": v["number"], "state": v["state"], **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -2024,7 +2051,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"], "composed": True},
+        params={"number": v["number"], "state": v["state"], "composed": True, **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -3009,7 +3036,16 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
                 "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
                 "instance floor `artifacts.limits.min_refresh_interval_s`."
             ),
-        }
+        },
+        409: {
+            "model": ArtifactErrorResponse,
+            "description": (
+                "The data mode is refused (`audience_exceeded`, `identity_cannot_read`, `input_needs_viewer_mode`), or "
+                "`certified_locks` is: `certified_query_not_certified` (the query has no current certification), "
+                "`parameters_incompatible` or `inputs_invalid` (its current version does not fit the entry), "
+                "`too_many_certified_locks`."
+            ),
+        },
     },
 )
 def set_data_settings(
@@ -3047,15 +3083,18 @@ def get_data(
     data token enforces (``409 audience_exceeded`` otherwise; with
     ``artifact_data_approvals`` on, ``reason`` says ``reader`` or
     ``artifact``)."""
+    from app.artifacts.reader_auth import browser_reader
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
+    from src.artifacts.certified_entries import version_locks
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.live_data import live_data_service
 
     user, pub, level = ctx
     pub = as_seen_at(pub, level)
+    disclosed_to = browser_reader(request, user)
     try:
-        require_audience(pub, reader=user)
+        require_audience(pub, reader=disclosed_to)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
@@ -3080,12 +3119,20 @@ def get_data(
         sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
+        locks = version_locks(live.manifest(pub))
+        for entry in manifest["queries"]:
+            entry.update(locks.get(entry["name"], {}))
     snapshots = {
         entry["name"]: live.snapshot(pub, entry["name"], include_rows=rows)
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    from src.artifacts.data_approvals import open_manifest, result_closed
+
+    manifest = open_manifest(pub, disclosed_to, manifest)
     for name, snapshot in snapshots.items():
+        if snapshot is not None and result_closed(pub, disclosed_to, name, snapshot.get("generation")):
+            snapshots[name] = snapshot = None
         if snapshot is not None:
             snapshot["verification_detail"] = live.verification_detail(
                 pub,
@@ -3125,7 +3172,7 @@ def _plain_person(user: Any) -> bool:
     response_model=ArtifactRefreshQueued,
     response_model_exclude_unset=True,
 )
-def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def refresh_data(request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Enqueue a ``shared`` refresh under the backing account.
 
     Same gate as the reader host's refresh: the audience rule (``409
@@ -3133,13 +3180,14 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
     ``data_mode_mismatch``) and the author-set cadence — inside it the answer
     is ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has
     no last-result panel to render instead."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service, shared_refresh_pending
 
     user, pub, _level = ctx
     live = live_data_service()
     try:
-        require_audience(pub, reader=user)
+        require_audience(pub, reader=browser_reader(request, user))
         pending = shared_refresh_pending(live, pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3266,12 +3314,15 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     carries a failed or entitlement-denied query's message — such a query
     still answers ``200`` with its rows emptied out, which without ``error``
     would read indistinguishably from "the query ran and found nothing"."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.agent_access import read_query
 
     user, pub, level = ctx
     try:
         _require_reader_data_parity(user, pub)
-        return read_query(pub, name, level=level, viewer=user, http_request=request)
+        return read_query(
+            pub, name, level=level, viewer=user, http_request=request, reader=browser_reader(request, user)
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -3323,6 +3374,7 @@ def create_filtered_run(
     the data identity's hourly filtered-run budgets and the daily refresh cap
     (`429`); a cache hit or a wait on an in-flight run costs nothing.
     """
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
@@ -3340,7 +3392,7 @@ def create_filtered_run(
             requested_by=human_id(user),
             http_request=request,
             raw_params=body.params,
-            reader=user,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3380,6 +3432,7 @@ def get_filtered_run(
     principal that started the run can read it; an expired run is
     `404 run_not_found`. Every serve re-checks the artifact's access, the
     approval, the owner's live policy and the identity's table grants."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
@@ -3394,7 +3447,7 @@ def get_filtered_run(
             run_key,
             viewer=user if isinstance(user, dict) else None,
             http_request=request,
-            reader=user,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

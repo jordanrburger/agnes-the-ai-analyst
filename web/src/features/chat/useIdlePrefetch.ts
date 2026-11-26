@@ -7,7 +7,7 @@ const IDLE_TIMEOUT_MS = 3000
 const MAX_SESSIONS = 8
 const FRESH_MS = 15_000
 
-const whenIdle = (fn: () => void) => {
+export const whenIdle = (fn: () => void) => {
   if (typeof requestIdleCallback === 'function') {
     const handle = requestIdleCallback(fn, { timeout: IDLE_TIMEOUT_MS })
     return () => cancelIdleCallback(handle)
