@@ -29,6 +29,8 @@ LINK = "link"
 WEEKLY = 3
 WINDOW = timedelta(days=7)
 NOTE_MAX = 500
+READING_MAX = 1000
+FULL_WORDING_MAX = 3000
 PEOPLE_MAX = 3
 SETTLED = "settled"
 DISAGREED = "disagreed"
@@ -489,7 +491,9 @@ def _file_request(
         "question": (question or item.question)[:500],
         "question_key": _request_key(item, review_of=origin_ref),
         "context": context[:4000],
-        "readings": [{"label": r.label, "statement": r.statement[:1000], "implies": r.source} for r in item.readings],
+        "readings": [
+            {"label": r.label, "statement": r.statement[:READING_MAX], "implies": r.source} for r in item.readings
+        ],
         "domain_id": _live_domain(domain_id if origin_ref is not None else item.domain_id),
         "origin": origin,
         "origin_ref": origin_ref,
@@ -527,6 +531,10 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
     from src.repositories.decision_requests_pg import CONTEXT_MAX, RequestStateError
 
     context = "Raised from decision cards in conversations with Agnes."
+    for reading in item.readings:
+        if len(reading.statement) > READING_MAX:
+            context += f"\n\nFull wording of {reading.label}: {reading.statement}"
+    context = context[:FULL_WORDING_MAX]
     if note:
         context += f" {_person_name(user)}'s note: “{note}”"
     filed = _file_request(user, item, context=context, origin=ORIGIN_PERSON)
