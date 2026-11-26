@@ -10,9 +10,11 @@ import { unwrapped } from './toolText'
 export interface FoundDocument {
   key: string
   fileId: string
+  collectionId: string
   name: string
   url: string | null
   snippet: string
+  passage: string
   nameOnly: boolean
   folder: string
   collectionSlug: string
@@ -47,6 +49,82 @@ const folderOf = (value: JsonValue | undefined, name: string) => {
   return folderLabel(parts.join('/'))
 }
 
+const PASSAGE_CHARS = 300
+const PASSAGE_MIN_CHARS = 40
+
+const STOP_WORDS: ReadonlySet<string> = new Set([
+  'about',
+  'and',
+  'are',
+  'does',
+  'for',
+  'from',
+  'has',
+  'have',
+  'how',
+  'into',
+  'our',
+  'that',
+  'the',
+  'their',
+  'this',
+  'was',
+  'were',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'with',
+  'your',
+])
+
+export const searchTerms = (query: string): string[] => [
+  ...new Set(
+    (query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !STOP_WORDS.has(word)),
+  ),
+]
+
+const sentencesOf = (body: string) =>
+  [...body.matchAll(/[^.!?\n]+[.!?]?/g)].map((match) => ({
+    text: match[0],
+    start: match.index,
+    end: match.index + match[0].length,
+  }))
+
+const focusOf = (body: string, terms: readonly string[]) => {
+  const pieces = sentencesOf(body)
+  let best = -1
+  let bestHits = 0
+  pieces.forEach((piece, index) => {
+    const lower = piece.text.toLowerCase()
+    const hits = terms.filter((term) => lower.includes(term)).length
+    if (hits > bestHits) {
+      best = index
+      bestHits = hits
+    }
+  })
+  const first = pieces[best]
+  if (!first) return { from: body, passage: body }
+  let end = first.end
+  for (
+    let next = best + 1;
+    body.slice(first.start, end).trim().length < PASSAGE_MIN_CHARS && next < pieces.length;
+    next += 1
+  )
+    end = pieces[next]?.end ?? end
+  return { from: body.slice(first.start), passage: body.slice(first.start, end).trim() }
+}
+
+const clipped = (raw: string) => {
+  const flat = raw.replace(/\s+/g, ' ').trim()
+  if (flat.length <= PASSAGE_CHARS) return flat
+  const cut = flat.slice(0, PASSAGE_CHARS)
+  const space = cut.lastIndexOf(' ')
+  return space > 0 ? cut.slice(0, space) : cut
+}
+
 const snippetOf = (value: JsonValue | undefined) => {
   const line = text(value)
     .replace(/^#{1,6}\s+(.*)$/gm, '$1 ·')
@@ -60,6 +138,7 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
   if (part.state !== 'output-available' || !DOCUMENT_TOOLS.has(plainToolName(part.tool))) return []
   const value = part.result === undefined ? undefined : unwrapped(part.result)
   const hits = isRecord(value) && Array.isArray(value.results) ? value.results : []
+  const terms = searchTerms(typeof part.args.query === 'string' ? part.args.query : '')
   const seen = new Map<string, FoundDocument>()
   for (const hit of hits) {
     if (!isRecord(hit)) continue
@@ -70,12 +149,16 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename'
     const previous = seen.get(key)
     if (previous && !(previous.nameOnly && !nameOnly)) continue
+    const body = text(hit.text)
+    const focus = focusOf(body, terms)
     seen.set(key, {
       key,
       fileId: text(hit.file_id),
+      collectionId: text(hit.corpus_id),
       name,
       url: httpUrl(hit.source_url),
-      snippet: snippetOf(hit.text),
+      snippet: `${focus.from === body ? '' : '…'}${snippetOf(focus.from)}`,
+      passage: nameOnly ? '' : clipped(focus.passage),
       folder: folderOf(hit.path, name),
       collectionSlug: text(hit.collection_slug),
       collection: text(hit.collection_name),

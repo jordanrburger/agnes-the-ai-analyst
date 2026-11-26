@@ -6,6 +6,7 @@ import { BuilderItem } from '../../patterns/BuilderShell'
 import { toast } from '../../patterns/toast'
 import {
   APPROVAL_LEVEL_OPTIONS,
+  APPROVAL_LEVEL_QUERY_KEY,
   approvalLevelOf,
   approvalLevelOptionsWithin,
   withLimitNote,
@@ -37,6 +38,7 @@ export function MyApprovalLevel({
       client.setMyApprovalLevel(agentId, value === DEFAULT ? null : approvalLevelOf(value)),
     onSuccess: (fresh) => {
       queryClient.setQueryData(key, fresh)
+      void queryClient.invalidateQueries({ queryKey: APPROVAL_LEVEL_QUERY_KEY })
       toast.success('Your approvals for this agent saved')
     },
     onError: () => toast.error('Could not save your approvals for this agent — try again.'),

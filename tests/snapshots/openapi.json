@@ -5341,7 +5341,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -5368,7 +5368,7 @@
           },
           "logins": {
             "default": false,
-            "description": "Saved logins are on for this computer (the `computer_logins` switch is on).",
+            "description": "Saved logins are on for this computer (the `computer_browser` switch is on).",
             "title": "Logins",
             "type": "boolean"
           },
@@ -5425,7 +5425,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -5442,7 +5442,7 @@
           },
           "snapshots": {
             "default": false,
-            "description": "Snapshots are on for this computer (the `computer_snapshots` switch is on).",
+            "description": "Snapshots are on for this computer (always true).",
             "title": "Snapshots",
             "type": "boolean"
           },
@@ -5459,7 +5459,7 @@
                 "type": "null"
               }
             ],
-            "description": "Teach a task is on for this computer (the `computer_teach` switch) and its state."
+            "description": "Teach a task is on for this computer (the `computer_browser` switch) and its state."
           },
           "view_path": {
             "title": "View Path",
@@ -45164,7 +45164,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -45191,7 +45191,7 @@
           },
           "logins": {
             "default": false,
-            "description": "Saved logins are on for this computer (the `computer_logins` switch is on).",
+            "description": "Saved logins are on for this computer (the `computer_browser` switch is on).",
             "title": "Logins",
             "type": "boolean"
           },
@@ -45233,7 +45233,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -45250,7 +45250,7 @@
           },
           "snapshots": {
             "default": false,
-            "description": "Snapshots are on for this computer (the `computer_snapshots` switch is on).",
+            "description": "Snapshots are on for this computer (always true).",
             "title": "Snapshots",
             "type": "boolean"
           },
@@ -45267,7 +45267,7 @@
                 "type": "null"
               }
             ],
-            "description": "Teach a task is on for this computer (the `computer_teach` switch) and its state."
+            "description": "Teach a task is on for this computer (the `computer_browser` switch) and its state."
           },
           "view_path": {
             "title": "View Path",
@@ -46197,6 +46197,19 @@
             ],
             "description": "Required on a `thread.requested` ack: the thread the connector opened.",
             "title": "Thread Ref"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's web address: an absolute https URL.",
+            "title": "Thread Url"
           }
         },
         "required": [
@@ -47140,6 +47153,19 @@
             "minLength": 1,
             "title": "Thread Ref",
             "type": "string"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's web address: an absolute https URL.",
+            "title": "Thread Url"
           },
           "title": {
             "anyOf": [
@@ -58765,11 +58791,6 @@
       "DataSourcesOverview": {
         "description": "Every source on this instance, connection rows first, derived ones last.",
         "properties": {
-          "admin_uploads_shared": {
-            "default": false,
-            "title": "Admin Uploads Shared",
-            "type": "boolean"
-          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
             "type": "boolean"
@@ -82294,7 +82315,7 @@
                 "type": "null"
               }
             ],
-            "description": "With the `computer_screens` switch on and the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+            "description": "With the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
             "title": "Held Profile"
           }
         },
@@ -88534,6 +88555,18 @@
             "description": "The Issue Connector the comment or report came through.",
             "title": "Name",
             "type": "string"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The web address of the connector's thread, when known.",
+            "title": "Thread Url"
           }
         },
         "required": [
@@ -173500,6 +173533,167 @@
         "title": "UserActivityRow",
         "type": "object"
       },
+      "UserDailyBudget": {
+        "properties": {
+          "daily_cap_usd": {
+            "description": "The instance's daily AI budget per person; 0 means no budget is set.",
+            "title": "Daily Cap Usd",
+            "type": "number"
+          },
+          "day": {
+            "description": "The UTC day the budget and the top-up apply to.",
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "effective_cap_usd": {
+            "description": "The budget that applies today: the daily budget plus the top-up.",
+            "title": "Effective Cap Usd",
+            "type": "number"
+          },
+          "resets_at": {
+            "description": "Midnight UTC, when today's spend and top-up end.",
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          },
+          "spent_today_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spent so far today; null when it could not be read.",
+            "title": "Spent Today Usd"
+          },
+          "topup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserDailyBudgetTopup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topup_usd": {
+            "description": "What an admin added for today; 0 when nothing was added.",
+            "title": "Topup Usd",
+            "type": "number"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "day",
+          "resets_at",
+          "daily_cap_usd",
+          "topup_usd",
+          "effective_cap_usd",
+          "spent_today_usd"
+        ],
+        "title": "UserDailyBudget",
+        "type": "object"
+      },
+      "UserDailyBudgetTopup": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "number"
+          },
+          "granted_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Email"
+          },
+          "granted_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By User Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "updated_at"
+        ],
+        "title": "UserDailyBudgetTopup",
+        "type": "object"
+      },
+      "UserDailyBudgetTopupRequest": {
+        "properties": {
+          "amount_usd": {
+            "description": "Extra US dollars for the rest of today (UTC).",
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Amount Usd",
+            "type": "number"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The UTC day the caller looked at; a different day than today answers 409 day_changed.",
+            "title": "Day"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "amount_usd"
+        ],
+        "title": "UserDailyBudgetTopupRequest",
+        "type": "object"
+      },
       "UserLookup": {
         "properties": {
           "by": {
@@ -185271,7 +185465,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -233481,6 +233675,219 @@
         ]
       }
     },
+    "/api/admin/users/{user_id}/daily-budget": {
+      "delete": {
+        "description": "Remove the top-up given to one person for today (UTC); their daily AI budget is the instance's again.\nAnswers 204 whether or not a top-up existed; `409 day_changed` when `day` is not today (UTC). Only a person\nmay do it, in the web UI or with their own CLI token: a scheduler, service account, connector or sandbox\ncredential is refused.",
+        "operationId": "remove_daily_budget_topup_api_admin_users__user_id__daily_budget_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The UTC day the caller looked at.",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The UTC day the caller looked at.",
+              "title": "Day"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Daily Budget Topup",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "One person's daily AI budget for today (UTC): the instance's budget per person, the top-up an admin\nadded for today, the budget that applies and what they have spent so far. Agent runs they start count\ntoward the same budget.",
+        "operationId": "get_daily_budget_api_admin_users__user_id__daily_budget_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDailyBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Daily Budget",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Give one person extra AI budget for the rest of today (UTC). The amount replaces any top-up already\ngiven today and ends at midnight UTC; it applies to their next message without a restart.\n`409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise; `409 day_changed`\nwhen `day` is not today (UTC). Only a person may do it, in the web UI or with their own CLI token: a scheduler,\nservice account, connector or sandbox credential is refused.",
+        "operationId": "set_daily_budget_topup_api_admin_users__user_id__daily_budget_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserDailyBudgetTopupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDailyBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Daily Budget Topup",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/users/{user_id}/effective-access": {
       "get": {
         "description": "List resources the user effectively has access to, with which group\ngrants each one. ``is_admin`` reflects the real Admin-group check but\nno longer short-circuits the response \u2014 admins get the same explicit\ngrant breakdown as everyone else, so the admin viewing a target user\ncan see precisely what's been granted via which group rather than a\nflat \"Full access\" pill that hides the wiring.\n\nNote: actual authorization at runtime still gives Admin-group members\ngod-mode (see ``app.auth.access.is_user_admin``); this endpoint is a\ndebugging/audit view of the explicit grant graph, not the enforcement\nsurface. ``tables`` (\u00a710.2) is the exception \u2014 it reports what the\nTARGET user ``user_id`` (not the calling admin) actually sees through\nany access policy, since that is precisely the \"X says Agnes shows her\nnothing\" question this field exists to answer in one page load.",
@@ -256227,7 +256634,7 @@
         ]
       },
       "post": {
-        "description": "Create a new file corpus (any authenticated user).\n\nThe corpus is owned by the creator (``created_by``) and is private to\nthem \u2014 reachable via ownership without a ``resource_grants`` row (see\n``can_access_collection``). Admins may additionally grant a corpus to\ngroups to share it. When the instance opts into\n``library.auto_share_admin_uploads``, a corpus created by an admin is\ngranted to the Everyone group at creation (workspace-visible, still\nrevocable in the share dialog).\n\nReturns the created collection object (id, slug, name, \u2026) plus\n``visibility`` (``\"workspace\"`` when auto-shared, else ``\"private\"``).\n``slug`` is auto-generated from ``name`` when omitted, and an explicit\n``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always\nresolves via ``/library/{slug}``; a collision on the unique slug index\nreturns **409**.",
+        "description": "Create a new file corpus (any authenticated user).\n\nThe corpus is owned by the creator (``created_by``) and is private to\nthem \u2014 reachable via ownership without a ``resource_grants`` row (see\n``can_access_collection``). Admins may additionally grant a corpus to\ngroups to share it.\n\nReturns the created collection object (id, slug, name, \u2026).\n``slug`` is auto-generated from ``name`` when omitted, and an explicit\n``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always\nresolves via ``/library/{slug}``; a collision on the unique slug index\nreturns **409**.",
         "operationId": "create_collection_api_collections_post",
         "parameters": [
           {
@@ -256947,7 +257354,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/preview": {
       "get": {
-        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
+        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\n``find`` (optional, a search hit's passage) moves the page to where that\npassage first appears, matching case- and whitespace-insensitively, and\nadds ``match`` (``start``/``end`` within this page's ``text``). A passage\nthat is not in the text leaves the page exactly as without it.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
         "operationId": "preview_file_api_collections__collection_id__files__file_id__preview_get",
         "parameters": [
           {
@@ -256987,6 +257394,23 @@
               "default": 20000,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "find",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 400,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Find"
             }
           },
           {
@@ -269880,7 +270304,7 @@
     },
     "/api/issue-connector/v1/followups": {
       "post": {
-        "description": "Add a follow-up answer to a report this answer-first connector has answered with a body. It is stored like\nthe answer, as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer\nwaits seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
+        "description": "Add a follow-up answer to a report this answer-first connector has answered, with or without a body. It is\nstored as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer waits\nseven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
         "operationId": "add_connector_followup_api_issue_connector_v1_followups_post",
         "parameters": [
           {
@@ -317146,7 +317570,7 @@
     },
     "/api/v1/computers/{computer_id}/snapshots": {
       "get": {
-        "description": "The snapshots of a computer you own, newest first, each with its `name` and `created_at`. `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off.",
+        "description": "The snapshots of a computer you own, newest first, each with its `name` and `created_at`.",
         "operationId": "list_computer_snapshots_api_v1_computers__computer_id__snapshots_get",
         "parameters": [
           {
@@ -317213,7 +317637,7 @@
         ]
       },
       "post": {
-        "description": "Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet, `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot`.",
+        "description": "Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet. Audited as `computer.snapshot`.",
         "operationId": "take_computer_snapshot_api_v1_computers__computer_id__snapshots_post",
         "parameters": [
           {
@@ -317278,7 +317702,7 @@
     },
     "/api/v1/computers/{computer_id}/snapshots/{name}/restore": {
       "post": {
-        "description": "Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again), `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot_restore`.",
+        "description": "Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again). Audited as `computer.snapshot_restore`.",
         "operationId": "restore_computer_snapshot_api_v1_computers__computer_id__snapshots__name__restore_post",
         "parameters": [
           {

@@ -17,6 +17,22 @@ name, such as "Report Ranger". You can rename it later. The answer names the new
 with a link to its conversation, and the card below the answer opens the agent's page. A scheduled run, a delegated
 request or a shared conversation cannot create an agent.
 
+Ask for everything in the same message: "create an agent that reports churn every
+week, with the Sales data". The agent is created and, in the same answer, its
+schedule and the other settings you asked for are set on it, made at once or
+shown as a card for your OK, following how much you let it do without asking.
+A schedule without a time gets one: weekly runs on Monday at 09:00, daily at
+09:00 and monthly on the 1st at 09:00, in the same time zone as any schedule you ask
+for in chat (see below), and the card says so.
+A monthly schedule kept in a time zone of its own (the browser's zone or a place
+you named, where your admin turned that on, see below) runs on the 1st. Otherwise
+the schedule is stored in UTC, and where 09:00 on the 1st is then still the previous
+month in UTC (time zones more than nine hours ahead of UTC), the monthly run is on
+the 2nd at 09:00 instead, and the answer names that day.
+When something you asked for cannot be given to it, such as data you cannot
+use yourself, the agent is still created and the answer says in one line what
+was left out.
+
 Changed your mind? **Undo** on the card, or asking the agent to take it back in
 the same chat, deletes the new agent. That works for 24 hours, and only while
 nobody has written to the new agent, it is in no channel, it has no computer and it has not run;

@@ -1,5 +1,5 @@
 import { Badge, Button, Command, Popover, Tooltip } from '@keboola/design'
-import { Check, ChevronDown } from '@keboola/design/icons'
+import { ChevronDown } from '@keboola/design/icons'
 import { useState } from 'react'
 import { ConfirmAction, QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns'
 import {
@@ -18,35 +18,8 @@ import {
   modelLabel,
   switchTitle,
 } from './modelChoice'
+import { PickerRow } from './PickerRow'
 import type { ModelChoice } from './useModelChoice'
-
-const Row = ({
-  value,
-  label,
-  hint,
-  current,
-  onPick,
-}: {
-  value: string
-  label: string
-  hint?: string
-  current: boolean
-  onPick: () => void
-}) => (
-  <Command.Item value={value} onSelect={onPick}>
-    <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-      <span className="tw:truncate" title={label}>
-        {label}
-      </span>
-      {hint && (
-        <span className="tw:truncate tw:text-xs tw:text-muted-foreground" title={hint}>
-          {hint}
-        </span>
-      )}
-    </span>
-    {current && <Check aria-hidden size={16} />}
-  </Command.Item>
-)
 
 export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boolean }) => {
   const [open, setOpen] = useState(false)
@@ -116,7 +89,7 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
                   </p>
                 )}
                 {automatic && (
-                  <Row
+                  <PickerRow
                     value="automatic"
                     label={AUTOMATIC_LABEL}
                     hint={AUTOMATIC_HINT}
@@ -125,7 +98,7 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
                   />
                 )}
                 {shown.map((model) => (
-                  <Row
+                  <PickerRow
                     key={model}
                     value={`model:${model}`}
                     label={model}

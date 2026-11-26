@@ -1,6 +1,7 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import { OutsideContentBanner } from './OutsideContentBanner'
-import { markViewContextSent, pendingViewContext } from './genui/viewState'
+import { markViewContextSent, pendingViewContext, referToRow } from './genui/viewState'
+import { chosenFilesContext } from './foundDocuments'
 import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
@@ -41,6 +42,7 @@ import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
 import { CitationPanel } from './CitationPanel'
+import { DocumentPreviewPanel } from './DocumentPreviewPanel'
 import { DeckPane } from './DeckPane'
 import { EarlierConversationBar } from './EarlierConversationBar'
 import { FilePreviewDialog } from './FilePreviewDialog'
@@ -75,6 +77,7 @@ import {
 } from './paneReports'
 import { useRunCards } from './useRunCards'
 import { useCitationPane } from './useCitationPane'
+import { useDocumentPane } from './useDocumentPane'
 import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
@@ -160,6 +163,8 @@ import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
 import { useModelChoice, type ModelChoice } from './useModelChoice'
 import { ModelPicker } from './ModelPicker'
+import { ApprovalLevelPicker } from './ApprovalLevelPicker'
+import { StopAskingContext, useChatApprovalLevel } from './useChatApprovalLevel'
 import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
@@ -395,6 +400,7 @@ export const ChatPage = ({
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
+  const documentPane = useDocumentPane(sidePane, chatId)
   const appPreview = useAppPreview(client, chatId, sidePane)
   const appPaneRef = useRef<AppPaneHandle | null>(null)
   const [appPaneDirty, setAppPaneDirty] = useState(false)
@@ -1064,6 +1070,11 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const approvalLevel = useChatApprovalLevel({
+    api,
+    agentId: agentId ?? landingAgent?.id ?? null,
+    isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
+  })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
     if (!inFlight) return
@@ -1597,7 +1608,12 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
+      model={
+        <>
+          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
+          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
+        </>
+      }
       call={
         target ? (
           <CallButton
@@ -1634,7 +1650,7 @@ export const ChatPage = ({
       }
     : null
 
-  return (
+  const page = (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
       style={host ? undefined : { height: viewport.height }}
@@ -1664,6 +1680,7 @@ export const ChatPage = ({
               (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
               (sidePane.isOpen('deck') && deckPane.target !== null) ||
               (sidePane.isOpen('citation') && citationPane.claim !== null) ||
+              (sidePane.isOpen('document') && documentPane.document !== null) ||
               (sidePane.isOpen('app') && appPreview.state !== null))) ||
           (backgroundRuns && sidePane.isOpen('run') && detailRunId !== null)
             ? sidePane.active
@@ -1710,6 +1727,20 @@ export const ChatPage = ({
             {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
             {sidePane.isOpen('citation') && (
               <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
+            )}
+            {sidePane.isOpen('document') && (
+              <DocumentPreviewPanel
+                pane={documentPane}
+                onAsk={
+                  readOnly
+                    ? undefined
+                    : (document) => {
+                        referToRow(chatId, chosenFilesContext([document]))
+                        textareaRef.current?.focus()
+                      }
+                }
+                onOpenPreview={setPreview}
+              />
             )}
             {!host && appPaneDirty && sidePane.isOpen('app') ? (
               <LeaveGuard
@@ -2117,6 +2148,10 @@ export const ChatPage = ({
             suggest={suggest}
             setupChoices={agentChatSetup}
             citations={{ onOpen: citationPane.open }}
+            documentPreview={{
+              open: documentPane.open,
+              current: documentPane.id,
+            }}
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}
             runCards={runCards.views}
@@ -2246,5 +2281,8 @@ export const ChatPage = ({
         )}
       </ChatLayout>
     </div>
+  )
+  return (
+    <StopAskingContext.Provider value={approvalLevel.stopAsking}>{page}</StopAskingContext.Provider>
   )
 }

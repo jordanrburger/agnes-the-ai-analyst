@@ -22,11 +22,6 @@ class _StdioReached(Exception):
 
 
 @pytest.fixture
-def enforce_default(monkeypatch):
-    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
-
-
-@pytest.fixture
 def headers_must_not_run(monkeypatch):
     from connectors.mcp import client
 
@@ -50,23 +45,8 @@ def _http_source(url: str, transport: str = "http") -> dict:
     return {"id": "src_dial", "name": "Dial Source", "transport": transport, "url": url, "auth_method": "bearer"}
 
 
-def test_getter_defaults_on(enforce_default):
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    assert get_mcp_source_url_runtime_enforce() is True
-
-
-def test_switch_default_and_admin_field_default_are_on():
-    from app.api.admin import _KNOWN_FIELDS
-    from app.switches import SWITCHES
-
-    switch = next(s for s in SWITCHES if s.name == "mcp_source_url_runtime_enforce")
-    assert switch.default is True
-    assert _KNOWN_FIELDS["mcp"]["source_url_runtime_enforce"]["default"] is True
-
-
 @pytest.mark.parametrize("transport", ["http", "sse"])
-def test_call_tool_refuses_metadata_url_before_credentials(enforce_default, headers_must_not_run, transport):
+def test_call_tool_refuses_metadata_url_before_credentials(headers_must_not_run, transport):
     from app.api.mcp_policy import SourceUrlRefused
     from connectors.mcp.client import call_tool_async
 
@@ -74,7 +54,7 @@ def test_call_tool_refuses_metadata_url_before_credentials(enforce_default, head
         asyncio.run(call_tool_async(_http_source(METADATA_URL, transport), "lookup"))
 
 
-def test_list_tools_refuses_metadata_url_before_credentials(enforce_default, headers_must_not_run):
+def test_list_tools_refuses_metadata_url_before_credentials(headers_must_not_run):
     from app.api.mcp_policy import SourceUrlRefused
     from connectors.mcp.client import list_tools_async
 
@@ -82,7 +62,7 @@ def test_list_tools_refuses_metadata_url_before_credentials(enforce_default, hea
         asyncio.run(list_tools_async(_http_source(METADATA_URL)))
 
 
-def test_scheduled_materialize_refuses_metadata_url(enforce_default, headers_must_not_run, tmp_path):
+def test_scheduled_materialize_refuses_metadata_url(headers_must_not_run, tmp_path):
     from app.api.mcp_policy import SourceUrlRefused
     from connectors.mcp.extractor import _materialize_one_tool_async
 
@@ -91,21 +71,12 @@ def test_scheduled_materialize_refuses_metadata_url(enforce_default, headers_mus
         asyncio.run(_materialize_one_tool_async(source=_http_source(METADATA_URL), tool=tool, output_path=tmp_path))
 
 
-def test_admin_introspect_refuses_metadata_url(enforce_default, headers_must_not_run):
+def test_admin_introspect_refuses_metadata_url(headers_must_not_run):
     from app.api.mcp_policy import SourceUrlRefused
     from connectors.mcp.extractor import introspect_source_async
 
     with pytest.raises(SourceUrlRefused):
         asyncio.run(introspect_source_async(_http_source(METADATA_URL)))
-
-
-def test_refusal_on_client_path_names_the_switch(enforce_default, headers_must_not_run):
-    from app.api.mcp_policy import SourceUrlRefused
-    from connectors.mcp.client import call_tool_async
-
-    with pytest.raises(SourceUrlRefused) as excinfo:
-        asyncio.run(call_tool_async(_http_source("http://8.8.8.8/mcp"), "lookup"))
-    assert excinfo.value.switch == "mcp.source_url_runtime_enforce"
 
 
 @pytest.mark.parametrize(
@@ -117,14 +88,14 @@ def test_refusal_on_client_path_names_the_switch(enforce_default, headers_must_n
         "https://mcp.vendor.example/mcp",
     ],
 )
-def test_private_loopback_and_hostname_sources_still_dial(enforce_default, headers_sentinel, url):
+def test_private_loopback_and_hostname_sources_still_dial(headers_sentinel, url):
     from connectors.mcp.client import call_tool_async
 
     with pytest.raises(_HeadersReached):
         asyncio.run(call_tool_async(_http_source(url), "lookup"))
 
 
-def test_stdio_source_is_never_judged(enforce_default, monkeypatch):
+def test_stdio_source_is_never_judged(monkeypatch):
     from connectors.mcp import client, session_pool
 
     def _stdio(*_a, **_k):
@@ -135,14 +106,6 @@ def test_stdio_source_is_never_judged(enforce_default, monkeypatch):
     source = {"id": "s", "name": "s", "transport": "stdio", "command": "true", "url": METADATA_URL}
     with pytest.raises(_StdioReached):
         asyncio.run(client.call_tool_async(source, "lookup"))
-
-
-def test_switch_explicitly_off_restores_the_unenforced_dial(monkeypatch, headers_sentinel):
-    from connectors.mcp.client import call_tool_async
-
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
-    with pytest.raises(_HeadersReached):
-        asyncio.run(call_tool_async(_http_source(METADATA_URL), "lookup"))
 
 
 def _seed(source_id: str, **over) -> None:
@@ -159,7 +122,7 @@ def _snapshot() -> list[dict]:
     return sorted(mcp_sources_repo().list_all(), key=lambda r: r["id"])
 
 
-def test_startup_report_warns_once_per_refused_row_and_never_mutates(seeded_app, enforce_default, caplog):
+def test_startup_report_warns_once_per_refused_row_and_never_mutates(seeded_app, caplog):
     from app.api.mcp_policy import report_refused_mcp_source_urls
 
     _seed("src_refused", url=METADATA_URL, enabled=True)
@@ -177,7 +140,6 @@ def test_startup_report_warns_once_per_refused_row_and_never_mutates(seeded_app,
     assert "src_refused" in message
     assert "name-src_refused" in message
     assert "blocked_range" in message
-    assert "mcp.source_url_runtime_enforce" in message
     infos = [r for r in caplog.records if r.levelno == logging.INFO and r.name == "app.api.mcp_policy"]
     assert len(infos) == 1
     assert _snapshot() == before

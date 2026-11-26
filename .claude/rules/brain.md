@@ -125,9 +125,9 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    `decisions_list`. External MCP clients get no pushed memory, only the
    tools.
 
-Switches: `session_analysis`, `corporate_memory_v2`, `chat_user_memory` and
+Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop;
-`memory_defined_term_guard` starts on. Full list: `app/switches.py`. Name the
+`chat_user_memory` and `memory_defined_term_guard` start on. Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 
 ### B. What your change does to the Brain

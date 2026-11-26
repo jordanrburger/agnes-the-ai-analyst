@@ -50,7 +50,6 @@ from app.auth.access import (
     can_user_access_collection,
     can_user_edit_collection,
     collection_edit_refusal,
-    is_user_admin,
     require_collection_edit,
     unrestricted_admin_reaches,
 )
@@ -260,78 +259,6 @@ def _file_out(row: dict, source_url: str | None = None) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _maybe_auto_share_admin_upload(corpus_id: str, user: dict) -> str:
-    """Auto-share an admin's fresh Library upload to Everyone when
-    ``library.auto_share_admin_uploads`` is on; returns the collection's
-    resulting visibility (``"workspace"`` or ``"private"``).
-
-    Writes the same ordinary Everyone grant the share dialog would, so the
-    owner can revoke it per collection there — "auto" changes the default,
-    not the mechanics. Deliberately scoped to this creation path: the
-    chat-drop path (``app.corpus_ingest.create_single_file_artefact``) never
-    routes here, so an admin's ad-hoc chat file is not published.
-
-    A failed grant write must not fail the create — the collection then
-    stays private, and that is said out loud (``visibility: "private"`` in
-    the response plus a warning log) rather than silently reproducing the
-    "only admin sees the files" state this flag exists to prevent.
-    """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.switches import switch_value
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        # Restricted principal (co-session / agent-session): never an admin,
-        # so never an auto-share. Explicit per the PRINCIPAL_TYPES seam
-        # contract (app/auth/session_principal.py) — without this the same
-        # outcome would ride an accidental TypeError into the except below.
-        return "private"
-
-    try:
-        if not switch_value("library_auto_share_admin_uploads"):
-            return "private"
-        if not is_user_admin(user["id"]):
-            return "private"
-        from app.resource_types import ResourceType
-        from src.db import SYSTEM_EVERYONE_GROUP
-        from src.repositories import resource_grants_repo, user_groups_repo
-
-        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-        if not everyone:
-            logger.warning(
-                "auto_share_admin_uploads: %r group missing — collection %s left private",
-                SYSTEM_EVERYONE_GROUP,
-                corpus_id,
-            )
-            return "private"
-        from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
-
-        # Scoped, not group-held: the switch is called
-        # `library_auto_share_admin_uploads` and means the workspace, so the
-        # grant has to say the workspace rather than name a group that
-        # usually — but not always — holds it.
-        resource_grants_repo().ensure_grant(
-            everyone["id"],
-            ResourceType.COLLECTION.value,
-            corpus_id,
-            assigned_by=user["id"],
-            source=GRANT_SOURCE,
-            scope=SCOPE_EVERYONE,
-        )
-        logger.info(
-            "collection %s auto-shared to Everyone by admin %s (library.auto_share_admin_uploads)",
-            corpus_id,
-            user.get("email"),
-        )
-        return "workspace"
-    except Exception:
-        logger.warning(
-            "auto_share_admin_uploads: grant write failed — collection %s left private",
-            corpus_id,
-            exc_info=True,
-        )
-        return "private"
-
-
 @router.post("", status_code=201)
 async def create_collection(
     payload: CreateCollectionRequest,
@@ -342,13 +269,9 @@ async def create_collection(
     The corpus is owned by the creator (``created_by``) and is private to
     them — reachable via ownership without a ``resource_grants`` row (see
     ``can_access_collection``). Admins may additionally grant a corpus to
-    groups to share it. When the instance opts into
-    ``library.auto_share_admin_uploads``, a corpus created by an admin is
-    granted to the Everyone group at creation (workspace-visible, still
-    revocable in the share dialog).
+    groups to share it.
 
-    Returns the created collection object (id, slug, name, …) plus
-    ``visibility`` (``"workspace"`` when auto-shared, else ``"private"``).
+    Returns the created collection object (id, slug, name, …).
     ``slug`` is auto-generated from ``name`` when omitted, and an explicit
     ``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always
     resolves via ``/library/{slug}``; a collision on the unique slug index
@@ -391,9 +314,7 @@ async def create_collection(
     # starts here — the Library's upload flow creates the collection first, then
     # posts the files into it.
     mark_journey(user.get("id"), catalog_discovered=True)
-    out = _collection_out(row, None)
-    out["visibility"] = _maybe_auto_share_admin_upload(corpus_id, user)
-    return out
+    return _collection_out(row, None)
 
 
 def _accessible_corpus_ids(user) -> list[str]:
@@ -2914,6 +2835,67 @@ def _text_page(text: str, offset: int, limit: int, *, continues_beyond: bool = F
     }
 
 
+_MATCH_LEAD_CHARS = 1500
+_HEADING_LINE = re.compile(r"^#{1,6}\s", re.MULTILINE)
+_FIND_MAX_CHARS = 400
+
+
+_LOCATE_WINDOW_CHARS = 65536
+
+
+def _locate(text: str, find: str | None) -> tuple[int, int] | None:
+    words = re.findall(r"\S+", find or "")
+    if not words:
+        return None
+    first = re.compile(re.escape(words[0]), re.IGNORECASE)
+    pattern = re.compile(r"\s+".join(re.escape(word) for word in words), re.IGNORECASE)
+    for window in range(0, len(text), _LOCATE_WINDOW_CHARS):
+        limit = window + _LOCATE_WINDOW_CHARS
+        for candidate in first.finditer(text, window, limit + len(words[0])):
+            if candidate.start() >= limit:
+                break
+            hit = pattern.match(text, candidate.start())
+            if hit:
+                return hit.start(), hit.end()
+    return None
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _lead_in(text: str, start: int, lead: int) -> int:
+    floor = max(0, start - lead)
+    heading = None
+    for found in _HEADING_LINE.finditer(text, floor, start):
+        heading = found.start()
+    if heading is not None:
+        return heading
+    gap = text.rfind("\n\n", floor, start)
+    if gap >= 0:
+        earlier = text.rfind("\n\n", floor, gap)
+        return (earlier if earlier >= 0 else gap) + 2
+    if floor == 0:
+        return 0
+    line = text.find("\n", floor, start)
+    return line + 1 if line >= 0 else floor
+
+
+def _page_around(text: str, offset: int, limit: int, find: str | None, *, continues_beyond: bool = False) -> dict:
+    found = _locate(text, find)
+    if found is None:
+        return _text_page(text, offset, limit, continues_beyond=continues_beyond)
+    start, end = found
+    offset = _lead_in(text, start, min(_MATCH_LEAD_CHARS, limit // 3))
+    page = _text_page(text, offset, limit, continues_beyond=continues_beyond)
+    shown = page["text"]
+    if start - offset >= len(shown):
+        return page
+    before = _utf16(shown[: start - offset])
+    page["match"] = {"start": before, "end": before + _utf16(shown[start - offset : end - offset])}
+    return page
+
+
 def _document_text_visible(caller: Any, collection_id: str) -> bool:
     """Whether ``caller`` may read a TIERED collection's document TEXT — raw
     bytes, the text preview, and chunk-backed search snippets — as opposed to
@@ -3120,6 +3102,7 @@ async def preview_file(
     file_id: str,
     offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     limit: int = _PREVIEW_MAX_CHARS,
+    find: Annotated[str | None, Query(max_length=_FIND_MAX_CHARS)] = None,
     user=Depends(get_current_user),
 ):
     """What to show for this file, and how — the modal's single fetch.
@@ -3144,6 +3127,11 @@ async def preview_file(
     file: ``total_chars`` counts that window and, when the file continues
     past it, the last page is still ``truncated: true`` with no
     ``next_offset`` — the byte cap is reported, never hidden by paging.
+
+    ``find`` (optional, a search hit's passage) moves the page to where that
+    passage first appears, matching case- and whitespace-insensitively, and
+    adds ``match`` (``start``/``end`` within this page's ``text``). A passage
+    that is not in the text leaves the page exactly as without it.
 
     Deliberately one endpoint for every format: the client should not have to
     know which extensions are streamable, which are text and which are only
@@ -3231,10 +3219,10 @@ async def preview_file(
             return {
                 **base,
                 "kind": "text",
-                **_text_page(media_text, offset, limit),
+                **(await run_in_threadpool(_page_around, media_text, offset, limit, find)),
                 "source": "extracted",
             }
-        page = _text_page(media_text, offset, limit)
+        page = await run_in_threadpool(_page_around, media_text, offset, limit, find)
         return {
             **base,
             "kind": "image" if ext != "pdf" else "pdf",
@@ -3268,7 +3256,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_text_page(text, offset, limit, continues_beyond=clipped),
+            **(await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)),
             "source": "file",
         }
 
@@ -3277,7 +3265,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_text_page(text, offset, limit),
+            **(await run_in_threadpool(_page_around, text, offset, limit, find)),
             "source": "extracted",
         }
 

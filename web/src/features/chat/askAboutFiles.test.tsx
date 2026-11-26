@@ -12,6 +12,8 @@ const doc = (name: string, folder = '') => ({
   folder,
   collectionSlug: 'contracts',
   collection: 'Contracts',
+  collectionId: 'col_1',
+  passage: '',
 })
 
 describe('asking about chosen files', () => {

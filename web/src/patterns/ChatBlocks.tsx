@@ -1,6 +1,6 @@
 import { Badge, Button, Checkbox, Progress } from '@keboola/design'
 import { ArrowDown, ArrowUp, Check, ChevronDown, TriangleAlert } from '@keboola/design/icons'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type MouseEvent, type ReactNode } from 'react'
 import { pluralize } from './pluralize'
 import './ChatBlocks.css'
 
@@ -89,6 +89,21 @@ export interface ChatThingItem {
   actions?: ReactNode
   hoverActions?: ReactNode
   select?: { checked: boolean; onChange: (checked: boolean) => void; label: string }
+  onOpen?: () => void
+  current?: boolean
+}
+
+const OWN_CLICK = 'a, button, input, label, [role="checkbox"]'
+
+const rowClick = (item: ChatThingItem) => {
+  if (item.select) return () => item.select?.onChange(!item.select.checked)
+  const open = item.onOpen
+  if (!open) return undefined
+  return (event: MouseEvent<HTMLLIElement>) => {
+    if (event.target instanceof Element && event.target.closest(OWN_CLICK)) return
+    if (window.getSelection()?.toString()) return
+    open()
+  }
 }
 
 export function ChatThingList({
@@ -120,7 +135,10 @@ export function ChatThingList({
               className="chat-things__row"
               data-selected={item.select?.checked || undefined}
               data-selectable={item.select ? true : undefined}
-              onClick={item.select ? () => item.select?.onChange(!item.select.checked) : undefined}
+              data-openable={!item.select && item.onOpen ? true : undefined}
+              data-current={item.current || undefined}
+              aria-current={item.current || undefined}
+              onClick={rowClick(item)}
             >
               {item.select ? (
                 <span className="chat-things__pick" onClick={(event) => event.stopPropagation()}>

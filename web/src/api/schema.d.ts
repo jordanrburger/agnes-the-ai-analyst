@@ -8703,6 +8703,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/users/{user_id}/daily-budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_daily_budget_api_admin_users__user_id__daily_budget_get"];
+        put: operations["set_daily_budget_topup_api_admin_users__user_id__daily_budget_put"];
+        post?: never;
+        delete: operations["remove_daily_budget_topup_api_admin_users__user_id__daily_budget_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users/{user_id}/effective-access": {
         parameters: {
             query?: never;
@@ -34924,6 +34940,7 @@ export interface components {
             event_id?: string | null;
             message_id: string;
             thread_ref?: string | null;
+            thread_url?: string | null;
         };
         ConnectorAckLink: {
             answer?: {
@@ -35087,6 +35104,7 @@ export interface components {
             message_id: string;
             poster: components["schemas"]["ConnectorPoster"];
             thread_ref: string;
+            thread_url?: string | null;
             title?: string | null;
         };
         ConnectorReportFiled: {
@@ -36787,7 +36805,6 @@ export interface components {
             tables?: components["schemas"]["SourceTablesCell"] | null;
         };
         DataSourcesOverview: {
-            admin_uploads_shared: boolean;
             can_store_secrets: boolean;
             sources: components["schemas"]["DataSourceCard"][];
         };
@@ -41166,6 +41183,7 @@ export interface components {
         IssueVia: {
             connector_id: string;
             name: string;
+            thread_url?: string | null;
         };
         IssueWithdrawalView: {
             answered_at?: string | null;
@@ -53897,6 +53915,28 @@ export interface components {
             source?: string | null;
             timestamp?: string | null;
             user_id?: string | null;
+        };
+        UserDailyBudget: {
+            daily_cap_usd: number;
+            day: string;
+            effective_cap_usd: number;
+            resets_at: string;
+            spent_today_usd: number | null;
+            topup?: components["schemas"]["UserDailyBudgetTopup"] | null;
+            topup_usd: number;
+            user_id: string;
+        };
+        UserDailyBudgetTopup: {
+            amount_usd: number;
+            granted_by_email?: string | null;
+            granted_by_user_id?: string | null;
+            reason?: string | null;
+            updated_at: string;
+        };
+        UserDailyBudgetTopupRequest: {
+            amount_usd: number;
+            day?: string | null;
+            reason?: string | null;
         };
         UserLookup: {
             by: "id" | "email" | "identity";
@@ -85193,6 +85233,139 @@ export interface operations {
             };
         };
     };
+    get_daily_budget_api_admin_users__user_id__daily_budget_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDailyBudget"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_daily_budget_topup_api_admin_users__user_id__daily_budget_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserDailyBudgetTopupRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDailyBudget"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_daily_budget_topup_api_admin_users__user_id__daily_budget_delete: {
+        parameters: {
+            query?: {
+                day?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     user_effective_access_api_admin_users__user_id__effective_access_get: {
         parameters: {
             query?: never;
@@ -99335,6 +99508,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                find?: string | null;
             };
             header?: {
                 authorization?: string | null;

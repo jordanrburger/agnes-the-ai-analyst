@@ -638,6 +638,7 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   decision: null,
   sending: false,
   sessionAllowed: frame.allow_session !== false && !frame.plan,
+  alwaysAsks: frame.always_asks === true,
   durable: frame.durable === true,
 })
 

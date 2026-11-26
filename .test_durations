@@ -60875,7 +60875,6 @@
     "tests/test_switches.py::TestPortedFlagsAreUnchanged::test_identity_fields_are_unchanged[data_apps]": 0.004,
     "tests/test_switches.py::TestPortedFlagsAreUnchanged::test_identity_fields_are_unchanged[guardrails]": 0.0035,
     "tests/test_switches.py::TestPortedFlagsAreUnchanged::test_identity_fields_are_unchanged[library_show_unverified_trust]": 0.004,
-    "tests/test_switches.py::TestPortedFlagsAreUnchanged::test_identity_fields_are_unchanged[mcp_query_param_token]": 0.0045,
     "tests/test_switches.py::TestPortedFlagsAreUnchanged::test_identity_fields_are_unchanged[studio]": 0.004,
     "tests/test_switches.py::TestRegistryIntegrity::test_category_is_a_known_value": 0.0035,
     "tests/test_switches.py::TestRegistryIntegrity::test_config_keys_are_unique": 0.003,

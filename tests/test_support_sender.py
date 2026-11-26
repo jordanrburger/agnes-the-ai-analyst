@@ -602,7 +602,10 @@ class TestAnInstanceThatMirrorsNothingSaysSo:
             def get(self, issue_id):
                 return by_id.get(issue_id)
 
-            def mark_external_filed(self, issue_id, *, external_key):
+            def held_conversation(self, issue_id):
+                return None
+
+            def mark_external_filed(self, issue_id, *, external_key, in_description=()):
                 by_id[issue_id]["external_key"] = external_key
                 return True
 
