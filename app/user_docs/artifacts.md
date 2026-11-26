@@ -2045,8 +2045,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default — or on every artifact you can see, where your
-administrator has turned on open counts), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, unless your
+administrator has turned off open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.

@@ -45,7 +45,6 @@ EXCLUDED_FROM_SWEEP = {
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
-    "chat_admin_reads": "only changes what a chat sandbox's own credential may read; the personas hold person tokens, so there is nothing to probe; covered by tests/test_native_foundation_mcp.py",
     "chat_admin_writes": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -112,7 +111,6 @@ EXCLUDED_FROM_SWEEP = {
     "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
     "semantic_ossie_0_3": "a semantic import while it is on stores 0.3.0 documents and lifted dataset metrics",
     "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
-    "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",

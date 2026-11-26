@@ -1172,7 +1172,7 @@ a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.
 
-When your administrator has turned on **Count opens of artifacts and apps**, {{ brand }}
+Unless your administrator has turned off **Count opens of artifacts and apps**, {{ brand }}
 counts the opens of every hosted app, whether or not usage tracking is on, and
 everyone who can see an app sees its number of opens and of different people in
 [Artifacts](/apps) (or on the Apps page). Usage tracking then decides only whether
@@ -1191,8 +1191,8 @@ least opened when a new one arrives, and drops pages not opened for a year. Each
 per 15 minutes on its own, so the pages' opens can add up to more than the app's opens. Opens before the switch was
 turned on are not counted per page.
 
-When your administrator has turned on **Count opens of artifacts and apps**,
-they see opens, different people and last opened for every app on the Apps page
+Unless your administrator has turned off **Count opens of artifacts and apps**,
+admins see opens, different people and last opened for every app on the Apps page
 of the Activity center, for the window chosen at the top of it. They can search
 that page, filter it by owner or by opened and not opened, and order it. It shows
 counts, not the names of the people.

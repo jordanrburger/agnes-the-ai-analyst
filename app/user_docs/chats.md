@@ -715,7 +715,7 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 - **In the answer:** text, tables, charts and diagrams appear directly in
   the conversation. A diagram can be expanded, its source copied, or
-  downloaded as an SVG image. Where your administrator has turned on
+  downloaded as an SVG image. Unless your administrator has turned off
   full-screen diagrams, the diagram's toolbar (it shows when you point at
   the diagram) offers **Open full screen** instead: the diagram fills the
   screen, fitted to it, and **Zoom in**, **Zoom out** and **Fit to view**

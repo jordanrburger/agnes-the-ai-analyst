@@ -137,7 +137,7 @@ Who: everyone. Gate: only needs Postgres app-state (no switch). Doc: notificatio
 What: `agnes` CLI sets up a local workspace where Claude Code (or Codex) works on real data copied down per your access; installs skills/plugins and keeps everything current.
 - `agnes init/pull/query/push/catalog/update`; SessionStart hook updates, SessionEnd uploads session; per-profile multi-instance; Codex support (hooks trust once; same workspace); /agnes-private off-record; token login ~90 days; `agnes admin`, `agnes agent`, `agnes artifact`, `agnes stack`
 - Windows/macOS/Linux; macOS client app exists (clients/macos) - UNCERTAIN user-facing detail
-Who: A. Gate: none (claude_http_mcp OFF extra; mcp_fast_start_windows OFF). Docs: cli-and-claude-code.md, using-agnes-from-codex.md, getting-started.md. Paths: /how-it-works#cli, /setup-advanced, /cli/auth/start.
+Who: A. Gate: none (claude_http_mcp OFF extra; mcp_fast_start_windows ON). Docs: cli-and-claude-code.md, using-agnes-from-codex.md, getting-started.md. Paths: /how-it-works#cli, /setup-advanced, /cli/auth/start.
 
 ### 3.14 MCP connector (use Agnes inside Claude, Cursor, VS Code, ChatGPT)
 What: One connector URL (/api/mcp/http, OAuth 2.1 remote MCP) gives your own AI assistant the same data, definitions, skills and permissions; per-user auth.
