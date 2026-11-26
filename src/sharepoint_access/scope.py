@@ -3,7 +3,9 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, ClassVar
@@ -266,6 +268,19 @@ def _and(*clauses: str) -> str:
     if not kept:
         return "TRUE"
     return " AND ".join(kept)
+
+
+@dataclass(frozen=True)
+class ManagedReads:
+    reserved: bool = False
+    readers: tuple[str, ...] = ()
+    authority_params: Mapping[str, Any] = field(default_factory=dict)
+    original_access: str = "FALSE"
+
+
+_PINNED_MANAGED_READS: ContextVar[tuple[ReadScope, ManagedReads] | None] = ContextVar(
+    "pinned_managed_reads", default=None
+)
 
 
 @dataclass(frozen=True)
@@ -769,13 +784,23 @@ class ReadScope:
             readers.add(self.principal.owner_user_id)
         return tuple(sorted(readers))
 
-    def _managed_authority_rule(self, reader: str, connection: str) -> Sql:
+    def _managed_reads(self) -> ManagedReads:
+        pinned = _PINNED_MANAGED_READS.get()
+        if pinned is not None and pinned[0] is self:
+            return pinned[1]
+        return self._resolve_managed_reads()
+
+    def _resolve_managed_reads(self) -> ManagedReads:
+        from src.ingest.document_source_access import reserved_collection_ids
+
+        if not reserved_collection_ids():
+            return ManagedReads()
+        readers = self._managed_reader_ids()
+        if not readers:
+            return ManagedReads(reserved=True)
         from app.auth.access import accessible_collection_ids
         from src.request_memo import without_request_memo
-        from src.sharepoint_access.managed_authority import (
-            managed_reader_authority_params,
-            managed_reader_authority_sql,
-        )
+        from src.sharepoint_access.managed_authority import managed_reader_authority_params
 
         params: dict[str, Any] = managed_reader_authority_params()
         original_access = "FALSE"
@@ -785,13 +810,36 @@ class ReadScope:
             if readable is not None:
                 params["rs_sp_original"] = sorted(without_anchor_collections(readable))
                 original_access = "sp_original.id = ANY(:rs_sp_original)"
-        return Sql(managed_reader_authority_sql(reader, connection, original_access), params)
+        return ManagedReads(True, readers, params, original_access)
+
+    @contextmanager
+    def pinned_managed_reads(self) -> Iterator[None]:
+        pinned = _PINNED_MANAGED_READS.get()
+        if not self.managed_documents or (pinned is not None and pinned[0] is self):
+            yield
+            return
+        token = _PINNED_MANAGED_READS.set((self, self._resolve_managed_reads()))
+        try:
+            yield
+        finally:
+            _PINNED_MANAGED_READS.reset(token)
+
+    @staticmethod
+    def _managed_authority_rule(managed: ManagedReads, reader: str, connection: str) -> Sql:
+        from src.sharepoint_access.managed_authority import managed_reader_authority_sql
+
+        return Sql(
+            managed_reader_authority_sql(reader, connection, managed.original_access), dict(managed.authority_params)
+        )
 
     def managed_snapshot_complete(self, collection_id: str) -> bool:
-        readers = self._managed_reader_ids()
-        if not self.managed_documents or not readers or not self.can_read_corpus(collection_id):
+        if not self.managed_documents:
             return False
-        authority = self._managed_authority_rule("dra", "dsc")
+        managed = self._managed_reads()
+        readers = managed.readers
+        if not readers or not self.can_read_corpus(collection_id):
+            return False
+        authority = self._managed_authority_rule(managed, "dra", "dsc")
         query = sa.text(
             f"""
             SELECT count(DISTINCT dra.user_id)
@@ -824,13 +872,14 @@ class ReadScope:
     def _managed_file_rule(self, corpus_col: str, file_col: str) -> Sql:
         if not self.managed_documents:
             return _TRUE
+        managed = self._managed_reads()
+        if not managed.reserved:
+            return _TRUE
         ordinary = f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {corpus_col})"
-        if self._exclude_managed_files:
+        readers = managed.readers
+        if self._exclude_managed_files or not readers:
             return Sql(ordinary)
-        readers = self._managed_reader_ids()
-        if not readers:
-            return Sql(ordinary)
-        authority = self._managed_authority_rule("dra", "dconn")
+        authority = self._managed_authority_rule(managed, "dra", "dconn")
         return Sql(
             f"({ordinary} OR ("
             " SELECT count(DISTINCT dra.user_id)"
@@ -1543,9 +1592,11 @@ def _with_prepared_anchors(read: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(read)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         scope = kwargs["scope"] if "scope" in kwargs else args[position] if len(args) > position else None
-        if isinstance(scope, ReadScope):
-            scope.prepare_source_anchors()
-        return read(*args, **kwargs)
+        if not isinstance(scope, ReadScope):
+            return read(*args, **kwargs)
+        scope.prepare_source_anchors()
+        with scope.pinned_managed_reads():
+            return read(*args, **kwargs)
 
     return wrapper
 
