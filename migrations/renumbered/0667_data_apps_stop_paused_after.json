@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0667_facet_embeddings_per_model"
+  ],
+  "stamp": "0668_data_apps_stop_paused_after"
+}

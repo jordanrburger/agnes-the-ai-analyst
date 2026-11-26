@@ -1093,7 +1093,12 @@ decides what to do about it.
 
 After a deploy that changes the file, use **Sync description** on the app page
 or `agnes app agent-access <slug> --sync` (the `data_app_agent_access_sync` tool in
-a chat). A file that is not valid is not synced, and the reasons are listed.
+a chat). A file that is not valid is not synced, and the reasons are listed: the
+app page names the item and what to change, for example an action that has no
+`path`. Sync reads the description from the version of the app that is running, so
+a file that is only in a draft or in a commit you have not deployed is reported as
+missing; deploy the app first. An app hosted from an external repository has no
+description Agnes can read.
 
 ## Settings, secrets and environment variables
 

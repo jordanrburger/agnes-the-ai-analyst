@@ -1099,6 +1099,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_focus_layout",
+        purpose="rollout",
+        introduced="2026-11-16",
+        issue=6491,
+        config_keys=("features", "home_focus_layout"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Home in one reading column where Agnes speaks first: one Up next list of what needs "
+            "you today (findings, decisions, approvals, agents, meetings and due tasks), then your "
+            "numbers and your recent work. Off: Home keeps its rows of half and full width "
+            "sections. On, features.home_focus_layout_groups narrows it to members of those groups "
+            "(empty means everyone). Needs home_dashboard on. Hides UI only."
+        ),
+    ),
+    Switch(
         name="home_semantic_metric_numbers",
         purpose="rollout",
         introduced="2026-11-05",

@@ -797,3 +797,93 @@ def test_a_cold_refit_matches_durable_topics_and_the_path_view_places_conversati
     assert paths["t3"]["placement"] == "unplaced"
     assert paths["t4"]["placement"] == "probe"
     assert taxonomy.placement_counts() == {"placed": 2, "unplaced": 1, "probe": 1}
+
+
+def _model_vector(model_key: str) -> list[float]:
+    from src.ingest.builtin_models import BUILTIN_MODELS
+
+    return _vec(0.1, 0.2)[:2] + [0.0] * (BUILTIN_MODELS[model_key][1] - 2)
+
+
+def _per_model_embedding(model_key: str, thread_id: str = "t1", *, version: int = 1, sha: str | None = None) -> dict:
+    from src.ingest.builtin_models import BUILTIN_MODELS
+
+    row = _embedding(
+        "chat", thread_id, version=version, model=BUILTIN_MODELS[model_key][0], vector=_model_vector(model_key)
+    )
+    return row if sha is None else {**row, "text_sha256": sha}
+
+
+def test_a_write_under_another_model_replaces_the_old_row_unless_told_to_keep_it(pg_app):
+    _facet(pg_app, "chat", "t1")
+    repo = session_facet_embeddings_repo()
+    repo.upsert_many([_per_model_embedding("bge-small")])
+
+    repo.upsert_many([_per_model_embedding("bge-m3")], keep_other_models=True)
+    assert repo.stored_models() == {"bge-small", "bge-m3"}
+
+    repo.upsert_many([_per_model_embedding("bge-small")])
+    assert repo.stored_models() == {"bge-small"}
+
+
+def test_pending_count_counts_a_key_once_when_it_holds_two_models(pg_app):
+    from src.ingest.builtin_models import BUILTIN_MODELS
+
+    small, large = BUILTIN_MODELS["bge-small"][0], BUILTIN_MODELS["bge-m3"][0]
+    _facet(pg_app, "chat", "t1")
+    _facet(pg_app, "chat", "t2")
+    repo = session_facet_embeddings_repo()
+    repo.upsert_many([_per_model_embedding("bge-small", "t1"), _per_model_embedding("bge-small", "t2")])
+    repo.upsert_many([_per_model_embedding("bge-m3", "t1")], keep_other_models=True)
+
+    assert repo.pending_count(1, small) == 0
+    assert repo.pending_count(1, large) == 1
+
+
+def test_a_vector_of_the_wrong_length_for_its_model_is_rejected(pg_app):
+    from src.ingest.builtin_models import BUILTIN_MODELS
+
+    _facet(pg_app, "chat", "t1")
+    row = _embedding("chat", "t1", model=BUILTIN_MODELS["bge-m3"][0], vector=_vec(0.1, 0.2))
+
+    with pytest.raises(ValueError, match="1024"):
+        session_facet_embeddings_repo().upsert_many([row])
+
+
+@pytest.mark.parametrize(
+    ("case", "missing"),
+    [
+        ("current", False),
+        ("not embedded", True),
+        ("stale version", True),
+        ("other model only", True),
+        ("probe", False),
+        ("blank text", False),
+        ("tab and newline only", False),
+        ("text changed since it was embedded", True),
+    ],
+)
+def test_has_missing_embeddings_by_facet_state(pg_app, case, missing):
+    from sqlalchemy import text as sql_text
+
+    from src.db_pg import get_engine
+    from src.session_analysis.facet_text import compose_facet_text, text_sha256
+
+    blank = {"blank text": "  ", "tab and newline only": "\t\n"}
+    _facet(pg_app, "chat", "t1", label=blank.get(case, "a label"))
+    repo = session_facet_embeddings_repo()
+    if case == "current":
+        repo.upsert_many([_per_model_embedding("bge-m3", sha=text_sha256(compose_facet_text("a label", None) or ""))])
+    elif case == "text changed since it was embedded":
+        repo.upsert_many([_per_model_embedding("bge-m3", sha="the-earlier-summary")])
+    elif case == "stale version":
+        repo.upsert_many(
+            [_per_model_embedding("bge-m3", version=99, sha=text_sha256(compose_facet_text("a label", None) or ""))]
+        )
+    elif case == "other model only":
+        repo.upsert_many([_per_model_embedding("bge-small")])
+    if case == "probe":
+        with get_engine().begin() as conn:
+            conn.execute(sql_text("UPDATE session_facets SET is_probe = TRUE WHERE thread_id = 't1'"))
+
+    assert repo.has_missing_embeddings("bge-m3") is missing
