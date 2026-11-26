@@ -547,6 +547,8 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/use-report/judge": "memory.use_judge",
     # -- app.api.admin_user_sessions --------------------------------------------
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
+    "PUT /api/admin/users/{user_id}/daily-budget": "user.daily_budget_topup.set",
+    "DELETE /api/admin/users/{user_id}/daily-budget": "user.daily_budget_topup.remove",
     # -- app.api.agent_builder -------------------------------------------------
     "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
     "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
@@ -2155,6 +2157,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
     "GET /api/admin/users/{user_id}/activity": "admin.user_activity_read",
+    "GET /api/admin/users/{user_id}/daily-budget": "admin.user_daily_budget_read",
     "GET /api/admin/users/{user_id}/memory/summary": "memory.user_summary_read",
     "GET /api/admin/users/{user_id}/sessions": "admin.user_sessions_read",
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
