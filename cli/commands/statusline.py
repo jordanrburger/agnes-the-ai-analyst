@@ -189,7 +189,7 @@ def _mark_shown(workspace: Path, report_key: str, session_id: str) -> None:
 
 _VERSION_ARROW_RE = re.compile(r"^(\S+)\s*->\s*(\S+)")
 _PLUGIN_COUNT_RE = re.compile(r"re-enabled (\d+)")
-_DAYS_LEFT_RE = re.compile(r"\((\d+) days?\)")
+_TIME_LEFT_RE = re.compile(r"\((\d+ (?:day|hour|minute)s?|less than a minute)\)")
 _AUTH_FAILURE_RE = re.compile(r"\b401\b|unauthori[sz]ed", re.IGNORECASE)
 _CLI_FAILED = "CLI update failed"
 
@@ -273,10 +273,9 @@ def _token_phrase(step: dict) -> Optional[str]:
     if step.get("status") != "renew-soon":
         return None
     detail = step.get("detail")
-    match = _DAYS_LEFT_RE.search(detail) if isinstance(detail, str) else None
+    match = _TIME_LEFT_RE.search(detail) if isinstance(detail, str) else None
     if match:
-        n = int(match.group(1))
-        return f"token expires in {n} day{'s' if n != 1 else ''}"
+        return f"token expires in {match.group(1)}"
     return "token expires soon"
 
 

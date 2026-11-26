@@ -127,6 +127,16 @@ def test_nudge_prints_expected_text(monkeypatch, capsys):
     assert "agnes auth login" in captured.err
 
 
+def test_nudge_states_minutes_for_a_token_under_a_day(monkeypatch, capsys):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    token = _make_token(exp=now + timedelta(seconds=90))
+    monkeypatch.setattr(ts, "get_token", lambda: token)
+
+    ts.maybe_print_nudge(now=now)
+    assert "expires in 1 minute" in capsys.readouterr().err
+    assert "(1 minute)" in ts.format_status_line(token, now=now)
+
+
 def test_nudge_silent_outside_window(monkeypatch):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     token = _make_token(exp=now + timedelta(days=30))

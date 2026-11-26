@@ -236,7 +236,8 @@ expired token" and the report stops updating. Readers keep seeing the last versi
   days)". In the last 7 days the CLI also writes "token expires in <n> days —
   ask an admin to mint a new token for this service account (agnes admin
   service-account token <slug> --name <label>)" to the job's log, with the
-  script above on every run.
+  script above on every run. With less than a day left, both state the time
+  in hours or minutes.
 - To renew: an admin mints a new token for the same service account, the job
   owner replaces the secret, and once a run has published with the new token
   the admin revokes the old one. The artifact, its link and its history stay
