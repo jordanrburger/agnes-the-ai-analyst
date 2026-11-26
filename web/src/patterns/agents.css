@@ -1170,7 +1170,7 @@
   visibility: hidden;
 }
 
-.agents-conversation .chat-gutter:has(> .chat-thread-header) {
+.split-view__column--pane .agents-conversation .chat-gutter:has(> .chat-thread-header) {
   padding-top: 2px;
 }
 
@@ -2146,6 +2146,17 @@
     top: 50%;
     transform: translateY(-50%);
   }
+}
+
+.agents-simple .list-row[data-size='hero'][data-action-reveal] .list-row__action {
+  position: absolute;
+  top: var(--list-row-inset);
+  right: var(--list-row-inset);
+  transform: none;
+}
+
+.agents-simple .list-row[data-size='hero'][data-action-reveal] .list-row__title {
+  padding-inline: 32px;
 }
 
 .agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__main {
