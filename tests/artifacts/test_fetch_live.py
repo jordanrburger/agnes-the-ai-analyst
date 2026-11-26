@@ -12,6 +12,7 @@ from datetime import date
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
+from app.coordination.base import CoordinationUnavailable
 from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
@@ -23,6 +24,7 @@ from app.services.passthrough_call import (
 )
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
+from src.artifacts.live_data import VIEWER_RUN_LEASE_PREFIX
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
 from tests._wait import wait_until
@@ -603,6 +605,8 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
     lost = {"once": False}
 
     def contended(name, holder, *, ttl_s):
+        if name.startswith(VIEWER_RUN_LEASE_PREFIX):
+            raise CoordinationUnavailable("only the fetch lease is contended here")
         if threading.current_thread().name == "second" and not lost["once"]:
             lost["once"] = True
             at_acquire.set()
