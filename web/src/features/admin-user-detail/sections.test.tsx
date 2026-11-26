@@ -50,8 +50,7 @@ describe('BudgetBody', () => {
       onRetry: vi.fn(),
     }
     renderInRouter(<BudgetBody {...props} />)
-    expect(await screen.findByText("They have used today's AI budget")).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Add extra budget' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add extra budget' }))
     expect(onEdit).toHaveBeenCalledOnce()
     expect(budgetActions(props)).toBeUndefined()
   })

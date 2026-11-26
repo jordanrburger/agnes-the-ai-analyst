@@ -5,7 +5,7 @@ import type { DailyBudget } from './types'
 
 export const MAX_TOPUP_USD = 10000
 
-const PLAIN_AMOUNT = /^\d+(?:[.,]\d{1,2})?$/
+const PLAIN_AMOUNT = /^\d+(?:[.,]\d{1,4})?$/
 
 export function parseAmount(text: string): number | null {
   const trimmed = text.trim()

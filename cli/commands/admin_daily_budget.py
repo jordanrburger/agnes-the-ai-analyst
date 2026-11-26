@@ -58,6 +58,7 @@ def _print(ref: str, data: dict, as_json: bool) -> None:
         typer.echo(
             f"{ref}: this instance sets no daily AI budget per person; spent today {_money(data['spent_today_usd'])}."
         )
+        typer.echo("source: server")
         return
     typer.echo(
         f"{ref}: {_money(data['effective_cap_usd'])} today (UTC {data['day']}), "

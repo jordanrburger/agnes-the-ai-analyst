@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
-from app.auth.dependencies import require_human_credential
+from app.auth.dependencies import require_own_person_credential
 from app.auth.super_admin import guard_protected_account
 from src.audit_helpers import log_safe
 from src.repositories import daily_budget_topups_repo, users_repo
@@ -135,13 +135,13 @@ def set_daily_budget_topup(
     body: UserDailyBudgetTopupRequest,
     request: Request,
     user: dict = Depends(require_admin),
-    _human: dict = Depends(require_human_credential),
+    _person: dict = Depends(require_own_person_credential),
 ) -> UserDailyBudget:
     """Give one person extra AI budget for the rest of today (UTC). The amount replaces any top-up already
     given today and ends at midnight UTC; it applies to their next message without a restart.
     `409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise; `409 day_changed`
-    when `day` is not today (UTC). Only a person may do it: a scheduler, service account or sandbox credential
-    is refused."""
+    when `day` is not today (UTC). Only a person may do it, in the web UI or with their own CLI token: a scheduler,
+    service account, connector or sandbox credential is refused."""
     target = _target(user_id)
     guard_protected_account(user_id, user)
     if _base_cap(request, str(target.get("email") or "")) <= 0:
@@ -171,11 +171,12 @@ def remove_daily_budget_topup(
     user_id: str,
     day: date | None = Query(default=None, description="The UTC day the caller looked at."),
     user: dict = Depends(require_admin),
-    _human: dict = Depends(require_human_credential),
+    _person: dict = Depends(require_own_person_credential),
 ) -> Response:
     """Remove the top-up given to one person for today (UTC); their daily AI budget is the instance's again.
     Answers 204 whether or not a top-up existed; `409 day_changed` when `day` is not today (UTC). Only a person
-    may do it: a scheduler, service account or sandbox credential is refused."""
+    may do it, in the web UI or with their own CLI token: a scheduler, service account, connector or sandbox
+    credential is refused."""
     _target(user_id)
     guard_protected_account(user_id, user)
     day = _today(day)

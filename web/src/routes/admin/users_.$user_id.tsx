@@ -42,7 +42,7 @@ type Confirm =
   | { kind: 'reset' }
   | { kind: 'remove-group'; membership: Membership }
   | { kind: 'revoke'; token: UserToken }
-  | { kind: 'clear-topup' }
+  | { kind: 'clear-topup'; day: string | undefined }
 
 function AdminUserDetailRoute() {
   const { user_id } = Route.useParams()
@@ -60,6 +60,7 @@ function AdminUserDetailRoute() {
   const boundApps = useBoundApps(accounts.boundApps, endsAccount ? user_id : null)
   const [renaming, setRenaming] = useState(false)
   const [toppingUp, setToppingUp] = useState(false)
+  const [topupDay, setTopupDay] = useState<string | undefined>(undefined)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)
   const [activityOffset, setActivityOffset] = useState(0)
@@ -212,7 +213,7 @@ function AdminUserDetailRoute() {
 
   const setTopup = useMutation({
     mutationFn: ({ amount, reason }: { amount: number; reason: string | null }) =>
-      client.setTopup(user_id, budget.data?.day, amount, reason),
+      client.setTopup(user_id, topupDay, amount, reason),
     onSuccess: (next) => {
       toast(`${name} has ${formatUsd(next.effective_cap_usd)} for today`, 'success')
       setToppingUp(false)
@@ -222,7 +223,7 @@ function AdminUserDetailRoute() {
   })
 
   const clearTopup = useMutation({
-    mutationFn: () => client.clearTopup(user_id, budget.data?.day),
+    mutationFn: (day: string | undefined) => client.clearTopup(user_id, day),
     onSuccess: () => {
       toast(
         `Extra budget removed; ${name} has ${formatUsd(budget.data?.daily_cap_usd ?? 0)} for today`,
@@ -346,6 +347,7 @@ function AdminUserDetailRoute() {
               onRetry: () => void budget.refetch(),
               onEdit: () => {
                 setTopup.reset()
+                setTopupDay(budget.data?.day)
                 setToppingUp(true)
               },
             },
@@ -390,7 +392,7 @@ function AdminUserDetailRoute() {
         onCancel={() => setToppingUp(false)}
         onRemove={() => {
           setToppingUp(false)
-          setConfirm({ kind: 'clear-topup' })
+          setConfirm({ kind: 'clear-topup', day: topupDay })
         }}
         onSubmit={(amount, reason) => setTopup.mutate({ amount, reason })}
       />
@@ -452,7 +454,7 @@ function AdminUserDetailRoute() {
           else if (confirm?.kind === 'reset') resetPassword.mutate()
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
-          else if (confirm?.kind === 'clear-topup') clearTopup.mutate()
+          else if (confirm?.kind === 'clear-topup') clearTopup.mutate(confirm.day)
         }}
       >
         {endsAccount && (
