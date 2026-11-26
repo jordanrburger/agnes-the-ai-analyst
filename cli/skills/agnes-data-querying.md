@@ -33,9 +33,10 @@ lists it under `row_scope.restricted_tables` (a 403 with `restricted_by: source`
 means the data source refused your own permission). Start the answer with that
 it is restricted for the person. Never state any count or figure from the
 result, not even qualified ("returned zero rows"), and never answer "no data". In
-a web chat, the structured `query` tool shows a Request access card by itself for
-a restricted table whose `request_access_packages` is not empty: say in one
-sentence that it is shown, do not call `package_access_offer` and do not repeat
+a web chat, the structured `query` tool shows a card by itself for a restricted
+table whose `request_access_packages` is not empty (with Request access, or with
+only the package page link when requests are not set up; the note says which):
+say in one sentence that it is shown, do not call `package_access_offer` and do not repeat
 its link. Without that card give the package page link from
 `request_access_packages`; with no package at all, say the table is not shared
 with them through any data package they can see and they should ask the people
