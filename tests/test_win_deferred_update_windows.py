@@ -52,6 +52,15 @@ def _wheel(directory, version):
     return path
 
 
+def _wait_from_a_later_process(pid, timeout_s):
+    helper_dir = os.path.dirname(h.__file__)
+    code = (
+        f"import sys; sys.path.insert(0, {helper_dir!r}); import _win_deferred_update as h; "
+        f"print(h._wait_for_exit({pid}, {timeout_s}) or 'exited')"
+    )
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def _tree(root):
     return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
 
@@ -76,7 +85,7 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
         chain = h._staging_chain(staging, None)
         assert [p.pid for p in chain][::2] == [staging, holder.pid]
         assert [os.path.basename(p.exe).lower() for p in chain] == ["python.exe", "python.exe", "agnes.exe"]
-        assert h._wait_for_exit(staging, 1.0) == h._STILL_RUNNING
+        assert _wait_from_a_later_process(staging, 1.0) == h._STILL_RUNNING
         before = _tree(venv)
 
         assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == h._DEFERRED_RC
@@ -89,7 +98,7 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
     finally:
         holder.stdin.close()
 
-    assert h._wait_for_exit(staging, 60.0) == ""
+    assert _wait_from_a_later_process(staging, 60.0) == "exited"
     assert holder.poll() is not None
     assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == 0
     assert h._installed_version_ok("2.0.0")[0]
