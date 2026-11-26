@@ -9808,6 +9808,11 @@ read cannot flood a context window; paging is how the rest is reached. A
 plain-text upload is read from disk up to 512 KiB: `total_chars` counts that
 window, and when the file continues past it the last page still says
 `truncated: true` with no `next_offset`.
+With `find`, the page opens at the passage and marks it (`match`). When a
+textual file's own bytes do not contain the passage (HTML whose indexed text
+lost its tags), the page comes from the indexed text instead and says
+`source: "extracted"`; its offsets count that text, so a reader paging on
+from it keeps sending `find`.
 
 `POST …/files/{file_id}/publish` (spec 2026-09-15) is the Library file
 detail page's "Publish" action: reads the SAME blob `preview`/`raw` do,

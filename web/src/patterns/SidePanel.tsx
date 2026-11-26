@@ -246,7 +246,7 @@ function SheetPanel({
   const paneWidth = useElementWidth(host?.element ?? null)
   const narrowPane = contained && paneWidth > 0 && paneWidth < PANE_NARROW
   const openerRef = useRef<HTMLElement | null>(null)
-  const wasOpenRef = useRef(open)
+  const wasOpenRef = useRef(false)
   if (open && !wasOpenRef.current) {
     openerRef.current = dialogOpener()
   }

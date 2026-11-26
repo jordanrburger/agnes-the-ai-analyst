@@ -138,6 +138,7 @@ export function ChatThingList({
               data-openable={!item.select && item.onOpen ? true : undefined}
               data-current={item.current || undefined}
               aria-current={item.current || undefined}
+              tabIndex={!item.select && item.onOpen ? -1 : undefined}
               onClick={rowClick(item)}
             >
               {item.select ? (
