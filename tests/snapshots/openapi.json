@@ -99843,6 +99843,118 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryAutopilotResultOut": {
+        "properties": {
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "outcome": {
+            "enum": [
+              "approved",
+              "rejected",
+              "held",
+              "skipped",
+              "error"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "outcome",
+          "reason",
+          "item_id",
+          "seconds"
+        ],
+        "title": "MemoryAutopilotResultOut",
+        "type": "object"
+      },
+      "MemoryAutopilotRunIn": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "MemoryAutopilotRunIn",
+        "type": "object"
+      },
+      "MemoryAutopilotRunOut": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryAutopilotResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "remaining",
+          "approved",
+          "rejected",
+          "held",
+          "skipped",
+          "error",
+          "results"
+        ],
+        "title": "MemoryAutopilotRunOut",
+        "type": "object"
+      },
       "MemoryCheckAnswerOut": {
         "properties": {
           "answer": {
@@ -287509,6 +287621,72 @@
           }
         },
         "summary": "Admin Detection Runs",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/autopilot/runs": {
+      "post": {
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.",
+        "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryAutopilotRunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryAutopilotRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Memory Autopilot",
         "tags": [
           "memory"
         ]

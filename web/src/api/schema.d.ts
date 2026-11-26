@@ -18127,6 +18127,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/autopilot/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_memory_autopilot_api_memory_autopilot_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/bundle": {
         parameters: {
             query?: never;
@@ -43262,6 +43278,26 @@ export interface components {
         MemoryActionRequest: {
             action: string;
             content?: string | null;
+        };
+        MemoryAutopilotResultOut: {
+            item_id: string | null;
+            outcome: "approved" | "rejected" | "held" | "skipped" | "error";
+            proposal_id: string;
+            reason: string;
+            seconds: number;
+        };
+        MemoryAutopilotRunIn: {
+            limit: number;
+        };
+        MemoryAutopilotRunOut: {
+            approved: number;
+            error: number;
+            held: number;
+            open: number;
+            rejected: number;
+            remaining: number;
+            results: components["schemas"]["MemoryAutopilotResultOut"][];
+            skipped: number;
         };
         MemoryCheckAnswerOut: {
             answer: string | null;
@@ -117551,6 +117587,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_memory_autopilot_api_memory_autopilot_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryAutopilotRunIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryAutopilotRunOut"];
                 };
             };
             401: {
