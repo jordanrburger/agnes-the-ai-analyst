@@ -186,7 +186,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
 - [x] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
 - [x] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
-- [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
+- [x] Spreadsheet to query ("Add a spreadsheet to query"): "Query it like a table" (ticked by default) and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
 - [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
 - [x] Store options: "Save to your Library" (locked on; named after where it lands, Plugins when that destination is on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button (same naming); error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
 - [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field; since 2026-11 the + menu uploads directly with that accept list, and the dialog only opens from an older Home handoff)
