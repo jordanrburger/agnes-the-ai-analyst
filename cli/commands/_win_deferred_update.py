@@ -47,6 +47,7 @@ import io
 import json
 import ntpath
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -518,6 +519,41 @@ def _app_control_reason(binary: str | None = None) -> str:
             f"see {_APP_CONTROL_DOC}")
 
 
+_UV_PROGRESS = re.compile(
+    r"^(?:(?:Resolved|Prepared|Installed|Uninstalled|Audited|Downloading|Downloaded|Building|Built|Using) | [+~-] )")
+_LOG_TAIL = 300
+_REASON_LEN = 200
+_SECRET_PATTERNS = [
+    re.compile(r"(?i)\b(AGNES_TOKEN|authorization|bearer)\b\s*[:=]?\s*\S+"),
+    re.compile(r"(?i)[?&](token|access_token|sig|signature|api[_-]?key|key)=[^\s&]+"),
+    re.compile(r"\b[A-Fa-f0-9]{64,}\b"),
+    re.compile(r"(?<=://)[^\s/@]+(?=@)"),
+]
+
+
+def _scrub(text: str) -> str:
+    for pat in _SECRET_PATTERNS:
+        text = pat.sub("[REDACTED]", text)
+    return text
+
+
+def output_tail(text: str, limit: int) -> str:
+    lines = [x for x in _scrub(text or "").splitlines() if x.strip()]
+    kept = [x for x in lines if not _UV_PROGRESS.match(x)] or lines
+    tail = " | ".join(x.strip() for x in kept)
+    return tail if len(tail) <= limit else "..." + tail[3 - limit:]
+
+
+def _redact(reason: str) -> str:
+    return _scrub(reason)[:_REASON_LEN]
+
+
+def _install_failure(rc: int, err: str, note: str = "") -> str:
+    head = f"windows deferred install failed rc={rc}{note}"
+    tail = output_tail(err, _REASON_LEN - len(head) - 2)
+    return head + (f": {tail}" if tail else "")
+
+
 def _uv_install(wheel: str, *, python: str | None = None,
                 config_dir: str | None = None,
                 budget_s: float = _INSTALL_BUDGET_S,
@@ -547,19 +583,20 @@ def _uv_install(wheel: str, *, python: str | None = None,
             rc, err = 1, str(e)
         if rc == 0:
             return 0, ""
+        detail = output_tail(err, _LOG_TAIL)
         if _looks_like_app_control(err):
             if config_dir:
-                _log(config_dir, f"uv install blocked by application control rc={rc}: {err[:300]}")
+                _log(config_dir, f"uv install blocked by application control rc={rc}: {detail}")
             return rc, _app_control_reason()
         if not _looks_like_lock(err):
             if config_dir:
-                _log(config_dir, f"uv install failed rc={rc}: {err[:300]}")
-            return rc, f"windows deferred install failed rc={rc}"
+                _log(config_dir, f"uv install failed rc={rc}: {detail}")
+            return rc, _install_failure(rc, err)
         if time.monotonic() >= deadline:
             if config_dir:
                 _log(config_dir,
-                     f"uv install gave up rc={rc} after ~{int(budget_s)}s (venv locked): {err[:200]}")
-            return rc, f"windows deferred install failed rc={rc} (venv locked)"
+                     f"uv install gave up rc={rc} after ~{int(budget_s)}s (venv locked): {detail}")
+            return rc, _install_failure(rc, err, " (venv locked)")
         # Jittered backoff so we don't beat in lockstep with a ~1 Hz statusline.
         time.sleep(backoff_s + (time.monotonic() % 0.7))
 
@@ -682,7 +719,7 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     entry.pop("last_failure_reason", None)
     entry.pop("deferred_reason", None)
     if not success and reason:
-        entry["last_failure_reason"] = reason[:200]
+        entry["last_failure_reason"] = _redact(reason)
     if success:
         # `warned_at_failures` (cli.upgrade_status.mark_warned) rides on the
         # PRIOR failure streak. A merged write leaves it in place unless
@@ -703,7 +740,7 @@ def _write_deferred(config_dir: str, expected_version: str, reason: str = "") ->
     entry["last_outcome"] = "deferred"
     entry.pop("deferred_reason", None)
     if reason:
-        entry["deferred_reason"] = reason[:200]
+        entry["deferred_reason"] = _redact(reason)
     if entry.get("last_upgrade_to") == expected_version and not entry.get("changelog_hint_shown"):
         for key in ("last_upgrade_from", "last_upgrade_to", "changelog_hint_shown"):
             entry.pop(key, None)
