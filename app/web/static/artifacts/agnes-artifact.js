@@ -672,7 +672,8 @@
   }
 
   function copyBody(body) {
-    return body && typeof body === "object" ? JSON.parse(JSON.stringify(body)) : body;
+    if (!body || typeof body !== "object") { return body; }
+    return typeof structuredClone === "function" ? structuredClone(body) : JSON.parse(JSON.stringify(body));
   }
 
   function readRows(name) {
