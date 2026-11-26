@@ -877,7 +877,9 @@ def test_has_missing_embeddings_by_facet_state(pg_app, case, missing):
     elif case == "text changed since it was embedded":
         repo.upsert_many([_per_model_embedding("bge-m3", sha="the-earlier-summary")])
     elif case == "stale version":
-        repo.upsert_many([_per_model_embedding("bge-m3", version=99)])
+        repo.upsert_many(
+            [_per_model_embedding("bge-m3", version=99, sha=text_sha256(compose_facet_text("a label", None) or ""))]
+        )
     elif case == "other model only":
         repo.upsert_many([_per_model_embedding("bge-small")])
     if case == "probe":

@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import url_string
+
 pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -25,7 +27,7 @@ def _cfg(db_url: str):
 def test_a_vector_without_a_model_keeps_its_row_under_the_empty_model_and_a_second_model_can_sit_beside_it(pg_engine):
     from alembic import command
 
-    cfg = _cfg(str(pg_engine.url))
+    cfg = _cfg(url_string(pg_engine))
     command.upgrade(cfg, _PREV)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
