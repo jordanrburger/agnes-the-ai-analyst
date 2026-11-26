@@ -3505,6 +3505,13 @@ _EXEMPT: dict[str, str] = {
         "/admin/access rows. Same UI-support reason as the grandfathered "
         "sibling /effective-access: no analyst or agent workflow asks it"
     ),
+    "/api/admin/users/{user_id}/daily-budget": (
+        "one person's daily AI budget and an admin's top-up for today. CLI: "
+        "`agnes admin user daily-budget`. Deliberately no MCP tool, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md: an agent-invokable call that raises what a person "
+        "may spend today would let a prompt-injected session lift its own cap"
+    ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
         "remainder) — admin-only, /admin/access's own security action on "

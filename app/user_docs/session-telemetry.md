@@ -223,7 +223,7 @@ category labels and values are also available in an accessible data table.
 
 When your administrator has turned on session analysis, a session that has
 been quiet for 30 minutes is analysed like an uploaded one: what the task was,
-whether it succeeded and, with corporate memory on, the moments where you
+whether it succeeded and, with company memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is
 analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
 

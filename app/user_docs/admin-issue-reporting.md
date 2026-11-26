@@ -102,7 +102,8 @@ posts as an external reporter. Through a connector, admins act only as
 members of their responder groups.
 
 Add `--opens-threads` to have the connector open a thread for each report
-filed in {{ brand }}, and `--shares-people` to tell it the names and email
+filed in {{ brand }}; the report form then says it is also posted there. Add
+`--shares-people` to tell it the names and email
 addresses of the people in the team that holds each report and the reporter's
 email. With triage on,
 `agnes admin issue connector update <name> --answers-first` has that connector

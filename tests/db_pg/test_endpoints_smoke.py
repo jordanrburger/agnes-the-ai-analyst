@@ -2656,8 +2656,14 @@ class TestIssueConnectorsSmoke:
         assert me.status_code == 200 and me.json()["name"] == "Help desk", me.text
         poster = {"user_id": "U1", "name": "Ana"}
         report = {"thread_ref": "T1", "message_id": "M1", "poster": poster, "body": "Broken"}
-        filed = client.post("/api/issue-connector/v1/reports", json=report, headers=token)
+        filed = client.post(
+            "/api/issue-connector/v1/reports",
+            json={**report, "thread_url": "https://chat.example.com/t/1"},
+            headers=token,
+        )
         assert filed.status_code == 201, filed.text
+        via = client.get(f"/api/issues/{filed.json()['report']['id']}", headers=admin).json()["via"]
+        assert via["thread_url"] == "https://chat.example.com/t/1", via
         comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
         assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
         resolve = {"thread_ref": "T1", "actor": poster}
@@ -2903,6 +2909,64 @@ class TestAdminRevokeSessionsSmoke:
         assert r.status_code == 200, r.text
         rows, _ = audit_repo().query(action_in=["user.revoke_sessions"])
         assert any(row.get("resource", "").endswith("analyst1") for row in rows), rows
+
+
+class TestAdminDailyBudgetSmoke:
+    def test_topup_raises_todays_cap_and_clears(self, seeded_app_both):
+        from app.chat.config import daily_topup_usd
+        from src.repositories import users_repo
+
+        client = seeded_app_both["client"]
+        path = "/api/admin/users/analyst1/daily-budget"
+        if seeded_app_both["backend"] != "pg":
+            assert client.get(path, headers=_admin_headers(seeded_app_both)).status_code == 501
+            return
+
+        import asyncio
+        import dataclasses
+
+        import pytest
+
+        from app.chat.config import ChatConfig
+        from app.chat.manager import ChatManager, daily_spend_usd, enforce_sender_limits
+        from app.chat.persistence import ChatRepository
+
+        email = users_repo().get_by_id("analyst1")["email"]
+        base = client.get(path, headers=_admin_headers(seeded_app_both))
+        assert base.status_code == 200, base.text
+        cap = base.json()["daily_cap_usd"]
+        assert cap > 0 and base.json()["topup"] is None
+
+        chat_repo = ChatRepository(None)
+        ChatManager._record_daily_spend(email, cap + 5 - daily_spend_usd(chat_repo, email))
+        config = dataclasses.replace(ChatConfig(), daily_anthropic_spend_usd=cap, max_session_tokens=0)
+        with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
+            asyncio.run(enforce_sender_limits(chat_repo, config, email, "chat-x"))
+
+        raised = client.put(
+            path, json={"amount_usd": 30, "reason": "month-end close"}, headers=_admin_headers(seeded_app_both)
+        )
+        assert raised.status_code == 200, raised.text
+        assert raised.json()["effective_cap_usd"] == cap + 30
+        assert raised.json()["topup"]["reason"] == "month-end close"
+        assert daily_topup_usd(email) == 30
+        asyncio.run(enforce_sender_limits(chat_repo, config, email, "chat-x"))
+
+        stale = client.delete(path, params={"day": "2000-01-01"}, headers=_admin_headers(seeded_app_both))
+        assert stale.status_code == 409 and stale.json()["detail"]["code"] == "day_changed", stale.text
+
+        cleared = client.delete(path, headers=_admin_headers(seeded_app_both))
+        assert cleared.status_code == 204, cleared.text
+        assert client.get(path, headers=_admin_headers(seeded_app_both)).json()["topup"] is None
+        assert daily_topup_usd(email) == 0
+
+    def test_topup_denied_for_non_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].put(
+            "/api/admin/users/analyst1/daily-budget",
+            json={"amount_usd": 5},
+            headers=_analyst_headers(seeded_app_both),
+        )
+        assert r.status_code == 403, r.text
 
 
 # ---------------------------------------------------------------------------
@@ -7185,7 +7249,14 @@ class TestNotificationInboxSmoke:
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         counts = count.json()
         assert isinstance(counts.pop("needs_you_new_as_of"), int)
-        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0, "agents_need_you": 0}
+        assert counts == {
+            "count": 0,
+            "needs_you": 0,
+            "needs_you_new": 0,
+            "needs_you_badge": 0,
+            "updates_unread": 0,
+            "agents_need_you": 0,
+        }
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert one.status_code == 404

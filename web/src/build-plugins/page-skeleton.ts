@@ -21,6 +21,7 @@ type Kind =
   | 'settings'
   | 'inbox'
   | 'home'
+  | 'home-classic'
 
 const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: object }> = {
   page: { module: '/src/patterns/PageSkeleton.tsx', component: 'PageSkeleton' },
@@ -65,6 +66,11 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
     module: '/src/patterns/PageSkeleton.tsx',
     component: 'PageSkeleton',
     props: { kind: 'home' },
+  },
+  'home-classic': {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'home', classic: true },
   },
 }
 
@@ -158,8 +164,9 @@ export function pageSkeletonHtml(): Plugin {
       })
       try {
         const kinds: Partial<Record<Kind, string>> = {}
-        for (const kind of new Set<Kind>(['page', ...Object.values(routes)]))
-          kinds[kind] = await render(server, kind)
+        const used = new Set<Kind>(['page', ...Object.values(routes)])
+        if (used.has('home')) used.add('home-classic')
+        for (const kind of used) kinds[kind] = await render(server, kind)
         this.emitFile({
           type: 'asset',
           fileName: PAGE_SKELETON_FILE,

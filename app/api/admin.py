@@ -10732,7 +10732,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.75,
             "hint": (
                 "How much of a domain's wording an open question must cover before a suggested domain reaches the "
-                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+                "domain owners without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
             ),
         },
         "question_domain_margin": {
@@ -10755,8 +10755,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": False,
             "hint": (
-                "Route open questions and memory proposals to their domain's curators and Decision Owners, let "
-                "curators ask the Decision Owners to decide, and send each owner a digest of what waits on them."
+                "Route open questions and memory proposals to their domain owners and Decision Owners, let "
+                "domain owners ask the Decision Owners to decide, and send each owner a digest of what waits on them."
             ),
         },
         "owner_digest_days": {
@@ -10777,7 +10777,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-                "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on."
+                "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on."
             ),
         },
         "question_offers": {

@@ -53,13 +53,13 @@ function conflictFields(request: DecisionRequest): FormSection['fields'] {
     {
       kind: 'select',
       name: 'memory_conflict_choice',
-      label: 'Corporate memory keeps',
+      label: 'Company memory keeps',
       required: true,
       options: [
         { value: 'new', label: 'The newer statement' },
-        { value: 'current', label: 'What corporate memory says now' },
+        { value: 'current', label: 'What company memory says now' },
       ],
-      help: 'The newer statement replaces the item in corporate memory; keeping what corporate memory says now rejects the change. The chosen statement becomes the decision, and either way the item stops being disputed.',
+      help: 'The newer statement replaces the item in company memory; keeping what company memory says now rejects the change. The chosen statement becomes the decision, and either way the item stops being disputed.',
     },
   ]
 }

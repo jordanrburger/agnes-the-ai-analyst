@@ -17,7 +17,7 @@ Open [Library](/library). It has a tab per kind and opens on the first one that 
 
 Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Tabs you have nothing in are hidden. **Semantic layer**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 

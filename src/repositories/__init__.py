@@ -452,6 +452,7 @@ __all__ = [
     "fast_path_decisions_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "daily_budget_topups_repo",
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "data_package_quality_reports_repo",
@@ -1726,6 +1727,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "daily_budget_topups": {
+        PG: ("src.repositories.daily_budget_topups_pg", "DailyBudgetTopupsPgRepository"),
     },
     "google_chat_bindings": {
         PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
@@ -3176,6 +3180,10 @@ def monitoring_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def daily_budget_topups_repo() -> Any:
+    return _build("daily_budget_topups")
 
 
 def google_chat_bindings_repo() -> Any:

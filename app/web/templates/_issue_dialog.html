@@ -67,6 +67,11 @@
       <textarea id="issue-fallback-text" rows="5" readonly></textarea>
     </div>
 
+    {% set threads = issue_thread_connectors() %}
+    {% if threads.names %}
+    <p id="issue-thread-note" class="sub" data-withheld-paths='{{ threads.withheld_paths | tojson }}'>This report is also posted in {{ threads.names | join(", ") }}.</p>
+    {% endif %}
+
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='ghost', id='issue-cancel') }}
       {{ ds.button('Report', variant='primary', id='issue-submit') }}

@@ -74,7 +74,7 @@ function MetricCatalogRoute() {
     <IndexPage
       tabs={<DefinitionsTabs active="metrics" />}
       header={{
-        eyebrow: 'Definitions',
+        eyebrow: 'Semantic layer',
         title: 'Metrics',
         subtitle: 'Every metric you can read, who owns it and whether its calculation is approved.',
         ...(search.from_chat && {

@@ -19,7 +19,7 @@ function CertificationRequestsRoute() {
     <IndexPage
       tabs={<DefinitionsTabs active="metrics" />}
       header={{
-        eyebrow: 'Definitions',
+        eyebrow: 'Semantic layer',
         title: 'Certification requests',
         subtitle: 'Open requests, most wanted first.',
         back: { href: METRICS_PATH, label: 'Metrics' },

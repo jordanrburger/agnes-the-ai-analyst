@@ -5,7 +5,7 @@ import { PageSkeleton, type PageSkeletonProps } from './patterns/PageSkeleton'
 
 type RouteKind = (typeof routeKinds)[string]
 
-const SKELETON: Record<RouteKind, PageSkeletonProps> = {
+const SKELETON: Record<RouteKind | 'home-classic', PageSkeletonProps> = {
   page: { kind: 'page' },
   index: { kind: 'index' },
   detail: { kind: 'detail' },
@@ -17,6 +17,7 @@ const SKELETON: Record<RouteKind, PageSkeletonProps> = {
   settings: { kind: 'form' },
   inbox: { kind: 'page' },
   home: { kind: 'home' },
+  'home-classic': { kind: 'home', classic: true },
 }
 
 const routePath = (fullPath: string) =>
@@ -24,14 +25,16 @@ const routePath = (fullPath: string) =>
 
 const skeletonFor = (fullPath: string, pathname: string, focus: boolean): PageSkeletonProps => {
   const kind = routeKinds[routePath(fullPath)] ?? routeKinds[routePath(pathname)]
-  if (kind === 'home' && !focus) return SKELETON.page
+  if (kind === 'home' && !focus) return SKELETON['home-classic']
   return kind ? SKELETON[kind] : SKELETON.page
 }
 
-const servedKind =
+const served =
   typeof document === 'undefined'
     ? undefined
-    : document.querySelector<HTMLElement>('[data-page-skeleton]')?.dataset.kind
+    : document.querySelector<HTMLElement>('[data-page-skeleton]')?.dataset
+
+const servedKind = served && 'classic' in served ? 'home-classic' : served?.kind
 
 let focus: boolean | undefined
 

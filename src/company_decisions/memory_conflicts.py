@@ -37,7 +37,7 @@ def _readings(proposal: dict[str, Any], items: Sequence[dict[str, Any]]) -> list
         {
             "label": "The newer statement",
             "statement": _clip(payload.get("statement"), 1000),
-            "implies": "Corporate memory changes to say this.",
+            "implies": "Company memory changes to say this.",
         }
     ]
     for item in items[:MAX_ITEM_READINGS]:

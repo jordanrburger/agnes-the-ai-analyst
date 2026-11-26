@@ -3680,11 +3680,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.knowledge_enabled": {
-        "label": "Knowledge page",
+        "label": "Brain page",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
+        "help": "The semantic layer, decisions and company memory get one place, Brain; the Library keeps data and files.",
         "control": "toggle",
     },
     "features.library_knowledge_map": {
@@ -3766,7 +3766,7 @@ FIELDS: dict[str, _Field] = {
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Shows the knowledge digests admin page and its menu entry. "
         "Off by default. Digests themselves keep working either "
@@ -3925,18 +3925,18 @@ FIELDS: dict[str, _Field] = {
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
     "features.learned_check_results": {
-        "label": "Show check results on Brain › Learned",
+        "label": "Show check results on Brain › Company memory",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
-        "help": "Each waiting proposal on Brain › Learned shows its check result, and Approve appears only on "
+        "help": "Each waiting proposal on Brain › Company memory shows its check result, and Approve appears only on "
         "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
         "control": "toggle",
     },
@@ -4450,7 +4450,7 @@ FIELDS: dict[str, _Field] = {
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Keeps what the person said about where missing data lives (the system, the table, a report that "
         "already uses it) on the Data Request with their own words, so the admin knows where to look, and lets "
@@ -5118,9 +5118,9 @@ FIELDS: dict[str, _Field] = {
         "is most compatible.",
     },
     "corporate_memory_v2.enabled": {
-        "label": "Turn on rebuilt corporate memory",
+        "label": "Turn on rebuilt company memory",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "basic",
         "help": "Captures what users teach, correct or find missing in "
         "conversations as memory signals; needs session analysis on and "
@@ -5150,7 +5150,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_defined_term_guard": {
         "label": "Keep changes to agreed definitions out of automatic approval",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
         "and is offered to the metric's owner as a suggested change. On by default.",
@@ -5159,7 +5159,7 @@ FIELDS: dict[str, _Field] = {
     "features.brain_fast_path": {
         "label": "Fast path for corrections",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
         "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
@@ -5169,7 +5169,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
         "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
@@ -5179,7 +5179,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
@@ -5188,7 +5188,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_check_backfill": {
         "label": "Check items applied without a memory check",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
         "daily check budget, and are then re-checked like any other item.",
@@ -5197,7 +5197,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_check_measured_estimate": {
         "label": "Pace memory check recovery by measured cost",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
         "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
@@ -5206,7 +5206,7 @@ FIELDS: dict[str, _Field] = {
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "tokens",
         "help": "How much memory one chat session receives: the organisation's items, the person's notes "
@@ -5215,28 +5215,28 @@ FIELDS: dict[str, _Field] = {
     "memory.rules_share_organisation": {
         "label": "Organisation share of the memory budget",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "memory.rules_share_personal": {
         "label": "Personal share of the memory budget",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "memory.rules_share_agent": {
         "label": "Agent share of the memory budget",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "memory.rules_share_repository": {
         "label": "Repository part of the personal share",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
         "to 1. The rest stays for the notes they saved themselves.",
@@ -5244,7 +5244,7 @@ FIELDS: dict[str, _Field] = {
     "memory.promotion_enabled": {
         "label": "Suggest notes for everyone",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "A note's owner can send a general version of it to the organisation's reviewers while the note "
         "stays theirs. Off: suggesting answers 404; a suggestion already sent can still be withdrawn.",
@@ -5517,7 +5517,7 @@ FIELDS: dict[str, _Field] = {
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
         "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
@@ -5526,7 +5526,7 @@ FIELDS: dict[str, _Field] = {
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "basic",
         "help": "Lets admins approve reviewed caveats and corrections to semantic "
         "models a source owns; every reader of the model then receives them. "
@@ -5536,7 +5536,7 @@ FIELDS: dict[str, _Field] = {
     "semantic_layer.ossie_0_3_enabled": {
         "label": "Accept Ossie 0.3.0 semantic models",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Lets admins import semantic models written in the current Apache Ossie schema (0.3.0), "
         "for example from the Power BI converter, and adds the Power BI import (model.bim or TMDL project) as a semantic source. "
@@ -5546,7 +5546,7 @@ FIELDS: dict[str, _Field] = {
     "semantic_layer.dataset_links_enabled": {
         "label": "Turn on dataset links",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "basic",
         "help": "Lets admins link a semantic model's dataset to a registered table "
         "when the automatic match finds none, and shows datasets that stay "
@@ -8503,7 +8503,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.model": {
         "label": "Memory model",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
         "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
@@ -8512,7 +8512,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.approval_policy": {
         "label": "Who applies memory proposals",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
         "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
@@ -8525,7 +8525,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.min_distinct_users": {
         "label": "People who must agree",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "people",
         "help": "How many different people's conversations must support a proposal before "
@@ -8534,7 +8534,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.auto_audience_hints": {
         "label": "Knowledge applied automatically",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Which knowledge automatic approval may apply, by who it was learned to concern. Knowledge "
         "about one person always waits for a reviewer. An item applied this way reaches who its proposal "
@@ -8548,7 +8548,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
@@ -8557,7 +8557,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_early_stop": {
         "label": "Stop memory checks that cannot succeed",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
         "remaining attempt. The proposal ends as unverified with the reason no lift.",
@@ -8566,7 +8566,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.settle_unproven": {
         "label": "Settle proposals checks show no gain for",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
         "checks again once when they fail with and without it.",
@@ -8575,7 +8575,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
@@ -8584,15 +8584,15 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.question_domain_coverage": {
         "label": "Confident domain: wording covered",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How much of a domain's wording an open question must cover before its suggested domain reaches the "
-        "domain's curators without an admin confirming it. Between 0.5 and 1.0.",
+        "domain owners without an admin confirming it. Between 0.5 and 1.0.",
     },
     "corporate_memory_v2.question_domain_margin": {
         "label": "Confident domain: lead over the next",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How many times the next domain's score the best domain must reach for a confident suggestion. "
         "Between 1.0 and 10.0.",
@@ -8600,33 +8600,33 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.question_routing": {
         "label": "Ask the person most likely to know",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
-        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain's curators or an "
+        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain owners or an "
         "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
         "control": "toggle",
     },
     "corporate_memory_v2.business_owner_routing": {
         "label": "Route to business owners",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
-        "help": "Ask each domain's curators, then its Decision Owners, about open questions; let curators ask the "
+        "help": "Ask each domain's owners, then its Decision Owners, about open questions; let domain owners ask the "
         "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
         "control": "toggle",
     },
     "corporate_memory_v2.owner_digest_days": {
         "label": "Owner digest every (days)",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
         "control": "number",
     },
     "corporate_memory_v2.curator_routing": {
-        "label": "Route open questions and source gaps to curators",
+        "label": "Route open questions and source gaps to domain owners",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
@@ -8635,16 +8635,16 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.gap_merge_complete_linkage": {
         "label": "Merge only source gaps that are all alike",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-        "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on.",
+        "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_offers": {
         "label": "Offer open knowledge questions in chat",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
         "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
@@ -8653,7 +8653,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.question_decide": {
         "label": "Decide open questions in place",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
         "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
@@ -8662,7 +8662,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.use_judge": {
         "label": "Memory use judge",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
         "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
@@ -8672,7 +8672,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.use_report": {
         "label": "Memory use report",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
         "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
@@ -8682,7 +8682,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_daily_budget_usd": {
         "label": "Memory check budget per day",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "USD",
         "help": "How much memory checks may spend per UTC day, drafting and runs together. "
@@ -8691,14 +8691,14 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_runs_per_arm": {
         "label": "Runs per memory check",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How many times each memory check runs without the proposal and again with it. Between 1 and 10.",
     },
     "corporate_memory_v2.check_margin": {
         "label": "Required improvement",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How much higher the pass rate with the proposal must be than without it "
         "for the proposal to count as verified. Between 0.1 and 1.0.",
@@ -8706,7 +8706,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_parallel_attempts": {
         "label": "Memory check attempts at once",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
         "this many chat sessions at once. Between 1 and 16.",
@@ -8714,7 +8714,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.recheck_interval_days": {
         "label": "Re-check memory items every",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
@@ -8723,7 +8723,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.fast_path_catch_target": {
         "label": "Share of corrections the fast path catches",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The share of conversations with a correction or a taught fact that should be analysed early. "
         "0.9 catches about 9 in 10 and analyses about half of all conversations early. Between 0.5 and 0.99.",
@@ -8731,7 +8731,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.keep_quoted_min_chars": {
         "label": "Shortest quote that keeps evidence",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "characters",
         "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
@@ -8740,7 +8740,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Days without use and without a passing re-check before an item is proposed for retirement. A "
         "person decides each proposal. 0 never proposes it. Between 0 and 3650.",

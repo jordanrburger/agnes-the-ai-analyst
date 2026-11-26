@@ -1604,9 +1604,10 @@ intentionally not exposed through MCP.
 
 ### `/api/admin/users` — User management
 
-With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
+With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` and changing `…/daily-budget` need a super admin when the target is a protected account. `…/daily-budget` reads one person's daily AI budget for today (UTC) and sets or removes an admin's top-up for today (`PUT {amount_usd, reason}`, `DELETE`); the top-up ends at midnight UTC and applies without a restart, `409 daily_budget_off` when the instance sets no daily budget, `409 day_changed` when the optional `day` (body for `PUT`, query for `DELETE`) is not today. Changes need a person's own credential (the web UI or their own CLI token): a scheduler, service account, connector or sandbox credential is refused. CLI: `agnes admin user daily-budget`; no MCP tool.
 
 - /api/admin/users/{user_id}/activity
+- /api/admin/users/{user_id}/daily-budget
 - /api/admin/users/{user_id}/effective-access
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
@@ -7295,7 +7296,8 @@ these natural keys, and the first write wins: a replay with a different body
 still answers the original.
 
 - `POST /api/issue-connector/v1/reports` — body `{thread_ref, message_id,
-  poster, body, title?, context?}`; `body` up to 8,000 characters, `title` up
+  poster, body, title?, context?, thread_url?}`; `thread_url` is the thread's
+  absolute `https` address, up to 2,048 characters; `body` up to 8,000 characters, `title` up
   to 200 (left out, the first line of the body, cut to 120), `context` capped
   as `POST /api/issues` caps it, with `connector` set to the connector's name.
   There is no `page_url`. Files the report and answers `201 {report: {id,
@@ -7318,8 +7320,10 @@ still answers the original.
   first comment's id; the id of a message the connector posted from this
   instance answers `200` with `echo: true` and stores nothing. `404
   unknown_thread`, `409 message_id_taken` (the id is on another report, or is
-  a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
-  rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`,
+  a report's first message), `409 replies_closed`, `409 marked_duplicate` (its
+  `detail` adds `original: {number, title, url}` when this connector has a
+  thread on the original), `429 rate_limited` with `Retry-After`. Audited as
+  `issue.connector_comment_added`,
   with `verdict` and `verdict_applied` when a verdict was sent.
 - `POST /api/issue-connector/v1/resolve`: body `{thread_ref, actor, note?}`;
   `actor` is a `poster`, `note` (up to 4,000 characters) is the resolution
@@ -7345,11 +7349,11 @@ still answers the original.
   `issue.connector_answered` with `verdict` and `has_body`.
 - `POST /api/issue-connector/v1/followups`: body `{thread_ref | report_id,
   message_id, body}`, from the answer-first connector, for a report it
-  answered with a body. The body is stored as the answer is, and a hold in
+  answered, with or without a body. The body is stored as the answer is, and a hold in
   `solved` waits seven working days from now; nothing else changes. Answers
   `201 {comment_id, replayed: false}`; the same `message_id` and body answers
   `200` with `replayed: true`. `404 unknown_thread`, `409 not_answered`, `409
-  marked_duplicate`, `409 replies_closed` (also once the support tracker closed
+  marked_duplicate` (with `original` as on `POST /comments`), `409 replies_closed` (also once the support tracker closed
   the ticket for good), `409 message_id_taken`, `429 rate_limited` (counted
   against `comment_cap_per_min`). Audited as
   `issue.connector_followup_added`.
@@ -7360,7 +7364,7 @@ minute or more after the first time, within ten minutes, pauses filing
 (`filing_paused_at`) and tells every admin; `PATCH ... {resume_filing: true}`
 clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
 /api/admin/issues` and `GET /api/issues/assigned` carry `via: {connector_id,
-name}` for a report linked to a connector's thread and, for staff and admins,
+name, thread_url}` for a report linked to a connector's thread and, for staff and admins,
 `external_reporter: {name}` when the poster matched no user; each comment a
 connector posted carries `via: {name}`, and each comment carries `automated`,
 true for an automated answer.
@@ -7377,11 +7381,12 @@ true for an automated answer.
   cursor. Delivery is at least once: a retry carries the same `event_id`.
   Audited as `issue.connector_feed_read`.
 - `POST /api/issue-connector/v1/acks` — body `{acks: [{event_id | comment_id,
-  message_id, thread_ref?}]}`, up to 100: what the connector posted, each with
+  message_id, thread_ref?, thread_url?}]}`, up to 100: what the connector posted, each with
   the id of the message it posted. `comment_id` acks a pending comment. An
   acked comment counts as delivered, and a later `POST /comments` with that
   message id is answered as an echo. A `thread.requested` ack carries the
-  `thread_ref` of the thread it opened and links the report to it. Answers
+  `thread_ref` of the thread it opened, and optionally its `thread_url`, and
+  links the report to it. Answers
   `{acked, rejected: [{index, error}], links: [{event_id, report_id, link_id,
   status, responder, answer, pending_comments, pending_more}]}`; `links` gives, for
   each `thread.requested` ack, the report's status and responder and the
@@ -7423,7 +7428,7 @@ thread_ref, data}`. A connector ignores a type it does not know.
 | `type` | `data` |
 |---|---|
 | `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated or follow-up answer |
-| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened |
+| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened. A duplicate's resolve adds `duplicate_of: {number, title, url}` when this connector has a thread on the original |
 | `responder.changed` | `{responder: {id, name, kind}, move}`; `move` is the move's kind in the responder history, for example `triage`, `reassign`, `decline`, `withdraw` or `answer_routed` |
 | `thread.requested` | `{title, body, reporter: {name, email?}, page_url?, app_version?, app_commit?, chat_session_id?, admin_url?, screenshot_url?}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads`. Each optional field is left out when the report has none; `admin_url` opens the report on the admin issues page and is sent while that page is on, and `screenshot_url` is sent once the report has a screenshot. A report whose screenshot is still uploading is sent once it lands or 20 seconds after filing, so it can follow reports filed after it, and this connector's `answer.requested` for it waits until it is sent |
 | `answer.requested` | `{title, body, reporter: {name, email?}, responder: {id, name, kind}, answer_by}`, with `thread_ref` this connector's thread or null: answer with `POST /answer` by `answer_by`; sent only to the answer-first connector, served while the report waits for that answer, and needs no ack |

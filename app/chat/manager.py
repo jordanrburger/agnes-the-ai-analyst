@@ -16433,19 +16433,37 @@ def frame_spend_usd(frame: dict) -> float:
     return _to_micro_usd(usd) / 1_000_000
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+def daily_spend_usd(repo: ChatRepository, sender: str, *, strict: bool = False) -> float:
     key = ChatManager._daily_spend_key(sender)
     try:
         micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
     except CoordinationUnavailable:
+        if strict:
+            raise
         logger.warning(
             "daily spend cap check: coordination backend unavailable; treating %s as 0 spent today",
             sender,
         )
         return 0.0
     if micro == 0:
-        micro = _seed_daily_spend_from_db_if_needed(repo, sender, key)
+        micro = _db_spend_micro(repo, sender) if strict else _seed_daily_spend_from_db_if_needed(repo, sender, key)
     return micro / 1_000_000
+
+
+def _db_spend_micro(repo: ChatRepository, user_email: str) -> int:
+    return sum(
+        _to_micro_usd(row["spend_usd"])
+        + _to_micro_usd(
+            turn_spend_usd(
+                row["model"],
+                tokens_in=row["tokens_in"],
+                tokens_out=row["tokens_out"],
+                cache_read_tokens=row["cache_read_tokens"],
+                cache_creation_tokens=row["cache_creation_tokens"],
+            )
+        )
+        for row in repo.daily_usage_by_model(user_email)
+    )
 
 
 def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, key: str) -> int:
@@ -16468,19 +16486,7 @@ def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, k
     try:
         if coordination().kv_get(seeded_marker_key) is not None:
             return 0
-        micro = sum(
-            _to_micro_usd(row["spend_usd"])
-            + _to_micro_usd(
-                turn_spend_usd(
-                    row["model"],
-                    tokens_in=row["tokens_in"],
-                    tokens_out=row["tokens_out"],
-                    cache_read_tokens=row["cache_read_tokens"],
-                    cache_creation_tokens=row["cache_creation_tokens"],
-                )
-            )
-            for row in repo.daily_usage_by_model(user_email)
-        )
+        micro = _db_spend_micro(repo, user_email)
         seeded = coordination().incr(key, amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC) if micro else 0
         coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_SPEND_TTL_SEC)
         return seeded
@@ -16715,6 +16721,9 @@ async def enforce_sender_limits(
         raise RuntimeError(refusal["kind"])
     spend_cap = daily_spend_cap_for(config, sender)
     if spend_cap > 0:
+        from app.chat.config import daily_topup_usd
+
+        spend_cap += await asyncio.to_thread(daily_topup_usd, sender)
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
             recorded = asyncio.create_task(

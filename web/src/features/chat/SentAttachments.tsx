@@ -44,7 +44,7 @@ export const SentAttachments = ({
           About
           <ResourceChip
             kind="data"
-            glyph="connection"
+            glyph={blocks.about.kind === 'documents' ? 'doc' : 'connection'}
             name={blocks.about.label}
             href={blocks.about.url ?? undefined}
             title={DAY_CHIP_TITLE[blocks.about.kind]}

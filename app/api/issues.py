@@ -468,6 +468,7 @@ class IssueCommentVia(BaseModel):
 
 class IssueVia(IssueCommentVia):
     connector_id: str
+    thread_url: str | None = Field(default=None, description="The web address of the connector's thread, when known.")
 
 
 class IssueExternalReporter(BaseModel):
@@ -2298,7 +2299,7 @@ def _connector_view(
 def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | None, dict | None]:
     if link is None:
         return None, None
-    via = {"connector_id": link["connector_id"], "name": link["name"]}
+    via = {"connector_id": link["connector_id"], "name": link["name"], "thread_url": link["thread_url"]}
     if staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]:
         return via, {"name": link["reporter_name"]}
     return via, None

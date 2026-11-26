@@ -12,7 +12,7 @@ Many semantic models in {{ brand }} are kept in another system and copied in on 
 
 You don't need to do anything to get annotations. Anyone who can read a model gets the corrected version:
 
-- the model's content on [Definitions](/semantic-layer), see [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)
+- the model's content on [Semantic layer](/semantic-layer), see [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)
 - what the agent reads when it looks up datasets, metrics and columns, so its answers take the caveat into account
 - the model export and the local copy `agnes pull` keeps
 
