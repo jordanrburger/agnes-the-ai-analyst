@@ -16,6 +16,7 @@ from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
+    UNAVAILABLE,
     UPSTREAM_ERROR,
     PassthroughContext,
     PassthroughOutcome,
@@ -345,13 +346,14 @@ def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monke
     assert snapshot["rows"] == [[2, 1800003]]
 
 
-def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch):
+@pytest.mark.parametrize(("kind", "connection"), [(NEEDS_CONNECTION, "github"), (UNAVAILABLE, None)])
+def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch, kind, connection):
     _refresh(live, pub)
     _due_now(live, monkeypatch)
-    upstream.answer = PassthroughOutcome(NEEDS_CONNECTION, "upstream_auth_rejected", "sign in again")
+    upstream.answer = PassthroughOutcome(kind, "upstream_auth_rejected", "sign in again")
 
     again = _refresh(live, pub)["open_issues"]
-    assert again["rows"] == [] and again["error_connection"] == "github"
+    assert again["rows"] == [] and again.get("error_connection") == connection
 
 
 def test_a_run_before_midnight_is_kept_under_its_own_day(live, pub, upstream, monkeypatch):

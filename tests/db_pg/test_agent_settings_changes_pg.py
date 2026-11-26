@@ -700,6 +700,36 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
 
 
+def test_the_monthly_default_falls_back_to_the_2nd_only_where_the_schedule_is_stored_in_utc(settings_world):
+    from src.repositories import agent_schedules_repo, personal_agent_settings_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+
+    def monthly(name: str, cron: str, patch_zone: str | None):
+        routine = {"name": name, "schedule_local": cron, "prompt": "Report.", "enabled": True}
+        patch = {"schedules": [routine]}
+        if patch_zone:
+            patch["timezone"] = patch_zone
+        return _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
+
+    def stored(name: str) -> tuple[str, str | None]:
+        rows = {r["name"]: r for r in agent_schedules_repo().list_for_agent(world.agent_id)}
+        return rows[name]["schedule"], rows[name]["timezone"]
+
+    kept = monthly("Monthly local", "cron 0 9 1 * *", "Pacific/Auckland")
+    assert kept.status_code in (200, 201) and kept.json()["status"] == "applied", kept.text
+    assert stored("Monthly local") == ("cron 0 9 1 * *", "Pacific/Auckland")
+
+    personal_agent_settings_repo().update("owner1", timezone="Pacific/Auckland")
+    refused = monthly("Monthly", "cron 0 9 1 * *", None)
+    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "invalid_schedule", refused.text
+    second = monthly("Monthly", "cron 0 9 2 * *", None)
+    assert second.status_code in (200, 201) and second.json()["status"] == "applied", second.text
+    schedule, zone = stored("Monthly")
+    assert zone is None and schedule.split()[3] == "1"
+
+
 def _proposed_tone(world, session, tone):
     proposed = _chat(world, session, "post", PATH, json={"patch": {"tone": tone}})
     assert proposed.status_code == 201 and proposed.json()["status"] == "pending", proposed.text

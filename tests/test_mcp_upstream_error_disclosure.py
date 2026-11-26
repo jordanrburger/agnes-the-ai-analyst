@@ -253,21 +253,28 @@ def test_transport_tool_error_hides_the_upstream_address_from_an_agent_session(s
     assert "could not connect" in str(excinfo.value)
 
 
-def test_source_address_reaches_an_admin_and_never_a_non_admin_on_refusal_and_upstream_failure(seeded_app, monkeypatch):
+def test_source_address_reaches_an_admin_and_never_a_non_admin_on_refusal_and_upstream_failure(seeded_app):
     refused_url = "http://169.254.169.254/mcp"
     _seed(source_id="src_both", tool_id="both.lookup", exposed_name="both_lookup", url=refused_url)
     failure = _grouped(_connect_error(refused_url))
 
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "true")
     refused_analyst = _rest_call(seeded_app, "analyst_token", "both.lookup", failure)
     refused_admin = _rest_call(seeded_app, "admin_token", "both.lookup", failure)
     assert refused_analyst.status_code == refused_admin.status_code == 409
     assert "169.254.169.254" not in refused_analyst.text
     assert "169.254.169.254" in refused_admin.text
 
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
-    upstream_analyst = _rest_call(seeded_app, "analyst_token", "both.lookup", failure)
-    upstream_admin = _rest_call(seeded_app, "admin_token", "both.lookup", failure)
+    upstream_url = "http://10.20.30.40/mcp"
+    _seed(
+        source_id="src_upstream",
+        tool_id="upstream.lookup",
+        exposed_name="upstream_lookup",
+        url=upstream_url,
+        name="Upstream Tools",
+    )
+    upstream_failure = _grouped(_connect_error(upstream_url))
+    upstream_analyst = _rest_call(seeded_app, "analyst_token", "upstream.lookup", upstream_failure)
+    upstream_admin = _rest_call(seeded_app, "admin_token", "upstream.lookup", upstream_failure)
     assert upstream_analyst.status_code == upstream_admin.status_code == 502
-    assert "169.254.169.254" not in upstream_analyst.text
-    assert "169.254.169.254" in upstream_admin.text
+    assert "10.20.30.40" not in upstream_analyst.text
+    assert "10.20.30.40" in upstream_admin.text

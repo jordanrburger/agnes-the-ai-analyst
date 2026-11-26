@@ -1136,7 +1136,7 @@ class TestComputerLoginsSmoke:
         assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
         monkeypatch.setattr(
             "src.computers.config.switch_value",
-            lambda name: name in ("computers", "computer_browser", "computer_logins"),
+            lambda name: name in ("computers", "computer_browser"),
         )
         if seeded_app_both["backend"] == "duckdb":
             assert c.get("/api/v1/computers/x/logins", headers=h).status_code == 501
@@ -1168,7 +1168,7 @@ class TestComputerTeachSmoke:
         assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
         monkeypatch.setattr(
             "src.computers.config.switch_value",
-            lambda name: name in ("computers", "computer_browser", "computer_teach"),
+            lambda name: name in ("computers", "computer_browser"),
         )
         if seeded_app_both["backend"] == "duckdb":
             assert c.get("/api/v1/computers/x/teach", headers=h).status_code == 501
@@ -1206,7 +1206,7 @@ class TestComputerScreensSmoke:
         assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
         monkeypatch.setattr(
             "src.computers.config.switch_value",
-            lambda name: name in ("computers", "computer_browser", "computer_screens"),
+            lambda name: name in ("computers", "computer_browser"),
         )
         if seeded_app_both["backend"] == "duckdb":
             assert c.get("/api/v1/computers/x/login-store", headers=h).status_code == 501

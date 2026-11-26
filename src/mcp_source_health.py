@@ -69,6 +69,7 @@ class Diag:
     personal_credential: bool = False
     credential_unavailable: bool = False
     retry_after: float | None = None
+    fresh_credential_refused: bool = False
 
     def stored(self) -> dict[str, Any]:
         return {
@@ -150,6 +151,7 @@ def diagnose(
     secrets: Iterable[str] = (),
     *,
     personal_credential: bool = False,
+    fresh_credential_refused: bool = False,
     http_status: int | None = None,
     credential_failure: bool = False,
     retry_after: float | None = None,
@@ -201,6 +203,7 @@ def diagnose(
         personal_credential=personal,
         credential_unavailable=unavailable,
         retry_after=retry_after if status == 429 else None,
+        fresh_credential_refused=personal and fresh_credential_refused,
     )
 
 

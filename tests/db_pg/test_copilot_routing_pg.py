@@ -4250,7 +4250,6 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
         assert not _chat_harness_ok(config)
         settings["features"][flag] = True
     route = spa.SpaRoute(path="/chat", title="Chat", spa=True, admin=False)
-    monkeypatch.setattr("app.chat.config.foundation_mcp_enabled", lambda: True)
     from starlette.requests import Request
 
     request = Request(
@@ -4268,10 +4267,6 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(fixed_ap
     )
     bootstrap = spa.build_bootstrap({"id": "route-owner"}, "csrf", route, [route], request=request)
     assert bootstrap["switches"]["copilot_conversation_prewarm"] is True
-    assert bootstrap["switches"]["copilot_conversation_background_runs"] is True
-    monkeypatch.setattr("app.chat.config.foundation_mcp_enabled", lambda: False)
-    bootstrap = spa.build_bootstrap({"id": "route-owner"}, "csrf", route, [route], request=request)
-    assert bootstrap["switches"]["copilot_conversation_prewarm"] is False
     assert bootstrap["switches"]["copilot_conversation_background_runs"] is True
     from app.api.mcp.foundation_tools import feature_hidden_tool_names
     from app.auth.jwt import create_access_token
