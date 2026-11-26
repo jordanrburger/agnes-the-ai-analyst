@@ -504,7 +504,10 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 **Preview** on that page runs the saved agent, and **Chat** starts a
 conversation. If the owner's account is deactivated the agent is paused: it
 starts no new chats, turns or calls until an admin transfers it to someone else
-or deletes it, and its About page and past conversations stay readable.
+or deletes it, and its About page and past conversations stay readable. Its
+schedules start no runs and show **Owner deactivated**, and a delivery to one of
+its triggers is refused with `403 agent_owner_deactivated`; both resume when the
+account is active again or the agent has a new owner.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
 the sharing status on the card, or from the builder header. Search for a group

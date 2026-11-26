@@ -645,7 +645,7 @@ def _row(
     upcoming = next_run_at(
         row.get("schedule"),
         last_run_at,
-        enabled=enabled and not is_draft,
+        enabled=enabled and not is_draft and row.get("last_status") != "owner_deactivated",
         now=now,
         timezone=row.get("timezone"),
     )
