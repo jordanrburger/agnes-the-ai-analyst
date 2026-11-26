@@ -170,7 +170,7 @@ const FoundList = ({
           title={
             selecting
               ? chosen.length === 0
-                ? 'Choose files'
+                ? `Choose from ${pluralize(documents.length, 'file', 'files')}`
                 : `${chosen.length} selected`
               : `Found ${pluralize(documents.length, 'file', 'files')}`
           }
@@ -209,9 +209,20 @@ const FoundList = ({
             .filter(Boolean)
             .join(' · ') || undefined,
         meta:
-          [showCollection ? document.collection : '', document.folder]
-            .filter(Boolean)
-            .join(' › ') || undefined,
+          showCollection && document.collection ? (
+            <>
+              {document.collectionSlug && !selecting ? (
+                <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
+                  {document.collection}
+                </AppLink>
+              ) : (
+                document.collection
+              )}
+              {document.folder ? ` › ${document.folder}` : ''}
+            </>
+          ) : (
+            document.folder || undefined
+          ),
         snippet: document.snippet || undefined,
         hoverActions:
           document.url && !selecting ? (

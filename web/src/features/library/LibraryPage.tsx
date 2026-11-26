@@ -935,7 +935,7 @@ export function useLibraryPage({
       messages: {
         ...(insideFilesOn
           ? {
-              nothingFound: `Nothing in this list matches “${term.trim()}”. Matches inside files are below.`,
+              nothingFound: `Nothing in this list matches “${term.trim()}”.`,
             }
           : {}),
         loading: `Loading ${noun}`,

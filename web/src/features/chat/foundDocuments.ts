@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { askInChat } from '../../patterns/askHandoff'
+import { pluralWord } from '../../patterns/pluralize'
 import { withoutFence } from './factsScope'
 import type { ToolPart } from './model'
 import { plainToolName } from './stepLabels'
@@ -47,7 +48,7 @@ const folderOf = (value: JsonValue | undefined, name: string) => {
 
 const snippetOf = (value: JsonValue | undefined) => {
   const line = text(value)
-    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^#{1,6}\s+(.*)$/gm, '$1 ·')
     .replace(/(\*\*|__|`)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -101,13 +102,8 @@ export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
   state: documents.map((document) => document.name).join(' · '),
 })
 
-export const askAboutFilesLead = (documents: readonly FoundDocument[]) => {
-  const names = documents.map((document) => document.name)
-  const shown = names.slice(0, 2).join(' and ')
-  return names.length > 2
-    ? `About ${names.slice(0, 2).join(', ')} and ${names.length - 2} more:`
-    : `About ${shown}:`
-}
+export const askAboutFilesLead = (documents: readonly FoundDocument[]) =>
+  pluralWord(documents.length, 'About this file:', 'About these files:')
 
 export const askAboutFilesInChat = (documents: readonly FoundDocument[]) =>
   askInChat(

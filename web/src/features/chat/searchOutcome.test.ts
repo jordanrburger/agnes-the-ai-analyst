@@ -216,9 +216,20 @@ describe('ask about chosen files', () => {
       state: 'a.docx · b.pdf',
     })
     expect(chosenFilesContext([doc('a.docx')]).title).toBe('a.docx')
-    expect(askAboutFilesLead([doc('a.docx'), doc('b.pdf')])).toBe('About a.docx and b.pdf:')
-    expect(askAboutFilesLead([doc('a'), doc('b'), doc('c'), doc('d')])).toBe(
-      'About a, b and 2 more:',
-    )
+    expect(askAboutFilesLead([doc('a.docx'), doc('b.pdf')])).toBe('About these files:')
+    expect(askAboutFilesLead([doc('a.docx')])).toBe('About this file:')
+  })
+})
+
+describe('chosen files in the message box', () => {
+  it('stay attached however the person rewrites the question', async () => {
+    const { aboutFor } = await import('./composerContext')
+    const about = {
+      text: 'About these files:',
+      about: { kind: 'documents' as const, title: '2 chosen files', files: ['a.docx', 'b.pdf'] },
+    }
+    expect(aboutFor({ run: null, about }, 'Compare the fees')).toBe(about)
+    const meeting = { text: 'Brief me', about: { kind: 'meeting' as const, title: 'Standup' } }
+    expect(aboutFor({ run: null, about: meeting }, 'Something else')).toBeNull()
   })
 })

@@ -89,7 +89,7 @@ export const DocumentHits = ({
   }, [query.data, term, collectionId, hidden])
   if (term.length < MIN_TERM) return null
   return (
-    <section aria-label={title} className="tw:flex tw:flex-col tw:gap-2">
+    <section aria-label={title} className="tw:mt-4 tw:flex tw:flex-col tw:gap-2">
       <h3 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h3>
       <div aria-live="polite">
         {tooLong ? (
