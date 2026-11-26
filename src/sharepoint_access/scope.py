@@ -569,6 +569,14 @@ class ReadScope:
         return not self.sp_active
 
     @property
+    def results_cacheable(self) -> bool:
+        if not self.managed_documents:
+            return True
+        from src.ingest.document_source_access import reserved_collection_ids
+
+        return not reserved_collection_ids()
+
+    @property
     def cache_key(self) -> tuple[Any, ...]:
         readable = self.accessible_collection_ids
         key = (
