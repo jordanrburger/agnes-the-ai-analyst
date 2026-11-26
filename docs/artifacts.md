@@ -3743,8 +3743,8 @@ visits. An expired but readable artifact is still measured.
 
 ### Open counts for every artifact
 
-Behind the rollout switch `open_counts` (`features.open_counts`, off by
-default, #5398). With it on, the reader host records every open of every
+Behind the rollout switch `open_counts` (`features.open_counts`, on by
+default since 2026-11-26, #5398). With it on, the reader host records every open of every
 artifact, whatever `readership_enabled` says, with the same 15-minute window
 per reader. Each `artifact_reads` row carries `named`: whether readership was
 on when the open was recorded (rows from before migration 0401 are `true`).

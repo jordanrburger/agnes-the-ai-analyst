@@ -159,7 +159,7 @@ the helper script on the next `agnes telemetry enable` or `agnes update`.
 ## Check that it arrives
 
 `enabled: True` in `agnes telemetry status` only says that the clients are set
-up on this machine. When your administrator has turned on quiet telemetry,
+up on this machine. Unless your administrator has turned off quiet telemetry,
 `agnes telemetry status` also asks {{ brand }} when your telemetry last
 arrived and prints `last received: <time>`, or `last received: never` when
 none has.
@@ -211,8 +211,8 @@ marked private from inside it.
 
 You, in your [Activity center](/me/activity), and the administrators of this
 {{ brand }} instance, in their session overviews. Your sessions show up
-attributed to you because the token is yours. When your administrator has
-turned it on, **Download** on a session in the Activity center saves it as a
+attributed to you because the token is yours. Unless your administrator has
+turned it off, **Download** on a session in the Activity center saves it as a
 JSONL file, the same format an uploaded session has; nobody else can download
 your sessions there.
 
@@ -237,7 +237,7 @@ and the tile then says what share of your sessions it counts (for example
 
 ## For administrators: is it arriving?
 
-With the `telemetry_health` switch on in [Instance settings](/admin/server-config),
+With the `telemetry_health` switch on (the default; [Instance settings](/admin/server-config)),
 the menu of the [Telemetry](/admin/telemetry) page opens **Telemetry health**.
 It answers three questions for one period (the last hour, 24 hours, 7 or 30
 days), and every section covers the same minutes:

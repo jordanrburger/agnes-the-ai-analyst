@@ -434,7 +434,7 @@ automatically when a Claude Code session starts or ends in that folder:
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
-`/agnes-private` in that session. When your administrator has turned it on for
+`/agnes-private` in that session. Unless your administrator has turned it off for
 every folder, the command also works outside the workspace folder, so you can
 mark a session in any of your projects. What is uploaded and why is explained in
 [Privacy and your data](/documentation/privacy-and-your-data).

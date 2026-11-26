@@ -176,7 +176,7 @@ What this does not do:
   but only once you have trusted the {{ brand }} hooks; until then nothing is
   marked.
 - **It starts with the next session.** A session already running stays as it
-  is; use `/agnes-private` for that one. After your administrator turns this on,
+  is; use `/agnes-private` for that one. Unless your administrator turned this off,
   your workspace picks it up on its next `agnes update`.
 - **If the server can't be reached when the session starts,** the session is
   still on your private list and `agnes push` and `agnes update` keep telling the

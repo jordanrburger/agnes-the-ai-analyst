@@ -288,8 +288,9 @@ ID or an email), attach an access policy to the table.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
   including someone who should see nothing. For a live BigQuery table,
-  turning on `access_policies.native_preview_enabled` in [Instance
-  settings](/admin/server-config) runs the preview in BigQuery itself,
+  the preview runs in BigQuery itself (turn off
+  `access_policies.native_preview_enabled` in [Instance
+  settings](/admin/server-config) to read the table through the server instead),
   within a size cap checked before it runs, and reports what it cost. The
   row counts per person or group always come back. Sample rows come from a
   small sample of the table, or from a few random days when the table is a
@@ -586,7 +587,7 @@ admin: `whoami` in a chat reports `person_is_admin`, and a refusal tells you
 the chat acted without your admin rights rather than that you are not an
 admin.
 
-Where your administrator has turned on admin reads in chat, your own web
+Unless your administrator has turned off admin reads in chat, your own web
 chat reads with your admin rights: its tools and the `agnes` command in the
 chat read admin lists and settings the way your own `agnes` login does, and
 `whoami` reports the chat as admin. Changes that need admin rights, such as

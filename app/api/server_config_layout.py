@@ -3840,8 +3840,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "Lets the MCP server start faster on Windows by skipping some "
-        "console setup. Off by default until verified on Windows.",
+        "help": "Lets the MCP server start faster on Windows by skipping some console setup. On by default.",
     },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
@@ -3858,7 +3857,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Semantic layer",
         "tier": "advanced",
         "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. Off by default.",
+        "instead of naming a server environment variable. On by default.",
         "control": "toggle",
     },
     "features.data_app_autoscaling_enabled": {
@@ -4416,7 +4415,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
-        "database never makes Agnes refuse or lose a batch. Off by default.",
+        "database never makes Agnes refuse or lose a batch. On by default.",
         "control": "toggle",
     },
     "features.otlp_grouped_drain": {
@@ -4425,7 +4424,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Processes up to 32 stored telemetry batches at a time instead of one, so the background worker "
-        "keeps up with many more clients. The stored sessions are the same. Off by default.",
+        "keeps up with many more clients. The stored sessions are the same. On by default.",
         "control": "toggle",
     },
     "features.table_retirement": {
@@ -4444,7 +4443,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
         "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
+        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
         "control": "toggle",
     },
     "features.data_request_source_hints": {
