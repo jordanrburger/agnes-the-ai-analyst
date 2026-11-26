@@ -3471,15 +3471,8 @@ def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class _Ingestor:
-    """Writes a converted document into a collection through the SAME
-    internal path a wizard upload takes.
-
-    ``app.api.collections._upsert_corpus_file`` is the whole point: it
-    matches on ``(collection, source_stable_id)`` FIRST and ``(collection,
-    path)`` second, preserves the row id on any match, purges derived data
-    only when content actually changed, and leaves an unchanged, already
-    indexed row alone. That is what makes a re-crawl (and a resume) idempotent
-    without this module knowing anything about chunks, claims, or blobs.
+    """Writes a converted document into a collection through ``CollectionSink``
+    (``src/ingest/source_sync.py``), the entry every document source uses.
     """
 
     def __init__(self) -> None:
@@ -3498,10 +3491,7 @@ class _Ingestor:
         return CollectionSink(
             sources=self._sources_repo,
             origin="sharepoint",
-            fenced=True,
-            park_path_conflicts=False,
-            strict_index=False,
-            delete_trigger="sharepoint_crawl_delete",
+            connection_owned=True,
         )
 
     @_within_item_db_bound
@@ -3522,31 +3512,12 @@ class _Ingestor:
 
         Returns ``(file_id, was_new)``.
 
-        Raises when ``ingest_file`` itself marks the row ``rejected`` (a
-        chunking/storage-layer failure on already-converted text — e.g. a
-        PostgreSQL ``text`` column refusing a stray control character, live
-        finding 2026-09: 261 documents). ``ingest_file`` catches its own
-        failures and never raises, which is correct for the ``corpus_files``
-        row (an admin reading Collections must see WHY it is rejected), but
-        this method staying equally silent would strand the document: the
-        CALLER (``_process_item``) persists this item's cTag unconditionally
-        right after ``ingest()`` returns, and Graph's delta feed only
-        re-offers an item once it CHANGES upstream — so a rejected document
-        would never come back around on a normal re-crawl, forever, with
-        nothing wrong with the SOURCE file at all. Raising here instead
-        routes it through ``_process_item``'s existing ``ingest_failed``
-        handling: :func:`_note_retry` queues it for every future run
-        regardless of what delta reports, exactly like a download or convert
-        failure, until it either succeeds or exhausts
-        :data:`_MAX_ITEM_RETRY_ATTEMPTS`.
-
-        ``image_count`` mirrors ``src.ingest.convert.ConvertResult.
-        image_count`` (via :class:`_PreparedDocument`) — passed on to
-        ``ingest_file(..., image_count=...)`` so the picture-loss count this
-        crawl already disclosed IN the markdown also lands in the indexed
-        row's ``processing_detail.image_count`` (live finding 2026-09-09:
-        without this, the preloaded-text ingest path had no count of its
-        own to record and always wrote ``0``).
+        Raises when ``ingest_file`` marks the row ``rejected``: the caller
+        persists this item's cTag right after ``ingest()`` returns and Graph's
+        delta feed only re-offers an item once it changes upstream, so staying
+        silent would strand the document. Raising routes it through
+        ``_process_item``'s ``ingest_failed`` handling and :func:`_note_retry`,
+        until it succeeds or exhausts :data:`_MAX_ITEM_RETRY_ATTEMPTS`.
         """
         from src.ingest.source_sync import IncomingDocument, IngestRejected
 

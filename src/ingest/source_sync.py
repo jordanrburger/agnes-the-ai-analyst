@@ -101,20 +101,14 @@ class CollectionSink:
         adopt_unmapped_paths: bool = False,
         sources: Any = None,
         origin: str | None = None,
-        fenced: bool = False,
-        park_path_conflicts: bool = True,
-        strict_index: bool = True,
-        delete_trigger: str = SYNC_DELETE_TRIGGER,
+        connection_owned: bool = False,
     ) -> None:
         from src.repositories import corpus_file_sources_repo
 
         self._sources = corpus_file_sources_repo() if sources is None else sources
         self._adopt_unmapped_paths = adopt_unmapped_paths
         self._origin = origin
-        self._fenced = fenced
-        self._park_path_conflicts = park_path_conflicts
-        self._strict_index = strict_index
-        self._delete_trigger = delete_trigger
+        self._connection_owned = connection_owned
 
     @staticmethod
     def _require_collection(collection_id: str) -> None:
@@ -128,22 +122,22 @@ class CollectionSink:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
-        if not self._fenced:
+        if not self._connection_owned:
             self._require_collection(collection_id)
         content_hash = document.content_hash
         with self._sources.document_write_lock(
-            collection_id, document.stable_id, fenced=self._fenced
+            collection_id, document.stable_id, fenced=self._connection_owned
         ) as stored_modified_at:
             current_id = self._sources.resolve(collection_id, document.stable_id)
             if current_id is not None and is_older_revision(document.modified_at, stored_modified_at):
                 return IngestOutcome(current_id, "stale")
-            if not document.markdown.strip():
+            if not self._connection_owned and (not document.markdown or document.markdown.isspace()):
                 raise EmptyDocument(f"{document.stable_id} has no text")
             filename = document.markdown_filename
-            if self._park_path_conflicts:
-                path, moved_aside = self._free_path(collection_id, document, current_id)
-            else:
+            if self._connection_owned:
                 path, moved_aside = document.path, False
+            else:
+                path, moved_aside = self._free_path(collection_id, document, current_id)
             stored = store_corpus_bytes(collection_id, filename, document.markdown.encode("utf-8"))
             file_id, needs_processing, _claims_purged = _upsert_corpus_file(
                 collection_id,
@@ -169,7 +163,7 @@ class CollectionSink:
             from src.ingest.runner import ingest_file
 
             status = ingest_file(file_id, preloaded_text=document.markdown, image_count=document.image_count)
-            if status == "rejected" or (self._strict_index and status != "indexed"):
+            if status == "rejected" or (not self._connection_owned and status != "indexed"):
                 from src.repositories import corpus_files_repo
 
                 row = corpus_files_repo().get(file_id)
@@ -213,7 +207,9 @@ class CollectionSink:
         if row is None:
             return False
         _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
-        _sweep_facts_orphans_after_delete(trigger=self._delete_trigger)
+        _sweep_facts_orphans_after_delete(
+            trigger=f"{self._origin}_crawl_delete" if self._origin else SYNC_DELETE_TRIGGER
+        )
         return True
 
 
