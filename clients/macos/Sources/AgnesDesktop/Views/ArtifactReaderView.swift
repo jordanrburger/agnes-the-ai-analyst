@@ -44,11 +44,13 @@ struct ArtifactReaderView: View {
     .task(id: commentsKey) {
       let key = commentsKey
       guard key.visible, let id = key.artifactID else {
-        comments.invalidate()
+        comments.detach()
         return
       }
       await comments.show(artifactID: id, pageID: key.pageID, version: key.version)
-      await revealLinkedComment(entry: reader.current?.id)
+    }
+    .onChange(of: comments.loadRevision) { _, _ in
+      Task { await revealLinkedComment(entry: reader.current?.id) }
     }
     .task(id: reader.current?.id) {
       while !Task.isCancelled {

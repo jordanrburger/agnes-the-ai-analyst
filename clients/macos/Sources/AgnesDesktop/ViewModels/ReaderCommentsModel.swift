@@ -29,11 +29,13 @@ public final class ReaderCommentsModel: ObservableObject {
   @Published public private(set) var actionError: String?
   @Published public private(set) var revealedThreadID: String?
   @Published public private(set) var notice: String?
+  @Published public private(set) var loadRevision = 0
 
   public var clientProvider: (@MainActor () -> AgnesRESTClient?)?
   public var onRESTError: (@MainActor (Error, String) -> Void)?
 
   private var generation = 0
+  private var draftOwner: ReaderCommentsTarget?
 
   public init() {}
 
@@ -51,8 +53,8 @@ public final class ReaderCommentsModel: ObservableObject {
     guard let client = clientProvider?() else { return }
     let next = ReaderCommentsTarget(
       account: client.account, artifactID: artifactID, pageID: pageID, version: version)
-    if next.account != target?.account || next.artifactID != target?.artifactID || next.pageID != target?.pageID {
-      listing = nil
+    if !Self.sameDocument(next, target) { listing = nil }
+    if !Self.sameDocument(next, draftOwner) {
       draft = ""
       replyDrafts = [:]
       actionError = nil
@@ -61,6 +63,7 @@ public final class ReaderCommentsModel: ObservableObject {
       status = .open
     }
     target = next
+    draftOwner = next
     await reload()
   }
 
@@ -74,6 +77,7 @@ public final class ReaderCommentsModel: ObservableObject {
       guard running == generation, self.target == target else { return }
       listing = fresh
       phase = .loaded
+      loadRevision += 1
     } catch {
       guard running == generation, self.target == target, !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
@@ -163,9 +167,22 @@ public final class ReaderCommentsModel: ObservableObject {
     RemoteCommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
   }
 
+  public static func sameDocument(_ left: ReaderCommentsTarget?, _ right: ReaderCommentsTarget?) -> Bool {
+    guard let left, let right else { return false }
+    return left.account == right.account && left.artifactID == right.artifactID && left.pageID == right.pageID
+  }
+
+  public func detach() {
+    generation += 1
+    target = nil
+    listing = nil
+    phase = .idle
+  }
+
   public func invalidate() {
     generation += 1
     target = nil
+    draftOwner = nil
     listing = nil
     phase = .idle
     draft = ""

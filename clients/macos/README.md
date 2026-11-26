@@ -601,7 +601,10 @@ reader moves to that Page first (looked up with `all_pages=true`), the status
 filter follows the thread, the thread is scrolled to and outlined, and a
 thread that cannot be found says so. The inspector belongs to the document
 on screen: while another one loads or fails it shows nothing and offers no
-composer, so a comment can never land on the previous artifact.
+composer, so a comment can never land on the previous artifact. Hiding the
+inspector keeps what you typed for the same document and Page; another
+document, Page or account starts empty. A pending comment link is revealed
+after whichever comments load succeeds first, a Try again included.
 Highlighting passages in the page, commenting on a selection and @mentions
 are not in this version.
 

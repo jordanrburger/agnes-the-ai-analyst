@@ -138,4 +138,23 @@ final class ArtifactReadingTests: XCTestCase {
       .missing)
     XCTAssertEqual(RemoteCommentReveal.find(.list, shown: [], everywhere: nil, currentPage: nil, knownPages: []), .list)
   }
+
+  @MainActor
+  func testCommentDraftsBelongToOneDocumentAndPageNotToAVersion() throws {
+    let account = AgnesAccount(
+      profile: "default", origin: try InstanceOrigin.parse("https://agnes.example.com").get(), email: nil)
+    let other = AgnesAccount(
+      profile: "b", origin: try InstanceOrigin.parse("https://b.example.com").get(), email: nil)
+    let first = ReaderCommentsTarget(account: account, artifactID: "a", pageID: nil, version: 1)
+    XCTAssertTrue(
+      ReaderCommentsModel.sameDocument(
+        first, ReaderCommentsTarget(account: account, artifactID: "a", pageID: nil, version: 2)))
+    XCTAssertFalse(
+      ReaderCommentsModel.sameDocument(
+        first, ReaderCommentsTarget(account: account, artifactID: "a", pageID: "p", version: 1)))
+    XCTAssertFalse(
+      ReaderCommentsModel.sameDocument(
+        first, ReaderCommentsTarget(account: other, artifactID: "a", pageID: nil, version: 1)))
+    XCTAssertFalse(ReaderCommentsModel.sameDocument(first, nil))
+  }
 }
