@@ -2902,6 +2902,33 @@ def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carri
     assert _session_count(api_client) == before
 
 
+def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_own():
+    import asyncio
+
+    import anyio
+
+    from app.api.chat import _read_during_attach
+
+    async def run():
+        with anyio.CancelScope() as scope:
+
+            async def reader():
+                return None
+
+            async def attach():
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    scope.cancel()
+                    raise
+
+            await _read_during_attach(attach, reader)
+            await asyncio.sleep(10)
+        return scope.cancelled_caught
+
+    assert asyncio.run(run())
+
+
 def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):
     import asyncio
     from threading import Event
