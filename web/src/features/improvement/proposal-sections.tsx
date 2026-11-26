@@ -247,9 +247,9 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
         </Note>
       )}
       {movedToMemory(proposal) && (
-        <Note tone="neutral" heading="Moved to corporate memory">
-          {proposal.decided_by_name ?? 'An admin'} moved this to corporate memory; an admin decides
-          it there.{' '}
+        <Note tone="neutral" heading="Moved to company memory">
+          {proposal.decided_by_name ?? 'An admin'} moved this to company memory; an admin decides it
+          there.{' '}
           {proposal.effects?.moved_to && (
             <AppLink href={proposalPath(proposal.effects.moved_to)}>Open that proposal</AppLink>
           )}
@@ -284,7 +284,7 @@ function retireSection(proposal: Proposal, current: Item | null): DetailSection 
         layout="columns"
         facts={[
           {
-            label: 'Removed from corporate memory',
+            label: 'Removed from company memory',
             value: <StatementBody statement={current?.statement ?? proposal.statement} />,
           },
         ]}

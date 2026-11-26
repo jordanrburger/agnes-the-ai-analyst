@@ -254,9 +254,9 @@ function KnowledgeDefinitionsRoute() {
         messages: {
           loading: 'Loading definitions',
           empty: {
-            title: 'No definitions yet',
+            title: 'Nothing in the semantic layer yet',
             message:
-              'Metrics, glossary terms, ready answers and semantic models show up here once someone adds them.',
+              'Metrics, glossary terms, certified queries and semantic models show up here once someone adds them.',
           },
           nothingFound: <NothingFoundIn tab="definitions" term={search.q ?? ''} />,
           failed: 'The semantic layer could not load. Reload the page to try again.',

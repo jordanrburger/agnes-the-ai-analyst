@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Memory",
+    "title": "My memory",
     "chrome": "app",
     "full_width": true,
     "admin": false,
