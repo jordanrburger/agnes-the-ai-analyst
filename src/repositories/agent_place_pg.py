@@ -10,10 +10,11 @@ from sqlalchemy.engine import Connection, Engine
 _MAX_DEPTH = 64
 
 ORPHAN_SOURCE = "agents a JOIN users u ON u.id = a.owner_user_id"
-ORPHAN_PREDICATE = (
-    "u.deactivated_at IS NOT NULL AND a.deleted_at IS NULL AND NOT a.is_default "
+BUILT_AGENT_PREDICATE = (
+    "a.deleted_at IS NULL AND NOT a.is_default AND a.status IS DISTINCT FROM 'scratch' "
     "AND NOT EXISTS (SELECT 1 FROM personal_agents pa WHERE pa.agent_id = a.id)"
 )
+ORPHAN_PREDICATE = f"u.deactivated_at IS NOT NULL AND {BUILT_AGENT_PREDICATE}"
 
 
 def _path(value: Any) -> list[str] | None:
