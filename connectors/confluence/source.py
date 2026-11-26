@@ -172,15 +172,11 @@ class ConfluenceDocumentSource:
         self._inventory: dict[str, str] | None = None
         self._items: dict[str, _Item] = {}
 
-    @property
-    def inventory(self) -> Mapping[str, str]:
-        if self._inventory is None:
-            raise ConfluenceSourceError("Confluence inventory has not been fully read")
-        return MappingProxyType(self._inventory)
-
     def completed_checkpoint(self) -> tuple[str | None, Mapping[str, str]]:
-        inventory = self.inventory
-        return _hash(dict(inventory)), inventory
+        inventory = self._inventory
+        if inventory is None:
+            raise ConfluenceSourceError("Confluence inventory has not been fully read")
+        return _hash(inventory), MappingProxyType(inventory)
 
     def verify_reader(self) -> None:
         identity, _ = self._json("/wiki/rest/api/user/current")

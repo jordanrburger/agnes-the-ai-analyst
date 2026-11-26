@@ -32,9 +32,6 @@ deployment by hand first (TCRD-259):
 import re
 from pathlib import Path
 
-from tests._startup_template_vars import BASE_VARS
-from tests._tf_template import render_template
-
 MODULE = Path("infra/modules/customer-instance")
 
 
@@ -69,7 +66,6 @@ def test_both_object_types_declare_the_fields_default_off():
         # instance repo must render a byte-identical startup script for every
         # VM that did not opt in.
         assert re.search(r"extraction_worker_enabled\s*=\s*optional\(bool,\s*false\)", block)
-        assert re.search(r"extraction_worker_enables_sharepoint\s*=\s*optional\(bool,\s*true\)", block)
         # "auto" (TCRD-296) — the startup script derives the ceiling from the
         # VM's own RAM when this stays at its default; see
         # tests/test_startup_vm_sizing.py + tests/test_infra_vm_sizing_plumbing.py.
@@ -96,9 +92,6 @@ def test_both_object_types_declare_the_fields_default_off():
 def test_main_tf_forwards_and_validates():
     body = (MODULE / "main.tf").read_text()
     assert re.search(r"extraction_worker_enabled\s*=\s*each\.value\.extraction_worker_enabled", body)
-    assert re.search(
-        r"extraction_worker_enables_sharepoint\s*=\s*each\.value\.extraction_worker_enables_sharepoint", body
-    )
     assert re.search(r"extraction_worker_mem_limit\s*=\s*each\.value\.extraction_worker_mem_limit", body)
     assert re.search(r"extraction_worker_cpus\s*=\s*each\.value\.extraction_worker_cpus", body)
     # extraction_worker_image IS still forwarded — it is an optional,
@@ -158,25 +151,6 @@ def test_tpl_gates_everything_on_the_flag():
         opening = body.rindex(guard, 0, idx)
         closing = _matching_endif(body, opening)
         assert opening < idx < closing, f"{needle!r} must be gated on extraction_worker_enabled"
-
-
-def test_rendered_extraction_can_use_existing_sharepoint_setting():
-    template = (MODULE / "startup-script.sh.tpl").read_text()
-    env_guard = template.rindex(
-        "%{ if extraction_worker_enabled ~}", 0, template.index("AGNES_COORDINATION_BACKEND=redis")
-    )
-    env_section = template[env_guard : _matching_endif(template, env_guard) + len("%{ endif ~}")]
-    worker = BASE_VARS | {"extraction_worker_enabled": True}
-    default = render_template(env_section, worker)
-    separate = render_template(env_section, worker | {"extraction_worker_enables_sharepoint": False})
-    disabled = render_template(env_section, BASE_VARS)
-
-    assert "\nAGNES_SHAREPOINT_ENABLED=1\n" in default
-    assert "AGNES_SHAREPOINT_ENABLED=" not in separate
-    assert disabled == ""
-    for rendered in (default, separate):
-        assert rendered.startswith("AGNES_COORDINATION_BACKEND=redis\n")
-        assert "\nAGNES_REDIS_URL=redis://redis:6379/0\n" in rendered
 
 
 def test_tpl_writes_no_producer_env_line():

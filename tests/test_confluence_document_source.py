@@ -110,7 +110,7 @@ def test_confluence_sync_reconciles_attachment_versions_and_revoked_pages():
             nonlocal inventory, cursor
             source = open_source()
             result = sync_documents(source, "test", cursor, sink=sink)
-            inventory = source.inventory
+            _, inventory = source.completed_checkpoint()
             cursor = result.cursor
             assert result.failed == {}
             return result
@@ -173,7 +173,7 @@ def test_partial_confluence_inventory_never_emits_deletions(status):
         with pytest.raises(ConfluenceSourceError, match=f"returned {status}"):
             next(changes)
         with pytest.raises(ConfluenceSourceError, match="not been fully read"):
-            _ = source.inventory
+            source.completed_checkpoint()
 
 
 def test_confluence_rejects_pagination_off_the_configured_site():
@@ -268,22 +268,24 @@ def test_two_confluence_readers_keep_distinct_projections_of_the_same_page():
         for projection in (first, other):
             assert sync_documents(projection, "demo", sink=sink).added == 2
         left, right = [key for key in sink.documents if key.endswith(":123")]
-        assert set(first.inventory).isdisjoint(other.inventory)
-        assert {first.origin_id(key) for key in first.inventory} & {
-            other.origin_id(key) for key in other.inventory
+        first_checkpoint, first_inventory = first.completed_checkpoint()
+        _, other_inventory = other.completed_checkpoint()
+        assert set(first_inventory).isdisjoint(other_inventory)
+        assert {first.origin_id(key) for key in first_inventory} & {
+            other.origin_id(key) for key in other_inventory
         } == {
             "confluence:example.atlassian.net:page:123",
         }
         assert first.origin_id(left) == other.origin_id(right) == "confluence:example.atlassian.net:page:123"
         with pytest.raises(ValueError, match="different connection or reader"):
-            source(bob_client, "bob", first.inventory)
+            source(bob_client, "bob", first_inventory)
         with pytest.raises(ConfluenceSourceError, match="different reader"):
             list(source(bob_client, "alice").changes(None))
 
         visible["bob"].remove("123")
-        revoked = source(bob_client, "bob", other.inventory)
+        revoked = source(bob_client, "bob", other_inventory)
         assert sync_documents(revoked, "demo", sink=sink).deleted == 1
-        assert set(sink.documents) == set(first.inventory) | {key for key in other.inventory if key != right}
-        replay = source(alice_client, "alice", first.inventory)
+        assert set(sink.documents) == set(first_inventory) | {key for key in other_inventory if key != right}
+        replay = source(alice_client, "alice", first_inventory)
         assert list(replay.changes(None)) == []
-        assert replay.completed_checkpoint() == first.completed_checkpoint()
+        assert replay.completed_checkpoint() == (first_checkpoint, first_inventory)

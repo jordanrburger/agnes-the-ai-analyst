@@ -50622,7 +50622,6 @@ export interface components {
             collection?: components["schemas"]["ScopeCollectionRef"] | null;
             collection_id?: string | null;
             display_path?: string | null;
-            document_reader_eligible?: boolean | null;
             drive_id?: string | null;
             group_ids: string[];
             include_excluded_subtrees: boolean;

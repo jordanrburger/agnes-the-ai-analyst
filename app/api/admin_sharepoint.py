@@ -922,7 +922,6 @@ def _scope_out(
     connection: Optional[Dict[str, Any]] = None,
     *,
     grants_by_collection: Optional[Dict[str, List[str]]] = None,
-    document_reader_scopes: frozenset[str] | None = None,
 ) -> Dict[str, Any]:
     """``grants_by_collection``, when the caller precomputed it, is passed
     straight through to :func:`_group_ids_for_collection` — see its
@@ -1013,8 +1012,6 @@ def _scope_out(
     summary = _acl_sync_summary(connection, scope)
     if summary is not None:
         out["acl_sync_last_run"] = summary
-    if document_reader_scopes is not None:
-        out["document_reader_eligible"] = bool(collection) and scope.get("source_scope_id") in document_reader_scopes
     return out
 
 
@@ -1690,8 +1687,6 @@ def list_scopes(
     for the exact projection).
 
     """
-    from src.ingest.sharepoint_document_scope import sharepoint_document_eligible_scope_ids
-
     row = _sharepoint_connection_or_404(connection_id)
     declared = _latest_run_anonymized_corpus_ids()  # one lookup for the whole list, not per row
     # Same rationale, for grants: one `resource_grants` read for the whole
@@ -1700,17 +1695,9 @@ def list_scopes(
     grants_by_collection: Dict[str, List[str]] = {}
     for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value):
         grants_by_collection.setdefault(g["resource_id"], []).append(g["group_id"])
-    document_reader_scopes = sharepoint_document_eligible_scope_ids(row)
     return {
         "items": [
-            _scope_out(
-                scope,
-                declared,
-                row,
-                grants_by_collection=grants_by_collection,
-                document_reader_scopes=document_reader_scopes,
-            )
-            for scope in _scopes(row)
+            _scope_out(scope, declared, row, grants_by_collection=grants_by_collection) for scope in _scopes(row)
         ],
         "zones": [_zone_out(z) for z in zone_rows(row)],
     }
@@ -2005,10 +1992,7 @@ def confirm_scope(
         collection_id,
     )
     updated_row = next(s for s in scopes if s.get("source_scope_id") == body.source_scope_id)
-    from src.ingest.sharepoint_document_scope import sharepoint_document_eligible_scope_ids
-
-    document_reader_scopes = sharepoint_document_eligible_scope_ids({**row, "config": new_config})
-    return _scope_out(updated_row, connection=row, document_reader_scopes=document_reader_scopes)
+    return _scope_out(updated_row, connection=row)
 
 
 @router.delete("/connections/{connection_id}/scopes", response_model=ScopeRemovalOut)
@@ -3551,25 +3535,6 @@ def _mirrored_audience_signature(row: Dict[str, Any]) -> frozenset:
     return frozenset(signature)
 
 
-def _foreign_connection_referencing_any(collection_id: str, *, excluded_connection_ids: set) -> Optional[str]:
-    """Same guard as :func:`_foreign_connection_referencing`, generalized to
-    exclude a WHOLE group of connections (the target + every sibling being
-    merged) rather than just one — a scope on ANY connection inside the
-    merge group routing to ``collection_id`` is not "foreign", it is
-    exactly what this merge is folding together."""
-    from src.ingest.document_source_access import reserved_connection_id
-
-    if (reserved := reserved_connection_id(collection_id)) is not None:
-        return reserved
-    for connection in source_connections_repo().list(source_type="sharepoint"):
-        if connection.get("id") in excluded_connection_ids:
-            continue
-        for scope in _scopes(connection):
-            if scope.get("collection_id") == collection_id:
-                return connection.get("id")
-    return None
-
-
 #: Job kinds a split-merge refuses to run alongside (task precondition 1):
 #: moving a connection's scopes/crawl-state out from under an ACTIVELY
 #: running crawl or facts pass would race that job's own in-memory state
@@ -3654,7 +3619,7 @@ async def merge_split_connections(
       — fail closed rather than silently mis-mirror a merged scope.
     * ``409 collection_referenced_by_other_connection`` — a scope
       collection being folded is still routed to by a connection OUTSIDE
-      this merge group (:func:`_foreign_connection_referencing_any`), same
+      this merge group (:func:`_foreign_connection_referencing`), same
       posture as :func:`consolidate_collections`.
     * ``409 consolidation_conflict`` — the collection fold itself would
       collide (duplicate ``corpus_files.path`` / ``corpus_file_sources
@@ -3795,7 +3760,7 @@ async def merge_split_connections(
     blocking = [
         {"collection_id": cid, "connection_id": foreign_id}
         for cid in prospective_source_collection_ids
-        if (foreign_id := _foreign_connection_referencing_any(cid, excluded_connection_ids=group_ids)) is not None
+        if (foreign_id := _foreign_connection_referencing(cid, exclude_connection_ids=group_ids)) is not None
     ]
 
     corpora = file_corpora_repo()

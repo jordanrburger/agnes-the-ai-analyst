@@ -14,10 +14,9 @@ def collection_id_of(key: str) -> Optional[str]:
 
 
 def requires_reader_scope(collection_id: str) -> bool:
-    from src.repositories import use_pg
-    from src.sharepoint_access.graph_ingest import has_managed_document_collections
+    from src.ingest.document_source_access import reserved_connection_id
 
-    return use_pg() and has_managed_document_collections({collection_id})
+    return reserved_connection_id(collection_id) is not None
 
 
 def resolve_scope(connection_id: str) -> Optional[Dict[str, Any]]:

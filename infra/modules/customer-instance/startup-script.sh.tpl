@@ -2256,7 +2256,6 @@ AGNES_EXTRACTION_WORKER_CPUS=${extraction_worker_cpus}
 # what this pin's image can run.
 AGNES_EXTRACTION_WORKER_IMAGE=${extraction_worker_image}
 %{ endif ~}
-%{ if extraction_worker_enables_sharepoint ~}
 # The app-side gate for the `corpus-extraction` job kind is the single
 # `sharepoint` switch (app/instance_config.py::feature_enabled) — env
 # overrides instance.yaml, the SAME posture as AGNES_COORDINATION_BACKEND/
@@ -2267,7 +2266,6 @@ AGNES_EXTRACTION_WORKER_IMAGE=${extraction_worker_image}
 # also turns on the connect wizard, admin routes, and ACL mirroring on this
 # VM.
 AGNES_SHAREPOINT_ENABLED=1
-%{ endif ~}
 %{ endif ~}
 COMPOSE_FILE=$COMPOSE_FILE_VALUE
 %{ if data_apps_enabled ~}

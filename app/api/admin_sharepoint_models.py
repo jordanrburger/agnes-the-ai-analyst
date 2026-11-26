@@ -122,7 +122,6 @@ class SharePointScope(BaseModel):
     include_excluded_subtrees: bool = False
     min_modified: ScopeMinModified | None = None
     tiered: bool = False
-    document_reader_eligible: bool | None = None
 
 
 class SharePointScopes(BaseModel):

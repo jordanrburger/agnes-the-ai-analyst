@@ -218,7 +218,6 @@ function PrivateAnswer({
   }
 
   const result = typeof state === 'object' ? state : null
-  const calculatedNames = proposedNames ? confirmedNames : null
   const selectionLabel =
     'where_field' in recipe ? `Selected values for ${recipe.where_field}` : 'Calculated for'
   const status =
@@ -305,11 +304,11 @@ function PrivateAnswer({
       </div>
       {result && (
         <div ref={answer} className="tw:flex tw:flex-col tw:gap-2 tw:wrap-anywhere">
-          {calculatedNames && (
+          {proposedNames && (
             <div>
               <p>{selectionLabel}</p>
               <ul aria-label={selectionLabel}>
-                {[...new Set(calculatedNames)].map((value) => (
+                {confirmedNames.map((value) => (
                   <li key={value}>{value}</li>
                 ))}
               </ul>
