@@ -86,10 +86,11 @@ const foundChunks = (part: ToolPart) => {
 }
 
 const worstOf = (outcomes: readonly SearchOutcome[]) =>
-  outcomes.reduce<SearchOutcome | null>(
-    (worst, outcome) => (!worst || RANK[outcome.kind] > RANK[worst.kind] ? outcome : worst),
-    null,
-  )
+  outcomes.reduce<SearchOutcome | null>((worst, outcome) => {
+    if (worst?.kind === 'failed' && outcome.kind === 'failed')
+      return { kind: 'failed', retry: worst.retry || outcome.retry }
+    return !worst || RANK[outcome.kind] > RANK[worst.kind] ? outcome : worst
+  }, null)
 
 export const searchOutcomeOf = (parts: readonly ToolPart[]): SearchOutcome | null => {
   const searches = parts.filter(isDocumentSearch)

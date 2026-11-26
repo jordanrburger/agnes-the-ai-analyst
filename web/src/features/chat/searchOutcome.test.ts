@@ -23,6 +23,10 @@ describe('document search outcome', () => {
       state: 'output-error',
       result: '503 Service Unavailable — Search unavailable. (search_unavailable)',
     })
+    const refused = part({ tool_use_id: 'r', state: 'output-error', result: '403 Forbidden' })
+    const slow = part({ tool_use_id: 's', state: 'output-error', result: 'timeout' })
+    expect(searchOutcomeOf([refused, slow])).toEqual({ kind: 'failed', retry: true })
+    expect(searchOutcomeOf([slow, refused])).toEqual({ kind: 'failed', retry: true })
     expect(searchOutcomeOf([failed])).toEqual({ kind: 'failed', retry: true })
     expect(
       searchOutcomeOf([part({ state: 'output-error', result: '403 Forbidden — not allowed' })]),
@@ -251,5 +255,29 @@ describe('ask about chosen files', () => {
     const twins = chosenFilesContext([filed('Final'), filed('Drafts')]).state
     expect(twins).toContain('Final')
     expect(twins).toContain('Drafts')
+    const deep = 'Clients/Region/Year/Quarter/Department/Project/Contracts/Signed/Archive/'.repeat(
+      2,
+    )
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...doc(`invoice-${i}.pdf`),
+      key: `k${i}`,
+      folder: deep,
+    }))
+    const sent = chosenFilesContext(many).state
+    expect(sent.length).toBeLessThanOrEqual(1200)
+    for (const one of many) expect(sent).toContain(one.name)
+    const huge = Array.from({ length: 60 }, (_, i) => ({
+      ...doc(`${'quarterly-board-report-'.repeat(2)}${i}.pdf`),
+      key: `h${i}`,
+    }))
+    const cut = chosenFilesContext(huge).state
+    expect(cut.length).toBeLessThanOrEqual(1200)
+    expect(cut).toMatch(/and \d+ more not listed$/)
+    expect(
+      cut
+        .split(' · ')
+        .slice(0, -1)
+        .every((name) => name.endsWith('.pdf')),
+    ).toBe(true)
   })
 })
