@@ -7106,7 +7106,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "basic",
-        "help": "Chat can keep notes about a person, with their approval, and use them next time.",
+        "help": "Chat keeps notes about a person and uses them next time. Each person can undo a note or turn it off.",
         "control": "toggle",
         "essential": 9,
     },
