@@ -177,12 +177,18 @@ export function commentsApi(api: ApiClient, id: string) {
   }
 }
 
+const UNPUBLISHED_QUOTE =
+  'Readers don’t have this text yet, so a comment can’t point at it. Publish first, or comment on the whole page.'
+
 function detailText(error: unknown): string | null {
   const detail = (error as { detail?: unknown } | undefined)?.detail
-  if (typeof detail === 'string') return detail
-  if (detail && typeof detail === 'object' && 'message' in detail)
-    return String((detail as { message: unknown }).message)
-  return null
+  const text =
+    typeof detail === 'string'
+      ? detail
+      : detail && typeof detail === 'object' && 'message' in detail
+        ? String((detail as { message: unknown }).message)
+        : null
+  return text && /quote does not occur/.test(text) ? UNPUBLISHED_QUOTE : text
 }
 
 export interface CommentsContext {
@@ -294,15 +300,25 @@ export function useComments(ctx: CommentsContext) {
     setActive(id)
     setReveal(id)
   }, [])
-  const [passage, setPassage] = useState<Passage | null>(null)
+  const [passage, setPassageNow] = useState<Passage | null>(null)
+  const [quiet, setQuiet] = useState(false)
+  const [focusTick, setFocusTick] = useState(0)
+  const setPassage = useCallback((next: Passage | null) => {
+    setQuiet(false)
+    setFocusTick((n) => n + 1)
+    setPassageNow(next)
+  }, [])
   const select = (next: Passage) => {
     if (!draft.trim() && !title.trim()) {
-      setPassage(next)
+      setQuiet(true)
+      setPassageNow(next)
       setOffer(null)
     } else setOffer(samePassage(next, passage) ? null : next)
   }
   return {
     passage,
+    quiet,
+    focusTick,
     setPassage,
     select,
     offer,
@@ -935,8 +951,8 @@ export function CommentComposer({
         </Label>
         <Textarea
           id={bodyId}
-          key={passage ? passage.exact : 'page'}
-          autoFocus={passage !== null}
+          key={`${passage ? passage.exact : 'page'}:${state.focusTick}`}
+          autoFocus={passage !== null && !state.quiet}
           minRows={expanded ? 3 : 2}
           value={body}
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}

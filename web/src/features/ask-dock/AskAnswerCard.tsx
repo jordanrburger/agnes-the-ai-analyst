@@ -106,9 +106,11 @@ export function AskAnswerBody({
         size="inline"
         message={answer.error ?? 'Agnes couldn’t answer that.'}
         action={
-          <Button variant="secondary" size="small" onClick={thread.retry}>
-            Try again
-          </Button>
+          answer === thread.answer && answer.retryable !== false && thread.canRetry ? (
+            <Button variant="secondary" size="small" onClick={thread.retry}>
+              Try again
+            </Button>
+          ) : undefined
         }
       />
     )

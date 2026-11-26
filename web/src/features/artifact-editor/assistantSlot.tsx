@@ -116,9 +116,22 @@ export function AssistantBubbleAction({
 }): ReactNode {
   const { enabled, configured } = useAssistantSettings()
   if (!context.agnes && (!enabled || !configured)) return null
+  const agnes = context.agnes
+  if (agnes)
+    return (
+      <Button
+        variant="invisible"
+        size="small"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => agnes.open(passageOf(context.editor))}
+      >
+        <AgnesSparkle />
+        {`Ask ${agnes.brand}`}
+      </Button>
+    )
   return (
     <IconButton
-      label={context.agnes ? `Change with ${context.agnes.brand}` : 'Ask Agnes'}
+      label="Ask Agnes"
       variant="invisible"
       size="icon-sm"
       onMouseDown={(event) => event.preventDefault()}
@@ -181,7 +194,7 @@ export function AssistantBubbleRow({
         onMouseDown={keep}
         onClick={() => {
           if (agnes) agnes.open(passageOf(context.editor))
-          context.openPanel(ASSISTANT_TAB)
+          else context.openPanel(ASSISTANT_TAB)
           onBack()
         }}
       >

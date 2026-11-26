@@ -43,6 +43,7 @@ export interface ArtifactFrameProps {
   onState?: (state: ArtifactFrameState) => void
   sandbox?: string
   prepared?: PreparedFrame | null
+  swap?: boolean
 }
 
 const REVEAL_DELAY_MS = 150
@@ -62,10 +63,14 @@ export function ArtifactFrame({
   onState,
   sandbox = 'allow-scripts',
   prepared = null,
+  swap = false,
 }: ArtifactFrameProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
+  const box = useRef<HTMLDivElement | null>(null)
   const [src, setSrc] = useState<string | null>(null)
+  const [next, setNext] = useState<string | null>(null)
   const [state, setState] = useState<ArtifactFrameState>('loading')
+  const keep = useRef(false)
   const [reason, setReason] = useState<GateReason>('sign_in')
   const loadRef = useRef(load)
   loadRef.current = load
@@ -81,6 +86,7 @@ export function ArtifactFrame({
   const spare = useRef<{ key: string; src: string } | null>(null)
   const [adopted, setAdopted] = useState(false)
   const [retry, setRetry] = useState(0)
+  keep.current = swap && !adopted && src !== null && state === 'ready'
 
   useLayoutEffect(() => {
     const node = slot.current ? preparedRef.current?.adopt(slot.current) : null
@@ -114,6 +120,36 @@ export function ArtifactFrame({
   useEffect(() => {
     if (adoptedKey.current === loadKey) return
     let cancelled = false
+    if (keep.current && retry === 0) {
+      const reload = () => {
+        if (cancelled) return
+        setNext(null)
+        setSrc(null)
+        setState('loading')
+        loadRef
+          .current()
+          .then((url) => {
+            if (cancelled) return
+            if (url) setSrc(url)
+            else setState('failed')
+          })
+          .catch(() => {
+            if (!cancelled) setState('failed')
+          })
+      }
+      loadRef
+        .current()
+        .then((url) => {
+          if (cancelled) return
+          if (url) setNext(url)
+          else reload()
+        })
+        .catch(reload)
+      return () => {
+        cancelled = true
+      }
+    }
+    setNext(null)
     setState('loading')
     if (retry > 0) spare.current = null
     else if (spare.current?.key !== loadKey) {
@@ -125,9 +161,9 @@ export function ArtifactFrame({
     if (spare.current) return
     loadRef
       .current()
-      .then((next) => {
+      .then((url) => {
         if (cancelled) return
-        if (next) setSrc(next)
+        if (url) setSrc(url)
         else setState('failed')
       })
       .catch(() => {
@@ -166,35 +202,54 @@ export function ArtifactFrame({
 
   const shown = state === 'ready'
   const stopped = state === 'blocked' || state === 'failed'
+  const active = next ?? src
+  const docs = [src, next !== src ? next : null].filter((url): url is string => !!url)
   return (
     <div
+      ref={box}
       className={['artifact-frame', className].filter(Boolean).join(' ')}
       data-state={state}
       data-bare={bare ? '' : undefined}
       style={style}
     >
       {prepared && !stopped && <div ref={slot} className="artifact-frame__slot" />}
-      {src && !adopted && !stopped && (
-        <iframe
-          ref={(node) => {
-            frame.current = node
-            onFrame?.(node)
-          }}
-          key={src}
-          src={src}
-          title={title}
-          className="artifact-frame__doc"
-          sandbox={sandbox}
-          referrerPolicy="no-referrer"
-          data-shown={shown || undefined}
-          onLoad={() =>
-            window.setTimeout(
-              () => setState((s) => (s === 'loading' ? 'ready' : s)),
-              REVEAL_DELAY_MS,
-            )
-          }
-        />
-      )}
+      {!adopted &&
+        !stopped &&
+        docs.map((url) => {
+          const leaving = next !== null && url !== next
+          return (
+            <iframe
+              ref={(node) => {
+                if (url !== active) return
+                frame.current = node
+                onFrame?.(node)
+              }}
+              key={url}
+              src={url}
+              title={title}
+              className="artifact-frame__doc"
+              sandbox={sandbox}
+              referrerPolicy="no-referrer"
+              data-shown={(shown && (url === src || !next)) || undefined}
+              data-leaving={leaving || undefined}
+              aria-hidden={url !== active || undefined}
+              tabIndex={url !== active ? -1 : undefined}
+              onLoad={() =>
+                window.setTimeout(() => {
+                  if (url === next) {
+                    const held = document.activeElement
+                    const focused =
+                      held instanceof HTMLIFrameElement && !!box.current?.contains(held)
+                    setSrc(url)
+                    setNext(null)
+                    if (focused) window.requestAnimationFrame(() => frame.current?.focus())
+                  }
+                  setState((s) => (s === 'loading' ? 'ready' : s))
+                }, REVEAL_DELAY_MS)
+              }
+            />
+          )
+        })}
       {!shown && (
         <div className="artifact-frame__cover" aria-hidden={!stopped || undefined}>
           <ArtifactCover title={title} kind="page" seed={seed} />
