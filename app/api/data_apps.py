@@ -5109,13 +5109,23 @@ async def purge_trashed_data_apps(
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
 
 
+_PAUSE_REFUSAL_PREFIXES = ("docker_error:", "reap-idle stop failed: docker_error:")
+
+
+def _down_error(row: dict) -> bool:
+    detail = row.get("state_detail") or ""
+    return detail in _DOWN_ERROR_DETAILS or (
+        row.get("sleep_mode") == "pause" and detail.startswith(_PAUSE_REFUSAL_PREFIXES)
+    )
+
+
 def _down_detail(status: dict) -> str:
     return CONTAINER_GONE_DETAIL if status.get("container") == "absent" else CONTAINER_STOPPED_DETAIL
 
 
 def _sleep_if_still_down(repo: Any, app_id: str, detail: str) -> bool:
     fresh = repo.get(app_id)
-    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _DOWN_ERROR_DETAILS:
+    if fresh is None or fresh["state"] != "error" or not _down_error(fresh):
         return False
     repo.set_state(app_id, "sleeping", detail)
     return True
@@ -5374,7 +5384,7 @@ async def reap_idle_data_apps(
             release_op_lease(row["slug"], holder)
 
     for row in await run_in_threadpool(repo.list, state="error", limit=100000):
-        if row.get("state_detail") not in _DOWN_ERROR_DETAILS:
+        if not _down_error(row):
             continue
         if row.get("trashed_at") is not None or row.get("last_deploy_at") is None:
             continue

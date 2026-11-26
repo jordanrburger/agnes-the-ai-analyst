@@ -1207,7 +1207,8 @@ On BigQuery, each of the app's jobs also carries a `data_app` label with the app
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
-by itself once it is ready, running the version you last published. A program
+by itself once it is ready, running the version you last published (an app from
+an external repository runs the latest commit of its branch). A program
 that calls the app instead of a browser, such as an MCP client or a script,
 wakes it the same way. While the app starts, its requests get the answer 503
 with `{"status": "waking"}`, and once the app is ready the next request

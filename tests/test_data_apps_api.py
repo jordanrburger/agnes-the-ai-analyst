@@ -1821,18 +1821,17 @@ class TestReap:
     @pytest.mark.parametrize(
         ("status", "detail"),
         [
-            ({"container": "absent", "ready": False}, "container gone; the app starts again on its next visit"),
-            (
-                {"container": "stopped", "ready": False, "stopped_cleanly": True},
-                "container stopped; the app starts again on its next visit",
-            ),
+            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
         ],
     )
     def test_reap_idle_puts_an_app_whose_container_is_down_to_sleep(
         self, admin_client, fake_runner, running_dead_container_app, status, detail
     ):
+        import app.api.data_apps as data_apps_api
         from src.repositories import data_apps_repo
 
+        detail = getattr(data_apps_api, detail)
         fake_runner._status = status
         assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == []
         self._age_out("crash1")
@@ -1845,19 +1844,18 @@ class TestReap:
     @pytest.mark.parametrize(
         ("status", "detail"),
         [
-            ({"container": "absent", "ready": False}, "container gone; the app starts again on its next visit"),
-            (
-                {"container": "stopped", "ready": False, "stopped_cleanly": True},
-                "container stopped; the app starts again on its next visit",
-            ),
+            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
             ({"container": "stopped", "ready": False, "stopped_cleanly": False}, None),
         ],
     )
     def test_reap_idle_wakes_apps_left_in_error_by_a_down_container(
         self, admin_client, fake_runner, running_dead_container_app, status, detail
     ):
+        import app.api.data_apps as data_apps_api
         from src.repositories import data_apps_repo
 
+        detail = getattr(data_apps_api, detail) if detail else None
         repo = data_apps_repo()
         crashed = repo.get_by_slug("crash1")["id"]
         repo.record_deploy(crashed, "abc")
@@ -1868,19 +1866,25 @@ class TestReap:
         stopped = repo.create(slug="stopped1", name="Stopped1", owner_user_id="owner1")
         repo.record_deploy(stopped, "abc")
         repo.set_state(stopped, "error", "container stopped while state=running")
+        refused = repo.create(slug="refused1", name="Refused1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(refused, "")
+        repo.set_state(refused, "error", "docker_error: Container is not paused")
+        recreated = repo.create(slug="recreated1", name="Recreated1", owner_user_id="owner1")
+        repo.record_deploy(recreated, "abc")
+        repo.set_state(recreated, "error", "docker_error: Container is not paused")
         broken = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
         repo.record_deploy(broken, "abc")
         repo.set_state(broken, "error", "deploy failed")
         never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
         repo.set_state(never, "error", "container absent")
 
-        woken = ["crash1", "paused1", "stopped1"] if detail else []
+        woken = ["crash1", "paused1", "refused1", "stopped1"] if detail else []
         fake_runner._status = status
         assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == woken
         for slug in woken:
             row = repo.get_by_slug(slug)
             assert (row["state"], row["state_detail"]) == ("sleeping", detail)
-        for slug in {"crash1", "paused1", "stopped1", "broke1", "never1"} - set(woken):
+        for slug in {"crash1", "paused1", "refused1", "stopped1", "recreated1", "broke1", "never1"} - set(woken):
             assert repo.get_by_slug(slug)["state"] == "error"
 
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
