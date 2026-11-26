@@ -520,14 +520,35 @@ def test_the_waking_page_names_the_app_and_wears_the_agnes_look(client_granted, 
     assert 'const APP_PAGE_URL = "/apps/detail/s";' in r.text
 
 
-def test_the_waking_page_skips_agnes_styles_on_a_subdomain_with_no_known_origin():
-    from app.api.data_apps_proxy import _waking_stylesheets
+def test_the_waking_page_on_a_subdomain_points_at_the_agnes_origin(
+    client_granted, fake_runner, sleeping_app, proxy_env, monkeypatch
+):
+    import app.instance_config as public_url_mod
 
-    assert _waking_stylesheets(None) == []
-    assert all(
-        href.startswith("https://agnes.example.com/static/css/")
-        for href in _waking_stylesheets("https://agnes.example.com")
-    )
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "https://agnes.example.com/", raising=True)
+
+    r = client_granted.get("/", headers={"accept": "text/html", "host": "s.apps.example.com"})
+    assert r.status_code == 503
+    assert 'href="https://agnes.example.com/static/css/design-tokens.css' in r.text
+    assert '"https://agnes.example.com/api/data-apps/s/readiness"' in r.text
+    assert 'const APP_PAGE_URL = "https://agnes.example.com/apps/detail/s";' in r.text
+
+
+def test_the_waking_page_on_a_subdomain_with_no_known_origin_skips_agnes_styles(
+    client_granted, fake_runner, sleeping_app, proxy_env, monkeypatch
+):
+    import app.instance_config as public_url_mod
+
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "", raising=True)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+
+    r = client_granted.get("/", headers={"accept": "text/html", "host": "s.apps.example.com"})
+    assert r.status_code == 503
+    assert "/static/css/" not in r.text
+    assert "const APP_PAGE_URL = null;" in r.text
 
 
 def _grace_ms_in(page: str) -> int:

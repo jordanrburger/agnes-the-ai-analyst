@@ -79,16 +79,20 @@ function DataAppViewRoute() {
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const canChat = agentAccessOn && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
-  const [wakingPollUntil] = useState(() => Date.now() + WAKING_POLL_FOR_MS)
+  const wakingSince = useRef<number | null>(null)
 
   const query = useQuery({
     queryKey: DETAIL_QUERY_KEY(slug),
     queryFn: () => (on ? client.get(slug) : Promise.reject(new ApiError('Not found', 404, []))),
     retry: on ? 1 : false,
-    refetchInterval: (q) =>
-      WAKING_STATES.has(q.state.data?.state ?? '') && Date.now() < wakingPollUntil
-        ? WAKING_POLL_MS
-        : false,
+    refetchInterval: (q) => {
+      if (!WAKING_STATES.has(q.state.data?.state ?? '')) {
+        wakingSince.current = null
+        return false
+      }
+      wakingSince.current ??= Date.now()
+      return Date.now() - wakingSince.current < WAKING_POLL_FOR_MS ? WAKING_POLL_MS : false
+    },
   })
   const app = query.data
   const servable =
