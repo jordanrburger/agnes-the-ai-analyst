@@ -150,7 +150,7 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
-    if out.get("last_status") not in _RAN_STATUSES:
+    if out.get("last_status") not in _RAN_STATUSES and out.get("last_status") != _OWNER_DEACTIVATED_STATUS:
         out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
@@ -678,7 +678,7 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
         return False
 
     owner = users_repo().get_by_id(agent["owner_user_id"])
-    if owner is not None and not bool(owner.get("active", True)):
+    if owner is not None and owner.get("active") is False:
         if row.get("last_status") != _OWNER_DEACTIVATED_STATUS:
             agent_schedules_repo().record_dispatch_result(
                 row["id"], _OWNER_DEACTIVATED_STATUS, job_id=row.get("last_job_id")

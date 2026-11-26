@@ -129,9 +129,10 @@ restarts the app. A draft inherits its parent app's data identity when it is cre
 except that a draft never runs as a service account: while its app does, the draft reads as the app's owner.
 
 An **Owner** or **Viewer** app reads data only while its owner's account is active. If the
-owner is deactivated, the app's data requests are refused ("The app's owner is deactivated")
-for everyone who opens it, until an admin reactivates the account or hands the app to a new
-owner. An app that runs as a service account is not affected.
+owner is deactivated, the app's data requests are refused for everyone who opens it (a
+Viewer app is told "The app's owner is deactivated", an Owner app "Account deactivated"),
+until an admin reactivates the account or hands the app to a new owner. An app that runs as
+a service account is not affected.
 
 ### Running an app as a service account
 

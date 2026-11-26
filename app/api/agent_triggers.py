@@ -785,7 +785,7 @@ async def fire_trigger(trigger_id: str, request: Request):
         repo.claim_delivery(trigger_id, delivery.delivery_id, status="failed", received_at=now)
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _not_found()
-    if not bool(owner.get("active", True)):
+    if owner.get("active") is False:
         repo.claim_delivery(trigger_id, delivery.delivery_id, status="owner_deactivated", received_at=now)
         repo.record_fire(trigger_id, "owner_deactivated", at=now)
         _reject(request, trigger, "agent_owner_deactivated")
