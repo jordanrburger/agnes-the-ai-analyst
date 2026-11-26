@@ -2200,3 +2200,38 @@ def test_an_edit_embeds_only_the_changed_sections_and_keeps_the_rest_identical(
     after = rows()
     assert [r[0] for r in after] == [r[0] for r in before]
     assert [r[2] for r in after if "beta" not in r[1]] == [r[2] for r in before if "beta" not in r[1]]
+
+
+def test_stored_vectors_lose_the_endpoint_from_their_label_and_keep_their_model_and_revision(
+    state_backend, seeded_app_both, pg_engine
+):
+    _skip_unless_pg(state_backend)
+    import importlib
+
+    import sqlalchemy as sa
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    legacy = {
+        "BAAI/bge-m3|1024|builtin|": "BAAI/bge-m3|1024|",
+        "BAAI/bge-m3|1024|https://gpu.example:10000/embed/v1/embeddings|r2": "BAAI/bge-m3|1024|r2",
+        "BAAI/bge-m3|1024|r3": "BAAI/bge-m3|1024|r3",
+    }
+    ids = {}
+    for old in legacy:
+        pub = _create(c, me, f"Wombat {len(ids)}")
+        ids[old] = pub["id"]
+        _home_row(pg_engine, pub["id"], old, "")
+
+    migration = importlib.import_module("migrations.versions.0660_search_fp_no_endpoint")
+    with pg_engine.begin() as conn:
+        conn.execute(migration.DROP_ENDPOINT)
+        stored = {
+            row[0]: row[1]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT artifact_id, model_fingerprint FROM artifact_search_sections WHERE artifact_id = ANY(:ids)"
+                ),
+                {"ids": list(ids.values())},
+            )
+        }
+    assert {old: stored[artifact_id] for old, artifact_id in ids.items()} == legacy
