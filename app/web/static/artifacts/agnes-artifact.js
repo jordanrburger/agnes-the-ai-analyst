@@ -672,14 +672,7 @@
   }
 
   function copyBody(body) {
-    if (!body || typeof body !== "object") { return body; }
-    var copy = {};
-    Object.keys(body).forEach(function (key) { copy[key] = body[key]; });
-    if (Array.isArray(body.columns)) { copy.columns = body.columns.slice(); }
-    if (Array.isArray(body.rows)) {
-      copy.rows = body.rows.map(function (row) { return Array.isArray(row) ? row.slice() : row; });
-    }
-    return copy;
+    return body && typeof body === "object" ? JSON.parse(JSON.stringify(body)) : body;
   }
 
   function readRows(name) {
