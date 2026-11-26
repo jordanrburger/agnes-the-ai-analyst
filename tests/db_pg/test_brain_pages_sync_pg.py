@@ -1092,6 +1092,10 @@ def test_domain_rename_retitles_its_pages(world):
     assert world.extractor.write_calls == writes
     assert {a: artifacts_repo().get(a)["head_version"] for a in heads} == heads
     assert _sync(world.extractor)["retitled"] == 0
+    memory_domains_repo().update("md_finance", name="  Ledger   team  ")
+    assert _sync(world.extractor)["retitled"] >= 1
+    assert artifacts_repo().get(finance)["title"] == "Payroll · Ledger team"
+    assert _sync(world.extractor)["retitled"] == 0
 
 
 def test_space_per_reach_is_an_index_grouped_by_area(world):

@@ -27,7 +27,7 @@ def brain_name(audience: Audience, domain_names: dict[str, str]) -> str:
     if audience.everyone:
         return COMPANY_TITLE
     domain_id = audience.domain_id or ""
-    return domain_names.get(domain_id, domain_id)
+    return " ".join(str(domain_names.get(domain_id) or domain_id).split())
 
 
 def space_title(audience: Audience, domain_names: dict[str, str]) -> str:

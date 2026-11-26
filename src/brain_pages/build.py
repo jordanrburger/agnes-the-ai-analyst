@@ -368,7 +368,7 @@ class PageBuilder:
 
     def _page_title(self, page: Page, title: str) -> str:
         label = self._brain_label(page)
-        return f"{title}{TITLE_SEP}{label}" if label else title
+        return (f"{title}{TITLE_SEP}{label}" if label else title).strip()
 
     def _prose_live(self, page: Page) -> bool:
         artifact_id = page.topic.get("artifact_id")
