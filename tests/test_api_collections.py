@@ -1792,14 +1792,14 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
 
     c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Upserting")
     entered, released = threading.Event(), threading.Event()
-    real_upsert = collections_api._upsert_corpus_file
+    real_upsert = collections_api._write_corpus_file
 
     def _held_upsert(*args, **kwargs):
         entered.set()
         assert released.wait(60)
         return real_upsert(*args, **kwargs)
 
-    monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
+    monkeypatch.setattr(collections_api, "_write_corpus_file", _held_upsert)
     reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
 
     uploaded, moved, health = asyncio.run(
