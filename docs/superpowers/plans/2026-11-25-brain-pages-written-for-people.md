@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3 / FastAPI / SQLAlchemy Core on Postgres (Alembic), worker jobs + scheduler, `connectors/llm` structured extractors, React + TanStack Query (`web/`), the artifact frame helper `app/web/static/artifacts/review-helper.js`, pytest, vitest.
 
-**Spec:** `docs/superpowers/specs/2026-11-25-brain-pages-written-for-people-design.md` (Part 2 is the contract). It supersedes the page layout and content of `docs/superpowers/specs/2026-11-24-brain-pages-design.md`; reach, jobs, comment signals and the curator panel stay as that design and the existing code on this branch describe them.
+**Spec:** `docs/superpowers/specs/2026-11-25-brain-pages-written-for-people-design.md` (Part 2 is the contract). It supersedes the page layout and content of `docs/superpowers/specs/2026-11-24-brain-pages-design.md`; reach, jobs, comment signals and the Domain Owner panel stay as that design and the existing code on this branch describe them.
 
 ## Global Constraints
 
@@ -402,7 +402,7 @@
   def test_card_review_url_for_curator_and_admin(pages): ...
   def test_card_older_revision_uses_its_items(pages): ...  # revision=1 after a rewrite -> revision 1 item revision's evidence
   def test_card_drops_items_the_caller_no_longer_receives(pages): ...
-  def test_suggestions_keyed_by_page_artifact(pages): ...  # existing curator tests moved to the artifact path
+  def test_suggestions_keyed_by_page_artifact(pages): ...  # existing Domain Owner tests moved to the artifact path
   ```
   Smoke: both paths 404 while switched off; unknown ids 404 when on.
 - [ ] **Step 2: Run** `env -u AGNES_PROFILE TZ=UTC .venv/bin/pytest tests/db_pg/test_brain_pages_api_pg.py -q` — expect FAIL.
@@ -410,7 +410,7 @@
 - [ ] **Step 4: Run** `env -u AGNES_PROFILE TZ=UTC .venv/bin/pytest tests/db_pg/test_brain_pages_api_pg.py tests/test_route_auth_guard.py tests/test_audit_route_posture.py tests/test_audit_read_posture.py tests/test_documentation_api_triple_surface.py tests/test_api_docs_coverage.py -q` and `env -u AGNES_PROFILE TZ=UTC .venv/bin/pytest tests/db_pg/test_endpoints_smoke.py -k BrainPages -q` — expect PASS.
 - [ ] **Step 5: Commit** `Brain pages: source card route; suggestions keyed by page artifact` + trailer.
 
-### Task 10: Viewer source notes and the curator panel on page artifacts
+### Task 10: Viewer source notes and the Domain Owner panel on page artifacts
 
 **Files:**
 - Modify: `app/web/static/artifacts/review-helper.js` (viewer mode only), `web/src/features/artifact-viewer/bridge.ts`, `web/src/features/artifact-viewer/useArtifactViewer.tsx`, `web/src/features/artifact-viewer/BrainSuggestionsPanel.tsx`, `app/api/artifacts_models.py` (`is_brain` description)

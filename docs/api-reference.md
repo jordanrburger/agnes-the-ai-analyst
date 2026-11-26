@@ -12563,11 +12563,11 @@ access token.
   is an admin (other readers get `who` and `when`); `conversation_url` is set only when the caller may open that conversation
   (`/chat?session=…` for the session owner, the transcript for an admin who may
   read transcripts) and `review_url` (`/knowledge/memory?sel=<item>`) only for
-  an admin or a curator of one of the item's domains. `404` when the caller may
+  an admin or a Domain Owner of one of the item's domains. `404` when the caller may
   not read the page, it is not a live Brain page, the revision has no record or
   the sentence is not in it (`sentence_id` is `bs_` and 16 hex characters).
 - /api/brain-pages/pages/{artifact_id}/suggestions
-  The curator panel of a Brain page: `{suggestions: [{proposal_id, item_id,
+  The Domain Owner panel of a Brain page: `{suggestions: [{proposal_id, item_id,
   action, proposed_statement, current_statement, check_state, evaluation,
   needs_person}]}` (`check_state` is the proposal's status; `evaluation` and
   `needs_person` are the same fields Review's proposal list carries), the open

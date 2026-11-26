@@ -1052,11 +1052,11 @@ One page about one subject, such as MRR, written by Agnes for people in plain pr
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
 
 **Source Note**:
-The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to curators of the item's domain and admins, and the link to the conversation only to people who may open it.
+The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
 _Avoid_: Footnote, citation, Sources table
 
 **Suggested Change**:
-How an open Improvement Proposal on a sentence of a Brain Page is shown: beside the page, with the current and the suggested text and its checks, only to the people who may decide it (the item's Memory Curators and admins), who accept or reject it there. It is not page content for other readers, and it is the same proposal that waits on the Review page, not a second object. A person's comment on a sentence, or text they put forward with Suggest text, becomes one after the improvement agent and the checks have looked at it.
+How an open Improvement Proposal on a sentence of a Brain Page is shown: beside the page, with the current and the suggested text and its checks, only to the people who may decide it (the item's Domain Owners and admins), who accept or reject it there. It is not page content for other readers, and it is the same proposal that waits on the Review page, not a second object. A person's comment on a sentence, or text they put forward with Suggest text, becomes one after the improvement agent and the checks have looked at it.
 _Avoid_: Suggestion (the word names no decision), pending edit, draft statement
 
 **Suggest text**:

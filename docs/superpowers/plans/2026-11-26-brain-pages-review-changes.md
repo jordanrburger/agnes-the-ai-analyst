@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Apply the direction review of PR #8211: Brains are memory domains plus Company, a protected `brain` origin, its own list, live access, agent reads, quotes for curators only, Markdown pages, a smaller first release.
+**Goal:** Apply the direction review of PR #8211: Brains are memory domains plus Company, a protected `brain` origin, its own list, live access, agent reads, quotes for Domain Owners only, Markdown pages, a smaller first release.
 
 **Architecture:** Builds on `src/brain_pages/`. Access for Brain artifacts moves from copied grants to one live rule in `src/brain_pages/access.py`, called from the artifact access funnel and the list SQL. Placement turns one item into zero or more Brains.
 
@@ -109,7 +109,7 @@
 - [ ] Run tests and `pnpm --dir web check`; green.
 - [ ] Commit.
 
-### Task 6: Source card quotes for curators only
+### Task 6: Source card quotes for Domain Owners only
 
 **Files:**
 - Modify: `src/brain_pages/cards.py`, `web/src/features/artifact-viewer/SourceNotes.tsx`, `SourceNotes.test.tsx`

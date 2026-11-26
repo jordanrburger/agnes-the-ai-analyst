@@ -4,7 +4,7 @@
 
 **Goal:** Show company memory as Brain pages (a Brain space with area artifacts and topic pages) that people read, comment on and approve, while memory items stay the truth behind them.
 
-**Architecture:** A new package `src/brain_pages/` assigns memory items to areas and topics (one structured model call), renders each topic as Markdown (summary of at most 3 lines, one statement per item, What changed, Sources) and publishes it as the system identity `brain@system.local` through `ArtifactsService`/`ArtifactPagesService`. Comments on Brain artifacts become memory signals through the existing item-report path; a settle job posts the outcome back to the thread. A curator panel on Brain pages lists pending proposals the viewer may decide and calls the existing proposal decision route.
+**Architecture:** A new package `src/brain_pages/` assigns memory items to areas and topics (one structured model call), renders each topic as Markdown (summary of at most 3 lines, one statement per item, What changed, Sources) and publishes it as the system identity `brain@system.local` through `ArtifactsService`/`ArtifactPagesService`. Comments on Brain artifacts become memory signals through the existing item-report path; a settle job posts the outcome back to the thread. A Domain Owner panel on Brain pages lists pending proposals the viewer may decide and calls the existing proposal decision route.
 
 **Tech Stack:** Python 3 / FastAPI / SQLAlchemy Core on Postgres (Alembic), worker jobs + scheduler, React (web/), pytest.
 
@@ -194,7 +194,7 @@ Behaviour: for each open link with a signal: signal consumed with no proposal â†
 - [ ] **Step 4:** Run; expect PASS.
 - [ ] **Step 5:** Commit `Brain pages: post outcomes back to comment threads`.
 
-### Task 9: Evidence link and curator panel API
+### Task 9: Evidence link and Domain Owner panel API
 
 **Files:**
 - Create: `app/api/brain_pages.py` (router `/api/brain-pages`)
@@ -211,7 +211,7 @@ Behaviour: for each open link with a signal: signal consumed with no proposal â†
 - [ ] **Step 4:** Run plus `tests/test_route_auth_guard.py tests/test_audit_route_posture.py tests/test_audit_read_posture.py tests/test_api_docs_coverage.py`; expect PASS.
 - [ ] **Step 5:** Commit `Brain pages: evidence link and suggestions API`.
 
-### Task 10: Web: curator panel and "Suggest text"
+### Task 10: Web: Domain Owner panel and "Suggest text"
 
 **Files:**
 - Read first: `web/src/patterns/README.md`, `.claude/skills/agnes-conventions/references/ui.md`, `web-page.md`
@@ -223,12 +223,12 @@ Behaviour: for each open link with a signal: signal consumed with no proposal â†
 - [ ] **Step 2:** Run `pnpm --dir web test <file>`; expect FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run the tests and `pnpm --dir web check`; expect PASS.
-- [ ] **Step 5:** Commit `Brain pages: curator panel and suggest text`.
+- [ ] **Step 5:** Commit `Brain pages: Domain Owner panel and suggest text`.
 
 ### Task 11: Docs, glossary, verification on a test instance
 
 **Files:**
-- Modify: `GLOSSARY.md` (Brain Space, Area, Topic Page, Statement; link Memory Curator), `docs/corporate-memory-v2.md` (section "Brain pages"), `app/user_docs/brain.md` (how to read, comment, suggest text, approve), `.claude/rules/brain.md` (Deliver step: pages; comment intake path), `docs/c4/MODEL.md` if a new process/job relationship needs it (`python3 scripts/c4.py generate`)
+- Modify: `GLOSSARY.md` (Brain Space, Area, Topic Page, Statement; link Domain Owner), `docs/corporate-memory-v2.md` (section "Brain pages"), `app/user_docs/brain.md` (how to read, comment, suggest text, approve), `.claude/rules/brain.md` (Deliver step: pages; comment intake path), `docs/c4/MODEL.md` if a new process/job relationship needs it (`python3 scripts/c4.py generate`)
 - Run: `python3 scripts/verify_syncmap.py`, `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`
 
 - [ ] **Step 1:** Update docs and glossary; run `verify_syncmap.py`; expect no errors.

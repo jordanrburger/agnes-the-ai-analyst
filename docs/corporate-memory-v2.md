@@ -2246,7 +2246,7 @@ beside a sentence that opens a card with the memory behind it.
   generation in the same request; the sync it queues reopens them with content for the new
   reach (a sync already running leaves pages closed after it started for the next run). Earlier versions are readable by a reader only while every fact on
   them is still active and still in that Brain (or replaced by an active successor that
-  is); otherwise curators of the domain and admins only. The rule holds on every route
+  is); otherwise Domain Owners of the domain and admins only. The rule holds on every route
   that serves a version: versions, content and page reads, source notes, embed codes and
   the reader host. Code: `src/brain_pages/access.py`.
 - Excerpts from sessions marked sensitive or private never reach a page.
@@ -2304,7 +2304,7 @@ curates the item's domain or is an admin (other readers see who and when), and a
 for a source without words (a fact added from a Memory Note), which still shows who and when,
 once per item and person; `conversation_url`
 only for the session owner or an admin who may read transcripts; `review_url` only for
-curators of the item's domains and admins; `404` when the caller may not read the page. The
+Domain Owners of the item's domains and admins; `404` when the caller may not read the page. The
 page itself holds no item id, name or date. Opening a card is audited as
 `memory.evidence_opened`.
 
@@ -2346,10 +2346,10 @@ gets a line without its title. A structure request gets its thank-you only after
 arranged it. A comment whose classification keeps failing is retried in turn with the others
 and closed with the plain reply after 24 hours, so it never blocks newer comments.
 
-### Curator panel
+### Domain Owner panel
 
 With `approval_policy: review`, a pending proposal is not page content. A person who may
-decide it (a Memory Curator of every domain it names, or an admin) sees a **Suggested
+decide it (a Domain Owner of every domain it names, or an admin) sees a **Suggested
 changes** panel in the side panel of the Brain Page, keyed by the page artifact: current
 text, suggested text, its checks and the confirmed decisions, with Accept and Reject, which
 call the existing `review.decide()`. Read endpoint:

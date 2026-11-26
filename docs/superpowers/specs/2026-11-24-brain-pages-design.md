@@ -10,7 +10,7 @@ Design, 24 Nov 2026. Owner: Matyáš Jirát. Status: for approval.
 - **Statement**: one section of a topic page. One statement shows exactly one memory item, word for word.
 - **Summary**: at most 3 lines at the top of a topic page, written by Agnes and marked as a summary.
 - **Suggested change**: a change to a statement that waits for approval, shown next to the statement to the people who may decide it.
-- **Memory Curator**: a person a super admin grants curation of a memory domain. Without being an admin, they approve or reject memory changes for that domain and retire its items. Admins can do the same in every domain. This role exists today; curators work on the Review page in Brain now.
+- **Domain Owner**: a person a super admin grants curation of a memory domain. Without being an admin, they approve or reject memory changes for that domain and retire its items. Admins can do the same in every domain. This role exists today; Domain Owners work on the Review page in Brain now.
 
 ---
 
@@ -30,7 +30,7 @@ Company memory becomes a set of readable pages. People read the knowledge there,
 
 1. **From conversations**, as today: Agnes finds what people teach or correct, stores it as memory, and the page updates.
 2. **From the page**: a comment on a statement means "this is wrong or incomplete". A person can also suggest new text for a statement. Agnes picks it up within minutes, checks it like any other correction, and answers in the comment thread.
-3. **Approval works as today.** With review, a Memory Curator of the area (or an admin) accepts or rejects the suggested change next to the statement. With auto, the change applies after the checks.
+3. **Approval works as today.** With review, a Domain Owner of the area (or an admin) accepts or rejects the suggested change next to the statement. With auto, the change applies after the checks.
 4. **Structure is Agnes's job.** Agnes decides the areas and pages from the conversations. People steer it with a comment on the Brain home page or an area overview ("Pricing should be its own area"). Agnes never renames, splits or merges a page silently: every move is listed, and the old page points to the new one.
 5. **A page never shows more than a person's sessions would get.** Knowledge for one group lives in pages only that group can open.
 
@@ -86,7 +86,7 @@ Make company memory legible and steerable by people, in the place they already r
 - Who receives an item: scope (`all` / `group:<id>`, `src/corporate_memory/scope.py`), the groups its memory domains are shared with (`delivery.admits`, `domain_items.items_in_domain`), and, when SharePoint access is on, per-person source readability (`sharepoint_access.manifest.readable_memory_items`).
 - Only artifact Editors publish (`ArtifactsService.submit_version`, `service.py:1916`); a stale base is refused (`409 base_not_head`).
 - Artifacts have no "suggested edit" concept today; proposed versions became comments (migration 0161).
-- Approval: `approval_policy` `review` (default) or `auto` (`policy.py` `policy_decision`); Memory Curators hold `memory_domain_curation`; Decision Owners and business-owner routing as in `docs/corporate-memory-v2.md`.
+- Approval: `approval_policy` `review` (default) or `auto` (`policy.py` `policy_decision`); Domain Owners hold `memory_domain_curation`; Decision Owners and business-owner routing as in `docs/corporate-memory-v2.md`.
 
 ## Approaches considered
 
@@ -129,7 +129,7 @@ Separately, on where the truth lives: **pages as the store** was rejected becaus
 ### 4. Comments and suggested text become signals
 
 - **Comment on a statement** (passage comment anchored inside one statement section) → a signal about that item. Reuse the item-report path: `src/corporate_memory/item_reports.py` `report_item` records an `item_report` signal (`user_corrected`, confirmed by the user) and calls `enqueue_direct_improvement()`, which skips the hourly wait. The comment's thread id is stored on the signal so the outcome can be posted back.
-- **Suggested text** (decided, Q2 = B): only the system identity publishes Brain artifacts. People never edit a statement; they propose replacement text for it (a comment carrying the new statement). It becomes a signal like any comment and goes through checks and `approval_policy` as today. Under review, a Memory Curator or admin decides it in the curator panel (section 5); a curator who wrote it may approve it there in one step, as they could on the Review page today. No direct publish by people, so no text without an item and no `409 base_not_head` clash with Agnes's republish.
+- **Suggested text** (decided, Q2 = B): only the system identity publishes Brain artifacts. People never edit a statement; they propose replacement text for it (a comment carrying the new statement). It becomes a signal like any comment and goes through checks and `approval_policy` as today. Under review, a Domain Owner or admin decides it in the Domain Owner panel (section 5); a Domain Owner who wrote it may approve it there in one step, as they could on the Review page today. No direct publish by people, so no text without an item and no `409 base_not_head` clash with Agnes's republish.
 - **Comment on a page** (document comment, or not anchored in one statement) → an `explicit_capture`-like signal with the topic as context.
 - **Comment on the Brain home page or an area overview** → a structure request for the assignment step (section 2), not a memory signal.
 - Signal shape (*call, planning*): reuse `report_item` with new keyword arguments `capture_id="artcomment:<thread_id>"` and `source_ref=<thread_id>`, so the improvement agent sees an ordinary item report and the outcome can be found by capture id. Hook: comment creation already calls `notify_changed(…, "comment")` (`service.py` ~3626). Add a handler for artifacts owned by the Brain system identity that records the signal. Rate limits: reuse `REPORTS_PER_DAY` semantics or a per-person cap.
@@ -138,7 +138,7 @@ Separately, on where the truth lives: **pages as the store** was rejected becaus
 ### 5. Closing the loop on the page
 
 - When the proposal from a comment is decided, Agnes replies in the thread (what changed, or why not) and sets the thread to `addressed` (with `addressed_in_version`) or `dismissed` with a note.
-- With `approval_policy: review`, a pending proposal is **not** page content. *Call (builder check):* it shows only to the people who may decide it (the item's Memory Curators and admins), as a curator panel next to the statement, with Accept and Reject. This needs new UI. Proposals that do not fit a statement (new items with a narrower audience, scope widening, admin-only proposals, proposals passed to Decision Owners) stay on the Review page.
+- With `approval_policy: review`, a pending proposal is **not** page content. *Call (builder check):* it shows only to the people who may decide it (the item's Domain Owners and admins), as a Domain Owner panel next to the statement, with Accept and Reject. This needs new UI. Proposals that do not fit a statement (new items with a narrower audience, scope widening, admin-only proposals, proposals passed to Decision Owners) stay on the Review page.
 - Accept/Reject call the existing proposal decision (`review.decide()`), with its domain checks.
 
 ### 6. Delivery and search
@@ -162,14 +162,14 @@ Separately, on where the truth lives: **pages as the store** was rejected becaus
 - Exact Postgres schema for areas, topics, assignments and restructure history.
 - Naming and linking of audience artifacts of one area.
 - Minimum topics per area before its own artifact.
-- UI form of the curator panel and of "suggest text".
+- UI form of the Domain Owner panel and of "suggest text".
 - Migration of existing memory items into pages on first run (batching, cost cap).
 
 ## How we will know it works
 
 Reuse the Brain evaluator (`scripts/eval/run_eval`, runbook `docs/eval/company-brain-evaluator-runbook.md`) and the WS7 synthetic company:
 
-1. A non-admin comments on a statement; a second non-admin gets the fixed answer in a new session. *Call (builder check):* two numbers, because review puts a person in the loop: with `auto`, comment to answer (target about three minutes); with `review`, comment to suggestion ready for the curator, plus accept to answer (each about three minutes). Corrections that `policy_decision` routes to a person even under `auto` are reported separately.
+1. A non-admin comments on a statement; a second non-admin gets the fixed answer in a new session. *Call (builder check):* two numbers, because review puts a person in the loop: with `auto`, comment to answer (target about three minutes); with `review`, comment to suggestion ready for the Domain Owner, plus accept to answer (each about three minutes). Corrections that `policy_decision` routes to a person even under `auto` are reported separately.
 2. Share of items visible on exactly one page; zero items visible to a person outside their audience.
 3. Readers can find the right page from the space home in a hand test.
 4. Cost per comment that ends in a right answer.

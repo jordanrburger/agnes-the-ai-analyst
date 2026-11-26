@@ -2,7 +2,7 @@
 
 Supersedes the page layout and page content of
 `2026-11-24-brain-pages-design.md`. Who sees what, the jobs, comments becoming
-memory signals and the curator panel stay as that design describes them,
+memory signals and the Domain Owner panel stay as that design describes them,
 except where this one says otherwise.
 
 ## Part 1 — for people
@@ -17,7 +17,7 @@ behind each sentence should stay out of sight until someone asks for it.
 
 ### Terms
 
-- **Group**, **Role**, **Memory Domain**, **Memory Scope**, **Memory Curator**,
+- **Group**, **Role**, **Memory Domain**, **Memory Scope**, **Domain Owner**,
   **Decision Owner**: as in the glossary today.
 - **Reach**: the people a memory item reaches in a conversation: everyone, or
   certain groups. It follows from the item's scope and its domain's sharing
@@ -117,7 +117,7 @@ switch. Everything below is Postgres-only.
   home page as on any artifact. Drop area artifacts, topic pages inside area
   artifacts, the authored home and its "Open suggestions" count. (Builder's
   call, made in review.)
-- The curator panel ("Suggested changes") stays in the side panel of each
+- The Domain Owner panel ("Suggested changes") stays in the side panel of each
   Brain Page, keyed by the page artifact instead of an area page id. The
   Space shows no count. (Call made in review.)
 - Data: `brain_areas` keeps `slug`, `title`, `audience_key` and becomes the
@@ -192,7 +192,7 @@ switch. Everything below is Postgres-only.
 - New route `GET /api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}`
   returns the card for the caller: `{sources: [{who, when, their_words,
   conversation_url|null}], review_url|null}`. Same access rules as the evidence
-  route today (receives the item, may open the conversation, curator or admin
+  route today (receives the item, may open the conversation, Domain Owner or admin
   for `review_url`); 404 when the caller may not read the page. Declare its
   audit posture, add it to `docs/api-reference.md`, the CLI and MCP surfaces or
   a reasoned `_EXEMPT`, and the smoke file.

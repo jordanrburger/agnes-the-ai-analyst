@@ -20,7 +20,7 @@ two disagree, this one wins. Decided with the Brain domain owner on 2026-11-26.
 - **Brain pages live apart from ordinary artifacts.** They have their own list
   under the Brain menu, search labels them, and agents can read them with the
   rights of the person they work for.
-- **The source card shows quotes only to curators and admins.** Other readers
+- **The source card shows quotes only to Domain Owners and admins.** Other readers
   see who said it and when.
 - **Pages are Markdown.** Same look and same source dots as today; agents read
   them with the tools they already use for documents.
@@ -154,8 +154,8 @@ Branch `mj/brain-pages`, rebased on main 2026-11-26; migrations are
   today.
 - Old versions: a Brain page's earlier version is readable by a reader only
   when none of its items is retired without a successor (no active item with
-  `replaces_item_id` = that item); otherwise curators of the Brain's domain
-  (Company: any curator) and admins only. Applies to the versions API and the
+  `replaces_item_id` = that item); otherwise Domain Owners of the Brain's domain
+  (Company: any Domain Owner) and admins only. Applies to the versions API and the
   reader host's `/versions` and `/v/{n}`.
 
 ### 5. Agents (point 6)

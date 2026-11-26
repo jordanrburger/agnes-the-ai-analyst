@@ -11,7 +11,7 @@
   Needs Postgres.
 - **Source notes.** A margin dot beside each sentence opens a card with who said it and when
   (`GET /api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}`); their own words (`their_words`) show only to
-  curators of the item's domain and admins, and the link to the conversation only to people who may open it; a fact
+  Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it; a fact
   added without words (from a Memory Note) still shows who and when. Dots sit in a margin kept on the page's text
   column, so they never cover text at any width. The
   page's sentences come from `GET /api/brain-pages/pages/{artifact_id}/sentences?revision=`. Opening a card is audited as `memory.evidence_opened`.
@@ -19,7 +19,7 @@
   off, it opens Brain as before. Global search shows a "Brain" group.
 - **Comments are decided by Agnes.** Any comment on a Brain Space or Brain Page goes through one classifier
   (purpose `brain_pages_comment`): a correction of one or more items, new knowledge, a request to reorganise, or
-  nothing. Agnes answers once in the thread. Curators and admins get the open suggestions on a page they may decide
+  nothing. Agnes answers once in the thread. Domain Owners and admins get the open suggestions on a page they may decide
   (`GET /api/brain-pages/pages/{artifact_id}/suggestions`) and accept or reject each beside the page; organisation
   hits of `knowledge_search` carry `page_url`.
 - **Check by a stronger model, on demand.** The `brain-pages-audit` job (not scheduled; run it with
@@ -40,5 +40,5 @@
   Brain's pages by the people who receive that memory domain (admins read only), and agents read with the caller's
   rights within the agent's memory-domain scope. Any change to a domain's grants closes its pages, and the Company
   pages that show its facts, in the same request until the next sync reopens them for the new reach. Earlier versions of a page stay readable only while every fact on
-  them is still active and in that Brain; otherwise only curators and admins, wherever a version can be read.
+  them is still active and in that Brain; otherwise only Domain Owners and admins, wherever a version can be read.
 - **Preview pictures are not made for Brain pages.**

@@ -2602,7 +2602,7 @@ Company pages whose current version shows a fact of that domain, in the same
 request (the share generation is bumped) until the queued sync reopens them. An
 earlier version of a Brain page is readable by a reader only while every fact on it
 is still active and still in that Brain, or replaced by an active successor that is;
-otherwise only curators and admins read it, on every route that serves a version
+otherwise only Domain Owners and admins read it, on every route that serves a version
 (`?version=`, `?revision=`, embed codes, the reader host). See `corporate-memory-v2.md#brain-pages`.
 
 `owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
