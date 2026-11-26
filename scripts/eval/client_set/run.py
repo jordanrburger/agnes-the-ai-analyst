@@ -27,6 +27,10 @@ def _retryable(row: dict[str, Any]) -> str | None:
         return "instance is restarting"
     if "-> 429" in error and "concurrency_cap" in error:
         return "caller has too many running conversations"
+    if "-> 502" in error and '"rate_limited"' in error:
+        return "caller is sending messages too quickly"
+    if "-> 502" in error and "concurrent E2B sandboxes" in error:
+        return "instance has no free sandbox"
     return None
 
 
