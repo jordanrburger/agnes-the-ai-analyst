@@ -21775,7 +21775,8 @@ def register_foundation_tools(
                                    anyone the artifact's own grants admit. Keys:
                                    ``copy_link``, ``comment``, ``present``,
                                    ``versions``, ``markdown``, ``xlsx``,
-                                   ``chat``, ``copy_for_ai``, ``about``.
+                                   ``nearby``, ``chat``, ``copy_for_ai``,
+                                   ``about``.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
             live_cursors:         Signed-in readers see each other's cursor and name
                                    (default on). Only while the instance switch

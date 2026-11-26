@@ -2174,6 +2174,7 @@ def _menu_tail(
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
     context_query = pages.space_context_query(space_parent) if space_parent else {}
+    nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
     if manage_url:
         manage_query = {**context_query, **({"page": str(page["id"])} if page is not None else {})}
         if number is not None and not head:
@@ -2214,6 +2215,7 @@ def _menu_tail(
         hidden=hidden,
         manage_url=manage_url,
         sharing_url=sharing_url,
+        nearby_url=nearby_url,
         edit_url=edit_url,
         edit_label=edit_label,
         brand=get_instance_brand_short(),
@@ -2237,6 +2239,24 @@ def _menu_tail(
         else None,
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _nearby_url(ctx: ReaderContext, page: dict | None, context_query: dict) -> str | None:
+    from app.artifacts.access import at_least, effective_level
+    from app.switches import switch_value
+
+    if page is not None or ctx.actor is None or ctx.read_only or ctx.user is None:
+        return None
+    if not switch_value("better_search"):
+        return None
+    pub = ctx.artifact
+    if not at_least(effective_level(ctx.user, pub), "read"):
+        return None
+    origin = main_origin()
+    if not origin:
+        return None
+    query = urlencode({**context_query, "view": "connections"})
+    return f"{origin}/artifacts/{quote(str(pub['id']), safe='')}?{query}#pd-nearby"
 
 
 def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:

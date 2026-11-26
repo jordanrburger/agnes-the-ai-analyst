@@ -30,6 +30,14 @@ artifact; the Knowledge map and the list update right away. When nothing is
 close enough, or the artifact is not indexed yet, the list says why. The
 section is not shown where nearby artifacts are turned off.
 
+## From the document menu
+
+While you read a document, signed in and with access to the artifact's page,
+choose **Nearby artifacts** in the document's menu (the round button with
+three lines). It opens the artifact's page in the same tab with **Nearby
+artifacts** already unfolded. The row is not on a page of the artifact, and
+the author can hide it under *Menu shortcuts*.
+
 ## Ask for nearby artifacts
 
 In a terminal:

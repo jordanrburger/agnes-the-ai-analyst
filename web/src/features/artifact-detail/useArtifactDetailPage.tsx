@@ -347,7 +347,9 @@ export function useArtifactDetailPage(
   const [personalOpen, setPersonalOpen] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({})
   const nearbyEnabled = useMemo(nearbyOn, [])
-  const nearbyOpen = sectionOpen[NEARBY_SECTION] === true
+  const locationHash = useRouterState({ select: (state) => state.location.hash })
+  const nearbyOpen =
+    retainedSectionOpen(sectionOpen, NEARBY_SECTION, window.location.hash.slice(1)) === true
   const nearby = useQuery({
     queryKey: KEYS.nearby(artifactId),
     queryFn: () => client.nearby(artifactId, NEARBY_LIMIT),
@@ -355,7 +357,6 @@ export function useArtifactDetailPage(
     retry: (count, error) => !isNearbyOff(error) && count < 1,
   })
   const nearbyShown = nearbyEnabled && !isNearbyOff(nearby.error)
-  const locationHash = useRouterState({ select: (state) => state.location.hash })
   const openSection = (anchor: string) => {
     setSectionOpen((current) => ({ ...current, [sectionContainer(anchor)]: true }))
     void navigate({
