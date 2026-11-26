@@ -220,11 +220,12 @@ def test_conflict_answers_combine_into_one_tally(lab):
     assert context.endswith("A (1): Cara\nB (2): Ben, Anna")
 
 
-def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statement(lab, tmp_path):
+def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statement(lab, tmp_path, monkeypatch):
     from app import instance_config
     from src.company_decisions import offers
     from src.repositories import improvement_proposals_repo
 
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
     (tmp_path / "state").mkdir(exist_ok=True)
     (tmp_path / "state" / "instance.yaml").write_text("company_decisions:\n  enabled: true\n")
     instance_config.reset_cache()

@@ -519,9 +519,8 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
             requests = decision_requests_repo()
             try:
                 requests.vote(str(conflict["id"]), str(user["id"]), "web")
-                context = _with_tally(
-                    str(conflict.get("context") or ""), str(conflict["id"]), item.key, user, chosen.label
-                )
+                base = _with_full_wording(str(conflict.get("context") or ""), item)
+                context = _with_tally(base, str(conflict["id"]), item.key, user, chosen.label)
                 requests.update_text(str(conflict["id"]), {"context": context[:CONTEXT_MAX]})
             except RequestStateError:
                 logger.warning("decision-offer: answer on %s not recorded", conflict["id"], exc_info=True)
@@ -530,11 +529,7 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
     from src.repositories import decision_requests_repo
     from src.repositories.decision_requests_pg import CONTEXT_MAX, RequestStateError
 
-    context = "Raised from decision cards in conversations with Agnes."
-    for reading in item.readings:
-        if len(reading.statement) > READING_MAX:
-            context += f"\n\nFull wording of {reading.label}: {reading.statement}"
-    context = context[:FULL_WORDING_MAX]
+    context = _with_full_wording("Raised from decision cards in conversations with Agnes.", item)
     if note:
         context += f" {_person_name(user)}'s note: “{note}”"
     filed = _file_request(user, item, context=context, origin=ORIGIN_PERSON)
@@ -548,6 +543,15 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
 
 TALLY = "\n\nAnswers in conversations with Agnes:"
 TALLY_NAMES = 8
+
+
+def _with_full_wording(context: str, item: OpenItem) -> str:
+    head, tally, rest = context.partition(TALLY)
+    for reading in item.readings:
+        block = f"\n\nFull wording of {reading.label}: {reading.statement}"
+        if len(reading.statement) > READING_MAX and block not in head:
+            head += block
+    return head[:FULL_WORDING_MAX] + tally + rest
 
 
 def _with_tally(context: str, request_id: str, item_key: str, user: Mapping[str, Any], label: str) -> str:
