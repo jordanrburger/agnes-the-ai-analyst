@@ -115,9 +115,10 @@ describe('NearbySection', () => {
       return json({ id: 'b2' })
     })
     mount()
-    expect(await screen.findByText('Covers 62%')).toBeTruthy()
     expect(
-      screen.getByText('Strongest match: “Root cause” and “Downstream write pressure”'),
+      await screen.findByText(
+        'Covers 62% · Strongest match: “Root cause” and “Downstream write pressure”',
+      ),
     ).toBeTruthy()
     await waitFor(() =>
       expect(
@@ -153,6 +154,46 @@ describe('NearbySection', () => {
       screen.getByText('Strongest match: “Risks” and “Capacity” · Shared terms: backfill'),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Add to related' })).toBeNull()
+  })
+
+  it('shows an identical heading once in the strongest match', async () => {
+    handlers.set('GET /api/artifacts/a1/nearby', () =>
+      json(
+        nearbyBody([
+          result({
+            explanation: {
+              coverage_pct: 50,
+              top_pair: { source_heading: 'External Message', heading: ' external message ' },
+              shared_terms: [],
+              sentence: 'Covers 50% of this document.',
+            },
+          }),
+        ]),
+      ),
+    )
+    mount(false)
+    expect(await screen.findByText('Covers 50%')).toBeTruthy()
+    expect(screen.getByText('Strongest match: “external message”')).toBeTruthy()
+  })
+
+  it('names no strongest match when the top pair has no headings', async () => {
+    handlers.set('GET /api/artifacts/a1/nearby', () =>
+      json(
+        nearbyBody([
+          result({
+            explanation: {
+              coverage_pct: 40,
+              top_pair: { source_heading: '', heading: ' ' },
+              shared_terms: [],
+              sentence: 'Covers 40% of this document.',
+            },
+          }),
+        ]),
+      ),
+    )
+    mount(false)
+    expect(await screen.findByText('Covers 40%')).toBeTruthy()
+    expect(screen.queryByText(/Strongest match/)).toBeNull()
   })
 
   it('says why when the index is not ready or nothing is close', async () => {

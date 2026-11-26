@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unicodedata
 
-from src.artifacts.nearby_common_terms import COMMON_TERM_SHARE, common_terms_of, sampled_rows
-from src.artifacts.nearby_explanation import excluded_words, explanation, shared_terms, term_counts
+from src.artifacts.nearby_common_terms import COMMON_TERM_SHARE, common_terms_of, common_terms_of_rows, sampled_rows
+from src.artifacts.nearby_explanation import excluded_words, explanation, sentence, shared_terms, term_counts
 
 SOURCE = (
     "The warehouse backfill raised consumer lag for two hours. Consumer lag stayed high while the "
@@ -181,3 +181,63 @@ def test_shared_terms_come_from_every_contributing_pair_not_only_the_pairs_shown
 
     shown_only = Scored(score=0.7, matched=4, pairs=matches[:3], contributors=tuple(targets[:3]))
     assert explain(shown_only, sources, rows, section_level=False)["shared_terms"] == []
+
+
+def _word(n: int) -> str:
+    return "".join(chr(97 + int(d)) for d in str(n))
+
+
+def _footer_rows(line: str, carrying: int, artifacts: int = 100, per_artifact: int = 10, repeats: int = 1):
+    rows = []
+    for a in range(artifacts):
+        for n in range(per_artifact):
+            body = f"alpha{_word(a)} beta{_word(n)} gamma{_word(a)}{_word(n)}"
+            if a < carrying and n < repeats:
+                body += "\n" + line.format(w=_word(a))
+            rows.append((f"art{a}", body))
+    return rows
+
+
+def test_a_footer_line_in_many_artifacts_makes_its_terms_common():
+    common = common_terms_of_rows(_footer_rows("Migrated from Confluence.", 30))
+    assert {"confluence", "migrated"} <= common
+
+
+def test_a_minority_topic_inside_different_sentences_is_not_common():
+    common = common_terms_of_rows(_footer_rows("Notes on vector indexing for {w} teams.", 12))
+    assert not {"vector", "indexing"} & common
+
+
+def test_a_boilerplate_line_in_only_four_artifacts_is_not_common():
+    assert "confluence" not in common_terms_of_rows(_footer_rows("Migrated from Confluence.", 4))
+
+
+def test_a_line_repeated_in_many_sections_of_one_artifact_counts_once():
+    assert "confluence" not in common_terms_of_rows(_footer_rows("Migrated from Confluence.", 5, repeats=10))
+
+
+def test_a_single_term_line_is_not_boilerplate():
+    assert "kafka" not in common_terms_of_rows(_footer_rows("Kafka", 6))
+
+
+def test_boilerplate_terms_keep_the_tokenizer_form_of_the_original_line():
+    assert "sharepoint2019" in common_terms_of_rows(_footer_rows("Migrated from SharePoint2019.", 30))
+
+
+def test_a_repeated_single_word_line_is_not_boilerplate():
+    assert "kafka" not in common_terms_of_rows(_footer_rows("Kafka Kafka", 6))
+
+
+def test_boilerplate_terms_are_the_union_over_every_original_line_of_a_key():
+    rows = [
+        (artifact, body.replace("2019", "2016") if int(artifact[3:]) < 6 else body)
+        for artifact, body in _footer_rows("Migrated from SharePoint2019.", 12)
+    ]
+    assert {"sharepoint2016", "sharepoint2019"} <= common_terms_of_rows(rows)
+
+
+def test_the_sentence_shows_an_identical_heading_once():
+    same = {"source_heading": " External Message ", "heading": "external message"}
+    assert sentence(40, same, [], False) == 'Covers 40% of this document; strongest match: "external message".'
+    other = {"source_heading": "Risks", "heading": "Capacity"}
+    assert 'strongest match: "Risks" and "Capacity"' in sentence(40, other, [], False)

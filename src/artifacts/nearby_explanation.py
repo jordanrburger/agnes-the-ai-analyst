@@ -130,7 +130,11 @@ def coverage_pct(score: float) -> int:
 def sentence(coverage: int, top_pair: dict[str, str] | None, terms: Sequence[str], section_level: bool) -> str:
     parts = [f"Matches this section at {coverage}%" if section_level else f"Covers {coverage}% of this document"]
     if top_pair is not None and top_pair["source_heading"] and top_pair["heading"]:
-        parts.append(f'strongest match: "{top_pair["source_heading"]}" and "{top_pair["heading"]}"')
+        source_heading, heading = top_pair["source_heading"], top_pair["heading"]
+        if source_heading.strip().casefold() == heading.strip().casefold():
+            parts.append(f'strongest match: "{heading}"')
+        else:
+            parts.append(f'strongest match: "{source_heading}" and "{heading}"')
     if terms:
         parts.append("shared terms: " + ", ".join(terms))
     return "; ".join(parts) + "."

@@ -54,6 +54,9 @@ A few things on the new-chat page are worth knowing:
   {{ brand }}** on an artifact open its one conversation here, with the
   document docked beside it (**Show beside chat** brings it back, or shows
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Where Nearby artifacts is turned on, its **Nearby artifacts** tab lists
+  other artifacts that cover a similar topic; see
+  [Find nearby artifacts](/documentation/artifact-nearby).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
   starts over. It says what it is about ("Discussing: …") and, while it is

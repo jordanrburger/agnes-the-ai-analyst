@@ -58,7 +58,11 @@ function NearbyRow({
   const context = item.page_title?.trim()
     ? `Page of ${item.title.trim() || 'Untitled artifact'}`
     : ''
-  const sub = [context, explanationText(explained)].filter(Boolean).join(' · ')
+  const addable = add !== undefined && !item.already_linked
+  const coverage = coverageText(explained)
+  const sub = [context, addable ? coverage : '', explanationText(explained)]
+    .filter(Boolean)
+    .join(' · ')
   const adding = add?.adding === item.artifact_id
   return (
     <li className="tw:flex tw:flex-col tw:gap-1">
@@ -69,9 +73,9 @@ function NearbyRow({
         title={title}
         sub={sub || undefined}
         note={item.already_linked ? 'Related' : undefined}
-        meta={coverageText(explained)}
+        meta={addable ? undefined : coverage}
         action={
-          add && !item.already_linked ? (
+          add && addable ? (
             <Button
               variant="invisible"
               size="small"

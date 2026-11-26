@@ -1665,6 +1665,8 @@ export const ChatPage = ({
               dock={dock}
               open={sidePane.isOpen('artifact')}
               onHide={discuss.hideDock}
+              api={api}
+              nearbyOn={readBootstrap().switches?.better_search === true}
             />
             {chatId && lookNext && !panelInParent && (
               <ConversationFilesPanel

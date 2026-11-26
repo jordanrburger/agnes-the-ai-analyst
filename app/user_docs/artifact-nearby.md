@@ -51,6 +51,32 @@ say "is there already a write-up on this?". You can narrow the comparison:
 - `--limit 5` shows at most five results (up to 25).
 - `--json` prints the full answer for a script.
 
+## Beside an artifact in the chat
+
+When an artifact is docked beside a conversation (**Ask {{ brand }}**,
+**Discuss in {{ brand }}** or **Show beside chat**), the panel has two tabs:
+**Document** and **Nearby artifacts**. Open **Nearby artifacts** to compare the
+docked artifact with every other artifact you can open; nothing is compared
+until you open the tab. The panel always compares the whole artifact, its main
+document and its pages together, because it shows only the main document. You
+see at most five results. Each shows:
+
+- the title, which opens the other artifact on its reader in a new tab, on
+  the matched page when the match is on a page;
+- how much of your artifact it covers;
+- the strongest match, your heading first and then theirs, and the words both
+  texts share;
+- **Related** when the two are already joined by a link or a related link;
+- **Why it matches**, which lists the matched sections with the start of their
+  text.
+
+There is no "similar to this section" action on a heading of the document
+itself: the document runs in a sealed frame that {{ brand }} does not add
+controls to. To compare one section, use `agnes artifact nearby` with
+`--heading` (below) or ask an agent.
+
+The tab is there only where Nearby artifacts is turned on.
+
 ## Reading the results
 
 Each result shows a score from 0 to 1: how much of your artifact the other

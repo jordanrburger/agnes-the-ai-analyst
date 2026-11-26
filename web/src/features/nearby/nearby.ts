@@ -74,9 +74,13 @@ export function explain(item: NearbyResult): Explained {
 export const coverageText = ({ coverage }: Explained): string =>
   `Covers ${formatPercent(coverage / 100)}`
 
-export function explanationText({ source, target, terms }: Explained): string {
+export function explanationText(explained: Explained): string {
+  const source = explained.source.trim()
+  const target = explained.target.trim()
+  const terms = explained.terms.map((term) => term.trim()).filter(Boolean)
   const parts: string[] = []
-  if (source && target) parts.push(`Strongest match: “${source}” and “${target}”`)
+  if (source && target && source.toLowerCase() !== target.toLowerCase())
+    parts.push(`Strongest match: “${source}” and “${target}”`)
   else if (target) parts.push(`Strongest match: “${target}”`)
   if (terms.length > 0) parts.push(`Shared terms: ${terms.join(', ')}`)
   return parts.join(' · ')

@@ -8197,6 +8197,24 @@ transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). 
   why. **Restore** on that row is all or nothing: it goes through only when
   the dock shows the same artifact version and has nothing staged; otherwise
   the row stays and says what to do.
+- **Nearby artifacts.** While `better_search` is on (`switches.better_search` in the
+  bootstrap) the dock has two tabs, **Document** and **Nearby artifacts**
+  (`web/src/features/chat/NearbyArtifacts.tsx` and `nearby.ts`, rendering the shared
+  `web/src/features/nearby/NearbyResults.tsx`). The Nearby tab is the trusted main-origin
+  chrome, never the framed document: on first open it resolves the docked ref
+  (`GET /api/artifacts/by-share/{share_id}`, else the ref is the id), calls
+  `GET /api/artifacts/{id}/nearby?limit=5` with the reader's own app session, and reads
+  each result's reader URL from `GET /api/artifacts/{id}`; the frame gets no new message
+  or path to the API. The dock frames the home document only (there is no Page embed),
+  so the comparison is always the whole artifact. A result links to its reader URL, plus
+  `/pages/{page_id}` for a Page target, never a heading anchor (duplicate headings would
+  land on the wrong section); without a reader URL it links to `/artifacts/{id}`.
+  `index.status` other than `ok` shows `index.reason`; `ok` with no results shows the
+  empty reason; `404 better_search_disabled` removes the tab. While the Nearby tab is
+  shown the frame stays mounted but drives nothing: the embed player listener is off and
+  `useArtifactDock` ignores selection and `open-numbers` messages. There is no "similar
+  to this section" action at a heading in the reader, because headings exist only inside
+  the sandboxed author document and adding one would mean changing what runs there.
 - **Layout.** The dock is fixed to the right edge. From 1100 px wide it sets
   `--chat-side-panel-w`, so the thread header, transcript, scroll bands and
   composer (absolutely positioned in a live thread) end where the dock

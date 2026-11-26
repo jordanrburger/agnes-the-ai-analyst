@@ -3,7 +3,9 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import re
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -17,10 +19,15 @@ log = logging.getLogger(__name__)
 COMMON_TERM_SHARE = 0.10
 SAMPLE_SECTIONS = 3000
 MIN_SAMPLE_SECTIONS = 50
+BOILERPLATE_MIN_ARTIFACTS = 5
+BOILERPLATE_SHARE = 0.05
+LINE_MIN_CHARS = 3
+LINE_MAX_CHARS = 120
+LINE_MIN_TERMS = 2
 REFRESH_SECONDS = 6 * 3600
 RETRY_SECONDS = 600
 SAMPLE_TIMEOUT_MS = 30000
-
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _LOCK = threading.Lock()
 _CACHE: dict[tuple[str, str], tuple[frozenset[str], float]] = {}
 _RUNNING: set[tuple[str, str]] = set()
@@ -39,15 +46,54 @@ def sample_body(row: Mapping[str, Any]) -> str:
 def common_terms_of(
     bodies: Iterable[str], share: float = COMMON_TERM_SHARE, min_sample: int = MIN_SAMPLE_SECTIONS
 ) -> frozenset[str]:
+    return common_terms_of_rows(((None, body) for body in bodies), share, min_sample)
+
+
+def boilerplate_lines(body: str) -> dict[str, frozenset[str]]:
+    lines: dict[str, frozenset[str]] = {}
+    for raw in body.splitlines():
+        pieces = _SENTENCE_END.split(raw) if len(raw) > LINE_MAX_CHARS else [raw]
+        for piece in pieces:
+            folded = unicodedata.normalize("NFC", piece).casefold()
+            kept = "".join(" " if unicodedata.category(c)[0] in "PNSZC" else c for c in folded)
+            line = " ".join(kept.split())
+            if not LINE_MIN_CHARS <= len(line) <= LINE_MAX_CHARS:
+                continue
+            terms = frozenset(term_counts([piece]))
+            if sum(1 for term in terms if " " not in term) >= LINE_MIN_TERMS:
+                lines[line] = lines.get(line, frozenset()) | terms
+    return lines
+
+
+def common_terms_of_rows(
+    rows: Iterable[tuple[str | None, str]],
+    share: float = COMMON_TERM_SHARE,
+    min_sample: int = MIN_SAMPLE_SECTIONS,
+    line_share: float = BOILERPLATE_SHARE,
+    line_min_artifacts: int = BOILERPLATE_MIN_ARTIFACTS,
+) -> frozenset[str]:
     frequency: Counter[str] = Counter()
+    line_artifacts: dict[str, set[str]] = {}
+    line_terms: dict[str, frozenset[str]] = {}
+    artifacts: set[str] = set()
     sampled = 0
-    for body in bodies:
+    for artifact_id, body in rows:
         sampled += 1
         frequency.update(term_counts([body]).keys())
+        if artifact_id:
+            artifacts.add(artifact_id)
+            for line, terms in boilerplate_lines(body).items():
+                line_artifacts.setdefault(line, set()).add(artifact_id)
+                line_terms[line] = line_terms.get(line, frozenset()) | terms
     if sampled < max(1, int(min_sample)):
         return frozenset()
     floor = share * sampled
-    return frozenset(term for term, count in frequency.items() if count > floor)
+    common = {term for term, count in frequency.items() if count > floor}
+    line_floor = max(int(line_min_artifacts) - 1, line_share * len(artifacts))
+    for line, owners in line_artifacts.items():
+        if len(owners) > line_floor:
+            common.update(line_terms[line])
+    return frozenset(common)
 
 
 def reset() -> None:
@@ -97,7 +143,7 @@ def _refresh(sections: Any, key: tuple[str, str]) -> None:
                 previous = _CACHE.get(key, (frozenset(), 0.0))[0]
                 _CACHE[key] = (previous, time.monotonic() + RETRY_SECONDS)
                 return
-        terms = common_terms_of(sample_body(row) for row in rows)
+        terms = common_terms_of_rows((row.get("artifact_id"), sample_body(row)) for row in rows)
         with _LOCK:
             _CACHE[key] = (terms, time.monotonic() + REFRESH_SECONDS)
     except Exception:
