@@ -38,6 +38,25 @@ three lines). It opens the artifact's page in the same tab with **Nearby
 artifacts** already unfolded. The row is not on a page of the artifact, and
 the author can hide it under *Menu shortcuts*.
 
+## From a selected passage
+
+While you read a document's main page, signed in and with access to the
+artifact, select a passage and choose **Similar sections** next to the
+selection. A small window lists up to five other artifacts with a section
+close to the section your passage is in: the artifact's title, which opens it
+in the same tab, the matching heading and the start of its text. Each artifact
+appears once, with its closest section. The window says which of your sections
+was compared; when your selection runs into later sections, the comparison
+starts from the one where it begins.
+
+The button is offered only on the current version of the document; an older
+version has no current index to compare with. When the passage is in more than one section, or under a heading
+another section also has, select a longer or different passage. When the
+document is not indexed yet, or nothing is close enough, the window says why.
+Only artifacts you can open are listed. The button is not on a page of the
+artifact, not shown while viewing as another person, and is hidden together
+with **Nearby artifacts** when the author hides that shortcut.
+
 ## Ask for nearby artifacts
 
 In a terminal:

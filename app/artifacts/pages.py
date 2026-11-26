@@ -1145,6 +1145,7 @@ def reader_menu_script_tag(
     open_comments: int | None = None,
     xlsx: bool = False,
     share_url: str | None = None,
+    similar_token: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1286,6 +1287,8 @@ def reader_menu_script_tag(
     if open_comments is not None:
         count = str(int(open_comments))
         attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
+    if similar_token:
+        attrs += f' data-similar-token="{html.escape(similar_token, quote=True)}"'
     return attrs + "></script>"
 
 

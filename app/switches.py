@@ -4580,7 +4580,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
             "Also ranks by meaning over heading sections, with the embedding model under search.embeddings or, when none is set, "
-            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
+            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts and the reader's Similar sections for a selected passage."
         ),
     ),
     Switch(
