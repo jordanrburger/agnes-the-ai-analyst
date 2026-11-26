@@ -45,7 +45,9 @@ function filePlaceholder(deps: StepDeps, collectionId: string): string {
 
 export interface SampleEdits {
   dirty: boolean
+  version: number
   onDirtyChange: (dirty: boolean) => void
+  onReplaced: () => void
 }
 
 function replaceConfirm(deps: StepDeps, collectionId: string, unsaved: boolean) {
@@ -108,6 +110,7 @@ export function sampleSections(
         await deps.write(() => ({
           suggest_sample: { collection_id: collection, size: SUGGESTED_DOCUMENTS },
         }))
+        edits.onReplaced()
       },
     },
     {
@@ -116,6 +119,7 @@ export function sampleSections(
       description: `Five to ten documents that differ from each other work best. Remove or add rows, then save. The proposal reads the first ${PROPOSAL_DOCUMENTS}.`,
       body: (onDirtyChange) => (
         <EditableRows<SampleRow>
+          key={edits.version}
           label="Document sample"
           rows={rows}
           rowKey={(row) => row.key}

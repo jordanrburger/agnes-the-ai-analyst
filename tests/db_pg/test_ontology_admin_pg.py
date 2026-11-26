@@ -326,10 +326,18 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     base = "/api/admin/ontology"
     proposal = client.post(f"{base}/drafts/{draft}/propose", json={"collection_id": collection}, headers=headers)
     preview = client.post(f"{base}/dry-run", json={"collection_id": collection, "file_id": file_id}, headers=headers)
-    assert proposal.status_code == preview.status_code == 404
-    assert proposal.json() == preview.json() == {"detail": "collection_not_found"}
+    sample = client.put(
+        f"{base}/drafts/{draft}", json={"suggest_sample": {"collection_id": collection}}, headers=headers
+    )
+    assert proposal.status_code == preview.status_code == sample.status_code == 404
+    assert proposal.json() == preview.json() == sample.json() == {"detail": "collection_not_found"}
+    quoted = {
+        "service": {"builder_example": {"quote": "protected text", "collection_id": collection, "file_id": file_id}}
+    }
+    stored = client.put(f"{base}/drafts/{draft}", json={"node_types": quoted}, headers=headers).json()
+    assert stored["node_types"] == {"service": {}}
     current = client.get(f"{base}/drafts/{draft}", headers=headers).json()
-    assert not current["document_sample"] and not current["node_types"]
+    assert not current["document_sample"]
 
 
 def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_document_quote(

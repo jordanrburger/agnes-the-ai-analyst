@@ -124,7 +124,7 @@ function TypeDialog({
       return
     }
     if (next !== name && Object.hasOwn(defs, next)) {
-      setNameError(`There is already a ${KIND_WORD[kind]} called "${next}". Use Merge instead.`)
+      setNameError(`Another ${KIND_WORD[kind]} is already called "${next}". Use Merge instead.`)
       return
     }
     setBusy(true)

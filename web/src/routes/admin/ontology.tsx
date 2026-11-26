@@ -66,6 +66,7 @@ function AdminOntologyRoute() {
   const [published, setPublished] = useState<string | null>(null)
   const [nameEdit, setNameEdit] = useState<string | null>(null)
   const [sampleDirty, setSampleDirty] = useState(false)
+  const [sampleVersion, setSampleVersion] = useState(0)
   const [seenStep, setSeenStep] = useState(step)
   if (seenStep !== step) {
     setSeenStep(step)
@@ -140,7 +141,12 @@ function AdminOntologyRoute() {
     const current = {
       goal: () => goalSections(deps),
       sample: () =>
-        sampleSections(deps, rows, { dirty: sampleDirty, onDirtyChange: setSampleDirty }),
+        sampleSections(deps, rows, {
+          dirty: sampleDirty,
+          version: sampleVersion,
+          onDirtyChange: setSampleDirty,
+          onReplaced: () => setSampleVersion((version) => version + 1),
+        }),
       proposal: () => proposalSections(deps),
       review: () => reviewSections(deps),
       test: () => testSections(deps),
