@@ -163,5 +163,5 @@ def test_repeat_revoke_keeps_the_first_revocation_time_and_audits_once(seeded_ap
 
     assert access_token_repo().get_by_id(token_id)["revoked_at"] == first
     assert access_token_repo().revoke(token_id) is False
-    rows, _ = audit_repo().query(action="token.admin_revoke", resource=f"token:{token_id}")
-    assert len(rows) == 1
+    rows, _ = audit_repo().query(action="token.admin_revoke")
+    assert [r["resource"] for r in rows] == [f"token:{token_id}"]
