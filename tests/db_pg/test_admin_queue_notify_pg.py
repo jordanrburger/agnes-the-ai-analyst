@@ -22,6 +22,7 @@ _HREFS = {
     "semantic_reports": "/admin/semantic-layer?tab=feedback",
     "certification_requests": "/metric-catalog/requests",
     "data_requests": "/admin/improvement/data-requests",
+    "orphaned_agents": "/admin/directory?tab=review",
 }
 
 
@@ -1017,3 +1018,23 @@ def test_open_questions_count_every_undecided_or_reopened_question_past_the_list
     ask(next(q.subject for q in decided if q.status != "open"), "t-new")
     assert count_open_questions() == 2
     assert count_open_questions() == len(list_open_questions(include_decided=False, limit=50))
+
+
+@pytest.mark.parametrize(
+    "setup,expected",
+    [
+        ("UPDATE agents SET deleted_at = now() WHERE id = :id", "Deleted"),
+        ("UPDATE agents SET status = 'scratch' WHERE id = :id", "Not an agent anyone built"),
+        ("UPDATE users SET deactivated_at = NULL WHERE id = 'orphan_owner'", "Has an active owner again"),
+    ],
+)
+def test_an_orphaned_agent_closes_with_why_it_left_the_list(env, setup, expected):
+    env.sql("INSERT INTO users (id, email, deactivated_at) VALUES ('orphan_owner', 'gone@test.com', now())")
+    env.sql(
+        "INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('orphan1', 'orphan_owner', 'Orphan', 'orphan1')"
+    )
+    env.run()
+    assert env.item_row(env.admins[0], "orphaned_agents", "orphan1")["resolved_at"] is None
+    env.sql(setup, id="orphan1")
+    env.run()
+    assert {env.item_row(a, "orphaned_agents", "orphan1")["resolution"] for a in env.admins} == {expected}
