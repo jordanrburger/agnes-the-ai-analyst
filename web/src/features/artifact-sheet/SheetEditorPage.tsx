@@ -115,7 +115,9 @@ export function SheetEditorPage({
       <StateView
         state={missing ? 'not_found' : 'failed'}
         message={
-          missing ? 'This artifact does not exist, or you cannot see it.' : humanError(record.error)
+          missing
+            ? 'This artifact does not exist, or you cannot see it. A link copied from a chat or an editor may have lost a trailing _ or -.'
+            : humanError(record.error)
         }
         action={
           missing ? (

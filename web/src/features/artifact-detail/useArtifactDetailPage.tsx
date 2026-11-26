@@ -525,7 +525,8 @@ export function useArtifactDetailPage(
   return {
     query: page,
     loading: 'Loading artifact',
-    notFound: 'This artifact does not exist, or you cannot open it.',
+    notFound:
+      'This artifact does not exist, or you cannot open it. A link copied from a chat or an editor may have lost a trailing _ or -.',
     failed: (
       <StateView
         state="failed"

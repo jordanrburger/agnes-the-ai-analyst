@@ -730,7 +730,8 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "Nothing to read here",
         (
             "This link doesn’t open anything for you. It may have been deleted or moved "
-            "to the trash, or it isn’t shared with you."
+            "to the trash, or it isn’t shared with you. A link copied from a chat or an "
+            "editor may have lost a trailing _ or -."
         ),
     ),
     403: (

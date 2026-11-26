@@ -389,6 +389,7 @@ def _text(value: Any) -> str:
 
 
 _ERROR_BODY_LIMIT = TOOL_ERROR_LIMIT
+_CUT_LINK_HINT = "A link copied from a chat or an editor may have lost a trailing _ or -."
 
 
 def _message_error(detail: dict, message: str) -> str:
@@ -444,7 +445,7 @@ def _with_share_markdown(row: Any) -> Any:
     return with_share_markdown(row)
 
 
-def _raise_for_status_with_detail(r: httpx.Response) -> None:
+def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True) -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
     A bare ``raise_for_status()`` surfaces only ``Client error '400 Bad
@@ -477,6 +478,13 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         body = detail
     else:
         body = json.dumps(detail, ensure_ascii=False)
+    if (
+        cut_link_hint
+        and r.status_code == 404
+        and isinstance(detail, dict)
+        and detail.get("error") == "artifact_not_found"
+    ):
+        body = f"{body.rstrip('.')}. {_CUT_LINK_HINT}"
     suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
     raise httpx.HTTPStatusError(
         f"{r.status_code} {r.reason_phrase}{suffix}",
@@ -17440,7 +17448,7 @@ def register_foundation_tools(
             return found
         if kind == "share":
             _raise_for_status_with_detail(r)
-            raise ValueError(f"no artifact you can read behind {ref}")
+            raise ValueError(f"no artifact you can read behind {ref}. {_CUT_LINK_HINT}")
         return token
 
     async def _by_link_words(ref: str, words: str) -> dict:
@@ -17453,7 +17461,7 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/artifacts/by-code/{_path_segment(words)}", headers=headers_fn(), timeout=30
             )
-        _raise_for_status_with_detail(r)
+        _raise_for_status_with_detail(r, cut_link_hint=False)
         body = r.json()
         return body if isinstance(body, dict) else {}
 
