@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/errors'
 import type { DataAppDeployment } from './types'
 
 type StartClient = {
@@ -21,13 +22,28 @@ export function lastWorkingSha(
   return worked[0]?.sha ?? null
 }
 
+async function historyOrEmpty(
+  client: StartClient,
+  slug: string,
+): Promise<readonly DataAppDeployment[]> {
+  try {
+    return (await client.deployments(slug)).deployments
+  } catch (failure) {
+    if (
+      failure instanceof ApiError &&
+      (failure.status === 501 || failure.code === 'requires_postgres_backend')
+    )
+      return []
+    throw failure
+  }
+}
+
 export async function startLastWorking(
   client: StartClient,
   slug: string,
   deployedSha: string | null | undefined,
 ): Promise<unknown> {
-  const { deployments } = await client.deployments(slug)
-  const sha = lastWorkingSha(deployments, deployedSha)
+  const sha = lastWorkingSha(await historyOrEmpty(client, slug), deployedSha)
   if (!sha) throw new Error(NO_WORKING_VERSION)
   return client.start(slug, sha)
 }

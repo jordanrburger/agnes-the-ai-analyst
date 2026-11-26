@@ -35,8 +35,6 @@ export function appDetailsHref(app: Pick<DataAppRow, 'slug'>): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
 }
 
-// The in-Agnes view frames a same-origin app only for its owner, so everyone
-// else opens a reachable same-origin app at its own address.
 export function needsStandaloneOpen(
   app: Pick<DataAppRow, 'reachable' | 'url' | 'my_role'> & { trashed_at?: string | null },
 ): boolean {

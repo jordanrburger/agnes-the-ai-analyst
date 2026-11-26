@@ -261,7 +261,6 @@ function DataAppViewRoute() {
       null,
   })
   const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
-  // Data identity and agent access belong to the owner and admins, not collaborators.
   const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
   const start = useMutation({
     mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),

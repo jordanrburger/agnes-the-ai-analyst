@@ -359,7 +359,8 @@ app that was asleep starts first, and the page says so while it opens. A draft, 
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
 tab**. An app that has no address of its own shows inside {{ brand }} only for its
-owner; everyone else opens it at its address in a new tab.
+owner; everyone else opens it at its address in a new tab, when the
+instance is set up to serve apps at its own address.
 
 ## Ask {{ brand }} about an app
 

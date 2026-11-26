@@ -171,7 +171,11 @@ export function AppDetailsPanel({
             )}
             {row.reachable && (
               <Button asChild variant="invisible" size="icon">
-                <Link href={row.url} aria-label={`Open ${row.name}`} title="Open">
+                <Link
+                  href={row.url}
+                  aria-label={openHref ? `Open ${row.name} in a new tab` : `Open ${row.name}`}
+                  title={openHref ? 'Open in a new tab' : 'Open'}
+                >
                   <ExternalLink aria-hidden size={ICON} />
                 </Link>
               </Button>

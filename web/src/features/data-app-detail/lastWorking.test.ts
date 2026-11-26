@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { lastWorkingSha, startLastWorking } from './lastWorking'
+import { ApiError } from '../../api/errors'
 import type { DataAppDeployment } from './types'
 
 function dep(over: Partial<DataAppDeployment>): DataAppDeployment {
@@ -66,6 +67,29 @@ describe('startLastWorking', () => {
       start,
     }
     await expect(startLastWorking(client, 'planner', 'x')).rejects.toThrow(/Deploy the latest/)
+    expect(start).not.toHaveBeenCalled()
+  })
+})
+
+describe('startLastWorking without deploy history', () => {
+  it('restarts the recorded commit when the instance has no deploy history', async () => {
+    const start = vi.fn().mockResolvedValue({})
+    const client = {
+      deployments: vi
+        .fn()
+        .mockRejectedValue(
+          new ApiError('no history', 501, [], undefined, undefined, 'requires_postgres_backend'),
+        ),
+      start,
+    }
+    await startLastWorking(client, 'crm', 'a')
+    expect(start).toHaveBeenCalledWith('crm', 'a')
+  })
+
+  it('does not start on any other history failure', async () => {
+    const start = vi.fn()
+    const client = { deployments: vi.fn().mockRejectedValue(new ApiError('boom', 500)), start }
+    await expect(startLastWorking(client, 'crm', 'a')).rejects.toThrow('boom')
     expect(start).not.toHaveBeenCalled()
   })
 })
