@@ -1228,6 +1228,14 @@ _Avoid_: Decision register, policy library, ADR (a design record in this reposit
 A question the organization has not decided, routed to the Decision Owners who may decide it. People who ask the same question again join it rather than opening another, and an agent may only draft one, which reaches the Decision Owners once the person it works for confirms it; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
+**Open Item**:
+Something the company knowledge has not settled that one person may settle in a conversation: two statements that contradict each other (a Disputed Memory Item and its proposal), a Memory Item that counts a defined term differently from its glossary or metric definition, or a fact that never passed its Memory Check (an unverified or failing Memory Item, or under review approval a waiting Improvement Proposal). An Open Knowledge Question is not one; it has its own offer.
+_Avoid_: Conflict (alone), open decision, unresolved fact
+
+**Decision Card**:
+The card under a finished web chat answer, or the note after Claude's answer in a Claude Code Agnes workspace, that asks a person to settle an Open Item the conversation is about: one button per reading, Not sure, Ask someone and Not me. The server writes it, never the model. Under automatic approval the first answer records a Company Decision in the person's name and a different later answer goes to the area's Memory Curators; under review approval the answer approves or rejects the waiting proposal. Ask someone forwards it to a colleague the person picks.
+_Avoid_: Decision offer (the API's word), conflict prompt, nudge
+
 **Decision Owner**:
 A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it, and, while business-owner routing is on, approve or reject an Improvement Proposal a Domain Owner passed to them when they hold Decision Rights on every one of its domains. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Domain Owner (reviews company memory, does not decide)

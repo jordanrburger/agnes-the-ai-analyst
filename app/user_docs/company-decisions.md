@@ -91,6 +91,35 @@ On [Decision requests](/decisions/requests), **To decide** lists the open reques
 
 When you record a decision, you can list memory notes it contradicts. Each one gets a proposal to retire it in memory review, which the owner of the note's domain approves. A decision never removes a note by itself.
 
+## Settling something in a conversation
+
+When your organization turns decision cards on, Agnes may ask you to settle
+something its knowledge has not settled, right under its answer, when your
+conversation is about it. For example, Agnes may know two ways to count ARR,
+or use a fact nobody has confirmed. The card shows each answer with a button,
+and **Not sure**, **Ask someone** and **Not me**.
+
+- When you decide questions in that area, your answer becomes a company
+  decision in your name, and Agnes follows it for everyone from then on. For a
+  fact, the same holds when you curate that area's knowledge. The card tells
+  you which.
+- Otherwise your answer goes to the people who decide: a decision request for
+  two answers, or a note to the curators for a fact. Agnes tells you what they
+  decide. If someone answers differently after a decision, they are asked to
+  look at it again.
+- You are never asked about something you taught Agnes yourself.
+- **Ask someone** suggests up to three colleagues and says why. Agnes sends
+  your question only when you pick one. They see it under their next answer
+  in Agnes, before anything else Agnes would ask them, and in the chat app they
+  use with Agnes when they linked one. You get a notice when they answer, are
+  not sure, or pass. A question nobody answers closes after two weeks.
+- A card stays in its conversation until you answer it. You get at most one
+  card in a conversation and three a week. **Don't ask me about this** turns
+  cards off for you.
+- In Claude Code, an Agnes workspace shows the same question after Claude's
+  answer, with a link to settle it in Agnes. `agnes open-items` lists what you
+  may settle; `agnes open-items off` turns it off.
+
 ## From the command line
 
 ```bash

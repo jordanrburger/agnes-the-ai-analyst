@@ -124,7 +124,7 @@ from src.models.client_sessions import (
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
-from src.models.company_decisions import CompanyDecision
+from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
@@ -607,6 +607,7 @@ __all__ = [
     "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
+    "DecisionOffer",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",

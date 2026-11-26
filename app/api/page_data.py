@@ -95,6 +95,7 @@ class ChatPageData(BaseModel):
     merge_follow_ups: bool
     quick_choices: bool
     question_offers: bool = False
+    decision_offers: bool = False
     message_max_chars: int
 
 
@@ -221,6 +222,11 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
         "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
+        "decision_offers": bool(
+            switch_value("corporate_memory_v2")
+            and switch_value("company_decisions")
+            and switch_value("memory_decision_offers")
+        ),
         "message_max_chars": chat_message_max_chars(),
     }
 

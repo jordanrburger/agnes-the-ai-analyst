@@ -85,7 +85,7 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "id": new_request_id(),
         "question": _clip(f"Which is right about “{subject}”: corporate memory, or the newer statement?", 500),
-        "question_key": _question_key(proposal["id"]),
+        "question_key": question_key_for(proposal["id"]),
         "context": _context(len(items)),
         "readings": _readings(proposal, items),
         "domain_id": request_domain(domain_sets),
@@ -108,7 +108,7 @@ def _fileable(proposal: dict[str, Any] | None) -> bool:
     )
 
 
-def _question_key(proposal_id: str) -> str:
+def question_key_for(proposal_id: str) -> str:
     from src.repositories import decision_requests_repo
 
     return decision_requests_repo().question_key(f"memory conflict {proposal_id}")
@@ -125,7 +125,7 @@ def file_for_proposal(proposal_id: str) -> dict[str, Any] | None:
         if not get_company_decisions_enabled():
             return None
         requests = decision_requests_repo()
-        already = requests.find_open_for_key(_question_key(proposal_id))
+        already = requests.find_open_for_key(question_key_for(proposal_id))
         if already is not None:
             return already
         proposals = improvement_proposals_repo()

@@ -320,6 +320,7 @@ export const BootstrapSchema = z.object({
   chat_merge_follow_ups: z.boolean().optional(),
   chat_quick_choices: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
+  chat_decision_offers: z.boolean().optional(),
   chat_message_max_chars: z.number().int().positive().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z

@@ -82,6 +82,13 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       }),
     searchKeys: ['v'],
   },
+  decision_offer: {
+    get: (api, p) =>
+      api.GET('/api/decision-offers/{offer_id}', path({ offer_id: p.offer_id ?? '' })),
+  },
+  decision_item: {
+    get: (api) => api.GET('/api/decision-offers'),
+  },
   directory_person: {
     get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
   },

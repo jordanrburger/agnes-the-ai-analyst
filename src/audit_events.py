@@ -3519,6 +3519,61 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person said an open knowledge question offered to them in chat is not for them.",
     ),
+    "decision.offer_requested": AuditEvent(
+        "decision.offer_requested",
+        "mutation",
+        "A person's web chat asked, after a finished turn, whether to offer them a decision card on something the company knowledge has not settled; params say whether one was offered.",
+    ),
+    "decision.offer_opened": AuditEvent(
+        "decision.offer_opened",
+        "mutation",
+        "A person opened a decision card for one open item from a link, Claude Code or their list of open items.",
+    ),
+    "decision.offer_answered": AuditEvent(
+        "decision.offer_answered",
+        "mutation",
+        "A person answered a decision card with one of its readings; params name the reading and the outcome (settled or disagreed).",
+    ),
+    "decision.offer_not_sure": AuditEvent(
+        "decision.offer_not_sure",
+        "mutation",
+        "A person said they do not know the answer to a decision card.",
+    ),
+    "decision.offer_not_me": AuditEvent(
+        "decision.offer_not_me",
+        "mutation",
+        "A person said a decision card is not for them.",
+    ),
+    "decision.offer_forwarded": AuditEvent(
+        "decision.offer_forwarded",
+        "mutation",
+        "A person forwarded a decision card to a colleague they picked; the colleague sees it under their next Agnes chat answer and in the chat app they linked, and the inbox keeps a record.",
+    ),
+    "decision.offers_preference": AuditEvent(
+        "decision.offers_preference",
+        "mutation",
+        "A person turned decision cards on or off for themselves.",
+    ),
+    "decision.offer_shown_claude_code": AuditEvent(
+        "decision.offer_shown_claude_code",
+        "mutation",
+        "The Claude Code hook showed a person a decision card in a session.",
+    ),
+    "decision.open_items_read": AuditEvent(
+        "decision.open_items_read",
+        "read",
+        "A person listed the open items they may settle.",
+    ),
+    "decision.offer_read": AuditEvent(
+        "decision.offer_read",
+        "read",
+        "A person read one of their decision cards, with the company statements and colleague notes it compares.",
+    ),
+    "decision.offer_people_read": AuditEvent(
+        "decision.offer_people_read",
+        "read",
+        "A person read the colleagues who may know the answer to one of their decision cards, with each one's name, title and reason.",
+    ),
     "user.question_offers.update": AuditEvent(
         "user.question_offers.update",
         "mutation",

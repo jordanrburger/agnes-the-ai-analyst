@@ -1494,6 +1494,20 @@ def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
+def _decision_offer_readable(offer_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, decision_offers_repo
+
+    try:
+        row = decision_offers_repo().get(offer_id)
+    except RequiresPostgresBackend:
+        return False
+    return row is not None and row["user_id"] == str(user.get("id"))
+
+
+def _decision_item_shaped(item_id: str, _user: dict[str, Any]) -> bool:
+    return re.fullmatch(r"oi_[0-9a-f]{16}", item_id) is not None
+
+
 def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
     from app.api.agent_schedule_proposals import owned_proposal
     from src.repositories import RequiresPostgresBackend
@@ -1654,6 +1668,8 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_company_decision_readable,
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
+    "decision_offer": EntityLookup(exists=_decision_offer_readable, not_found="offer_not_found"),
+    "decision_item": EntityLookup(exists=_decision_item_shaped, not_found="item_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),

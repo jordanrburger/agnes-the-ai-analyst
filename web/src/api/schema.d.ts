@@ -12655,6 +12655,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/{chat_id}/decision-offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_decision_offer_api_chat__chat_id__decision_offer_get"];
+        put?: never;
+        post: operations["make_decision_offer_api_chat__chat_id__decision_offer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/{chat_id}/question-offer": {
         parameters: {
             query?: never;
@@ -13991,6 +14007,166 @@ export interface paths {
             cookie?: never;
         };
         get: operations["debug_throw_api_debug_throw_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_open_items_api_decision_offers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/claude-code/shown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["shown_in_claude_code_api_decision_offers_claude_code_shown_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["open_item_offer_api_decision_offers_items__item_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stop_offers_api_decision_offers_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/{offer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_offer_api_decision_offers__offer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/{offer_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["answer_offer_api_decision_offers__offer_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/{offer_id}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_offer_api_decision_offers__offer_id__ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/{offer_id}/not-me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["not_me_offer_api_decision_offers__offer_id__not_me_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/{offer_id}/not-sure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["not_sure_offer_api_decision_offers__offer_id__not_sure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-offers/{offer_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["offer_people_api_decision_offers__offer_id__people_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -30236,6 +30412,10 @@ export interface components {
             period: string;
             value: string;
         };
+        AnswerIn: {
+            note?: string | null;
+            reading: string;
+        };
         AnswerOut: {
             reason?: string | null;
             status: "accepted" | "late" | "ignored";
@@ -32350,6 +32530,10 @@ export interface components {
             question: string;
             tried: string;
         };
+        AskIn: {
+            note?: string | null;
+            user_id: string;
+        };
         AskOut: {
             asked_of: string;
             expires_at: string;
@@ -33989,6 +34173,7 @@ export interface components {
         ChatPageData: {
             agent_conversations: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
+            decision_offers: boolean;
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;
             message_max_chars: number;
@@ -34713,7 +34898,7 @@ export interface components {
         };
         CompanyDecisionSourceRef: {
             id: string;
-            type: "open_question" | "decision_request" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
+            type: "open_question" | "decision_request" | "decision_offer" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
         };
         ComposedEditParts: {
             behaviour: components["schemas"]["PartChange"];
@@ -36959,6 +37144,41 @@ export interface components {
             source_thread_ids: string[];
             statement: string;
             title: string;
+        };
+        DecisionOfferEnvelope: {
+            offer?: components["schemas"]["DecisionOfferOut"] | null;
+            sent_to?: components["schemas"]["SentTo"] | null;
+        };
+        DecisionOfferOut: {
+            asked_by?: string | null;
+            binding: boolean;
+            item_id?: string | null;
+            kind: "two_answers" | "rule_vs_definition" | "not_confirmed";
+            note?: string | null;
+            offer_id: string;
+            outcome?: ("settled" | "answered" | "disagreed" | "not_sure" | "asked" | "not_me" | "stopped" | "closed") | null;
+            question: string;
+            reading?: string | null;
+            readings?: components["schemas"]["ReadingOut"][];
+            subject: string;
+            turn_id?: string | null;
+            waits_for_review: boolean;
+        };
+        DecisionOfferRequest: {
+            turn_id: string;
+        };
+        DecisionOffersOut: {
+            answered: number;
+            asked: number;
+            closed: number;
+            disagreed: number;
+            median_hours_to_settled?: number | null;
+            not_me: number;
+            not_sure: number;
+            open: number;
+            settled: number;
+            shown: number;
+            stopped: number;
         };
         DecisionPeopleOut: {
             people: components["schemas"]["DecisionPerson"][];
@@ -40011,7 +40231,7 @@ export interface components {
             skills: boolean;
         };
         HarnessUseOut: {
-            asker?: components["schemas"]["PersonOut"] | null;
+            asker?: components["schemas"]["app__api__collaborative_sessions__PersonOut"] | null;
             created_at: string;
             decision?: string | null;
             id: string;
@@ -40740,7 +40960,7 @@ export interface components {
             drafted_guard_rails?: string | null;
             email?: string | null;
             id: string;
-            invited_by: components["schemas"]["PersonOut"];
+            invited_by: components["schemas"]["app__api__collaborative_sessions__PersonOut"];
             message?: string | null;
             name?: string | null;
             session_id: string;
@@ -44168,7 +44388,7 @@ export interface components {
             drafted_guard_rails?: string | null;
             goal: string;
             id: string;
-            invited_by: components["schemas"]["PersonOut"];
+            invited_by: components["schemas"]["app__api__collaborative_sessions__PersonOut"];
             message?: string | null;
             session_id: string;
             title: string;
@@ -44654,6 +44874,19 @@ export interface components {
             id: string;
             messages_copied: number;
             url: string;
+        };
+        OpenItemOut: {
+            item_id: string;
+            kind: string;
+            question: string;
+            readings: components["schemas"]["ReadingOut"][];
+            settle_path: string;
+            subject: string;
+            terms: string[];
+        };
+        OpenItemsOut: {
+            items: components["schemas"]["OpenItemOut"][];
+            weekly_left: number;
         };
         OpenQuestionAnswerIn: {
             answer: string;
@@ -45705,6 +45938,9 @@ export interface components {
             unit_path?: string[] | null;
             unlisted: boolean;
         };
+        PeopleOut: {
+            people: components["schemas"]["app__api__decision_offers__PersonOut"][];
+        };
         PeopleSearchResponse: {
             data: components["schemas"]["PeopleSearchRow"][];
             directory_empty: boolean;
@@ -45807,11 +46043,6 @@ export interface components {
             unit_path?: string[] | null;
             unlisted: boolean;
         };
-        PersonOut: {
-            email?: string | null;
-            name?: string | null;
-            user_id: string;
-        };
         PersonRef: {
             deleted: boolean;
             email: string | null;
@@ -45910,6 +46141,7 @@ export interface components {
             checks_waiting: number;
             cost: components["schemas"]["CostRowOut"][];
             days: number;
+            decision_offers?: components["schemas"]["DecisionOffersOut"] | null;
             embeddings: components["schemas"]["EmbeddingsOut"];
             fast_path?: components["schemas"]["FastPathHealthOut"] | null;
             honest_numbers: boolean;
@@ -46135,6 +46367,9 @@ export interface components {
         };
         PostToMainBody: {
             text: string;
+        };
+        PreferenceIn: {
+            enabled: boolean;
         };
         PreferredLanguage: {
             language?: ("cs" | "en") | null;
@@ -46796,14 +47031,14 @@ export interface components {
             arguments?: {
                 [key: string]: unknown;
             };
-            asker?: components["schemas"]["PersonOut"] | null;
+            asker?: components["schemas"]["app__api__collaborative_sessions__PersonOut"] | null;
             asking_message?: string | null;
             contribution_id?: string | null;
             created_at: string;
             decided_by?: string | null;
             description?: string | null;
             id: string;
-            lender: components["schemas"]["PersonOut"];
+            lender: components["schemas"]["app__api__collaborative_sessions__PersonOut"];
             mutating: boolean;
             note?: string | null;
             overturned: boolean;
@@ -46908,6 +47143,11 @@ export interface components {
             owner_state?: ("ok" | "expired" | "not_connected") | null;
             state?: ("expired" | "not_connected") | null;
             type: string;
+        };
+        ReadingOut: {
+            label: string;
+            source: string;
+            statement: string;
         };
         ReadingSection: {
             as_of: string;
@@ -49545,6 +49785,10 @@ export interface components {
             thresholds_version?: number | null;
             unclassified: number;
         };
+        SentTo: {
+            channel: "chat" | "conversation";
+            name: string;
+        };
         SentimentRow: {
             total: number;
             user_sentiment: string | null;
@@ -50262,7 +50506,7 @@ export interface components {
             member_count: number;
             my_member_session_thread_id?: string | null;
             my_role: string;
-            owner?: components["schemas"]["PersonOut"] | null;
+            owner?: components["schemas"]["app__api__collaborative_sessions__PersonOut"] | null;
             pending_invitations: number;
             source_conversation_id?: string | null;
             title: string;
@@ -50972,6 +51216,10 @@ export interface components {
             cols: number;
             name: string;
             rows: number;
+        };
+        ShownIn: {
+            item_id: string;
+            session_id: string;
         };
         SignalCount: {
             requests: number;
@@ -55615,6 +55863,11 @@ export interface components {
             name: string;
             user_id: string;
         };
+        app__api__collaborative_sessions__PersonOut: {
+            email?: string | null;
+            name?: string | null;
+            user_id: string;
+        };
         app__api__computer_logins__ResultBody: {
             error?: string | null;
             filled?: string[];
@@ -55634,6 +55887,12 @@ export interface components {
             access_token: string;
             server_url: string;
             user_email: string;
+        };
+        app__api__decision_offers__PersonOut: {
+            name: string;
+            reason: string;
+            title?: string | null;
+            user_id: string;
         };
         app__api__issues__CommentCreate: {
             attachment_count: number;
@@ -98963,6 +99222,96 @@ export interface operations {
             };
         };
     };
+    get_decision_offer_api_chat__chat_id__decision_offer_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    make_decision_offer_api_chat__chat_id__decision_offer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionOfferRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_question_offer_api_chat__chat_id__question_offer_get: {
         parameters: {
             query?: never;
@@ -103604,6 +103953,451 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_open_items_api_decision_offers_get: {
+        parameters: {
+            query?: {
+                topic?: string | null;
+                surface?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenItemsOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shown_in_claude_code_api_decision_offers_claude_code_shown_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShownIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_item_offer_api_decision_offers_items__item_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_offers_api_decision_offers_stop_post: {
+        parameters: {
+            query?: {
+                offer_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_offer_api_decision_offers__offer_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_offer_api_decision_offers__offer_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_offer_api_decision_offers__offer_id__ask_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    not_me_offer_api_decision_offers__offer_id__not_me_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    not_sure_offer_api_decision_offers__offer_id__not_sure_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOfferEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offer_people_api_decision_offers__offer_id__people_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleOut"];
                 };
             };
             401: {
