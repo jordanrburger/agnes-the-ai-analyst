@@ -14611,6 +14611,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "disables the quota. Default 50."
             ),
         },
+        "dryrun_reviews_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Per-user cap on new LLM reviews started by the Library "
+                "pre-submit dry-run in any hour, counted separately for "
+                "the security review and the skill craft review. Half is "
+                "available at once, the rest refills evenly. A dry-run of "
+                "a bundle reviewed in the last 15 minutes reuses that "
+                "verdict and does not count. Over the cap the security "
+                "pre-check answers 429 and the upload gets the regular "
+                "review. 0 disables the cap. Default 30."
+            ),
+        },
         "blocked_bundle_ttl_days": {
             "kind": "int",
             "default": 30,
@@ -24034,11 +24048,7 @@ def policy_builder_columns(
     # found" and only surfacing the real reason once a compile is attempted.
     base_rows, columns_error = _policy_builder_schema_columns(table_id, row, conn, bq)
 
-    # A profile may be keyed by the registry id or the table name depending
-    # on when/how it was saved (mirrors `catalog.py::get_table_profile`'s own
-    # `repo.get(table_name)` lookup -- profiles are keyed by whichever the
-    # caller passed at save time, historically the name).
-    profile = profile_repo().get(table_id) or profile_repo().get(name)
+    profile = profile_repo().get(table_id)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
     # No profile yet -- kick off a one-table on-demand background profile

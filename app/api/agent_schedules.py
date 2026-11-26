@@ -95,6 +95,7 @@ _INTERVAL_MAX_MINUTES = 365 * 24 * 60
 #: matches (`mode`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`).
 _JOB_KIND = "agent_response"
 _RAN_STATUSES = frozenset({"enqueued", "backlogged"})
+_OWNER_DEACTIVATED_STATUS = "owner_deactivated"
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -149,7 +150,7 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
-    if out.get("last_status") not in _RAN_STATUSES:
+    if out.get("last_status") not in _RAN_STATUSES and out.get("last_status") != _OWNER_DEACTIVATED_STATUS:
         out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
@@ -674,6 +675,14 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     last_run_at = row.get("last_run_at")
     last_run_iso = last_run_at.isoformat() if last_run_at else None
     if not is_table_due(row["schedule"], last_run_iso, now=now, tz=row.get("timezone")):
+        return False
+
+    owner = users_repo().get_by_id(agent["owner_user_id"])
+    if owner is not None and owner.get("active") is False:
+        if row.get("last_status") != _OWNER_DEACTIVATED_STATUS:
+            agent_schedules_repo().record_dispatch_result(
+                row["id"], _OWNER_DEACTIVATED_STATUS, job_id=row.get("last_job_id")
+            )
         return False
 
     from app.auth.run_identity import dispatch_guard

@@ -160,6 +160,7 @@ const DELIVERY_TONE: Record<string, StatusTone> = {
   rate_limited: 'needs-you',
   render_failed: 'failed',
   failed: 'failed',
+  owner_deactivated: 'stopped',
   duplicate: 'stopped',
 }
 

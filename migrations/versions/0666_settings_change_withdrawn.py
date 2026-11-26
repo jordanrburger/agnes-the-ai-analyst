@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0665_settings_change_withdrawn"
-down_revision = "0664_revoke_orphan_credentials"
+revision = "0666_settings_change_withdrawn"
+down_revision = "0665_table_profile_owner"
 branch_labels = None
 depends_on = None
 

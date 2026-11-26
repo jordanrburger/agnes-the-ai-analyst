@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { navigation } from '../features/artifact-access/AccessRequestPage'
+import { CUT_LINK_HINT } from '../features/artifact-access/cutLink'
 import { createAppRouter } from '../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -209,7 +210,7 @@ describe('ArtifactsAccessPage', () => {
   it('shows the not-found view on 404 without any artifact details', async () => {
     handlers.set(MINE, () => json({ detail: { error: 'not_found' } }, 404))
     mount()
-    expect(await screen.findByText('This page could not be found.')).toBeInTheDocument()
+    expect(await screen.findByText(CUT_LINK_HINT, { exact: false })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'You need access to this artifact.' })).toBeNull()
   })
 
