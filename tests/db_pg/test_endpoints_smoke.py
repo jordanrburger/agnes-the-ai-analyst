@@ -6796,6 +6796,10 @@ class TestSemanticLayerSmoke:
         )
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
+        assert (
+            c.post("/api/admin/semantic-sources/preview", json={"source_id": source_id}, headers=h).status_code
+            == 200
+        )
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
     def test_source_secret_set_and_clear(self, seeded_app_both, monkeypatch):

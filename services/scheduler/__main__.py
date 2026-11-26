@@ -276,20 +276,13 @@ _DEFAULTS = {
     # registry, short enough that operator-edited tables show real numbers
     # within an analyst's working day.
     "SCHEDULER_BQ_METADATA_REFRESH_INTERVAL": 4 * 60 * 60,
-    # Semantic-sources refresh (issue #1707 Block 3): the ONE scheduled sweep
-    # over every registered `semantic_sources` row (git/upload/connection
-    # kinds), honoring each row's `enabled` flag. Default 6 h — semantic
-    # models change less often than BQ metadata cache entries (4 h default),
-    # and each run does far fewer HTTP calls (a handful of upstream list
-    # requests vs one BQ metadata fetch per registered table).
-    #
     # It REPLACED the two per-connector jobs that used to run beside it
     # (SCHEDULER_KEBOOLA_SEMANTIC_LAYER_REFRESH_INTERVAL /
     # SCHEDULER_DATABRICKS_SEMANTIC_LAYER_REFRESH_INTERVAL, removed in
     # step 4): their sources are auto-registered on this sweep under the same
     # provenance they already carried, so nothing an operator has to do —
     # see src/semantic/legacy_migration.py.
-    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 6 * 60 * 60,
+    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 60 * 60,
     # Pause between scheduler startup and the first tick. Keeps the
     # scheduler from synchronising its "Table never synced, marking as
     # due" burst with the app's own startup cache_warmup. Set to 0 to

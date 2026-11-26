@@ -419,6 +419,8 @@ SEMANTIC_TOOL_NAMES = frozenset(
         "semantic_source_add",
         "semantic_source_list",
         "semantic_source_sync",
+        "semantic_source_update",
+        "semantic_source_preview",
         "semantic_source_remove",
         "semantic_model_detach",
         "semantic_model_reattach",

@@ -3011,6 +3011,9 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_source.sync": AuditEvent(
         "semantic_source.sync", "mutation", "A semantic-layer source was manually synced."
     ),
+    "semantic_source.preview": AuditEvent(
+        "semantic_source.preview", "read", "The models a semantic-layer source would import were previewed."
+    ),
     "semantic_model.validate_query": AuditEvent(
         "semantic_model.validate_query",
         "read",
