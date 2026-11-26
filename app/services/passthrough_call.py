@@ -344,6 +344,8 @@ def _failure(exc: BaseException) -> tuple[str, str, float | None]:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
+    if diag is not None and getattr(diag, "fresh_credential_refused", False):
+        return UNAVAILABLE, "upstream_auth_rejected", None
     if diag is not None and getattr(diag, "personal_credential", False):
         return NEEDS_CONNECTION, "upstream_auth_rejected", None
     if diag is not None and getattr(diag, "http_status", None) == 429:
