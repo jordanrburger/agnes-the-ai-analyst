@@ -143,7 +143,16 @@ beforeEach(() => {
       })
     if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid')
       return json({
-        results: [{ file_id: 'cf9', filename: 'orchid.pdf', matched_on: 'filename' }],
+        results: [
+          { file_id: 'cf9', filename: 'orchid.pdf', matched_on: 'filename' },
+          {
+            file_id: 'cf8',
+            filename: 'greenhouse.md',
+            path: 'Garden/greenhouse.md',
+            text: 'The orchid shelf needs shade.',
+            matched_on: 'body',
+          },
+        ],
         searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
       })
     if (url.pathname === '/api/collections/search')
@@ -397,10 +406,10 @@ describe('Library page', () => {
   it('keeps files that matched only by name out of the inside-files results', async () => {
     mount('/library?q=orchid')
     const found = () => screen.getByRole('region', { name: 'Found inside files' })
-    await waitFor(() => expect(within(found()).queryByRole('status')).not.toBeInTheDocument(), {
+    await waitFor(() => expect(within(found()).getByText(/greenhouse\.md/)).toBeInTheDocument(), {
       timeout: 5000,
     })
-    expect(within(found()).queryByText('orchid.pdf')).not.toBeInTheDocument()
+    expect(within(found()).queryByText(/orchid\.pdf/)).not.toBeInTheDocument()
   })
 
   it('arrives on a section and highlights a new row', async () => {

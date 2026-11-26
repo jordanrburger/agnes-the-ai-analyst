@@ -265,6 +265,15 @@ class TestAHumanCanTellWhichKindOfHitItIs:
         hits = search_with_meta(collection_scope([named, body]), "quarterly risk", body_only=True)["results"]
         assert [(r["filename"], r["matched_on"]) for r in hits] == [("operations.md", "body")]
 
+    def test_a_body_only_search_is_not_cut_short_by_names(self, e2e_env, monkeypatch):
+        import src.ingest.retrieval as retrieval
+
+        monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 3)
+        cid = _seed("body-only-cap", "invoice-archive.md", [{"ordinal": i, "text": "alpha bravo"} for i in range(6)])
+        meta = retrieval.search_with_meta(collection_scope([cid]), "invoice", body_only=True)
+        assert meta["results"] == []
+        assert meta["truncated"] is False
+
 
 class TestTheTriggerSurvivesAnOrdinarySentence:
     """Devin Review on #1267, third round: the headline case still missed.
