@@ -3,8 +3,8 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0665_decision_offers"
-down_revision = "0664_revoke_orphan_credentials"
+revision = "0666_decision_offers"
+down_revision = "0665_table_profile_owner"
 branch_labels = None
 depends_on = None
 
