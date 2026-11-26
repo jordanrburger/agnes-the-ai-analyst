@@ -65,7 +65,7 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "data_app_signals_publish",
     ),
     "signals_refresh": (
-        "POST /api/data-apps/{slug}/signals/refresh",
+        "POST /api/data-apps/{slug}/signals/snapshots",
         "app signals refresh",
         "exempt: an agent reads the app's own read-only action with data_app_action_read; the refresh writes the Inbox",
     ),

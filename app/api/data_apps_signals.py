@@ -151,7 +151,7 @@ async def publish_data_app_signals(
 
 
 @router.post(
-    "/{slug}/signals/refresh",
+    "/{slug}/signals/snapshots",
     response_model=SignalsPublishOut,
     dependencies=[Depends(reject_keboola_header_credential)],
 )

@@ -262090,9 +262090,9 @@
         ]
       }
     },
-    "/api/data-apps/{slug}/signals/refresh": {
+    "/api/data-apps/{slug}/signals/snapshots": {
       "post": {
-        "operationId": "refresh_data_app_signals_api_data_apps__slug__signals_refresh_post",
+        "operationId": "refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post",
         "parameters": [
           {
             "in": "path",

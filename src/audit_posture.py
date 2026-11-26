@@ -734,7 +734,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "POST /api/nav-pins": "nav_pin.created",
     "PUT /api/data-apps/{slug}/signals": "data_app.signals_published",
-    "POST /api/data-apps/{slug}/signals/refresh": "data_app.signals_published",
+    "POST /api/data-apps/{slug}/signals/snapshots": "data_app.signals_published",
     "PUT /api/data-apps/{slug}/signals/follow": "data_app.signals_follow_changed",
     "DELETE /api/nav-pins/{pin_id}": "nav_pin.removed",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",

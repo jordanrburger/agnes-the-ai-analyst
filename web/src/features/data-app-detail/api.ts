@@ -293,7 +293,7 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     refreshSignals: (slug: string): Promise<unknown> =>
       unwrap(
-        api.POST('/api/data-apps/{slug}/signals/refresh', {
+        api.POST('/api/data-apps/{slug}/signals/snapshots', {
           params: { path: { slug } },
         } as never) as unknown as Promise<{ data?: unknown; error?: unknown; response: Response }>,
       ),

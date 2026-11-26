@@ -13711,7 +13711,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/data-apps/{slug}/signals/refresh": {
+    "/api/data-apps/{slug}/signals/snapshots": {
         parameters: {
             query?: never;
             header?: never;
@@ -13720,7 +13720,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["refresh_data_app_signals_api_data_apps__slug__signals_refresh_post"];
+        post: operations["refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -102503,7 +102503,7 @@ export interface operations {
             };
         };
     };
-    refresh_data_app_signals_api_data_apps__slug__signals_refresh_post: {
+    refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post: {
         parameters: {
             query?: never;
             header?: {

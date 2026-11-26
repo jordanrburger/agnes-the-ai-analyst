@@ -2,7 +2,7 @@
 - **A hosted data app can put what needs a person into Inbox and Home's Needs you, and people choose which kinds
   they see.** An app lists its kinds of signal under `signals` in `agnes-config/views.json` and names a read-only action
   that returns the ones open right now; Refresh, `agnes app signals refresh` or
-  `POST /api/data-apps/{slug}/signals/refresh` runs it, or the app pushes them itself with its own token
+  `POST /api/data-apps/{slug}/signals/snapshots` runs it, or the app pushes them itself with its own token
   (`PUT /api/data-apps/{slug}/signals`, `agnes app signals publish`, MCP `data_app_signals_publish`). Each signal is one Inbox item for the app's owner and for everyone who follows its
   kind, resolved when the app stops reporting it. A person picks the kinds on the app's page, with `agnes app signals
   follow` or `PUT /api/data-apps/{slug}/signals/follow`; the owner follows every kind until they choose. It is part

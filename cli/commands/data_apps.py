@@ -4201,15 +4201,15 @@ def signals_refresh(
     slug: str = typer.Argument(..., help="App slug"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Ask the app for its signals now, through the read-only action it names as the signals source.
+    """Ask the app for its open signals now.
 
-    For the app's owner, an admin or the app's own token. The action runs as the app's owner, its answer
-    replaces the open signals like `publish` does, and a signal it no longer lists is resolved. The app must
-    be running and declare `signals.source` in agnes-config/views.json.
+    Runs the read-only action the app names as its signals source, as the app's owner. For the owner, an admin
+    or the app's own token. Its answer replaces the open signals like `publish` does, and a signal it no longer
+    lists is resolved. The app must be running and declare `signals.source` in agnes-config/views.json.
 
     Server-only: there is no --scope. Text output ends with `source: server`.
     """
-    resp = api_post(f"/api/data-apps/{slug}/signals/refresh", json={})
+    resp = api_post(f"/api/data-apps/{slug}/signals/snapshots", json={})
     if resp.status_code != 200:
         _signals_fail(resp, slug)
     body = resp.json()

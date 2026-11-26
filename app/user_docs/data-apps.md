@@ -1115,7 +1115,7 @@ right now. The action is declared like any other, with `"read_only": true`
 The action answers `{"signals": [{"id": "invoice-4411", "kind": "month-end",
 "title": "Two bank items have no match", "body": "optional detail",
 "severity": "warning", "tab": "bank"}]}`. **Refresh** in the Signals section of the
-app page, `agnes app signals refresh <slug>` or `POST /api/data-apps/<slug>/signals/refresh`
+app page, `agnes app signals refresh <slug>` or `POST /api/data-apps/<slug>/signals/snapshots`
 runs it as the app's owner and the app has to be running. The `id` is yours and stays
 the same for the same thing, so asking again changes nothing, and a signal missing from
 the answer is resolved. `severity` is `info`, `warning` (the default) or `critical`;
