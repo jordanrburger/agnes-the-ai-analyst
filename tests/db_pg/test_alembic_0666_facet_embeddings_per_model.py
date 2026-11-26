@@ -12,7 +12,7 @@ pytestmark = pytest.mark.pg_only
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _PREV = "0665_table_profile_owner"
-_THIS = "0666_facet_embeddings_per_model"
+_THIS = "0667_facet_embeddings_per_model"
 
 
 def _cfg(db_url: str):

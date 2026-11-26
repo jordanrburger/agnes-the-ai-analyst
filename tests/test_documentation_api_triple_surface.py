@@ -550,6 +550,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
+    "/api/data-apps/{slug}/agent-access/sync": ("app agent-access", "data_app_agent_access_sync"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -1437,7 +1438,8 @@ _AGENT_SCHEDULES_REASON = (
 _AGENT_SETTINGS_CHANGES_REASON = (
     "changes an agent's settings from a chat session: the change needs that session's credential and, to apply at "
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
-    "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
+    "and `agent_settings_undo` MCP tools (`agent_settings_withdraw` takes back a card the agent proposed by mistake "
+    "in the same chat, `agnes agent settings-change withdraw` from inside that chat's turn), the owner's browser decides a proposal or undoes a change on the chat card, "
     "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
     "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update` "
     "(`PUT /api/v1/agents/{agent_id}`), which also sets an agent's place and the agent-led unit it leads "
@@ -1763,10 +1765,6 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    "/api/data-apps/{slug}/agent-access/sync": (
-        "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
-        "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
-    ),
     "/api/workflows/{artifact_id}/edits/propose": (
         "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
         "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "
@@ -4136,6 +4134,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-settings-changes/{change_id}/undo-in-chat": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/agent-settings-changes/{change_id}/confirm": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/agent-settings-changes/{change_id}/decline": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/withdraw": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,

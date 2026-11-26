@@ -155,13 +155,17 @@ def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = No
             found.append((tid, restriction))
     if not found:
         return []
+    from app.services.package_access_requests import OFF, destination
+
     packages = reader_packages_of_tables(user, [tid for tid, _ in found], conn)
+    link_only = destination() == OFF
     out = []
     for tid, restriction in found:
         entry = {"table": tid, "restricted_by": "policy", "state": restriction["state"]}
         if restriction["hidden_columns"]:
             entry["hidden_columns"] = restriction["hidden_columns"]
         entry["request_access_packages"] = _with_urls(packages.get(tid, []))
+        entry["card"] = "none" if not entry["request_access_packages"] else "link" if link_only else "request"
         out.append(entry)
     return out
 

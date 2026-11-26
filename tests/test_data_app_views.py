@@ -754,6 +754,7 @@ class TestAgentAccessRoutes:
         h = _auth("u1", "owner@test.com")
         off = api.get("/api/data-apps/demo/agent-access", headers=h).json()
         assert off["status"] == "off" and off["enabled"] is False and off["synced_at"] is None
+        assert "data_app_agent_access_set" in off["next_step"]
         on = api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).json()
         assert on["status"] == "needs_sync"
         synced = api.post("/api/data-apps/demo/agent-access/sync", headers=h).json()
@@ -763,6 +764,7 @@ class TestAgentAccessRoutes:
             "app",
             "enabled",
             "status",
+            "next_step",
             "problems",
             "synced_at",
             "about",
@@ -785,6 +787,21 @@ class TestAgentAccessRoutes:
         assert every["allowed_agents"] is None
         refused = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": ["no-such-agent"]}, headers=h)
         assert refused.status_code == 422
+        from src import repositories
+
+        agents = {"finance": {"id": "ag-finance", "slug": "finance"}, "ag-finance": {"id": "ag-finance", "slug": "finance"}}
+        monkeypatch.setattr(
+            repositories,
+            "agents_repo",
+            lambda: SimpleNamespace(
+                get_runnable_by_slug=lambda uid, ref: agents.get(ref),
+                get_by_ids=lambda ids, include_managed: {i: agents[i] for i in ids if i in agents},
+            ),
+        )
+        by_slug = api.put(
+            "/api/data-apps/demo/agent-access", json={"allowed_agents": ["finance", "ag-finance"]}, headers=h
+        ).json()
+        assert by_slug["allowed_agents"] == [{"id": "ag-finance", "slug": "finance", "name": "ag-finance"}]
         assert api.put("/api/data-apps/demo/agent-access", json={}, headers=h).status_code == 422
 
     def test_a_stranger_cannot_set_the_agent_list(self, api, monkeypatch):

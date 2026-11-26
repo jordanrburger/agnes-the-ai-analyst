@@ -5503,6 +5503,16 @@ FIELDS: dict[str, _Field] = {
         "and sandbox command; the raw call stays under Details. Off by default.",
         "control": "toggle",
     },
+    "features.settings_card_outcomes": {
+        "label": "Agents know what happened to their settings cards",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "On its next turn an agent is told which settings cards it proposed were applied, declined or "
+        "expired, and it can withdraw a card it proposed by mistake in the same chat instead of asking you to "
+        "decline it. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
@@ -6859,6 +6869,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Longest a search ranked by meaning may take. Past it the search answers with word matching only.",
         "unit": "milliseconds",
+        "control": "number",
+    },
+    "collections.search_any_term_max_terms": {
+        "label": "Words of the any-word Collections pass",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How many words of a question the second, any-word pass of a Collections search may use when the "
+        "all-words pass finds too little. The default, 8, uses the first eight different words. A lower number, at least 1 "
+        "(a smaller one counts as 1), keeps the longest of the first 64 different words instead. Common filler words are left out in both cases. Lower it where a long "
+        "question runs past the 10 second limit of that pass on a very large corpus. Applies to every search that "
+        "uses the Collections index, including the documents gathered for monitored indicators. Postgres only.",
         "control": "number",
     },
     "search.nearby_min_score": {

@@ -31,14 +31,21 @@ large remote table still prefer a filtered snapshot or an explicit aggregate.
 When a table an access policy restricts for you is touched, the query response
 lists it under `row_scope.restricted_tables` (a 403 with `restricted_by: source`
 means the data source refused your own permission). Start the answer with that
-it is restricted for the person and give the package page link from
-`request_access_packages` to ask for access. Never state, bold or present its
-empty, zero or masked result as a figure, and never answer "no data". In a
-web chat, the structured `query` tool shows a Request access card by itself for
-`restricted_tables`: say in one sentence that it is shown, do not call
-`package_access_offer` and do not repeat its link. For a source refusal (403), or
-when you ran `agnes query` in Bash, call `package_access_offer` in a web chat;
-anywhere else give the package page link.
+it is restricted for the person. Never state any count or figure from the
+result, not even qualified ("returned zero rows"), and never answer "no data". In
+a web chat, the structured `query` tool shows a card by itself for a restricted
+table whose `request_access_packages` is not empty (with Request access, or with
+only the package page link when requests are not set up; the note says which):
+say in one sentence that it is shown, do not call `package_access_offer` and do not repeat
+its link. Without that card give the package page link from
+`request_access_packages`; with no package at all, say the table is not shared
+with them through any data package they can see and they should ask the people
+who manage the data. For a source refusal (403), or when you ran `agnes query` in
+Bash, look at what it prints: when it gives a package page link, call
+`package_access_offer` in a web chat, and anywhere else give that link; when it
+gives no package page link, do not call the tool: say the table is restricted
+for them and they should ask the people who manage the data, without claiming
+anything about which data packages they can see.
 
 Tables in `agnes catalog` have a `query_mode`:
 

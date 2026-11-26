@@ -5432,6 +5432,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "collections",
     "backup",
     "telemetry",
     "certified_queries",
@@ -5857,6 +5858,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
+    "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -8889,6 +8891,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every run. Also list any table that references a skipped table through a "
                 "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
                 "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+            ),
+        },
+    },
+    "collections": {
+        "search_any_term_max_terms": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many words of a question the second, any-word pass of a Collections search may use "
+                "when the all-words pass finds too little. The default, 8, uses the first eight different words of "
+                "the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest "
+                "of the first 64 different words of the question instead. Common filler words are left out in both cases. Lower it on an instance with a very large corpus, "
+                "where a long question runs past the 10 second limit of that pass. Applies to every search "
+                "that uses the Collections index, including the documents gathered for monitored "
+                "indicators. Postgres only. Read on every search, so a save applies at once."
             ),
         },
     },
@@ -12863,6 +12880,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
                 "for every tool. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "settings_card_outcomes": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_card_outcomes", False),
+            "hint": (
+                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
+                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
             ),
         },
         "semantic_drafter_access": {
