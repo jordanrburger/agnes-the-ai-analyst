@@ -435,6 +435,174 @@ def test_a_synced_document_is_chunked_and_searchable_through_the_real_index(repo
     assert texts and "embedding model per instance" in " ".join(texts)
 
 
+def test_confluence_service_worker_preserves_index_until_a_complete_inventory_confirms_removal(repos, monkeypatch):
+    import httpx
+    from cryptography.fernet import Fernet
+
+    from connectors.confluence import service
+    from src.ingest.embeddings import embedding_dimension
+    from src.ingest.scheduled_document_sync import run_due
+
+    connection = "pilot-confluence"
+    site = "https://example.atlassian.net"
+    cloud_id = "179aa77c-b135-4102-a47e-9fcd73bb3daa"
+    space_path = "/wiki/api/v2/spaces/8401"
+    pages_path = f"{space_path}/pages"
+    gateway = f"/ex/confluence/{cloud_id}"
+    stable_prefix = f"confluence-service:{connection}:example.atlassian.net:page:"
+    stable_ids = [f"{stable_prefix}{id_}" for id_ in ("720", "591")]
+    landing_id = "317"
+    vector = [1.0] + [0.0] * (embedding_dimension() - 1)
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: [vector for _ in texts])
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    connection_repo = repos.source_connections_repo()
+    connection_repo.create(
+        id=connection,
+        name="Confluence worker pilot",
+        source_type="confluence_service",
+        config={
+            "site_url": site,
+            "cloud_id": cloud_id,
+            "space_id": "8401",
+            "service_account_email": "indexer@example.com",
+            "collection_id": CORPUS_ID,
+            "schedule": "every 1h",
+        },
+    )
+    repos.connection_secrets_repo().upsert(connection, "fixture-token")
+    site_status = 200
+    inventory = {None: (200, [landing_id, "720"], "next"), "next": (200, ["591"], None)}
+    blank_pages = {landing_id}
+    unavailable_pages: set[str] = set()
+    revised_pages: set[str] = set()
+    reads: list[str] = []
+
+    def page(id_):
+        content = "<p><br></p>" if id_ in blank_pages else f"<p>Pilot index marker for runbook {id_}</p>"
+        revision = timedelta(hours=1) if id_ in revised_pages else timedelta()
+        return {
+            "id": id_,
+            "spaceId": "8401",
+            "status": "current",
+            "title": f"Runbook {id_}",
+            "version": {"number": 2 if revision else 1, "createdAt": (EARLIER + revision).isoformat()},
+            "body": {"storage": {"value": content}},
+        }
+
+    def upstream(request):
+        if request.url.host == "example.atlassian.net":
+            assert request.url.path == "/_edge/tenant_info"
+            assert "authorization" not in request.headers
+            return httpx.Response(200, json={"cloudId": cloud_id})
+        assert request.url.host == "api.atlassian.com"
+        assert request.url.path.startswith(gateway + "/")
+        path = request.url.path.removeprefix(gateway)
+        if path == space_path:
+            return httpx.Response(site_status, json={"id": "8401", "status": "current"})
+        if path == pages_path:
+            status, ids, cursor = inventory[request.url.params.get("cursor")]
+            headers = {"Link": f'<{pages_path}?cursor={cursor}>; rel="next"'} if cursor else {}
+            return httpx.Response(status, json={"results": [page(id_) for id_ in ids]}, headers=headers)
+        page_id = path.removeprefix("/wiki/api/v2/pages/")
+        assert page_id.isdecimal(), path
+        reads.append(page_id)
+        if page_id in unavailable_pages:
+            return httpx.Response(503)
+        return httpx.Response(200, json=page(page_id))
+
+    monkeypatch.setattr(service, "SSRFGuardTransport", lambda **_: httpx.MockTransport(upstream))
+    sources = repos.corpus_file_sources_repo()
+    chunks = repos.corpus_chunks_repo()
+    files = repos.corpus_files_repo()
+    assert run_due(None) == {
+        "added": 2,
+        "updated": 0,
+        "unchanged": 0,
+        "deleted": 0,
+        "failed": 0,
+        "deferred": 0,
+        "connections": 1,
+        "errors": [],
+    }
+    primary, secondary = [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids]
+    assert primary and secondary and primary != secondary
+    assert sources.resolve(CORPUS_ID, f"{stable_prefix}{landing_id}") is None
+    assert sources.get(primary)["source_url"] == f"{site}/wiki/pages/viewpage.action?pageId=720"
+    assert files.get(primary)["processing_status"] == "indexed"
+    assert chunks.list_for_file(primary)[0]["embedding"] == vector
+    assert "Pilot index marker for runbook 720" in " ".join(chunks.list_text_for_file(primary))
+    assert run_due(None)["connections"] == 0
+
+    payload = {"connection_id": connection}
+    reads.clear()
+    replay = run_due(payload)
+    assert set(reads) == {landing_id}
+    assert (
+        replay["added"],
+        replay["updated"],
+        replay["unchanged"],
+        replay["deleted"],
+        replay["failed"],
+        replay["errors"],
+    ) == (
+        0,
+        0,
+        2,
+        0,
+        0,
+        [],
+    )
+    files.set_status(primary, status="rejected")
+    chunks.delete_for_file(primary)
+    reads.clear()
+    recovered = run_due(payload)
+    assert (recovered["failed"], recovered["updated"], recovered["unchanged"]) == (0, 1, 1)
+    assert set(reads) == {"720", landing_id}
+    assert files.get(primary)["processing_status"] == "indexed"
+    assert "Pilot index marker for runbook 720" in " ".join(chunks.list_text_for_file(primary))
+
+    for permission_status, page_inventory, detail in (
+        (403, inventory, "returned 403"),
+        (200, {None: (200, ["591"], "next"), "next": (503, [], None)}, "returned 503"),
+        (200, {None: (200, ["591"], "next"), "next": (200, ["591"], None)}, "more than once"),
+    ):
+        site_status, inventory = permission_status, page_inventory
+        refused = run_due(payload)
+        assert refused["deleted"] == 0
+        assert detail in refused["errors"][0]["error"]
+        assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [primary, secondary]
+        assert files.get(primary)["processing_status"] == "indexed"
+
+    inventory = {None: (200, [landing_id, "720"], None)}
+    unavailable_pages.add("720")
+    revised_pages.add("720")
+    partial = run_due(payload)
+    assert (partial["deleted"], partial["failed"]) == (0, 1)
+    assert "1 previously indexed page pending" in partial["errors"][0]["error"]
+    assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [primary, secondary]
+
+    unavailable_pages.clear()
+    blank_pages.add("720")
+    removed = run_due(payload)
+    assert (removed["deleted"], removed["failed"], removed["errors"]) == (2, 0, [])
+    assert [sources.resolve(CORPUS_ID, stable_id) for stable_id in stable_ids] == [None, None]
+    assert chunks.list_for_file(primary) == []
+    assert chunks.list_for_file(secondary) == []
+
+    original = [str(page_id) for page_id in range(801, 811)]
+    new = [str(page_id) for page_id in range(811, 815)]
+    inventory = {None: (200, original, None)}
+    assert run_due(payload)["added"] == 10
+    inventory = {None: (200, [*original[:4], *new], None)}
+    for _ in range(2):
+        guarded = run_due(payload)
+        assert (guarded["deleted"], guarded["added"]) == (0, 0)
+        assert "6 of 10 indexed pages would be removed" in guarded["errors"][0]["error"]
+        assert sources.stable_ids(CORPUS_ID, stable_prefix) == {f"{stable_prefix}{page_id}" for page_id in original}
+    confirmed = run_due({**payload, "force": True})
+    assert (confirmed["deleted"], confirmed["added"], confirmed["errors"]) == (6, 4, [])
+
+
 def test_a_temporary_path_held_by_another_document_is_refused_without_writing(repos, indexed):
     wiki = Wiki()
     wiki.edit(_doc("a", "# A\n\nFirst."))
@@ -1644,3 +1812,29 @@ def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, index
     sources.create(id="next-source", name="Next source", source_type="google_drive_documents", config=config)
     assert not access.reserve_collection("next-source", target)
     assert repos.corpus_files_repo().get(indexed[-1])["corpus_id"] == target
+
+
+def test_confluence_initial_bind_refuses_another_owners_private_collection(seeded_app_both):
+    from src.repositories import file_corpora_repo
+
+    collections = file_corpora_repo()
+    foreign = collections.create(
+        name="Analyst Library", slug="analyst-library", description=None, created_by="analyst1"
+    )
+    owned = collections.create(name="Admin Library", slug="admin-library", description=None, created_by="admin1")
+    client = seeded_app_both["client"]
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    config = {
+        "site_url": "https://example.atlassian.net",
+        "cloud_id": "48c9bb16-f9a4-42ca-9640-98894a4f091b",
+        "space_id": "17",
+        "service_account_email": "source@example.org",
+    }
+    url = "/api/admin/source-connections"
+    binding = {"name": "Confluence Pilot", "source_type": "confluence_service"}
+    refused = client.post(url, json={**binding, "config": {**config, "collection_id": foreign}}, headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "confluence_service_requires_private_collection"
+    allowed = client.post(url, json={**binding, "config": {**config, "collection_id": owned}}, headers=headers)
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.json()["config"]["collection_id"] == owned

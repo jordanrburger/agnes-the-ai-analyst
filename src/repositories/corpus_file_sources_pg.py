@@ -53,14 +53,21 @@ class CorpusFileSourcesPgRepository:
             )
         return row["corpus_file_id"] if row else None
 
-    def stable_ids(self, corpus_id: str, prefix: str) -> set[str]:
+    def stable_ids(self, corpus_id: str, prefix: str, *, indexed_only: bool = False) -> set[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT source_stable_id FROM corpus_file_sources "
-                    "WHERE corpus_id = :corpus_id AND starts_with(source_stable_id, :prefix)"
+                    """
+                    SELECT sources.source_stable_id FROM corpus_file_sources sources
+                    WHERE sources.corpus_id = :corpus_id AND starts_with(sources.source_stable_id, :prefix)
+                      AND (NOT :indexed_only OR EXISTS (
+                          SELECT 1 FROM corpus_files files
+                          WHERE files.id = sources.corpus_file_id AND files.corpus_id = sources.corpus_id
+                            AND files.processing_status = 'indexed'
+                      ))
+                    """
                 ),
-                {"corpus_id": corpus_id, "prefix": prefix},
+                {"corpus_id": corpus_id, "prefix": prefix, "indexed_only": indexed_only},
             )
             return {row[0] for row in rows}
 

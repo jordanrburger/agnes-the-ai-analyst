@@ -147,6 +147,7 @@ from src.keboola_chat_tools import (
 from src.repositories import (
     RequiresPostgresBackend,
     connection_secrets_repo,
+    corpus_files_repo,
     document_reader_access_repo,
     file_corpora_repo,
     jobs_repo,
@@ -1237,16 +1238,37 @@ def _require_google_drive_ready() -> None:
 
 
 @contextlib.contextmanager
-def _google_drive_destination(source_type: str | None, config: dict[str, Any] | None) -> Iterator[None]:
-    if source_type != "google_drive" or not config:
+def _native_document_destination(
+    source_type: str | None,
+    config: dict[str, Any] | None,
+    *,
+    connection_id: str | None = None,
+    operator_id: str | None = None,
+    previous_config: dict[str, Any] | None = None,
+) -> Iterator[None]:
+    if source_type == "sharepoint" and config and use_pg():
+        from app.api.admin_sharepoint import _sharepoint_explicit_collection_target
+        from connectors.sharepoint.drive_paths import connection_collection_ids
+
+        destinations = set(connection_collection_ids(config)) - set(connection_collection_ids(previous_config or {}))
+        with contextlib.ExitStack() as locks:
+            for destination in sorted(destinations):
+                locks.enter_context(_sharepoint_explicit_collection_target(destination))
+            yield
+        return
+    if source_type not in ("google_drive", "confluence_service") or not config:
         yield
         return
 
+    from src.collection_sources import connections_for_collection
     from src.ingest.document_source_access import reserved_connection_id
 
+    confluence = source_type == "confluence_service"
+    if confluence and not use_pg():
+        raise RequiresPostgresBackend("confluence_service")
     collection_id = str(config.get("collection_id") or "")
     lease = (
-        document_reader_access_repo().collection_lock(collection_id, shared=True)
+        document_reader_access_repo().collection_lock(collection_id, shared=not confluence)
         if use_pg()
         else contextlib.nullcontext(True)
     )
@@ -1256,15 +1278,37 @@ def _google_drive_destination(source_type: str | None, config: dict[str, Any] | 
         collection = file_corpora_repo().get(collection_id) if collection_id else None
         if collection is None or collection.get("deleted_at") is not None:
             raise HTTPException(status_code=400, detail="config.collection_id does not name an existing Collection")
+        feeders = connections_for_collection(collection_id, include_acl_zones=confluence)
+        if confluence:
+            if any(row["id"] != connection_id for row in feeders) or (
+                not feeders and corpus_files_repo().count_for_corpus(collection_id)
+            ):
+                raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
+            if not feeders and (
+                not operator_id
+                or collection.get("created_by") != operator_id
+                or any(
+                    grant["resource_id"] == collection_id
+                    for grant in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+                )
+            ):
+                raise HTTPException(status_code=409, detail="confluence_service_requires_private_collection")
+        elif any(row.get("source_type") == "confluence_service" for row in feeders):
+            raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
         yield
 
 
-def _require_reader_drive_destination(source_type: str | None, config: dict[str, Any]) -> None:
-    if source_type == "google_drive_documents" and use_pg():
-        from src.collection_sources import connections_for_collection
+def _require_reader_document_destination(source_type: str | None, config: dict[str, Any]) -> None:
+    if source_type not in DOCUMENT_SOURCE_CONFIGS or not use_pg():
+        return
 
-        if any(row.get("source_type") == "google_drive" for row in connections_for_collection(config["collection_id"])):
-            raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
+    from src.collection_sources import connections_for_collection
+
+    native_types = {"confluence_service"}
+    if source_type == "google_drive_documents":
+        native_types.add("google_drive")
+    if any(row.get("source_type") in native_types for row in connections_for_collection(config["collection_id"])):
+        raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
 
 
 def _require_document_source_setup(source_type: str) -> None:
@@ -1294,6 +1338,11 @@ async def create_connection(
             raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
     elif body.source_type == "google_drive":
         await run_in_threadpool(_require_google_drive_ready)
+    elif body.source_type == "confluence_service":
+        if not await run_in_threadpool(use_pg):
+            raise RequiresPostgresBackend("confluence_service")
+        if body.token_env or body.seed_from_instance_credentials or body.is_default:
+            raise HTTPException(status_code=422, detail="confluence_service_requires_connection_secret")
     repo = await run_in_threadpool(source_connections_repo)
     if await run_in_threadpool(repo.get_by_name, body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")
@@ -1347,7 +1396,7 @@ async def create_connection(
 def _create_connection_row(
     body: CreateConnectionBody, conn_id: str, config: dict[str, Any], created_by: str | None
 ) -> tuple[dict[str, Any], object]:
-    _require_reader_drive_destination(body.source_type, config)
+    _require_reader_document_destination(body.source_type, config)
     mode_audit: dict[str, Any] = {}
     with _enforcement_write_lease(body.source_type):
         projects_before = _bigquery_projects_now(body.source_type)
@@ -1359,7 +1408,7 @@ def _create_connection_row(
                 make_default=True if body.is_default else None,
                 confirm_widen=body.confirm_widen,
             ).audit_params()
-        with _google_drive_destination(body.source_type, config):
+        with _native_document_destination(body.source_type, config, operator_id=created_by):
             source_connections_repo().create(
                 id=conn_id,
                 name=body.name,
@@ -1512,11 +1561,13 @@ def _update_connection_under_lease(
             _require_document_source_setup(existing_row["source_type"])
         if body.token_env or body.is_default:
             raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
+    elif existing_row.get("source_type") == "confluence_service" and (body.token_env or body.is_default):
+        raise HTTPException(status_code=422, detail="confluence_service_requires_connection_secret")
     config = body.config
     top_level_mode = _top_level_enforcement_mode(existing_row, body)
     if config is not None:
         config = _validate_config_for_source_type(existing_row.get("source_type"), config)
-        _require_reader_drive_destination(existing_row.get("source_type"), config)
+        _require_reader_document_destination(existing_row.get("source_type"), config)
         if existing_row.get("source_type") == "bigquery":
             stored_mode = (existing_row.get("config") or {}).get("enforcement_mode")
             config = _normalize_bigquery_enforcement_mode(config)
@@ -1605,6 +1656,16 @@ def _update_connection_under_lease(
             # (or the wizard's own DELETE endpoint) still empties it.
             elif existing_row.get("source_type") == "google_drive":
                 if isinstance(old_config.get("sync"), dict):
+                    config = {**config, "sync": old_config["sync"]}
+            elif existing_row.get("source_type") == "confluence_service":
+                _scope_keys = ("site_url", "cloud_id", "space_id", "service_account_email", "collection_id")
+                if any(config[key] != old_config.get(key) for key in _scope_keys):
+                    old_collection_id = str(old_config.get("collection_id") or "")
+                    if connection_secrets_repo().has(connection_id) or (
+                        old_collection_id and corpus_files_repo().count_for_corpus(old_collection_id)
+                    ):
+                        raise HTTPException(status_code=409, detail="confluence_service_scope_locked")
+                elif isinstance(old_config.get("sync"), dict):
                     config = {**config, "sync": old_config["sync"]}
             elif existing_row.get("source_type") == "sharepoint":
                 from app.api.admin_sharepoint import (
@@ -1735,7 +1796,13 @@ def _update_connection_under_lease(
                 vault = system_secrets_repo()
                 vault.delete_many(vault.list_names_with_prefix(f"document_sources/{connection_id}/"))
             access.revoke_connection(connection_id)
-    with _google_drive_destination(existing_row.get("source_type"), config):
+    with _native_document_destination(
+        existing_row.get("source_type"),
+        config,
+        connection_id=connection_id,
+        operator_id=_user.get("id"),
+        previous_config=existing_row.get("config") or {},
+    ):
         repo.update(
             connection_id,
             name=body.name,
@@ -1790,7 +1857,7 @@ def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextM
 
 @contextlib.contextmanager
 def _document_source_write_lease(source_type: object, connection_id: str, *, shared: bool = False) -> Iterator[None]:
-    if source_type not in DOCUMENT_SOURCE_CONFIGS or not use_pg():
+    if (source_type not in DOCUMENT_SOURCE_CONFIGS and source_type != "confluence_service") or not use_pg():
         yield
         return
     with document_reader_access_repo().connection_lock(connection_id, shared=shared) as acquired:
@@ -1976,7 +2043,7 @@ def delete_connection(
     cleanup_subscriptions = None
     fold_lease = _sharepoint_fold_lease(dry_run=False) if source_type == "sharepoint" else contextlib.nullcontext()
     with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id), fold_lease:
-        if managed_documents or source_type == "sharepoint":
+        if managed_documents or source_type in ("sharepoint", "confluence_service"):
             row = repo.get(connection_id)
             if row is None:
                 raise HTTPException(status_code=404, detail="connection_not_found")
@@ -2072,6 +2139,10 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         )
+
+    if row.get("source_type") == "confluence_service" and kind == "storage":
+        await run_in_threadpool(_store_confluence_service_token, connection_id, value.strip())
+        return
 
     # Stays None for a non-Keboola connection (no Storage API to ask), which
     # is what the identity-recording step below keys off.
@@ -2415,7 +2486,8 @@ async def delete_connection_secret(
     has worked this way since it was added; ``passphrase`` follows it rather
     than introducing a second rule.
     """
-    if source_connections_repo().get(connection_id) is None:
+    row = await run_in_threadpool(lambda: source_connections_repo().get(connection_id))
+    if row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
     if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
@@ -2425,7 +2497,10 @@ async def delete_connection_secret(
         key = passphrase_secret_key(connection_id)
     else:
         key = connection_id
-    connection_secrets_repo().delete(key)
+    if row.get("source_type") == "confluence_service" and kind == "storage":
+        await run_in_threadpool(_delete_confluence_service_token, connection_id)
+    else:
+        connection_secrets_repo().delete(key)
     log_safe(
         user_id=_user.get("id"),
         action="source_connection.secret.clear",
@@ -3099,6 +3174,57 @@ async def _test_google_drive_connection(row: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "detail": f"Folder '{folder.get('name') or folder_id}' is readable by {email}."}
 
 
+def _confluence_service_probe_error(config: dict[str, Any], token: str) -> str | None:
+    from connectors.confluence.service import probe_service_connection
+    from connectors.confluence.source import ConfluenceSourceError
+
+    try:
+        probe_service_connection(config, token)
+    except ConfluenceSourceError as exc:
+        return str(exc)
+    except httpx.TimeoutException:
+        return "Confluence did not answer in time. Try again."
+    except Exception as exc:
+        logger.warning("Confluence service connection probe failed (%s)", type(exc).__name__)
+        return "Could not reach the selected Confluence space."
+    return None
+
+
+def _store_confluence_service_token(connection_id: str, token: str) -> None:
+    if not token:
+        raise HTTPException(status_code=400, detail="secret value required")
+    with _document_source_write_lease("confluence_service", connection_id):
+        row = source_connections_repo().get(connection_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="connection_not_found")
+        error = _confluence_service_probe_error(row.get("config") or {}, token)
+        if error:
+            raise HTTPException(status_code=400, detail=f"confluence_service_token_rejected: {error}")
+        try:
+            connection_secrets_repo().upsert(connection_id, token)
+        except VaultKeyNotConfiguredError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
+            ) from exc
+
+
+def _delete_confluence_service_token(connection_id: str) -> None:
+    with _document_source_write_lease("confluence_service", connection_id):
+        connection_secrets_repo().delete(connection_id)
+
+
+def _test_confluence_service_connection(row: dict[str, Any]) -> dict[str, Any]:
+    config = row.get("config") or {}
+    token = connection_secrets_repo().get(row["id"])
+    if not token:
+        return {"ok": False, "error": "No Confluence service account token is stored for this connection yet."}
+    error = _confluence_service_probe_error(config, token)
+    if error:
+        return {"ok": False, "error": error}
+    return {"ok": True, "detail": f"Confluence space {config['space_id']} is readable by the service account."}
+
+
 async def _test_databricks_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='databricks'`` row.
 
@@ -3267,6 +3393,8 @@ async def test_connection(
         return await _test_claude_enterprise_connection(row)
     if source_type == "google_drive":
         return await _test_google_drive_connection(row)
+    if source_type == "confluence_service":
+        return await run_in_threadpool(_test_confluence_service_connection, row)
     if source_type != "keboola":
         named = source_type or "unknown"
         logger.info("connection test for %s: unsupported source_type %s", connection_id, named)

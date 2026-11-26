@@ -24,8 +24,8 @@ how to decide who can read them. An admin can connect SharePoint by following
   **Confluence Cloud** or **Domino**, as available on the instance. For SharePoint
   and Google Drive, the pilot requires the instance to enable the reader access
   option for that source. When both methods are available, choose **Use an
-  existing SharePoint folder** or **Use each reader’s Google account** under
-  **Connection method**. When reader access is the only method, continuing opens
+  existing SharePoint folder**, **Use each reader’s Google account** or **Use each
+  reader’s Atlassian account** under **Connection method**. When reader access is the only method, continuing opens
   **Scope and destination** directly. An instance that offers only the tenant
   connection or service account opens that method’s setup.
   A pilot reader needs access to both the collection and the source documents.
@@ -38,7 +38,10 @@ how to decide who can read them. An admin can connect SharePoint by following
   To open documents from the SharePoint pilot, the reader also needs access to the original
   SharePoint collection and a linked Microsoft Entra account.
 
-For Confluence Cloud, fill in **Attachment download hosts** if downloads redirect to
+With the [Confluence Cloud service account method](/documentation/admin-confluence),
+a Collection’s permissions govern access to the synced pages.
+
+For Confluence Cloud with reader access, fill in **Attachment download hosts** if downloads redirect to
 another host. Enter exact HTTPS hostnames separated by commas or spaces, such as `media.example.com`,
 without schemes, paths, ports or wildcards. Confluence credentials stay with the original site.
 Use **Edit hosts** in the source settings to change the list, or clear the field and save to

@@ -11,11 +11,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Tuple
+from uuid import UUID
 
-from src.ingest.document_source_config import DOCUMENT_SOURCE_CONFIGS
+from src.ingest.document_source_config import ConfluenceConfig, DOCUMENT_SOURCE_CONFIGS
 
-GOOGLE_DRIVE_DEFAULT_SCHEDULE = "every 6h"
-GOOGLE_DRIVE_MIN_INTERVAL_MINUTES = 15
+DOCUMENT_SYNC_DEFAULT_SCHEDULE = "every 6h"
+GOOGLE_DRIVE_DEFAULT_SCHEDULE = DOCUMENT_SYNC_DEFAULT_SCHEDULE
+DOCUMENT_SYNC_MIN_INTERVAL_MINUTES = 15
 GOOGLE_DRIVE_CONFIG_KEYS = frozenset({"folder_id", "collection_id", "recursive", "schedule", "folder_name"})
 _DRIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -185,9 +187,22 @@ def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "backfill_days": backfill_days, "refresh_days": refresh_days}
 
 
-def _validate_google_drive(config: Dict[str, Any]) -> Dict[str, Any]:
+def _document_sync_schedule(value: Any) -> str:
     from src.scheduler import is_valid_schedule, shortest_gap_minutes
 
+    schedule = str(value or "").strip()
+    if schedule and schedule.lower() != "manual":
+        gap = shortest_gap_minutes(schedule)
+        too_frequent = gap is not None and gap < DOCUMENT_SYNC_MIN_INTERVAL_MINUTES
+        if not is_valid_schedule(schedule) or schedule.lower() == "on_change" or too_frequent:
+            raise ValueError(
+                "config.schedule must be 'manual' or a schedule like 'every 6h', 'daily 03:00' or a cron line, "
+                f"at least {DOCUMENT_SYNC_MIN_INTERVAL_MINUTES} minutes apart"
+            )
+    return schedule
+
+
+def _validate_google_drive(config: Dict[str, Any]) -> Dict[str, Any]:
     unknown = sorted(set(config) - GOOGLE_DRIVE_CONFIG_KEYS - {"sync"})
     if unknown:
         raise ValueError(f"google_drive connection does not accept config.{', config.'.join(unknown)}")
@@ -206,19 +221,40 @@ def _validate_google_drive(config: Dict[str, Any]) -> Dict[str, Any]:
     folder_name = str(config.get("folder_name") or "").strip()
     if folder_name:
         out["folder_name"] = folder_name[:200]
-    schedule = str(config.get("schedule") or "").strip()
+    schedule = _document_sync_schedule(config.get("schedule"))
     if schedule:
-        gap = shortest_gap_minutes(schedule)
-        too_frequent = gap is not None and gap < GOOGLE_DRIVE_MIN_INTERVAL_MINUTES
-        if schedule.lower() != "manual" and (
-            not is_valid_schedule(schedule) or schedule.lower() == "on_change" or too_frequent
-        ):
-            raise ValueError(
-                "config.schedule must be 'manual' or a schedule like 'every 6h', 'daily 03:00' or a cron line, "
-                f"at least {GOOGLE_DRIVE_MIN_INTERVAL_MINUTES} minutes apart"
-            )
         out["schedule"] = schedule
     return out
+
+
+_CONFLUENCE_SERVICE_REQUIRED = ("site_url", "cloud_id", "space_id", "service_account_email", "collection_id")
+
+
+def _validate_confluence_service(config: Dict[str, Any]) -> Dict[str, Any]:
+    if set(config) - {*_CONFLUENCE_SERVICE_REQUIRED, "schedule"}:
+        raise ValueError("unexpected Confluence service connection configuration field")
+    area = ConfluenceConfig.validate_config(
+        {
+            "site_url": config.get("site_url"),
+            "space_ids": [config.get("space_id")],
+            "collection_id": config.get("collection_id"),
+        }
+    )
+    try:
+        cloud_id = str(UUID(str(config.get("cloud_id") or "").strip()))
+    except ValueError:
+        raise ValueError("config.cloud_id must be the Atlassian Cloud ID UUID") from None
+    email = str(config.get("service_account_email") or "").strip()
+    if len(email) > 254 or not re.fullmatch(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+", email):
+        raise ValueError("config.service_account_email must be an email address")
+    return {
+        "site_url": area["site_url"],
+        "cloud_id": cloud_id,
+        "space_id": area["space_ids"][0],
+        "service_account_email": email,
+        "collection_id": area["collection_id"],
+        "schedule": _document_sync_schedule(config.get("schedule")) or DOCUMENT_SYNC_DEFAULT_SCHEDULE,
+    }
 
 
 _SPECS: Dict[str, ConnectionSpec] = {
@@ -304,6 +340,21 @@ _SPECS: Dict[str, ConnectionSpec] = {
         },
         secret_help="agnes admin connection secret <id> --from-file key.json  (a service account's JSON key; "
         "share the folder with its client_email)",
+    ),
+    "confluence_service": ConnectionSpec(
+        "confluence_service",
+        _validate_confluence_service,
+        required=_CONFLUENCE_SERVICE_REQUIRED,
+        optional=("schedule",),
+        hints={
+            "site_url": "the Confluence Cloud site URL, without /wiki",
+            "cloud_id": "the Atlassian Cloud ID of the site",
+            "space_id": "the numeric ID of one Confluence space",
+            "service_account_email": "the email address of the Atlassian service account",
+            "collection_id": "the dedicated empty Collection that receives the documents",
+            "schedule": "'manual' or e.g. 'every 6h' (the default), at least 15 minutes apart",
+        },
+        secret_help="agnes admin connection secret <id>  (the Atlassian service account's scoped API token)",
     ),
     "claude_enterprise": ConnectionSpec(
         "claude_enterprise",

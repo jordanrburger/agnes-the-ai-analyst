@@ -11,6 +11,7 @@ import { ENFORCEMENT_MODES, refusalText, type EnforcementMode } from './bigquery
 import { testSharePoint } from './sharepoint'
 import { connectionRefusal, type Confirmations, type SfRefusal } from './snowflake'
 import { driveEditHref } from './googleDrive'
+import { confluenceEditHref } from './confluenceService'
 import { kindLabel } from './model'
 import type { DataSource, SourceConnection } from './types'
 import { humanError } from '../../api/errorMessages'
@@ -84,6 +85,7 @@ export function addTablesHref(source: DataSource): string | null {
   if (
     source.source_type === 'sharepoint' ||
     source.source_type === 'google_drive' ||
+    source.source_type === 'confluence_service' ||
     isDocumentSource(source.source_type)
   )
     return null
@@ -213,7 +215,10 @@ export function useSourceActions(
           return
         }
         const result = await client.testConnection(id)
-        if (result.ok && source?.source_type === 'google_drive') {
+        if (
+          result.ok &&
+          (source?.source_type === 'google_drive' || source?.source_type === 'confluence_service')
+        ) {
           toast.success(result.detail || 'Connected')
         } else if (result.ok) {
           const head = result.project_name ? `Connected — ${result.project_name}` : 'Connected'
@@ -432,7 +437,9 @@ export function useSourceActions(
             : []),
           ...(source.source_type === 'google_drive'
             ? [{ label: 'Edit folder and key…', href: driveEditHref(source.id) }]
-            : []),
+            : source.source_type === 'confluence_service'
+              ? [{ label: 'Edit schedule and token…', href: confluenceEditHref(source.id) }]
+              : []),
           ...(isKeboola && !source.is_default
             ? [{ label: 'Make default project', onSelect: makeDefault, disabled: busy }]
             : []),

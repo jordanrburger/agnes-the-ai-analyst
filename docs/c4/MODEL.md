@@ -1022,7 +1022,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - ← `sharepoint` Microsoft SharePoint — Change notifications [HTTPS]
   - ← `entra` Microsoft Entra ID — Change notifications on /groups and /users (Membership Change Tracking) [HTTPS]
   - ← `wkRuntime` Job runtime — collections-purge runs the derived-table purge [in-process]
-  - ← `wkDriveSync` Google Drive document sync — Purges documents that left the folder [in-process]
+  - ← `wkDriveSync` Scheduled document sync — Purges documents removed from their source scope [in-process]
   - ← `wkCrawler` SharePoint crawler — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - ← `wkFacts` Fact extraction — Ships facts through the facts ingest core [in-process]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Collections and the fact graph [HTTPS]
@@ -1049,7 +1049,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
   - ← `gwChatApi` Chat API — Saves a session file or chat upload to the Library [in-process]
   - ← `wkDocumentSources` Document source synchronization — Indexes prepared document projections [in-process]
   - ← `wkRuntime` Job runtime — collections-purge re-ingests the file [in-process]
-  - ← `wkDriveSync` Google Drive document sync — Ingests each exported document [in-process]
+  - ← `wkDriveSync` Scheduled document sync — Ingests prepared documents with original source links [in-process]
   - ← `wkCrawler` SharePoint crawler — Ingests the converted document [in-process]
 
 ##### Knowledge search — `apiKnowledgeSearch`
@@ -2934,17 +2934,18 @@ Pulls daily per-user token usage and engagement from the Claude Enterprise Analy
   - → `appState` App state — Connection secrets and table_registry [SQL]
   - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish and connection resolution [in-process]
 
-##### Google Drive document sync — `wkDriveSync`
+##### Scheduled document sync — `wkDriveSync`
 
-*Component · Python, LangChain*
+*Component · Python, LangChain, httpx*
 
-The document-source-sync job: every few minutes it syncs each due Google Drive connection into its Collection. It lists the connection's folder with paging, exports each Google Doc as plain text through a LangChain loader, and hands the documents to the shared document-source runner, which adds, updates and removes them. A listing that would remove most of a Collection's synced documents is refused unless the job is forced. Reads the service account key from the connection vault slot at call time and keeps it in memory.
+The document-source-sync job checks due Google Drive and Confluence Cloud service-account connections. Each source verifies its configured scope, lists documents with pagination, and prepares page or document text for Collections ingestion. A failed inventory preserves existing documents. A mass removal requires confirmation. Credentials come from the connection vault on every run.
 
 - Uses:
   - → `googleDrive` Google Drive — Lists a folder and exports its Google Docs as text [HTTPS REST]
-  - → `apiCollectionsIngest` Collections ingestion — Ingests each exported document [in-process]
-  - → `apiCollectionsApi` Collections and fact graph API — Purges documents that left the folder [in-process]
-  - → `appState` App state — Connection state, service account key and corpus tables [SQL]
+  - → `confluenceCloud` Confluence Cloud — Reads the configured space and its pages through the Atlassian API gateway [HTTPS REST]
+  - → `apiCollectionsIngest` Collections ingestion — Ingests prepared documents with original source links [in-process]
+  - → `apiCollectionsApi` Collections and fact graph API — Purges documents removed from their source scope [in-process]
+  - → `appState` App state — Connection state, service credentials and document mappings [SQL]
 
 ##### SyncOrchestrator — `wkOrchestrator`
 
@@ -3912,7 +3913,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
   - ← `wkSnowflake` Snowflake connector — Connection secrets and table_registry [SQL]
   - ← `wkClaudeEnterprise` Claude Enterprise connector — Connection secrets and table_registry [SQL]
-  - ← `wkDriveSync` Google Drive document sync — Connection state, service account key and corpus tables [SQL]
+  - ← `wkDriveSync` Scheduled document sync — Connection state, service credentials and document mappings [SQL]
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
@@ -4465,5 +4466,5 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.
-- **Confluence Cloud** — `confluenceCloud`: Pages and attachments in configured workspaces. Linked to: `agnes`, `wkDocumentSources`.
+- **Confluence Cloud** — `confluenceCloud`: Pages and attachments in configured workspaces. Linked to: `agnes`, `wkDocumentSources`, `wkDriveSync`.
 - **HCL Domino** — `domino`: Authorized Notes views, document fields and attachments exposed through Domino REST API. Linked to: `agnes`, `wkDocumentSources`.

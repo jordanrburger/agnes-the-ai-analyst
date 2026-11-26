@@ -27071,12 +27071,7 @@ class SourceDriveResult(BaseModel):
     failed_count: int = 0
 
 
-class SourceDriveCell(BaseModel):
-    """A Google Drive connection: its folder, Collection, schedule and last sync."""
-
-    folder_id: str
-    folder_name: str | None = None
-    recursive: bool = False
+class SourceCollectionSyncCell(BaseModel):
     schedule: str
     collection_id: str | None = None
     collection_name: str | None = None
@@ -27085,6 +27080,20 @@ class SourceDriveCell(BaseModel):
     last_result: SourceDriveResult | None = None
     last_error: str | None = None
     deletion_refused: bool = False
+
+
+class SourceDriveCell(SourceCollectionSyncCell):
+    """A Google Drive connection: its folder, Collection, schedule and last sync."""
+
+    folder_id: str
+    folder_name: str | None = None
+    recursive: bool = False
+
+
+class SourceConfluenceCell(SourceCollectionSyncCell):
+    site_url: str
+    space_id: str
+    service_account_email: str
 
 
 class SourceNextStep(BaseModel):
@@ -27129,6 +27138,7 @@ class DataSourceCard(BaseModel):
     cost: SourceCostCell | None = None
     file_source: SourceFileCell | None = None
     drive_sync: SourceDriveCell | None = None
+    confluence_sync: SourceConfluenceCell | None = None
     feeds: SourceFeedsCell | None = None
     keboola_import: KeboolaImport | None = None
 
@@ -27140,6 +27150,7 @@ class DataSourcesOverview(BaseModel):
     admin_uploads_shared: bool = False
     available_document_source_types: list[str] = Field(default_factory=list)
     google_drive_available: bool = False
+    confluence_service_available: bool = False
     sharepoint_available: bool = False
     sources: list[DataSourceCard]
 
@@ -27232,6 +27243,8 @@ def _connection_subtitle(row: dict) -> str | None:
         return _sharepoint_identity(config)
     if source_type == "google_drive":
         return f"folder {config.get('folder_name') or config.get('folder_id') or '(none)'}"
+    if source_type == "confluence_service":
+        return f"Space {config.get('space_id') or '(none)'}"
     bits: list[str] = []
     if source_type == "bigquery":
         bits.append(f"project {config['project']}" if config.get("project") else "no project")
@@ -27275,6 +27288,7 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         cost=cells.get("cost"),
         file_source=_file_source_cell(file_source) if file_source else None,
         drive_sync=cells.get("drive_sync"),
+        confluence_sync=cells.get("confluence_sync"),
         feeds=cells.get("feeds"),
         keboola_import=_keboola_import(row),
     )
@@ -27305,6 +27319,7 @@ def get_data_sources_overview(
         admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         available_document_source_types=available_document_source_types() if postgres else [],
         google_drive_available=postgres and google_drive_dependencies()[0],
+        confluence_service_available=postgres,
         sharepoint_available=bool(switch_value("sharepoint")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
