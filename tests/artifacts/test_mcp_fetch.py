@@ -1509,14 +1509,16 @@ def test_a_call_arriving_after_the_leader_gives_up_its_answer_sends_its_own_at_o
 
     def keep_then_join(key, pending, result):
         kept = keep(key, pending, result)
+        dispatch._keep = keep
         worker = threading.Thread(target=lambda: late.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data))
         worker.start()
         worker.join(5)
+        late.append(worker.is_alive())
         return kept
 
     dispatch._keep = keep_then_join
     first = asyncio.run(_send(dispatch, forward, {"page": 1}))
-    assert len(calls) == 2 and late == [first.data]
+    assert len(calls) == 2 and late == [first.data, False]
 
 
 @pytest.mark.parametrize(
