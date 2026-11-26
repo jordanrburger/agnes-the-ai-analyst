@@ -2442,10 +2442,10 @@ With `brain_autopilot` on, read on every call:
   never files a fact under a topic about another subject to fill it, never
   builds a catch-all ("Other", "General guidelines"), and starts a new topic for
   a fact no listed topic covers. It sees each listed topic's item titles and
-  splits a topic whose items cover unrelated subjects. A topic with fewer than 3
-  facts folds only into a page of the same area (`fold_small(same_area=True)`);
-  with none, it waits off the pages, and its facts are pushed on their own (see
-  *Delivery from Brain pages*).
+  splits a topic whose items cover unrelated subjects into one topic per
+  subject. Small topics are not folded into others (`fold_small` is skipped): a
+  topic with fewer than 3 facts waits off the pages, and its facts are pushed on
+  their own (see *Delivery from Brain pages*).
 - **A conflict on a page.** A disputed item's own view is attributed to the
   people who taught it (`load.with_own_views`), so the sentence reads "Petr says
   …; Jana says …". The page record keeps the disputed item ids (`disputed`).

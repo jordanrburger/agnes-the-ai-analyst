@@ -119,7 +119,8 @@ DOMAIN_AREA_RULE = "Areas: name an area after the items' memory domain when one 
 FUNCTION_AREA_RULE = "Areas: memory domains are only a hint. Group"
 MIXED_TOPIC_RULE = (
     "A listed topic whose items cover unrelated subjects, as its listed item titles show, is clearly wrong: split it "
-    "by subject. "
+    "into one topic per subject, as many topics as it needs; a topic with fewer than 3 items waits off the pages "
+    "until it has 3. "
 )
 RESTRUCTURE_LEAD = "Restructures: only when the listed structure is clearly wrong"
 MAX_LISTED_TITLES = 30
