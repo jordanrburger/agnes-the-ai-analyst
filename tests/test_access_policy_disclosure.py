@@ -91,7 +91,7 @@ class TestRowScopePayload:
         assert "/catalog/p/sales" in note
         assert "/catalog/p/finance" in note
         link_only = row_scope_payload(["budgets"], restricted=restricted[1:2])["note"]
-        assert "Request access card" not in link_only
+        assert "/catalog/p/finance" in link_only
         only_none = row_scope_payload(["invoices"], restricted=restricted[2:])["note"]
         assert "/catalog" not in only_none
 

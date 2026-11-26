@@ -6,7 +6,7 @@ import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationInfo, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -85,11 +85,18 @@ class QualityItem(_Model):
 
 class QualityComponent(_Model):
     label: Short
-    share: float | None = Field(default=None, ge=0, le=100)
+    share: float | None = None
     value: float | None = None
     max: float | None = Field(default=None, gt=0)
     note: Short | None = None
     items: list[QualityItem] = Field(default_factory=list, max_length=40)
+
+    @field_validator("share")
+    @classmethod
+    def _share_is_a_percentage(cls, value: float | None, info: ValidationInfo) -> float | None:
+        if value is not None and (info.context or {}).get("ingest") and not 0 <= value <= 100:
+            raise ValueError("share is a percentage from 0 to 100")
+        return value
 
 
 class QualityRecommendation(_Model):
@@ -209,10 +216,10 @@ def report_summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
 def table_quality(table_id: str, user: Any, conn: Any = None) -> list[dict[str, Any]]:
     if not reports_shown():
         return []
-    from app.services.restricted_tables import visible_packages_of_table
+    from app.services.restricted_tables import package_page_url, readable_packages_of_table
 
     out = []
-    for pkg in visible_packages_of_table(user, table_id, conn):
+    for pkg in readable_packages_of_table(user, table_id, conn):
         report = stored_report(pkg["id"])
         summary = report_summary(report)
         if not report or not summary:
@@ -223,7 +230,7 @@ def table_quality(table_id: str, user: Any, conn: Any = None) -> list[dict[str, 
                 "package": {"id": pkg["id"], "slug": pkg["slug"], "name": pkg["name"]},
                 "table": mark,
                 "report": summary,
-                "detail": f"library_show(kind='data_package', item_id='{pkg['id']}') returns the full report",
+                "full_report": package_page_url(pkg["slug"]),
             }
         )
     return out

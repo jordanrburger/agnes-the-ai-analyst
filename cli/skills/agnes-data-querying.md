@@ -52,8 +52,8 @@ anything about which data packages they can see.
 For a question about the data quality of a package or table, use its stored
 quality report first: `describe` (or `agnes schema`) carries `quality` for a
 table in a package with a report (the table's mark, the package score, grade,
-summary and `measured_at`), and `library_show` on the data package returns the
-full report. Profile the data yourself only when there is no report, and never
+summary and `measured_at`), and `full_report` links the package page with the
+whole report (recommendations, findings). Profile the data yourself only when there is no report, and never
 profile a table that is restricted for the person.
 
 Tables in `agnes catalog` have a `query_mode`:

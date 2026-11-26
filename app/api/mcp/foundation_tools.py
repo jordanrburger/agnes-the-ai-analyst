@@ -8561,7 +8561,7 @@ def register_foundation_tools(
         this table and has a stored quality report: the table's mark, the
         package score, grade, summary and ``measured_at``. For a question about
         the data quality of a package or table, answer from that stored report
-        first (``library_show`` returns the full report) and profile the data
+        first (``full_report`` links the package page with the whole report) and profile the data
         yourself only when there is no report. Never profile a table that is
         restricted for the person.
         """
