@@ -42,7 +42,7 @@
   var MARK = "agnes-diff-mark";
 
   var CSS =
-    ".agnes-diff-mark-new, .agnes-diff-mark-line { --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
+    ".agnes-diff-mark-new, .agnes-diff-mark-line, .agnes-diff-bar { --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
     ".agnes-diff-mark-new { --agnes-diff-tint: rgba(34,197,94,.18); }\n" +
     ".agnes-diff-mark-old, .agnes-diff-del { --agnes-diff-tint: rgba(239,68,68,.14); }\n" +
     ".agnes-diff-mark-old { --agnes-diff-ink: var(--agnes-diff-old, #dc2626); }\n" +
@@ -53,7 +53,7 @@
     " background: color-mix(in srgb, var(--agnes-diff-ink) 35%, transparent) !important; }\n" +
     ".agnes-diff-mark-old .agnes-diff-word { text-decoration: line-through; }\n" +
     ".agnes-diff-bar { position: absolute; z-index: 1; width: 3px; border-radius: 2px; pointer-events: none;" +
-    " background: var(--agnes-diff-new, #16a34a); }\n" +
+    " background: var(--agnes-diff-ink); }\n" +
     ".agnes-diff-del { display: inline-block; max-width: 100%; overflow-wrap: anywhere; text-decoration: line-through !important; margin-right: .25em; font-weight: inherit;" +
     " color: inherit; background: var(--agnes-diff-tint) !important; border-radius: 2px; }\n" +
     ".agnes-diff-gap { margin-left: .25em; }\n" +
