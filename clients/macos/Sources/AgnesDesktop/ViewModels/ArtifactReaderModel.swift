@@ -192,6 +192,19 @@ public final class ArtifactReaderModel: ObservableObject {
     push(.artifact(id: id, pageID: pageID, fragment: nil, version: nil), title: info?.title, comment: nil, for: client)
   }
 
+  public func moveCommentToPage(_ pageID: String?) {
+    guard history.indices.contains(position), case .artifact(let id, _, _, _) = history[position].target else {
+      return
+    }
+    history[position].target = .artifact(id: id, pageID: pageID, fragment: nil, version: nil)
+    Task { await load() }
+  }
+
+  public func commentRevealed() {
+    guard history.indices.contains(position) else { return }
+    history[position].comment = nil
+  }
+
   public func goBack() {
     guard isOpen else { return }
     guard position > 0 else {

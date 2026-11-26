@@ -78,6 +78,8 @@ public final class ArtifactsHomeModel: ObservableObject {
     guard let client = client() else { return }
     generation += 1
     let current = generation
+    isLoadingMore = false
+    moreFailed = false
     let asked = query
     let wantsShelves = showsShelves
     if phase == .loaded, loadedProfile == client.account.profile {

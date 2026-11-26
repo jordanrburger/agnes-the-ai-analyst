@@ -111,11 +111,7 @@ struct ContentView: View {
     }
     .onDisappear { coordinator.stopTimer() }
     .task(id: account.activeProfile) { await reader.prepare() }
-    .onChange(of: account.activeProfile) { _, _ in
-      artifactsHome.invalidate()
-      reader.invalidate()
-      readerComments.invalidate()
-    }
+    .onChange(of: account.activeProfile) { _, _ in invalidateArtifactReading() }
     // Spec 3.9: "after a browser jump returns focus" is the same signal as
     // the app becoming active again — macOS does not distinguish the two.
     // The timer restarts here too (it must not keep sweeping while the app
@@ -160,6 +156,16 @@ struct ContentView: View {
     reader.artifactsEnabled = { account.identity?.features.state(.canArtifacts) == .on }
     reader.onShow = { model.selectedDestination = .artifacts }
     model.artifactLinkRouter = { url in reader.openLink(url) }
+    coordinator.onCachesInvalidated = {
+      invalidateArtifactReading()
+      Task { await reader.prepare() }
+    }
+  }
+
+  private func invalidateArtifactReading() {
+    artifactsHome.invalidate()
+    reader.invalidate()
+    readerComments.invalidate()
   }
 
   private func isMainWindow(_ notification: Notification) -> Bool {

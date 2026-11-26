@@ -16,16 +16,18 @@ struct CoverImageView: View {
   }
 
   var body: some View {
-    ZStack {
-      placeholder
-      if let image, loadedKey == key {
-        Image(decorative: image, scale: 1)
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-          .transition(.opacity)
+    Color.clear
+      .overlay { placeholder }
+      .overlay(alignment: .top) {
+        if let image, loadedKey == key {
+          Image(decorative: image, scale: 1)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .transition(.opacity)
+        }
       }
-    }
-    .clipped()
+      .clipped()
+      .contentShape(Rectangle())
     .task(id: key) {
       guard let key, let path, let client else {
         image = nil

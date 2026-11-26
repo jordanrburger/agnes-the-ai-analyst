@@ -17,9 +17,10 @@ struct ArtifactReaderView: View {
   }
 
   private var commentsKey: CommentsKey {
-    CommentsKey(
-      artifactID: reader.info?.id, pageID: reader.current?.pageID, version: reader.shownVersion,
-      visible: reader.showsComments && (reader.phase == .document || reader.phase == .spaceIndex))
+    let ready = reader.phase == .document || reader.phase == .spaceIndex
+    return CommentsKey(
+      artifactID: ready ? reader.info?.id : nil, pageID: ready ? reader.current?.pageID : nil,
+      version: ready ? reader.shownVersion : nil, visible: reader.showsComments && ready)
   }
 
   var body: some View {
@@ -42,8 +43,12 @@ struct ArtifactReaderView: View {
     .background(AgnesTheme.canvas)
     .task(id: commentsKey) {
       let key = commentsKey
-      guard key.visible, let id = key.artifactID else { return }
+      guard key.visible, let id = key.artifactID else {
+        comments.invalidate()
+        return
+      }
       await comments.show(artifactID: id, pageID: key.pageID, version: key.version)
+      await revealLinkedComment(entry: reader.current?.id)
     }
     .task(id: reader.current?.id) {
       while !Task.isCancelled {
@@ -54,6 +59,19 @@ struct ArtifactReaderView: View {
         }
         await reader.checkHead()
       }
+    }
+  }
+
+  private func revealLinkedComment(entry: Int?) async {
+    guard let entry, reader.current?.id == entry, let link = reader.current?.comment,
+      comments.phase == .loaded
+    else { return }
+    let found = await comments.reveal(link, knownPages: reader.pages.map(\.id))
+    guard !Task.isCancelled, reader.current?.id == entry else { return }
+    if case .onPage(let pageID) = found {
+      reader.moveCommentToPage(pageID)
+    } else {
+      reader.commentRevealed()
     }
   }
 

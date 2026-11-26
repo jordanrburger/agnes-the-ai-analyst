@@ -15,12 +15,18 @@ struct ReaderCommentsInspector: View {
     VStack(alignment: .leading, spacing: 0) {
       header
       Divider().overlay(AgnesTheme.divider)
-      ScrollView {
-        VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
-          content
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
+            content
+          }
+          .padding(16)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: comments.revealedThreadID) { _, id in
+          guard let id else { return }
+          withAnimation { proxy.scrollTo(id, anchor: .top) }
+        }
       }
       Divider().overlay(AgnesTheme.divider)
       composer
@@ -82,6 +88,11 @@ struct ReaderCommentsInspector: View {
     case .loaded:
       if comments.listing?.seesEveryone == false {
         Text(Vocabulary.commentsOwnOnly)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+      }
+      if let notice = comments.notice {
+        Text(notice)
           .font(AgnesTheme.metaFont)
           .foregroundStyle(AgnesTheme.textMuted)
       }
@@ -150,8 +161,11 @@ struct ReaderCommentsInspector: View {
     .padding(12)
     .background(AgnesTheme.canvas, in: RoundedRectangle(cornerRadius: AgnesTheme.rowRadius))
     .overlay {
-      RoundedRectangle(cornerRadius: AgnesTheme.rowRadius).stroke(AgnesTheme.border, lineWidth: 1)
+      let revealed = comments.revealedThreadID == thread.id
+      RoundedRectangle(cornerRadius: AgnesTheme.rowRadius)
+        .stroke(revealed ? AgnesTheme.action : AgnesTheme.border, lineWidth: revealed ? 2 : 1)
     }
+    .id(thread.id)
   }
 
   private func byline(_ author: String?, _ created: String?) -> some View {

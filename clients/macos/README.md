@@ -595,11 +595,19 @@ the version shown) and, when the API allows you to, change a status:
 an Editor marks addressed (`addressed_in_version` = the shown version),
 dismisses or reopens; an author withdraws their own open comment
 (`PATCH /comments/{thread}`). It says when you see only your own comments.
+A link to a comment (`#rv-thread-<id>`, `#rv-reply-<id>`, `?comments=1`)
+opens the inspector on that thread: when the thread is on another Page the
+reader moves to that Page first (looked up with `all_pages=true`), the status
+filter follows the thread, the thread is scrolled to and outlined, and a
+thread that cannot be found says so. The inspector belongs to the document
+on screen: while another one loads or fails it shows nothing and offers no
+composer, so a comment can never land on the previous artifact.
 Highlighting passages in the page, commenting on a selection and @mentions
 are not in this version.
 
-Switching server closes the reader, clears the home and drops every load in
-flight; covers are keyed per server and profile.
+Switching server, or another account signing in on the same profile (the
+workspace change), closes the reader, clears the home and the comments and
+drops every load in flight; covers are keyed per server and profile.
 
 ### Channels
 

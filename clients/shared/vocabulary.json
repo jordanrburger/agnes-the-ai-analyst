@@ -4451,6 +4451,11 @@
       "text": "Hide comments",
       "vars": [],
       "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.link_unresolved": {
+      "text": "The linked comment could not be found here. These are the comments of this Page.",
+      "vars": [],
+      "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
     }
   }
 }

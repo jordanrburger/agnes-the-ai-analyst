@@ -108,4 +108,34 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(WebLinkOpener.externalURL(url("file:///tmp/x")))
     XCTAssertNil(WebLinkOpener.externalURL(url("https://user:pw@example.com")))
   }
+
+  func testACommentLinkRevealsItsThreadMovesToItsPageOrSaysItIsMissing() throws {
+    func thread(_ id: String, page: String?, reply: String? = nil) throws -> RemoteCommentThread {
+      var fields: [String: JSONValue] = ["id": .string(id)]
+      if let page { fields["page_id"] = .string(page) }
+      if let reply { fields["replies"] = .array([.object(["id": .string(reply), "body": .string("r")])]) }
+      return try XCTUnwrap(RemoteCommentThread.decode(.object(fields)))
+    }
+    let here = try thread("t1", page: nil, reply: "r1")
+    let there = try thread("t2", page: "p2")
+    XCTAssertEqual(
+      RemoteCommentReveal.find(.reply("r1"), shown: [here], everywhere: nil, currentPage: nil, knownPages: []),
+      .thread(here))
+    XCTAssertEqual(
+      RemoteCommentReveal.find(
+        .thread("t2"), shown: [here], everywhere: [here, there], currentPage: nil, knownPages: ["p2"]),
+      .onPage("p2"))
+    XCTAssertEqual(
+      RemoteCommentReveal.find(
+        .thread("t2"), shown: [here], everywhere: [here, there], currentPage: nil, knownPages: []),
+      .missing)
+    XCTAssertEqual(
+      RemoteCommentReveal.find(
+        .thread("t1"), shown: [], everywhere: [here], currentPage: "p2", knownPages: ["p2"]),
+      .onPage(nil))
+    XCTAssertEqual(
+      RemoteCommentReveal.find(.thread("gone"), shown: [here], everywhere: [here], currentPage: nil, knownPages: []),
+      .missing)
+    XCTAssertEqual(RemoteCommentReveal.find(.list, shown: [], everywhere: nil, currentPage: nil, knownPages: []), .list)
+  }
 }

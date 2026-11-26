@@ -37,3 +37,32 @@ public struct RemoteCommentSections: Equatable, Sendable {
       passages: shown.filter(\.isPassage), document: shown.filter { !$0.isPassage })
   }
 }
+
+public enum RemoteCommentReveal: Equatable, Sendable {
+  case list
+  case thread(RemoteCommentThread)
+  case onPage(String?)
+  case missing
+
+  public static func homePage(_ pageID: String?) -> Bool { pageID == nil || pageID == "home" }
+
+  public static func find(
+    _ link: ArtifactCommentLink, shown: [RemoteCommentThread], everywhere: [RemoteCommentThread]?,
+    currentPage: String?, knownPages: [String]
+  ) -> RemoteCommentReveal {
+    if link == .list { return .list }
+    if let thread = match(link, in: shown) { return .thread(thread) }
+    guard let everywhere, let thread = match(link, in: everywhere) else { return .missing }
+    let page = homePage(thread.pageID) ? nil : thread.pageID
+    guard page != currentPage, page == nil || knownPages.contains(page ?? "") else { return .missing }
+    return .onPage(page)
+  }
+
+  public static func match(_ link: ArtifactCommentLink, in threads: [RemoteCommentThread]) -> RemoteCommentThread? {
+    switch link {
+    case .list: nil
+    case .thread(let id): threads.first { $0.id == id }
+    case .reply(let id): threads.first { $0.replies.contains { $0.id == id } }
+    }
+  }
+}

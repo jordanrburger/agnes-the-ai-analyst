@@ -945,6 +945,7 @@ public enum Vocabulary {
   public static let commentsWithdraw = "Withdraw"
   public static let commentsStale = "This passage has changed"
   public static let commentsClose = "Hide comments"
+  public static let commentsLinkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1488,5 +1489,6 @@ public enum Vocabulary {
     VocabularyException(key: "comments.withdraw", text: "Withdraw", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.stale", text: "This passage has changed", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.close", text: "Hide comments", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.link_unresolved", text: "The linked comment could not be found here. These are the comments of this Page.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
   ]
 }

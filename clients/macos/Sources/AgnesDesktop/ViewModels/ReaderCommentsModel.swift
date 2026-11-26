@@ -27,6 +27,8 @@ public final class ReaderCommentsModel: ObservableObject {
   @Published public private(set) var postingReplyTo: String?
   @Published public private(set) var changingThread: String?
   @Published public private(set) var actionError: String?
+  @Published public private(set) var revealedThreadID: String?
+  @Published public private(set) var notice: String?
 
   public var clientProvider: (@MainActor () -> AgnesRESTClient?)?
   public var onRESTError: (@MainActor (Error, String) -> Void)?
@@ -54,6 +56,8 @@ public final class ReaderCommentsModel: ObservableObject {
       draft = ""
       replyDrafts = [:]
       actionError = nil
+      revealedThreadID = nil
+      notice = nil
       status = .open
     }
     target = next
@@ -133,6 +137,28 @@ public final class ReaderCommentsModel: ObservableObject {
     }
   }
 
+  public func reveal(_ link: ArtifactCommentLink, knownPages: [String]) async -> RemoteCommentReveal {
+    guard let target, let listing, let client = client(for: target) else { return .missing }
+    var everywhere: [RemoteCommentThread]?
+    if link != .list, RemoteCommentReveal.match(link, in: listing.threads) == nil {
+      everywhere = try? await client.comments(artifactID: target.artifactID, pageID: nil, allPages: true).threads
+      guard self.target == target else { return .missing }
+    }
+    let found = RemoteCommentReveal.find(
+      link, shown: listing.threads, everywhere: everywhere, currentPage: target.pageID, knownPages: knownPages)
+    switch found {
+    case .thread(let thread):
+      status = thread.status ?? .open
+      revealedThreadID = thread.id
+      notice = nil
+    case .missing:
+      notice = Vocabulary.commentsLinkUnresolved
+    case .list, .onPage:
+      break
+    }
+    return found
+  }
+
   public func actions(for thread: RemoteCommentThread) -> [RemoteCommentAction] {
     RemoteCommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
   }
@@ -145,6 +171,8 @@ public final class ReaderCommentsModel: ObservableObject {
     draft = ""
     replyDrafts = [:]
     actionError = nil
+    revealedThreadID = nil
+    notice = nil
     status = .open
   }
 

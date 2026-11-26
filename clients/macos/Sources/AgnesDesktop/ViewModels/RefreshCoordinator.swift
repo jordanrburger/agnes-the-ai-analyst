@@ -52,6 +52,7 @@ public final class RefreshCoordinator: ObservableObject {
   private let scheduler: any RefreshScheduling
   private let log: CLIInvocationLog
   private var announcedWorkspace: WorkspaceKey?
+  public var onCachesInvalidated: (@MainActor () -> Void)?
   private var timerTask: Task<Void, Never>?
   /// The last executable any `refreshAll` was given — what a mutation fired
   /// from a screen's own callback (which knows nothing about the current
@@ -336,6 +337,7 @@ public final class RefreshCoordinator: ObservableObject {
     channel?.invalidate()
     if app?.selectedDestination == .channel { app?.selectedDestination = .chat }
     chat.invalidateWorkspace()
+    onCachesInvalidated?()
   }
 
   /// Spec 3.9's one refresh path. Coalesces: a call while a sweep is
