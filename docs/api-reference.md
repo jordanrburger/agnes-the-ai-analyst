@@ -7952,6 +7952,18 @@ no cookie and answer `Origin: null` like the data routes.
   their ticket). A restart closes with `1012`. Every presence route of the reader host must reach one app process (the
   gateway in a role-split deployment). Details: `docs/artifacts.md` → *Live cursors*.
 
+**Similar sections** (switch `better_search`; off: `404`). The reader menu tag carries `data-similar-token` for a
+signed-in reader with a grant on the artifact's Home, current version only (`typ="artsimilar"`, an hour capped by the reader session,
+claims `{art, shr, gen, pep, usr, bnd}`).
+
+- `POST /p/{share_id}/similar`, JSON body `{"quote": <1-1000 chars>, "revision": <n>}`, no other field — `Authorization: Bearer <token>`, no cookie, no CSRF token (bearer-authenticated),
+  `Origin: null` allowed. `200 {status, reason, source: {heading, spans} | null, data: [{title, page_title, heading,
+  snippet, url}]}`, at most five rows, one per artifact. `status` is `ok`, `other_version`, `not_found`, `ambiguous`,
+  `duplicate_heading`, `too_short`, or a Nearby index status (`pending`, `not_configured`, `model_changed`,
+  `not_indexable`, `deadline`, `unavailable`). `403 sign_in_required` / `invalid_similar_token` / `view_as_read_only` /
+  `access_ended` / `version_held` (the reader sees an older version while a newer one waits for review), `404 not_found`, `422` for a missing, extra or oversized field, `429 rate_limited` (30 a minute per
+  reader). `Cache-Control: private, no-store`.
+
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`
 (or `design_systems_repo()`) before doing anything else, so a DuckDB-backed
 instance answers `501 requires_postgres_backend` before the request body is
