@@ -357,6 +357,7 @@ def test_a_hand_upload_and_a_synced_document_are_found_by_one_search(pg_engine_a
     from ._parity_sweep_util import build_seeded_client
 
     monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    monkeypatch.setattr(retrieval, "embed_query", lambda _query: None)
     client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {token}"}
     corpus_id = client.post("/api/collections", json={"name": "One index"}, headers=auth).json()["id"]
