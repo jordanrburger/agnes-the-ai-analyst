@@ -383,7 +383,7 @@ struct ArtifactsHomeView: View {
       HStack(spacing: AgnesTheme.compactSpacing) {
         Button(Vocabulary.artifactsLoadMore) { Task { await home.loadMore() } }
           .buttonStyle(AgnesSecondaryButtonStyle())
-          .disabled(home.isLoadingMore)
+          .disabled(home.isLoadingMore || home.isRefreshing)
         if home.isLoadingMore { ProgressView().controlSize(.small) }
         Text(Vocabulary.artifactsShownOfTotal(shown: home.rows.count, total: home.total))
           .font(AgnesTheme.metaFont)

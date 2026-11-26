@@ -159,7 +159,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func loadMore() async {
-    guard hasMore, !isLoadingMore, phase == .loaded else { return }
+    guard hasMore, !isLoadingMore, !isRefreshing, phase == .loaded else { return }
     pagedByUser = true
     await fetchMore()
   }
