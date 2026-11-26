@@ -239,10 +239,11 @@ def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: A
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
 
 
-def cached(live: Any, artifact: dict, manifest: Any, viewer: Any) -> dict[str, dict]:
+def cached(live: Any, artifact: dict, manifest: Any, viewer: Any, *, only: str | None = None) -> dict[str, dict]:
     if person_id(viewer) is None:
         return {}
-    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in input_queries(manifest)}
+    queries = [q for q in input_queries(manifest) if only is None or q.name == only]
+    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in queries}
     return {name: entry for name, entry in found.items() if entry is not None}
 
 

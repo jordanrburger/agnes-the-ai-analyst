@@ -512,6 +512,26 @@ def test_one_request_checks_admission_once_per_entry(live, pub, upstream, monkey
     assert len(calls) == 1
 
 
+def test_reading_one_entry_binds_only_that_entrys_inputs(svc, repos, live, joined, upstream, registry, monkeypatch):
+    from src.artifacts import fetch_live
+    from src.request_memo import request_memo
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    live.refresh_viewer(pub, viewer=VIEWER)
+    real, tools = fetch_live.call_revision, []
+    monkeypatch.setattr(fetch_live, "call_revision", lambda spec, *a: tools.append(spec.tool) or real(spec, *a))
+    with request_memo():
+        snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert (snapshot["rows"], snapshot["complete"]) == ([[1]], True)
+    assert tools == ["search_issues"]
+
+    registry.tokens.delete("src-gh", "u2")
+    registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    with request_memo():
+        assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
 def test_an_input_named_like_a_remote_table_publishes(svc, repos, joined, catalog):
     catalog.rows.append({"id": "r1", "name": "issues", "query_mode": "remote"})
     assert _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])["id"]
