@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { HOME_SHAPE_KEY, HOME_SIZES_KEY } from './homeShape'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { PageSkeleton, SkeletonBlock, SkeletonCards, SkeletonRows } from './PageSkeleton'
 
 const meta = {
@@ -18,6 +18,16 @@ const meta = {
 } satisfies Meta<typeof PageSkeleton>
 
 export default meta
+
+function RememberedStartHere({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const home = ref.current?.querySelector<HTMLElement>('.page-skeleton__home--classic')
+    if (!home) return
+    Object.assign(home.dataset, { shape: 'start', tiles: '3', lead: 'numbers', cells: '2' })
+  })
+  return <div ref={ref}>{children}</div>
+}
 type Story = StoryObj<typeof meta>
 
 export const Page: Story = {}
@@ -44,28 +54,13 @@ export const HomeClassicStartHere: Story = {
       },
     },
   },
-  beforeEach: () => {
-    window.localStorage.setItem(
-      HOME_SHAPE_KEY,
-      JSON.stringify({
-        kind: 'start',
-        lead: ['numbers'],
-        steps: ['ask', 'agent', 'pin'],
-        user: 'storybook',
-      }),
-    )
-    window.localStorage.setItem(HOME_SIZES_KEY, JSON.stringify({ 'numbers:cells': 2 }))
-    const bootstrap = document.createElement('script')
-    bootstrap.id = 'agnes-bootstrap'
-    bootstrap.type = 'application/json'
-    bootstrap.textContent = JSON.stringify({ user: { id: 'storybook' } })
-    document.body.append(bootstrap)
-    return () => {
-      bootstrap.remove()
-      window.localStorage.removeItem(HOME_SHAPE_KEY)
-      window.localStorage.removeItem(HOME_SIZES_KEY)
-    }
-  },
+  decorators: [
+    (Story) => (
+      <RememberedStartHere>
+        <Story />
+      </RememberedStartHere>
+    ),
+  ],
 }
 
 export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }
