@@ -1139,7 +1139,7 @@ archive and the prompt are byte-for-byte what they were.
 
 ### User memory
 
-Off by default (`features.chat_user_memory`, `/admin/server-config`);
+On by default (`features.chat_user_memory`, `/admin/server-config`);
 both providers; needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the

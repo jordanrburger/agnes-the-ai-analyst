@@ -120,7 +120,6 @@ EXCLUDED_FROM_SWEEP = {
     "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
     "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
-    "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
@@ -589,7 +588,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
-        inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
+        inert_while_off=("corporate_memory_v2", "session_analysis"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
     "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
@@ -623,7 +622,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
     ),
     "knowledge_repository_capture": SweptFlag(
-        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
+        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)
     ),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
