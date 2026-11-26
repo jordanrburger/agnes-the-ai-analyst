@@ -48,8 +48,8 @@ video shows it.
 ## Part 2 — for agents
 
 Branch `mj/brain-pages`, rebased on main 2026-11-26; migrations are
-`0671_brain_pages` and `0672_brain_pages_for_people`, and this change adds
-`0673_brain_pages_brains`. Switch `brain_pages` stays the only switch.
+`0672_brain_pages` and `0673_brain_pages_for_people`, and this change adds
+`0674_brain_pages_brains`. Switch `brain_pages` stays the only switch.
 
 ### Terms
 

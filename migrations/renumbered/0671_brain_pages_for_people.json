@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0670_decision_offers"
+    "0670_decision_offers",
+    "0671_orphan_corpus_file_grants"
   ],
-  "stamp": "0672_brain_pages_for_people"
+  "stamp": "0673_brain_pages_for_people"
 }

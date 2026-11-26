@@ -123,7 +123,7 @@ switch. Everything below is Postgres-only.
 - Data: `brain_areas` keeps `slug`, `title`, `audience_key` and becomes the
   group list (its `artifact_id` unused for new rows); `brain_topics` gains
   `artifact_id` (the Brain Page). New Alembic revision on top of
-  `0671_brain_pages`. The brain-lab branch then needs one more join revision.
+  `0672_brain_pages`. The brain-lab branch then needs one more join revision.
 - Every Brain Space and Brain Page gets the public Tag `brain`: a keyword of
   the served version, which everyone who can read it sees (not the private
   per-person label API). The owner shows as Agnes Brain. (Call made in review:
