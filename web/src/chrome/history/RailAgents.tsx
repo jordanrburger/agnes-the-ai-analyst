@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useAfterFrame } from '../../afterFrame'
+import { rememberSessionHints } from '../../features/agents-list/sessionHints'
 import type { ApiClient } from '../../api/client'
 import { validationMessage } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
@@ -192,7 +193,7 @@ export function RailAgents({
   activeSession,
   onActiveSession,
 }: RailAgentsProps) {
-  const { api } = useRouteContext({ from: '__root__' })
+  const { api, bootstrap } = useRouteContext({ from: '__root__' })
   const queryClient = useQueryClient()
   const router = useRouter()
   const afterFirst = useAfterFrame(1)
@@ -214,7 +215,9 @@ export function RailAgents({
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/agent-conversations')
       if (!response.ok) return [] as AgentRow[]
-      return Array.isArray(data) ? data : []
+      const rows = Array.isArray(data) ? data : []
+      if (bootstrap.user.id) rememberSessionHints(bootstrap.user.id, rows)
+      return rows
     },
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
