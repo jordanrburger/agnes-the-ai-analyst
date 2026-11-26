@@ -553,6 +553,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/signals/follow": ("app signals follow", "data_app_signals_follow"),
     "/api/data-apps/{slug}/signals/snapshots": ("app signals refresh", "data_app_signals_refresh"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
+    "/api/data-apps/{slug}/snapshots/{snapshot_id}/query": ("app snapshots query", "data_app_snapshot_query"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
     "/api/data-apps/{slug}/agent-access/sync": ("app agent-access", "data_app_agent_access_sync"),
@@ -5830,6 +5831,10 @@ _EXEMPT: dict[str, str] = {
         "scheduler-driven daily cleanup of apps that stayed in trash past data_apps.trash_retention_days — "
         "admin/scheduler maintenance op, mirrors the reap-idle exemption; admins reach the same cleanup "
         "through `agnes admin apps gc --trash`"
+    ),
+    "/api/data-apps/refresh-snapshots": (
+        "scheduler-driven refresh of saved app answers that agents query — admin/scheduler maintenance op, "
+        "mirrors the purge-trash exemption; agents reach the copies through data_app_snapshot_query"
     ),
     "/api/data-apps/rotate-credentials": (
         "scheduler-driven hosted-app credential rotation sweep — "

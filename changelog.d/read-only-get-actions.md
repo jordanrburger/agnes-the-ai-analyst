@@ -1,0 +1,3 @@
+### Added
+- A hosted app's read-only action can now use `GET` and returns tabular answers as a `table`, so an agent reads data that stays in the app or at a third party without copying it into Agnes.
+- A read-only action can declare a `snapshot`: when the answer is larger than one page, Agnes saves it in a private table, fresh for 8 hours by default (`data_apps.agent_snapshot_ttl_hours`), and the agent queries it with SQL (`data_app_snapshot_query`, `agnes app snapshots query`). A scheduled job refreshes copies still in use and wakes a sleeping app to do it. If the app cannot be reached, the older copy keeps answering for 7 days (`data_apps.agent_snapshot_keep_days`), marked `stale` with its age.

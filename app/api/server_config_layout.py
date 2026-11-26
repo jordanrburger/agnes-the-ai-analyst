@@ -6148,6 +6148,24 @@ FIELDS: dict[str, _Field] = {
         "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
         "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
     },
+    "data_apps.agent_snapshot_ttl_hours": {
+        "label": "Hours a saved app answer counts as fresh",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long the saved copy of a large app answer that agents query counts as fresh. "
+        "A scheduled job refreshes copies still in use before this ends and wakes a sleeping app to do it.",
+    },
+    "data_apps.agent_snapshot_keep_days": {
+        "label": "Days a saved app answer is kept",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long a saved copy is kept. If the app cannot be reached, agents still get the copy "
+        "and are told how old it is.",
+    },
     "data_apps.max_apps_per_user": {
         "label": "Apps per person",
         "area": "integrations",

@@ -1959,6 +1959,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
         ("data-app-credential-rotate", "daily 06:30", "/api/data-apps/rotate-credentials", "POST", 600),
         ("data-app-trash-cleanup", "daily 06:45", "/api/data-apps/purge-trash", "POST", 600),
+        ("data-app-snapshot-refresh", "every 30m", "/api/data-apps/refresh-snapshots", "POST", 900),
         # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
         # blob-deletion outbox, expires reserved versions whose upload
         # never landed, and reconciles the bucket against the metadata

@@ -3924,6 +3924,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
         "trash_retention_days": (0, 3650),
+        "agent_snapshot_ttl_hours": (1, 168),
+        "agent_snapshot_keep_days": (1, 90),
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
     }
@@ -3936,7 +3938,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
-                "data_apps.trash_retention_days, data_apps.max_apps_per_user, data_apps.max_idle_timeout_s, "
+                "data_apps.trash_retention_days, data_apps.agent_snapshot_ttl_hours, "
+                "data_apps.agent_snapshot_keep_days, data_apps.max_apps_per_user, data_apps.max_idle_timeout_s, "
                 "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
@@ -5559,6 +5562,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("code_upload_max_bytes",),
         ("code_upload_max_files",),
         ("trash_retention_days",),
+        ("agent_snapshot_ttl_hours",),
+        ("agent_snapshot_keep_days",),
         ("max_apps_per_user",),
         ("max_idle_timeout_s",),
         ("alerts", "cooldown_minutes"),
@@ -7553,6 +7558,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Days an app stays in trash before a daily cleanup deletes it permanently (0-3650; 0 = never). "
                 "The cleanup frees the app's slug and never deletes the data the app collected. Only runs "
                 "while Move to trash for apps is on. Read on every run, so a save applies without a restart."
+            ),
+        },
+        "agent_snapshot_ttl_hours": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "Hours a saved copy of an app answer counts as fresh (1-168). A scheduled job refreshes copies "
+                "that agents still use before this ends, waking the app if it sleeps. Read on every call, so a "
+                "save applies without a restart."
+            ),
+        },
+        "agent_snapshot_keep_days": {
+            "kind": "int",
+            "default": 7,
+            "hint": (
+                "Days a saved copy is kept (1-90). When the app cannot be reached, agents still get the copy "
+                "with its age until then. Read on every call, so a save applies without a restart."
             ),
         },
         "max_apps_per_user": {

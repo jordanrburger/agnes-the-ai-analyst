@@ -463,6 +463,7 @@ read `references/signals.md` before writing any of it.
 - `references/caching.md` — caching `runQuery` results (TTL, owner identity
   only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/agent-reads.md` — letting agents read the app's own data live, or through a one-hour snapshot, without a copy in the catalog.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
 - `references/agent-views.md` — the `agnes-config/views.json` template and rules

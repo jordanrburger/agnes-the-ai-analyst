@@ -159,7 +159,11 @@ class TestActionDeclaration:
             ({"identity_headers": {"authorization": "x"}}, "identity_header_name_invalid"),
             ({"identity_headers": {"x-user": "{password}"}}, "identity_header_value_invalid"),
             ({"identity_headers": {"x-user": "r\u00f4le {email}"}}, "identity_header_value_invalid"),
-            ({"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]}, "action_method_invalid"),
+            (
+                {"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]},
+                "action_get_requires_read_only",
+            ),
+            ({"actions": [{"name": "a", "description": "d", "method": "HEAD", "path": "/x"}]}, "action_method_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/../b"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "//evil.example"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/{x}"}]}, "action_path_undeclared_parameter"),
@@ -858,6 +862,159 @@ class TestAgentAccessRoutes:
         assert "x-agnes-viewer-token" not in seen["headers"]
         assert claims["via"] == "agent_action"
         assert json.loads(seen["body"]) == {"amount": 12.5}
+
+    def test_a_read_only_get_action_answers_rows_as_a_table(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file(
+            actions=[
+                {
+                    "name": "kpis",
+                    "description": "Live KPIs",
+                    "method": "GET",
+                    "path": "/api/kpis",
+                    "read_only": True,
+                    "parameters": [{"name": "entity", "type": "string"}],
+                }
+            ]
+        )
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.update(method=request.method, url=str(request.url))
+            return httpx.Response(200, json={"rows": [{"entity": "A", "kpi": 1}, {"entity": "B", "kpi": 2}]})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/kpis/call",
+            json={"parameters": {"entity": "A"}, "require_read_only": True},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert seen["method"] == "GET" and seen["url"].endswith("/api/kpis?entity=A")
+        assert out["table"] == {
+            "columns": ["entity", "kpi"],
+            "rows": [["A", 1], ["B", 2]],
+            "row_count": 2,
+            "truncated": False,
+        }
+
+    def test_a_large_read_is_saved_served_when_the_app_is_down_and_refreshed_by_the_job(
+        self, api, monkeypatch, tmp_path
+    ):
+        _switch(monkeypatch, True)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file(
+            actions=[
+                {
+                    "name": "entities",
+                    "description": "Entities, paged",
+                    "method": "GET",
+                    "path": "/api/entities",
+                    "read_only": True,
+                    "parameters": [{"name": "offset", "type": "number"}, {"name": "limit", "type": "number"}],
+                    "snapshot": {"page_param": "offset", "size_param": "limit", "page_size": 4, "max_rows": 100},
+                }
+            ]
+        )
+        total = [10]
+        down = [False]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if down[0]:
+                raise httpx.ConnectError("down")
+            q = dict(request.url.params)
+            offset, limit = int(q["offset"]), int(q["limit"])
+            rows = [{"n": i, "g": "a" if i % 2 else "b"} for i in range(offset, min(offset + limit, total[0]))]
+            return httpx.Response(200, json={"rows": rows})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        call = {"parameters": {}, "require_read_only": True}
+
+        total[0] = 3
+        small = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert "snapshot" not in small and small["table"]["row_count"] == 3
+
+        total[0] = 10
+        big = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        snap = big["snapshot"]
+        assert snap["row_count"] == 10 and snap["stale"] is False
+        assert big["table"]["row_count"] == 4 and big["table"]["truncated"] is True
+        q = api.post(
+            f"/api/data-apps/demo/snapshots/{snap['id']}/query",
+            json={"sql": "SELECT g, count(*) AS c FROM snapshot GROUP BY g ORDER BY g"},
+            headers=h,
+        )
+        assert q.status_code == 200, q.text
+        assert q.json()["rows"] == [["a", 5], ["b", 5]]
+        other = api.post(
+            f"/api/data-apps/demo/snapshots/{snap['id']}/query",
+            json={"sql": "SELECT * FROM snapshot"},
+            headers=_auth("u2", "stranger@test.com"),
+        )
+        assert other.status_code in (403, 404)
+
+        down[0] = True
+        stale = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
+        assert stale.status_code == 200, stale.text
+        assert stale.json()["snapshot"]["stale"] is True and stale.json()["snapshot"]["id"] == snap["id"]
+
+        import json
+
+        from src.data_apps import snapshots
+
+        meta_file = tmp_path / "app_snapshots" / str(app["id"]) / f"{snap['id']}.json"
+        data = json.loads(meta_file.read_text())
+        age = snapshots.fresh_ttl_s() + 600
+        data["created_at"] -= age
+        data["fresh_until"] -= age
+        meta_file.write_text(json.dumps(data))
+        old = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert old["snapshot"]["stale"] is True and old["snapshot"]["fresh"] is False
+        assert old["snapshot"]["age_seconds"] >= age and "saved copy" in old["notice"]
+
+        down[0] = False
+        row = data_apps_repo().get_by_slug("demo")
+        due = snapshots.due_for_refresh()
+        assert [m.id for m in due] == [snap["id"]]
+        assert views_service.refresh_snapshot(row, due[0], views_service.require_agent_ready(row)) is True
+        fresh = snapshots.find_latest(str(row["id"]), "u1", due[0].key)
+        assert fresh.id != snap["id"] and fresh.public()["fresh"] is True
+
+        later = tmp_path / "app_snapshots" / str(app["id"]) / f"{fresh.id}.json"
+        data = json.loads(later.read_text())
+        data["created_at"] -= age
+        data["fresh_until"] -= age
+        later.write_text(json.dumps(data))
+        data_apps_repo().set_state(app["id"], "deploying")
+
+        def settle(row):
+            data_apps_repo().set_state(row["id"], "running")
+            return "running", True
+
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", settle)
+        from app.api.data_apps import _refresh_due_snapshots
+
+        due_n, refreshed, woken, failed = _refresh_due_snapshots()
+        assert (due_n, refreshed, woken, failed) == (1, 1, [], [])
 
     def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
         _switch(monkeypatch, True)

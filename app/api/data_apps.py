@@ -44,6 +44,7 @@ seam the whole feature's tests rely on.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import hmac
@@ -5151,6 +5152,100 @@ async def purge_trashed_data_apps(
         params={"retention_days": days, "automatic": True, "deleted": deleted, "failed": [f["slug"] for f in failed]},
     )
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
+
+
+class DataAppSnapshotRefreshOut(BaseModel):
+    """Body of `POST /api/data-apps/refresh-snapshots`."""
+
+    due: int
+    refreshed: int
+    woken: list[str] = []
+    failed: list[str] = []
+
+
+def _refresh_due_snapshots() -> tuple[int, int, list[str], list[str]]:
+    from src.data_apps import snapshots, views_service
+
+    due = snapshots.due_for_refresh()
+    snapshots.purge_expired()
+    refreshed = 0
+    woken: list[str] = []
+    failed: list[str] = []
+    repo = data_apps_repo()
+    declarations: dict[str, Any] = {}
+    for meta in due:
+        row = repo.get(meta.app_id)
+        if row is None or row.get("trashed_at"):
+            continue
+        slug = str(row["slug"])
+        if row.get("state") == "sleeping":
+            if slug not in woken:
+                woken.append(slug)
+            continue
+        if row.get("state") == "deploying":
+            acquired, holder = try_acquire_op_lease(slug)
+            if not acquired:
+                continue
+            try:
+                settled, _ready = settle_readiness(row)
+            finally:
+                release_op_lease(slug, holder)
+            if settled != "running":
+                continue
+            row = repo.get(meta.app_id) or row
+        elif row.get("state") != "running":
+            continue
+        try:
+            declaration = declarations.get(slug)
+            if declaration is None:
+                declaration = declarations[slug] = views_service.require_agent_ready(row)
+            if views_service.refresh_snapshot(row, meta, declaration):
+                refreshed += 1
+            elif slug not in failed:
+                failed.append(slug)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("snapshot refresh failed for %s: %s", slug, exc)
+            if slug not in failed:
+                failed.append(slug)
+    return len(due), refreshed, woken, failed
+
+
+def _rows_by_slug(slugs: list[str]) -> list[tuple[str, dict | None]]:
+    repo = data_apps_repo()
+    return [(slug, repo.get_by_slug(slug)) for slug in slugs]
+
+
+@router.post("/refresh-snapshots", response_model=DataAppSnapshotRefreshOut)
+async def refresh_data_app_snapshots(user: dict = Depends(require_admin)):
+    _feature_gate()
+    due, refreshed, woken, failed = await run_in_threadpool(_refresh_due_snapshots)
+    for slug, row in await run_in_threadpool(_rows_by_slug, woken):
+        if row is not None:
+            from app.api.data_apps_proxy import _trigger_wake
+
+            from app.api.data_apps_views import _settle_woken_app
+
+            try:
+                await _trigger_wake(row)
+                for _attempt in range(6):
+                    _state, ready = await run_in_threadpool(_settle_woken_app, slug, user)
+                    if ready:
+                        break
+                    await asyncio.sleep(5)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("snapshot refresh could not wake %s: %s", slug, exc)
+                failed.append(slug)
+    if woken:
+        _due2, refreshed2, _woken2, failed2 = await run_in_threadpool(_refresh_due_snapshots)
+        refreshed += refreshed2
+        failed.extend(s for s in failed2 if s not in failed)
+    log_safe(
+        user_id=user["id"],
+        action="data_app.snapshot_refresh",
+        resource="data_app:*",
+        params={"due": due, "refreshed": refreshed, "woken": woken, "failed": failed},
+    )
+    return DataAppSnapshotRefreshOut(due=due, refreshed=refreshed, woken=woken, failed=failed)
 
 
 _PAUSE_REFUSAL_PREFIXES = ("docker_error:", "reap-idle stop failed: docker_error:")

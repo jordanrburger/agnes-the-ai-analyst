@@ -1023,11 +1023,11 @@ headers your app reads, in the same file, and sync it:
 }
 ```
 
-An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
-`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+An action has a `name`, a `description`, a `method` (`GET`, `POST`, `PUT`, `PATCH` or
+`DELETE`; `GET` only with `"read_only": true`), a `path` inside your app (`{parameter}` in it is filled with that
 parameter's value, which must be required or have a default) and typed
 `parameters`; the others are sent as a JSON body (as a query string for
-`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+`DELETE` and `GET`). Agnes calls the app itself, as the person the agent acts for, and
 adds a signed `X-Agnes-Viewer` header plus the headers you list in
 `identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
@@ -1062,7 +1062,39 @@ nothing in your app, for example a lookup that must go through your own logic. T
 the Ask panel then runs it with the `data_app_action_read` tool, or
 `agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
 `409 action_not_read_only` for any action that is not marked. Every other action keeps the
-Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+Allow card.
+
+**Data that stays in your app or at a third party.** A read-only action is also the way to
+let an agent read data that is not registered in Agnes and is never copied into it, for
+example rows your app reads live from another system. Declare a `GET` action, check the
+caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal, such as
+`403`, comes back to the agent as the app's status code), and answer with JSON rows (a list
+of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
+`truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
+64 KB, so aggregate in the app, or declare a snapshot (next paragraph) for larger data.
+
+**Large answers: a one-hour copy.** Add a `snapshot` to a read-only action when its data can be
+larger than one answer, and give the action two number parameters the app uses for paging:
+
+```json
+{"name": "entities", "method": "GET", "path": "/api/entities", "read_only": true,
+ "description": "Entity performance, paged.",
+ "parameters": [{"name": "offset", "type": "number"}, {"name": "limit", "type": "number"}],
+ "snapshot": {"page_param": "offset", "size_param": "limit", "page_size": 1000, "max_rows": 100000}}
+```
+
+Agnes asks the app for the first page itself. When it is smaller than `page_size`, that is the
+whole answer and it is read live. Otherwise Agnes keeps asking page by page, up to `max_rows`
+(default 100 000), saves the rows in a private table named `snapshot`, fresh for **8 hours** by default, and answers
+with a short preview plus the snapshot's id. The agent then runs SQL on it with
+`data_app_snapshot_query` or `agnes app snapshots query`, without asking the app again. Only the
+person who read the data can query the copy. A scheduled job refreshes copies agents still use
+before they go stale, and wakes a sleeping app to do it. If the app cannot be reached, the agent
+keeps getting the saved copy (marked `stale`, with its age in the answer) for up to 7 days. An admin
+changes the 8 hours and the 7 days in the server settings (`data_apps.agent_snapshot_ttl_hours`,
+`data_apps.agent_snapshot_keep_days`). The
+agent never sets the paging parameters; the app must return each page in its stable order and
+keep every page under 64 KB. Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
 
