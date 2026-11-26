@@ -8608,16 +8608,20 @@ def register_foundation_tools(
         figure. When ``row_scope`` carries ``restricted_tables``, they are tables an access policy
         hides from this person (``restricted_by="policy"``, with ``state``
         ``no_access`` or ``partial`` and any ``hidden_columns``). Start the answer
-        with that the table is restricted for them and give the
-        ``request_access_packages`` link; never state, bold or present its empty,
-        zero or masked result as a figure, and never answer "no data". A 403 whose
-        detail has ``restricted_by="source"`` means the data source refused this
-        person's own permission: say so the same way and give the link, and in a web
-        chat call ``package_access_offer`` for it, since no card is shown by itself
-        for a refusal. For ``restricted_tables`` in a web chat a Request access card
-        is shown by itself: say in one sentence that it is shown, and do not call
-        ``package_access_offer`` or repeat its link. Elsewhere give the package page
-        link.
+        with that the table is restricted for them. Do not state any count or
+        figure from the result, not even qualified, and never answer "no data".
+        A 403 whose detail has ``restricted_by="source"`` means the data source
+        refused this person's own permission: say so the same way, give the
+        ``request_access_packages`` link, and in a web chat call
+        ``package_access_offer`` for it, since no card is shown by itself for a
+        refusal. For ``restricted_tables`` in a web chat a card is shown by itself
+        only for a table whose ``request_access_packages`` is not empty (with
+        Request access, or with only the package page link when requests are not
+        set up; the note says which): say in one sentence that it is shown, and do not call
+        ``package_access_offer`` or repeat its link. Without that card give the
+        package page link; with no package at all, say the table is not shared
+        with them through any data package they can see and they should ask the
+        people who manage the data.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint
