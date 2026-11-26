@@ -71,7 +71,7 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
   return {
     eyebrow: 'Memory item',
     title: item.title,
-    back: { href: ITEMS_PATH, label: 'Corporate memory' },
+    back: { href: ITEMS_PATH, label: 'Company memory' },
     status: {
       label: item.status === 'active' ? 'Active' : 'Retired',
       tone: item.status === 'active' ? 'ready' : 'stopped',

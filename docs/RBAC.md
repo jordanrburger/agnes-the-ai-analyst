@@ -449,15 +449,8 @@ once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
 grant at a glance), the chat agent's `collections_*`/`knowledge_search`
-tools, and the `agnes pull` knowledge artifacts. An instance whose expectation is
-"what an admin uploads is for the whole workspace" can opt into
-`library.auto_share_admin_uploads: true` (env
-`AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS`; default false): a collection an
-admin creates via the Library/API is then granted to `Everyone` at creation.
-The grant is an ordinary `resource_grants` row — visible in `/admin/access`
-and revocable per collection in the Share dialog. Scope is deliberately
-narrow: non-admin uploads stay private, and chat file drops (which create
-private one-file artifacts through a separate path) are never auto-shared.
+tools, and the `agnes pull` knowledge artifacts. A collection an admin
+creates is private to them like anyone else's until they share it.
 
 ---
 

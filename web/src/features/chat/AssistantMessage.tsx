@@ -34,7 +34,8 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
-import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { settingsChangeIdsOf, settingsChangeOf, withdrawnChangeOf } from './settingsChangeResult'
+import { WithdrawnChangeSync } from '../settings-changes/WithdrawnChangeSync'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
 import { SetupChoices } from './SetupChoices'
@@ -57,8 +58,11 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
-import { DocumentResults } from './DocumentResults'
-import { documentLinks } from './foundDocuments'
+import { DocumentResults, documentSearchText, searchAgainMessage } from './DocumentResults'
+import { withDocumentSearch } from './documentSearch'
+import type { DocumentPreview } from './documentPreview'
+import { chosenFilesContext, type FoundDocument } from './foundDocuments'
+import { referToRow } from './genui/viewState'
 import { notConnectedTarget, tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
 import { answerExtras, settledExtras, type AnswerExtra } from './answerTables'
@@ -97,6 +101,7 @@ export interface Suggest {
   disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onResend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
   onFocus?: () => void
 }
@@ -117,6 +122,7 @@ export const AssistantMessage = ({
   onFeedback,
   onAskAgain,
   question,
+  asked: askedText = '',
   replyAfter = '',
   decisions,
   decisionHandlers,
@@ -132,6 +138,7 @@ export const AssistantMessage = ({
   chatId,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
@@ -148,6 +155,7 @@ export const AssistantMessage = ({
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
+  asked?: string
   replyAfter?: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
@@ -163,6 +171,7 @@ export const AssistantMessage = ({
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome: PinToHome | undefined
@@ -201,12 +210,13 @@ export const AssistantMessage = ({
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
     const parsed = segmentsOf(message.parts)
-    return live
-      ? settledExtras(parsed)
-      : answerExtras(
-          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
-          messageText(message.parts),
-        )
+    if (live) return settledExtras(parsed)
+    const stepSegments = parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : []))
+    return withDocumentSearch(
+      answerExtras(stepSegments, messageText(message.parts)),
+      stepSegments,
+      true,
+    )
   }, [next, live, message.id, message.parts])
   const updates = updateKeys(segments)
   const held = live ? heldKeys(segments) : NOTHING_HELD
@@ -273,7 +283,7 @@ export const AssistantMessage = ({
           if (segment.kind !== 'steps') return []
           return (extras.get(segment.key) ?? []).map((extra) =>
             extra.kind === 'documents'
-              ? documentLinks(extra.documents)
+              ? documentSearchText(extra.search)
               : extra.kind === 'table'
                 ? tableMarkdown(extra.table.columns, extra.table.rows)
                 : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()}${extra.labels.length > 0 ? `, ${extra.labels.join(', ')}` : ''} (${extra.source.toLowerCase()})`,
@@ -328,10 +338,29 @@ export const AssistantMessage = ({
         processSteps.some((step) => step.tool_use_id === part.tool_use_id),
       ),
   )
+  const askAboutFiles = viewFocus
+    ? (chosen: readonly FoundDocument[]) => {
+        referToRow(chatId ?? null, chosenFilesContext(chosen))
+        viewFocus()
+      }
+    : undefined
+  const documentErrorShown = [...extras.values()]
+    .flat()
+    .some(
+      (extra) =>
+        extra.kind === 'documents' &&
+        (extra.search.outcome?.kind === 'failed' || extra.search.outcome?.kind === 'partial'),
+    )
   const processBlock = (
     <>
       {processSteps.length > 0 && !message.id.startsWith('local-') && (
-        <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
+        <StepRun
+          parts={processSteps}
+          live={live}
+          recovered={recovered}
+          failed={failed}
+          quietDocumentErrors={documentErrorShown}
+        />
       )}
     </>
   )
@@ -369,7 +398,24 @@ export const AssistantMessage = ({
         <Fragment key={segment.key}>
           {shown.map((extra) => {
             if (extra.kind === 'documents')
-              return <DocumentResults key={extra.key} documents={extra.documents} />
+              return (
+                <DocumentResults
+                  key={extra.key}
+                  search={extra.search}
+                  onAskAbout={askAboutFiles}
+                  onRetry={
+                    suggest?.onResend
+                      ? () => suggest.onResend?.(searchAgainMessage(askedText))
+                      : undefined
+                  }
+                  retryDisabledReason={
+                    suggest?.disabled ? (suggest.disabledReason ?? ASK_AGAIN_WAITS) : undefined
+                  }
+                  onPreview={documentPreview?.open}
+                  previewing={documentPreview?.current ?? null}
+                  anchor={`${message.id}/${extra.key}`}
+                />
+              )
             if (extra.kind === 'table')
               return (
                 <AnswerDataTable
@@ -648,6 +694,13 @@ export const AssistantMessage = ({
                         changeId={changeId}
                       />,
                     ]
+                  : []
+              })}
+            {settingsChanges &&
+              steps.flatMap((part) => {
+                const changeId = withdrawnChangeOf(part)
+                return changeId
+                  ? [<WithdrawnChangeSync key={part.tool_use_id} changeId={changeId} />]
                   : []
               })}
             {fileChips && chipFiles.length > 0 && (

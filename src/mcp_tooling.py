@@ -459,7 +459,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "path", "section_path", "section", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -1353,6 +1353,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_settings_withdraw": "Withdraw A Settings Change Proposed In This Chat",
     "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
     "agent_responsibilities_propose": "Propose What This Agent Answers For",

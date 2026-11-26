@@ -442,7 +442,7 @@ def test_a_site_outside_the_allowed_sites_gives_the_person_a_link_to_add_it(monk
 
     monkeypatch.setattr(
         "src.computers.config.switch_value",
-        lambda name: name in ("computers", "computer_browser", "computer_site_link"),
+        lambda name: name in ("computers", "computer_browser"),
     )
     monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: "https://agnes.example.com")
     computer = {"id": "c1", "allowed_origins": ["https://docs.example.com"]}

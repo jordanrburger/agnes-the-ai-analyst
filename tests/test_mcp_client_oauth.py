@@ -628,11 +628,12 @@ def test_the_clamp_does_not_delay_refresh_for_normal_lifetimes():
     ("refresh_token", "age", "expected"),
     [
         ("r1", timedelta(hours=1), "expired"),
-        ("r1", timedelta(seconds=10), "rejected"),
         (None, timedelta(hours=1), "rejected"),
+        ("r1", timedelta(seconds=10), None),
+        (None, timedelta(seconds=10), None),
     ],
 )
-def test_a_401_refreshes_a_stale_token_and_rejects_only_a_fresh_or_unrefreshable_one(
+def test_a_401_refreshes_a_stale_token_rejects_an_unrefreshable_one_and_leaves_a_fresh_one(
     monkeypatch, refresh_token, age, expected
 ):
     marked: list[str] = []
@@ -654,7 +655,7 @@ def test_a_401_refreshes_a_stale_token_and_rejects_only_a_fresh_or_unrefreshable
     mcp_client._reject_stored_oauth_sign_in(
         {"id": "s1", "auth_method": "oauth"}, "u1", None, datetime.now(timezone.utc)
     )
-    assert marked == [expected]
+    assert marked == ([expected] if expected else [])
 
 
 def test_a_401_from_a_request_older_than_the_stored_sign_in_marks_nothing(monkeypatch):

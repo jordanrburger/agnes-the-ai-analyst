@@ -43,7 +43,7 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
   {
     id: 'questions',
     label: 'Open questions',
-    hint: 'Asked in subjects you decide for',
+    hint: 'Asked in domains you decide for',
   },
   {
     id: 'definitions',
@@ -52,8 +52,8 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
   },
   {
     id: 'learned',
-    label: 'Learned, waiting for approval',
-    hint: 'A curator has to approve these',
+    label: 'Company memory, waiting for approval',
+    hint: 'A domain owner has to approve these',
   },
 ]
 
@@ -153,7 +153,7 @@ export function useReviewItems() {
           key: `m:${m.item.id}`,
           group: 'learned',
           title: m.title,
-          sub: `${m.area ?? 'No subject yet'} · ${m.statement}`,
+          sub: `${m.area ?? 'No domain yet'} · ${m.statement}`,
           href: `/knowledge/memory?sel=${encodeURIComponent(topicItemKey.memory(m.item.id).replace(/^memory:/, ''))}`,
           action: 'Review',
           mark: 'you',

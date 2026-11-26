@@ -894,6 +894,7 @@ from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
+from app.api.admin_daily_budget import router as admin_daily_budget_router
 from app.api.admin_search_key import router as admin_search_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
@@ -1111,6 +1112,7 @@ from app.api.memory_open_questions import improvements_router as memory_improvem
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_question_offers import router as memory_question_offers_router
 from app.api.memory_question_asks import router as memory_question_asks_router
+from app.api.decision_offers import router as decision_offers_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import admin_router as memory_review_admin_router
@@ -4140,6 +4142,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_improvements_router)
     app.include_router(memory_question_offers_router)
     app.include_router(memory_question_asks_router)
+    app.include_router(decision_offers_router)
     app.include_router(memory_source_gaps_router)
     app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
@@ -4520,6 +4523,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_user_memory_router)
     app.include_router(admin_memory_notes_router)
     app.include_router(admin_user_sessions_router)
+    app.include_router(admin_daily_budget_router)
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)

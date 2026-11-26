@@ -1828,6 +1828,25 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def list_recent_for_owner(
+        self, owner_user_id: str, *, since: datetime, limit: int = MAX_LIMIT
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE owner_user_id = :o "
+                        "AND trigger_kind <> 'chat' "
+                        "AND COALESCE(finished_at, started_at) >= :since "
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"o": owner_user_id, "since": since, "limit": max(1, min(int(limit), MAX_LIMIT))},
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in rows) if d is not None]
+
     def count_succeeded_since(self, since: datetime, owner_user_id: str | None = None) -> int:
         where = (
             "status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND finished_at >= :since "

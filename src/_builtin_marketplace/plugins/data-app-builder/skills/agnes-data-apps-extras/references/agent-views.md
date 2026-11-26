@@ -13,8 +13,8 @@ external app has none.
 
 Copy it to `agnes-config/views.json`, replace every placeholder, delete what
 the app does not need and deploy. In the app page's **Agents** section the
-owner turns on **Allow agents to read this app** (the **Sync description**
-button stays disabled until then), then presses **Sync description**.
+owner can turn on **Allow agents to read this app** and press **Sync
+description**, but you do both by tool call (below).
 
 ```json
 {
@@ -113,44 +113,50 @@ Add only when an agent must write through the app or drive its screen:
   `id` and a boolean `ok` (a reply without both is ignored), or the
   command is reported as failed.
 
-## Without the web page: chat, MCP, CLI
+## Turning it on and syncing: chat, MCP, CLI
 
-The web page's **Sync description** button is not the only way. In order:
+Do every step yourself; never send the person to click **Sync description**.
 
 1. **Write the file** into the app's Git repository at
    `agnes-config/views.json`. In chat, commit and push it to the draft branch
    through the Git relay or credential flow in the skill's section 0b, then
    follow the normal publish flow. `data_app_file_put` does not do this: it
    uploads files into the app's own file store, not source code. An MCP client
-   without Git access asks the owner to commit and push it. The sync reads the
-   *deployed* file, so wait for the live deploy before syncing.
-2. **Turn access on and sync** from a terminal signed in as the app owner or an
-   Admin:
+   without Git access asks the owner to commit and push it. The sync
+   reads the *deployed* file of the published app, never a draft branch or an
+   undeployed commit, so wait for the live deploy and use the app's own slug,
+   not the draft's.
+2. **Turn access on** once: `data_app_agent_access_set(slug, enabled=true)`;
+   the owner approves the card. Pass `allowed_agents=[...]` only when the
+   person asked to limit it to some agents. From a terminal:
+   `agnes app agent-access <slug> --on`.
+3. **Sync** after every deploy that changes the file:
+   `data_app_agent_access_sync(slug)` (CLI: `--sync`). When it answers
+   `synced: false`, fix every entry in `problems` (each names the item and
+   field, for example `action_path_invalid` for an action without `path`),
+   commit, deploy and sync again.
+4. **Verify** with `data_app_agent_info(slug)` or `agnes app agent-info <slug>`:
+   `status` must be `ready`. Until then `next_step` says what is missing and,
+   for the owner or an Admin, `problems` says why. `needs_description` means
+   the file is missing, invalid or lacks `about` and a view or metric;
+   `needs_sync` means a deploy changed it, so sync again.
+5. **Read every view once** with `data_app_view_read`: the sync checks the file,
+   not whether its queries run, so a view that names a missing table or column
+   fails only here. Call an action with `data_app_action_call` only when the
+   person asked you to try it, because it writes through the app.
 
-   ```bash
-   agnes app agent-access <slug> --on --sync
-   ```
-
-   A chat sandbox's brokered credential cannot change agent access, so in chat
-   the owner runs this in their own terminal or uses the app's **Agents**
-   section. `--on` is needed once; `--sync` after every deploy that changes the
-   file. The REST calls behind it are `PUT /api/data-apps/<slug>/agent-access`
-   with `{"enabled": true}` and `POST /api/data-apps/<slug>/agent-access/sync`.
-3. **Verify** with `agnes app agent-info <slug>` or the `data_app_agent_info`
-   tool: `status` must be `ready`. `needs_description` means the file is
-   missing, invalid or lacks `about` and a view or metric; `needs_sync` means
-   a deploy changed it, so run the sync again.
-
-MCP has tools to read the description (`data_app_agent_info`) but none to turn
-access on or sync it. An agent that cannot do step 2 writes and deploys the
-file, then asks the owner to turn on **Allow agents to read this app** and press
-**Sync description**, or to run the command above; it says so instead of
-reporting the app as ready.
+These calls work from the owner's or an Admin's own chat, MCP connector or
+terminal. An agent that runs with its own narrowed scope is refused; it then
+writes and deploys the file and says that the owner has to turn access on,
+instead of reporting the app as ready. The REST calls behind them are
+`PUT /api/data-apps/<slug>/agent-access` with `{"enabled": true}` and
+`POST /api/data-apps/<slug>/agent-access/sync`.
 
 ## Check it
 
-`agnes app agent-info <slug>` shows what agents learn from the file;
-`agnes app agent-access <slug> --sync` re-reads it after a deploy. Status
+`data_app_agent_info` (or `agnes app agent-info <slug>`) shows what agents learn
+from the file; `data_app_agent_access_sync` (or `agnes app agent-access <slug>
+--sync`) re-reads it after a deploy. Status
 `ready` means the file is valid and synced. An error names the rule that failed;
 fix the file, never work around it. Full reference: the *Letting an agent read
 what your app shows* section of the data apps user guide.

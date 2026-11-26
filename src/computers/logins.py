@@ -207,22 +207,21 @@ def extension_token(computer_id: str) -> str:
 
 
 def extension_env(computer: dict) -> dict[str, str]:
-    from src.computers.config import logins_enabled, screens_enabled, teach_enabled
+    from src.computers.config import browser_enabled
 
-    logins_on, teach_on = logins_enabled(), teach_enabled()
-    if not (logins_on or teach_on or screens_enabled()):
+    if not browser_enabled():
         return {}
     try:
         token = extension_token(computer["id"])
     except Exception:
         logger.warning("computer logins: no extension credential for %s", computer.get("id"), exc_info=True)
         return {}
-    env = {"AGNES_COMPUTER_ID": str(computer["id"]), "AGNES_COMPUTER_LOGIN_TOKEN": token}
-    if logins_on:
-        env["AGNES_COMPUTER_LOGINS"] = "1"
-    if teach_on:
-        env["AGNES_COMPUTER_TEACH"] = "1"
-    return env
+    return {
+        "AGNES_COMPUTER_ID": str(computer["id"]),
+        "AGNES_COMPUTER_LOGIN_TOKEN": token,
+        "AGNES_COMPUTER_LOGINS": "1",
+        "AGNES_COMPUTER_TEACH": "1",
+    }
 
 
 def _b64(data: bytes) -> str:

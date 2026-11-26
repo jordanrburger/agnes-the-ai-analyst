@@ -64,6 +64,9 @@ const ASK_LEAVE_COPY = {
 }
 
 const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
+const WAKING_STATES = new Set(['sleeping', 'deploying'])
+const WAKING_POLL_MS = 3000
+const WAKING_POLL_FOR_MS = 450_000
 
 function DataAppViewRoute() {
   const { slug } = Route.useParams()
@@ -76,11 +79,20 @@ function DataAppViewRoute() {
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const canChat = agentAccessOn && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
+  const wakingSince = useRef<number | null>(null)
 
   const query = useQuery({
     queryKey: DETAIL_QUERY_KEY(slug),
     queryFn: () => (on ? client.get(slug) : Promise.reject(new ApiError('Not found', 404, []))),
     retry: on ? 1 : false,
+    refetchInterval: (q) => {
+      if (!WAKING_STATES.has(q.state.data?.state ?? '')) {
+        wakingSince.current = null
+        return false
+      }
+      wakingSince.current ??= Date.now()
+      return Date.now() - wakingSince.current < WAKING_POLL_FOR_MS ? WAKING_POLL_MS : false
+    },
   })
   const app = query.data
   const servable =
@@ -244,7 +256,12 @@ function DataAppViewRoute() {
 
   return (
     <ViewerPage
-      query={query}
+      query={{
+        data: query.data,
+        isPending: query.isPending,
+        isError: query.isError && !query.data,
+        error: query.error,
+      }}
       bar={(entity) => {
         const state = appState(entity)
         return {

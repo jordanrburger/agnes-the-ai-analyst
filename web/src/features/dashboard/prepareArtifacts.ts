@@ -5,6 +5,9 @@ import type { ApiClient } from '../../api/client'
 import { currentIdentity } from '../../api/identityChange'
 import { prepareArtifactSettings } from '../../pageData'
 
+const QUIET_WAIT_MS = 10_000
+const SETTLE_MS = 300
+
 export function usePrepareArtifacts(
   api: ApiClient,
   enabled: boolean,
@@ -39,20 +42,59 @@ export function usePrepareArtifacts(
         .catch(() => {})
     }
 
+    let deadline = 0
+    let stopWatching = () => {}
+    const whenIdle = () => {
+      const run = () => {
+        if (!active) return
+        if (queryClient.isFetching() > 0 && Date.now() < deadline) whenQuiet()
+        else prepare()
+      }
+      if ('requestIdleCallback' in window) {
+        const idle = window.requestIdleCallback(run)
+        cancel = () => window.cancelIdleCallback(idle)
+      } else {
+        const timer = setTimeout(run, 0)
+        cancel = () => clearTimeout(timer)
+      }
+    }
+    const whenQuiet = () => {
+      let pause: ReturnType<typeof setTimeout> | undefined
+      const settle = () => {
+        if (!active) return
+        clearTimeout(pause)
+        if (queryClient.isFetching() > 0) return
+        pause = setTimeout(() => {
+          stopWatching()
+          whenIdle()
+        }, SETTLE_MS)
+      }
+      const latest = setTimeout(
+        () => {
+          stopWatching()
+          if (active) whenIdle()
+        },
+        Math.max(0, deadline - Date.now()),
+      )
+      const unsubscribe = queryClient.getQueryCache().subscribe(settle)
+      stopWatching = () => {
+        unsubscribe()
+        clearTimeout(pause)
+        clearTimeout(latest)
+      }
+      settle()
+    }
+
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if ('requestIdleCallback' in window) {
-          const idle = window.requestIdleCallback(prepare)
-          cancel = () => window.cancelIdleCallback(idle)
-        } else {
-          const timer = setTimeout(prepare, 0)
-          cancel = () => clearTimeout(timer)
-        }
+        deadline = Date.now() + QUIET_WAIT_MS
+        whenQuiet()
       })
     })
     return () => {
       active = false
       cancelAnimationFrame(frame)
+      stopWatching()
       cancel()
     }
   }, [api, enabled, queryClient, router, spaceReaderEnabled])

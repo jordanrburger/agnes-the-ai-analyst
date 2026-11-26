@@ -409,9 +409,11 @@ skipped.
 
 An app that agents should read ships `agnes-config/views.json`. Start from the
 template in `references/agent-views.md`, never from memory, so every app has
-the same shape. Deploy, then have the owner turn on **Allow agents to read this
-app** in the app's **Agents** section and sync the description; the template
-says how to do it from chat, MCP and the CLI.
+the same shape. Then finish the setup yourself by tool call: publish,
+`data_app_agent_access_set(slug, enabled=true)` (the owner approves the card),
+`data_app_agent_access_sync(slug)`, and `data_app_agent_info(slug)` until it
+answers `ready`. A failed sync lists its `problems`: fix them, deploy, sync
+again. Never ask the person to click anything for it.
 
 ## 14. After it works: alerts, query cache, cost
 

@@ -88,7 +88,7 @@ export function reportErrorText(error: unknown): string {
     report_rate_limited: 'You have sent a lot of reports this hour. Try again later.',
     rate_limited: 'You have asked for a lot of decisions this minute. Try again shortly.',
     target_not_found: 'This item is gone, or you can no longer see it.',
-    needs_area: 'Choose the subject this belongs to.',
+    needs_area: 'Choose the domain this belongs to.',
   }
   return known[code] ?? 'The report could not be sent. Try again.'
 }

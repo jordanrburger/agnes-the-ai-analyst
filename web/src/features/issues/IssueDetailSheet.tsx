@@ -497,6 +497,15 @@ export function IssueDetailSheetBody({
           />
         )}
 
+        {detail.via?.thread_url && (
+          <p id="iss-detail-thread" style={REPORTER}>
+            {'Discussed in '}
+            <AppLink href={detail.via.thread_url} external>
+              {detail.via.name}
+            </AppLink>
+          </p>
+        )}
+
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>
             {'Reported by '}

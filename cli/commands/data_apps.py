@@ -1595,6 +1595,8 @@ def _agent_access_fail(resp, slug: str) -> None:
         typer.echo("Failed: the app description is not valid, nothing was synced.", err=True)
         for problem in detail.get("problems") or []:
             typer.echo(f"  {problem.get('code')}: {problem.get('detail')}", err=True)
+        if detail.get("next_step"):
+            typer.echo(f"Next: {detail['next_step']}", err=True)
         raise typer.Exit(1)
     _fail(resp)
 
@@ -1609,6 +1611,8 @@ def _echo_agent_access(body: dict) -> None:
         typer.echo(f"Agents: {names}")
     for problem in body.get("problems") or []:
         typer.echo(f"  {problem.get('code')}: {problem.get('detail')}")
+    if body.get("next_step"):
+        typer.echo(f"Next: {body['next_step']}")
 
 
 def _resolve_agent_ids(refs: list[str]) -> list[str]:

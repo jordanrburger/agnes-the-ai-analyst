@@ -866,6 +866,13 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 
+The agent that builds the app in your chat finishes this setup itself: it turns
+agent access on with the `data_app_agent_access_set` tool (you approve the card
+first), syncs the description with `data_app_agent_access_sync`, and reads the
+reasons a description was refused, so it fixes the file without asking you to
+click anything. This works from your own chat or MCP connector; an agent that runs
+with its own narrowed scope cannot turn agent access on or sync it.
+
 While "Agent access to data apps" is on, the default agent's instructions (the workspace
 prompt, and the MCP server instructions) tell it that apps with agent access are a data
 source: it can read their views and compare them with the tables it can already query,
@@ -1085,8 +1092,13 @@ days a machine has been idle and where the thresholds are, and the agent
 decides what to do about it.
 
 After a deploy that changes the file, use **Sync description** on the app page
-or `agnes app agent-access <slug> --sync`. A file that is not valid is not
-synced, and the reasons are listed.
+or `agnes app agent-access <slug> --sync` (the `data_app_agent_access_sync` tool in
+a chat). A file that is not valid is not synced, and the reasons are listed: the
+app page names the item and what to change, for example an action that has no
+`path`. Sync reads the description from the version of the app that is running, so
+a file that is only in a draft or in a commit you have not deployed is reported as
+missing; deploy the app first. An app hosted from an external repository has no
+description Agnes can read.
 
 ## Putting what needs a person on Home
 

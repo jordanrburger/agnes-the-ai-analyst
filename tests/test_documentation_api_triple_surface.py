@@ -423,6 +423,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/semantic-sources": ("admin semantic source list", "semantic_source_list"),
     "/api/admin/semantic-sources/{source_id}": ("admin semantic source rm", "semantic_source_remove"),
     "/api/admin/semantic-sources/{source_id}/sync": ("admin semantic source sync", "semantic_source_sync"),
+    "/api/admin/semantic-sources/preview": ("admin semantic source preview", "semantic_source_preview"),
     # Taking a source-owned model off the sync path so it can be edited, and
     # handing it back.
     "/api/admin/semantic-models/{model_id}/detach": ("admin semantic detach", "semantic_model_detach"),
@@ -553,6 +554,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
+    "/api/data-apps/{slug}/agent-access/sync": ("app agent-access", "data_app_agent_access_sync"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -1440,7 +1442,8 @@ _AGENT_SCHEDULES_REASON = (
 _AGENT_SETTINGS_CHANGES_REASON = (
     "changes an agent's settings from a chat session: the change needs that session's credential and, to apply at "
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
-    "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
+    "and `agent_settings_undo` MCP tools (`agent_settings_withdraw` takes back a card the agent proposed by mistake "
+    "in the same chat, `agnes agent settings-change withdraw` from inside that chat's turn), the owner's browser decides a proposal or undoes a change on the chat card, "
     "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
     "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update` "
     "(`PUT /api/v1/agents/{agent_id}`), which also sets an agent's place and the agent-led unit it leads "
@@ -1766,10 +1769,6 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    "/api/data-apps/{slug}/agent-access/sync": (
-        "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
-        "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
-    ),
     "/api/workflows/{artifact_id}/edits/propose": (
         "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
         "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "
@@ -3327,6 +3326,43 @@ _EXEMPT: dict[str, str] = {
         "answers an open knowledge question offered under a web chat answer - web chat only; admins answer "
         "questions through /api/memory/open-questions, which the CLI and MCP already reach"
     ),
+    "/api/chat/{chat_id}/decision-offer": (
+        "the decision card under a finished web chat answer - web chat only by design: it must never run in agent, "
+        "API or scheduled conversations, so it has no CLI or MCP surface"
+    ),
+    "/api/decision-offers/{offer_id}": (
+        "reads one of the caller's decision cards for the settle page - web only; answering is the person's own "
+        "click, never an agent's"
+    ),
+    "/api/decision-offers/items/{item_id}": (
+        "opens the decision card for one open item from a link (Claude Code note, the open items list) - web only, "
+        "so settling stays a person's click"
+    ),
+    "/api/decision-offers/{offer_id}/answer": (
+        "answers a decision card - web only and never MCP or CLI: Claude Code auto-allows agnes commands, so a CLI "
+        "answer could be given by the agent instead of the person"
+    ),
+    "/api/decision-offers/{offer_id}/not-sure": ("a person's own answer to a decision card - web only, never an agent's"),
+    "/api/decision-offers/{offer_id}/not-me": ("declines a decision card - web only, a person's own choice"),
+    "/api/decision-offers/{offer_id}/people": (
+        "suggests colleagues for the Ask someone step of a decision card - web only, part of the card"
+    ),
+    "/api/decision-offers/{offer_id}/ask": (
+        "forwards a decision card to a colleague the person picked - web only: a message to another person is "
+        "always the person's own click, never an agent's"
+    ),
+    "/api/decision-offers": (
+        "lists the open items a person may settle - CLI (agnes open-items) and web only, never MCP: the readings are "
+        "colleagues' statements, which must not enter a model's context"
+    ),
+    "/api/decision-offers/stop": (
+        "caller's own choice of whether Agnes shows them decision cards - CLI (agnes open-items off|on) and the card, "
+        "a personal setting, never an agent's"
+    ),
+    "/api/decision-offers/claude-code/shown": (
+        "records that the Claude Code Stop hook showed a decision card - reached by the CLI (agnes open-items shown), "
+        "never MCP: it exists for the hook's limits"
+    ),
     "/api/question-offers/{ask_id}/not-me": (
         "declines an open knowledge question offered under a web chat answer - web chat only, a person's own "
         "choice, never an agent's"
@@ -3509,6 +3545,13 @@ _EXEMPT: dict[str, str] = {
         "owns that is shared and with which groups, the person-side view of "
         "/admin/access rows. Same UI-support reason as the grandfathered "
         "sibling /effective-access: no analyst or agent workflow asks it"
+    ),
+    "/api/admin/users/{user_id}/daily-budget": (
+        "one person's daily AI budget and an admin's top-up for today. CLI: "
+        "`agnes admin user daily-budget`. Deliberately no MCP tool, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md: an agent-invokable call that raises what a person "
+        "may spend today would let a prompt-injected session lift its own cap"
     ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
@@ -4139,6 +4182,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-settings-changes/{change_id}/undo-in-chat": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/agent-settings-changes/{change_id}/confirm": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/agent-settings-changes/{change_id}/decline": _AGENT_SETTINGS_CHANGES_REASON,
+    "/api/v1/agent-settings-changes/{change_id}/withdraw": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
@@ -4159,6 +4203,11 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
+    "/api/v1/agent-runs/recent": (
+        "Home's Done for you, a web summary of runs the person can already read run by run with "
+        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
+        "the same rows would add no capability"
+    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -6117,13 +6166,13 @@ _EXEMPT: dict[str, str] = {
         "an agent must never widen the sites its own browser may open, so the list stays the owner's action"
     ),
     "/api/v1/computers/{computer_id}/logins": (
-        "owner saved logins, behind the `computer_logins` switch; the CLI is `agnes computer logins`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
+        "owner saved logins, behind the `computer_browser` switch; the CLI is `agnes computer logins`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
     ),
     "/api/v1/computers/{computer_id}/logins/check": (
-        "owner saved logins, behind the `computer_logins` switch; the CLI is `agnes computer logins --check`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
+        "owner saved logins, behind the `computer_browser` switch; the CLI is `agnes computer logins --check`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
     ),
     "/api/v1/computers/{computer_id}/logins/{login_id}": (
-        "owner saved logins, behind the `computer_logins` switch; the CLI is `agnes computer login remove`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
+        "owner saved logins, behind the `computer_browser` switch; the CLI is `agnes computer login remove`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
     ),
     "/api/v1/computers/{computer_id}/logins/extension/poll": (
         "system-to-system: only the saved-logins filler inside a computer's browser calls it, with the computer's own "
@@ -6139,29 +6188,29 @@ _EXEMPT: dict[str, str] = {
         "credential, to say how a fill ended; no CLI command or MCP tool may reach it"
     ),
     "/api/v1/computers/{computer_id}/snapshots": (
-        "snapshots of a computer behind the `computer_snapshots` switch, a person's own action on their own computer; the CLI is `agnes computer snapshot list|take`. No MCP tool by design: taking and restoring a snapshot are the owner's own actions, and an agent must not roll back the machine it runs on"
+        "snapshots of a computer behind the `computers` switch, a person's own action on their own computer; the CLI is `agnes computer snapshot list|take`. No MCP tool by design: taking and restoring a snapshot are the owner's own actions, and an agent must not roll back the machine it runs on"
     ),
     "/api/v1/computers/{computer_id}/snapshots/{name}/restore": (
-        "snapshots of a computer behind the `computer_snapshots` switch, a person's own action on their own computer; the CLI is `agnes computer snapshot restore`. No MCP tool by design: taking and restoring a snapshot are the owner's own actions, and an agent must not roll back the machine it runs on"
+        "snapshots of a computer behind the `computers` switch, a person's own action on their own computer; the CLI is `agnes computer snapshot restore`. No MCP tool by design: taking and restoring a snapshot are the owner's own actions, and an agent must not roll back the machine it runs on"
     ),
     "/api/v1/computers/{computer_id}/teach": (
-        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach list`. "
+        "teaching a task behind the `computer_browser` switch, a person's own action on their own screen; the CLI is `agnes computer teach list`. "
         "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
     ),
     "/api/v1/computers/{computer_id}/teach/start": (
-        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach start`. "
+        "teaching a task behind the `computer_browser` switch, a person's own action on their own screen; the CLI is `agnes computer teach start`. "
         "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
     ),
     "/api/v1/computers/{computer_id}/teach/stop": (
-        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach stop`. "
+        "teaching a task behind the `computer_browser` switch, a person's own action on their own screen; the CLI is `agnes computer teach stop`. "
         "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
     ),
     "/api/v1/computers/{computer_id}/teach/{recording_id}": (
-        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach list <computer> <recording>`. "
+        "teaching a task behind the `computer_browser` switch, a person's own action on their own screen; the CLI is `agnes computer teach list <computer> <recording>`. "
         "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
     ),
     "/api/v1/computers/{computer_id}/teach/{recording_id}/test": (
-        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach test`. "
+        "teaching a task behind the `computer_browser` switch, a person's own action on their own screen; the CLI is `agnes computer teach test`. "
         "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
     ),
     "/api/v1/computers/{computer_id}/teach/extension/poll": (
@@ -6177,7 +6226,7 @@ _EXEMPT: dict[str, str] = {
         "credential, to say how a test step ended; no CLI command or MCP tool may reach it"
     ),
     "/api/v1/computers/{computer_id}/login-store": (
-        "the owner's login store behind the `computer_screens` switch, a person's own action on their own computer; "
+        "the owner's login store behind the `computer_browser` switch, a person's own action on their own computer; "
         "the CLI is `agnes computer login-store`. No MCP tool by design: an agent never receives the store, and "
         "listing or clearing it stays the owner's action"
     ),

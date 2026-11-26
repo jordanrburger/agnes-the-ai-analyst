@@ -656,9 +656,9 @@ def view_url(computer: dict, path: str = "") -> str:
     if any(ch in path for ch in ("\\", "?", "#", "\x00", "%")) or any(segment in (".", "..") for segment in segments):
         raise ComputerError(400, "bad_view_path", "That is not a valid screen path.")
     port = VIEW_PORT
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if screens_enabled():
+    if browser_enabled():
         from src.computers.screens import view_port_index
 
         index, rest = view_port_index(path)

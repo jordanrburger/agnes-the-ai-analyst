@@ -25,7 +25,7 @@ def _fingerprints():
     return builtin_config_for("bge-small").fingerprint, builtin_config_for("bge-m3").fingerprint
 
 
-def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=None, ignore=None):
+def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=None, ignore=None, embedded=True):
     from src.repositories.artifact_search_sections_pg import SectionRow, index_stamp
 
     return repo.replace(
@@ -34,7 +34,14 @@ def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=No
         fingerprint=fingerprint,
         generation=generation or repo.next_generation(),
         sections=[
-            SectionRow(page_id="", ordinal=0, heading_path="", text="hello", embedding=[0.1] * dims, page_version=1)
+            SectionRow(
+                page_id="",
+                ordinal=0,
+                heading_path="",
+                text="hello",
+                embedding=[0.1] * dims if embedded else None,
+                page_version=1,
+            )
         ],
         stamp=index_stamp([]),
         current_fingerprint=lambda: fingerprint,
@@ -139,3 +146,64 @@ def test_a_serving_write_is_not_rejected_by_a_newer_target_write(state_backend, 
     assert _write(repo, made, small, generation=base + 10, ignore=large)
     assert _rows(pg_engine, made) == [small]
     assert not _write(repo, made, small, generation=base + 5, ignore=large)
+
+
+def _artifact(client, headers, title):
+    return client.post(
+        "/api/artifacts", json={"markdown": f"# {title}\n\nbody", "title": title}, headers=headers
+    ).json()["id"]
+
+
+def test_the_serving_model_flips_only_when_every_artifact_has_the_target_vectors(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts.search_models import embeddings_config
+    from src.repositories import artifact_search_sections_repo, embedding_serving_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    first, second = _artifact(c, me, "First"), _artifact(c, me, "Second")
+    repo = artifact_search_sections_repo()
+    small, large = _fingerprints()
+    monkeypatch.setattr(emb, "builtin_model_key", emb.serving_model_key)
+    monkeypatch.setattr(emb, "TRANSITION_READY", True)
+    monkeypatch.setattr(emb, "_source_repos", lambda: [repo])
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    embedding_serving_repo().set("bge-small")
+    emb.reset_serving_cache()
+    for artifact_id in (first, second):
+        assert _write(repo, artifact_id, small)
+    assert _write(repo, first, large, keep=small, dims=1024)
+
+    assert emb.promote_if_complete() is False
+    assert emb.serving_model_key() == "bge-small"
+    assert embeddings_config().fingerprint == small
+    assert repo.count(small, 384) == 2
+    assert repo.count(embeddings_config().fingerprint, embeddings_config().dimensions) == 2
+
+    assert _write(repo, second, large, keep=small, dims=1024)
+    assert emb.promote_if_complete() is True
+    assert embeddings_config().fingerprint == large
+    assert repo.count(embeddings_config().fingerprint, embeddings_config().dimensions) == 2
+    emb.reset_serving_cache()
+
+
+def test_a_tombstone_and_a_row_without_a_vector_are_not_a_stored_model_and_only_the_second_is_dropped(
+    state_backend, seeded_app_both, pg_engine
+):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    tombstoned, empty = _artifact(c, me, "Tombstoned"), _artifact(c, me, "Empty")
+    repo = artifact_search_sections_repo()
+    small, large = _fingerprints()
+    assert repo.mark_stale(tombstoned, generation=repo.next_generation())
+    assert _write(repo, empty, small, embedded=False)
+
+    assert _rows(pg_engine, tombstoned) == [""]
+    assert repo.stored_models() == set()
+
+    assert repo.drop_other_fingerprints(large, 100) == 1
+    assert _rows(pg_engine, tombstoned) == [""]
+    assert _rows(pg_engine, empty) == []

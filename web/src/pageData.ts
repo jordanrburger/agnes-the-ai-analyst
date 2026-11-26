@@ -99,6 +99,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_merge_follow_ups',
       'chat_quick_choices',
       'chat_question_offers',
+      'chat_decision_offers',
       'chat_message_max_chars',
     ],
     applies: (_b, pathname, entry) =>
@@ -118,6 +119,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_merge_follow_ups: chat.merge_follow_ups,
         chat_quick_choices: chat.quick_choices,
         chat_question_offers: chat.question_offers,
+        chat_decision_offers: 'decision_offers' in chat && chat.decision_offers === true,
         chat_message_max_chars: chat.message_max_chars,
       }
     },

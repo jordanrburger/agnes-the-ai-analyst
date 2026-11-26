@@ -18,7 +18,8 @@ import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { questionBefore, replyAfter } from './answerHandoff'
+import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
+import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import { openSetupIndex } from './openSetup'
@@ -72,6 +73,7 @@ export interface TranscriptProps {
   packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
@@ -154,6 +156,7 @@ export const Transcript = ({
   packageAccess,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
@@ -367,6 +370,7 @@ export const Transcript = ({
             })()
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
           replyAfter={replyAfter(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
@@ -383,6 +387,7 @@ export const Transcript = ({
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
+          documentPreview={documentPreview}
           paneErrored={paneErrored}
           onOpenApp={onOpenApp}
           pinToHome={pinToHome}

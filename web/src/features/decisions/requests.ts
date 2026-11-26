@@ -138,7 +138,7 @@ export function requestStatusBadge(
 }
 
 const ERROR_TEXT: Record<string, string> = {
-  memory_conflict_choice_required: 'Choose what corporate memory keeps.',
+  memory_conflict_choice_required: 'Choose what company memory keeps.',
   memory_conflict_statement_too_long:
     'The chosen statement is longer than a decision allows. Decide the change in memory review instead.',
   memory_conflict_not_organisation_wide:
@@ -146,17 +146,17 @@ const ERROR_TEXT: Record<string, string> = {
   memory_conflict_statement_empty:
     'The chosen statement is empty, so it cannot become a decision. Choose the other statement or decide the change in memory review.',
   memory_conflict_statement_mismatch:
-    'For a conflict in corporate memory, the decision states the chosen statement. Leave the statement out.',
+    'For a conflict in company memory, the decision states the chosen statement. Leave the statement out.',
   memory_conflict_needs_new_decision:
-    'A conflict in corporate memory is answered with a new decision, not by linking one.',
+    'A conflict in company memory is answered with a new decision, not by linking one.',
   memory_conflict_decided_by_self:
-    'Decide this request yourself: a conflict in corporate memory cannot be recorded for someone else.',
+    'Decide this request yourself: a conflict in company memory cannot be recorded for someone else.',
   memory_conflict_proposal_not_open:
-    'The change to corporate memory was already decided elsewhere. Reload the request.',
+    'The change to company memory was already decided elsewhere. Reload the request.',
   memory_conflict_target_not_active:
     'The memory item is no longer active, so the change cannot be applied. Reload the request.',
   memory_conflict_not_a_curator:
-    'The change touches a memory area you do not decide for, so an admin has to decide it.',
+    'The change touches a domain you do not decide for, so an admin has to decide it.',
   request_not_found: 'This request does not exist or you cannot see it.',
   not_open: 'This request is no longer open.',
   not_a_draft: 'This request is not a draft any more.',

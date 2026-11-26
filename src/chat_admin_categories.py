@@ -316,6 +316,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/semantic-models/{slug}/packages": "authority_graph",
     "DELETE /api/admin/semantic-models/{slug}/packages/{package_id}": "deletes_and_purges",
     "POST /api/admin/semantic-sources": "instance_config",
+    "POST /api/admin/semantic-sources/preview": "instance_config",
     "DELETE /api/admin/semantic-sources/{source_id}": "deletes_and_purges",
     "PUT /api/admin/semantic-sources/{source_id}": "instance_config",
     "DELETE /api/admin/semantic-sources/{source_id}/secret": "deletes_and_purges",
@@ -692,6 +693,7 @@ ADMIN_WRITE_TOOL_CATEGORIES: dict[str, frozenset[str]] = {
     "semantic_source_add": frozenset({"instance_config"}),
     "semantic_source_remove": frozenset({"deletes_and_purges"}),
     "semantic_source_sync": frozenset({"instance_config"}),
+    "semantic_source_update": frozenset({"instance_config"}),
     "unmute_semantic_check": frozenset({"deletes_and_purges"}),
 }
 

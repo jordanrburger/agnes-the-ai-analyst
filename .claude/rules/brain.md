@@ -72,6 +72,10 @@ then documents.
 - **Spend with sense.** Rerun scoring when the change needs it, without asking.
   Ask the Brain owner only before a paid run estimated at more than $100.
 - **Switches.** A change may ship without a switch.
+- **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
+  term, the same on every screen and in the docs: Domain, Company memory,
+  Semantic layer, Certified query, Domain Owner. To rename something, change
+  the glossary first, in the same PR.
 - **Keep open questions configurable.** Who approves company knowledge (some
   organizations require a person), how a conflict between two people is
   settled, per-person context, and what the knowledge graph holds. Build these
@@ -125,9 +129,9 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    `decisions_list`. External MCP clients get no pushed memory, only the
    tools.
 
-Switches: `session_analysis`, `corporate_memory_v2`, `chat_user_memory` and
+Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop;
-`memory_defined_term_guard` starts on. Full list: `app/switches.py`. Name the
+`chat_user_memory` and `memory_defined_term_guard` start on. Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 
 ### B. What your change does to the Brain

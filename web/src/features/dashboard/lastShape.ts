@@ -16,6 +16,17 @@ export function lastShape(section: string): number | undefined {
   return typeof rows === 'number' ? rows : undefined
 }
 
+export function useRememberShape(section: string, rows: number | undefined) {
+  useEffect(() => {
+    if (rows === undefined) return
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify({ ...read(), [section]: rows }))
+    } catch {
+      return
+    }
+  }, [section, rows])
+}
+
 export function useSettledHeight<T extends HTMLElement>(section: string, settled: boolean) {
   const ref = useRef<T>(null)
   useEffect(() => {

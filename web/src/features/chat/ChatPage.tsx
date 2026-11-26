@@ -1,6 +1,7 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import { OutsideContentBanner } from './OutsideContentBanner'
-import { markViewContextSent, pendingViewContext } from './genui/viewState'
+import { markViewContextSent, pendingViewContext, referToRow } from './genui/viewState'
+import { chosenFilesContext } from './foundDocuments'
 import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
@@ -41,6 +42,7 @@ import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
 import { CitationPanel } from './CitationPanel'
+import { DocumentPreviewPanel } from './DocumentPreviewPanel'
 import { DeckPane } from './DeckPane'
 import { EarlierConversationBar } from './EarlierConversationBar'
 import { FilePreviewDialog } from './FilePreviewDialog'
@@ -75,6 +77,7 @@ import {
 } from './paneReports'
 import { useRunCards } from './useRunCards'
 import { useCitationPane } from './useCitationPane'
+import { useDocumentPane } from './useDocumentPane'
 import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
@@ -160,6 +163,8 @@ import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
 import { useModelChoice, type ModelChoice } from './useModelChoice'
 import { ModelPicker } from './ModelPicker'
+import { ApprovalLevelPicker } from './ApprovalLevelPicker'
+import { StopAskingContext, useChatApprovalLevel } from './useChatApprovalLevel'
 import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
@@ -173,6 +178,9 @@ import { useWelcomeTour } from './useWelcomeTour'
 import { NotifyOfferCard } from './NotifyOfferCard'
 import { QuestionOfferCard } from './QuestionOfferCard'
 import { useQuestionOffer } from './useQuestionOffer'
+import { DecisionOfferCard } from './DecisionOfferCard'
+import { decisionOfferApi } from './decisionOfferApi'
+import { decisionOfferKey, useDecisionOffer } from './useDecisionOffer'
 import { GapResolverCard } from './GapResolverCard'
 import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
 import type { StackCandidate } from './addCommand'
@@ -226,9 +234,11 @@ export interface ChatPageProps {
   agentPanel: boolean
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
+  agentOpensReady?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
+  decisionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string, pinned?: boolean) => void
   onClearLink: () => void
@@ -354,9 +364,11 @@ export const ChatPage = ({
   agentPanel,
   agentFirstPrompts = false,
   agentChatSetup = false,
+  agentOpensReady = false,
   handoffChains = false,
   quickChoices = false,
   questionOffers = false,
+  decisionOffers = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -366,6 +378,7 @@ export const ChatPage = ({
 }: ChatPageProps) => {
   const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const client = useMemo(() => chatApi(api), [api])
+  const decisionClient = useMemo(() => decisionOfferApi(api), [api])
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
   const active = host?.active ?? true
@@ -395,6 +408,7 @@ export const ChatPage = ({
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
+  const documentPane = useDocumentPane(sidePane, chatId)
   const appPreview = useAppPreview(client, chatId, sidePane)
   const appPaneRef = useRef<AppPaneHandle | null>(null)
   const [appPaneDirty, setAppPaneDirty] = useState(false)
@@ -1030,6 +1044,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       if (attachments.count > 0) {
@@ -1062,6 +1077,11 @@ export const ChatPage = ({
     preview: landingPreview,
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
+  })
+  const approvalLevel = useChatApprovalLevel({
+    api,
+    agentId: agentId ?? landingAgent?.id ?? null,
+    isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
   })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
@@ -1264,13 +1284,24 @@ export const ChatPage = ({
     answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
-  const questionOffer = useQuestionOffer({
+  const offerWaiting = Object.values(session.state.decisions).some((card) => card.decision === null)
+  const { offer: questionOffer, noneFor: questionNoneFor } = useQuestionOffer({
     enabled: questionOffers && !readOnly,
     chatId,
     turnInFlight: session.state.turnInFlight,
-    waiting: Object.values(session.state.decisions).some((card) => card.decision === null),
+    waiting: offerWaiting,
     items: session.state.items,
     client,
+  })
+  const decisionOffer = useDecisionOffer({
+    enabled: decisionOffers && !readOnly,
+    chatId,
+    turnInFlight: session.state.turnInFlight,
+    waiting: offerWaiting,
+    items: session.state.items,
+    questionFirst: questionOffers && !readOnly,
+    questionNoneFor,
+    client: decisionClient,
   })
   useWelcomeTour({
     eligible:
@@ -1282,6 +1313,19 @@ export const ChatPage = ({
       !landing.setupPending,
     textareaRef,
   })
+
+  const afterAppSaved = (deliver: () => void) => {
+    const pane = appPaneRef.current
+    if (!pane?.hasUnsaved()) {
+      deliver()
+      return
+    }
+    void pane.flush().then((saved) => {
+      if (saved) toast.success('Saved your edits to the draft before sending')
+      else toast.warning("Couldn't save your edits to the draft before sending")
+      deliver()
+    })
+  }
 
   const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
@@ -1305,18 +1349,7 @@ export const ChatPage = ({
         session.localReply(greetingFor(brand))
       }
     }
-    const sendToAgent = () => {
-      const pane = appPaneRef.current
-      if (!pane?.hasUnsaved()) {
-        deliverToAgent()
-        return
-      }
-      void pane.flush().then((saved) => {
-        if (saved) toast.success('Saved your edits to the draft before sending')
-        else toast.warning("Couldn't save your edits to the draft before sending")
-        deliverToAgent()
-      })
-    }
+    const sendToAgent = () => afterAppSaved(deliverToAgent)
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
       return
@@ -1594,7 +1627,12 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
+      model={
+        <>
+          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
+          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
+        </>
+      }
       call={
         target ? (
           <CallButton
@@ -1631,7 +1669,7 @@ export const ChatPage = ({
       }
     : null
 
-  return (
+  const page = (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
       style={host ? undefined : { height: viewport.height }}
@@ -1661,6 +1699,7 @@ export const ChatPage = ({
               (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
               (sidePane.isOpen('deck') && deckPane.target !== null) ||
               (sidePane.isOpen('citation') && citationPane.claim !== null) ||
+              (sidePane.isOpen('document') && documentPane.document !== null) ||
               (sidePane.isOpen('app') && appPreview.state !== null))) ||
           (backgroundRuns && sidePane.isOpen('run') && detailRunId !== null)
             ? sidePane.active
@@ -1707,6 +1746,20 @@ export const ChatPage = ({
             {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
             {sidePane.isOpen('citation') && (
               <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
+            )}
+            {sidePane.isOpen('document') && (
+              <DocumentPreviewPanel
+                pane={documentPane}
+                onAsk={
+                  readOnly
+                    ? undefined
+                    : (document) => {
+                        referToRow(chatId, chosenFilesContext([document]))
+                        textareaRef.current?.focus()
+                      }
+                }
+                onOpenPreview={setPreview}
+              />
             )}
             {!host && appPaneDirty && sidePane.isOpen('app') ? (
               <LeaveGuard
@@ -2112,8 +2165,12 @@ export const ChatPage = ({
             onAskAgainMessage={readOnly ? null : session.askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
-            setupChoices={agentChatSetup}
+            setupChoices={agentChatSetup && !agentOpensReady}
             citations={{ onOpen: citationPane.open }}
+            documentPreview={{
+              open: documentPane.open,
+              current: documentPane.id,
+            }}
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}
             runCards={runCards.views}
@@ -2165,6 +2222,19 @@ export const ChatPage = ({
               chatId={chatId}
               seed={agent.seed}
               client={client}
+            />
+          </div>
+        )}
+        {!showLanding && chatId && !questionOffer && decisionOffer?.offer && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <DecisionOfferCard
+              offer={decisionOffer.offer}
+              sentTo={decisionOffer.sent_to}
+              seed={agent.seed}
+              client={decisionClient}
+              onChange={(next) => {
+                if (next.offer) queryClient.setQueryData(decisionOfferKey(chatId), next)
+              }}
             />
           </div>
         )}
@@ -2243,5 +2313,8 @@ export const ChatPage = ({
         )}
       </ChatLayout>
     </div>
+  )
+  return (
+    <StopAskingContext.Provider value={approvalLevel.stopAsking}>{page}</StopAskingContext.Provider>
   )
 }

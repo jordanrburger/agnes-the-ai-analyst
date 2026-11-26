@@ -1,0 +1,24 @@
+.marked-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-primary);
+}
+
+.marked-text__heading {
+  font-weight: 600;
+}
+
+.marked-text mark {
+  background: var(--ds-accent-warn-bg);
+  color: inherit;
+  border-radius: 3px;
+  padding: 1px 0;
+  text-decoration: underline;
+  text-decoration-color: var(--ds-accent-warn-line);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  scroll-margin: 96px 0 30vh;
+}

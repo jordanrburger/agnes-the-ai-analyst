@@ -3334,11 +3334,19 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "tables, state that qualification -- never present a count or "
         "aggregate over one as an organization-wide figure. When a "
         "response lists a table under `row_scope.restricted_tables`, it is "
-        "restricted for this person: start with that and the package page it "
-        "names to ask for access, and never present its empty or zero result "
-        "as a figure. In a web chat the `query` tool shows a Request access card by "
-        "itself; for a source refusal or a result read through `agnes query` in Bash, "
-        "call `package_access_offer` in a web chat instead.",
+        "restricted for this person: start with that, state no count or figure "
+        "from it (not even qualified), and never present its empty or zero result. "
+        "In a web chat the `query` tool shows a card by itself (Request access, or "
+        "only the restricted notice and package link when requests are not set up; "
+        "then never say they can request access, tell them to ask the people who "
+        "manage the data) only when the table "
+        "has a non-empty `request_access_packages`; then do not "
+        "repeat the package link. Otherwise give the package page link, or with no "
+        "package say they should ask the people who manage the data. For a source "
+        "refusal or a result read through `agnes query` in Bash: when the output gives "
+        "a package page link, call `package_access_offer` in a web chat; when it gives "
+        "none, do not call it and say they should ask the people who manage the data, "
+        "without claiming which data packages they can see.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

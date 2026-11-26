@@ -36,7 +36,14 @@ def require_company_decisions(user: Any = Depends(get_current_user)) -> None:
 router = APIRouter(prefix="/api/decisions", tags=["decisions"], dependencies=[Depends(require_company_decisions)])
 
 RefType = Literal[
-    "open_question", "decision_request", "memory_item", "memory_proposal", "artifact_decision", "conversation", "url"
+    "open_question",
+    "decision_request",
+    "decision_offer",
+    "memory_item",
+    "memory_proposal",
+    "artifact_decision",
+    "conversation",
+    "url",
 ]
 ListStatus = Literal["active", "pending", "superseded", "retired", "rejected", "all"]
 

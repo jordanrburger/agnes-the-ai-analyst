@@ -59,6 +59,10 @@ enum DesktopCLIContract {
     "authStatus": { c, e in DesktopCLIWitness(try await c.authStatus(executable: e), count: 1) },
     "authLogout": { c, e in DesktopCLIWitness(try await c.authLogout(executable: e), count: 1) },
     "status": { c, e in DesktopCLIWitness(try await c.status(executable: e), count: 1) },
+    "profileList": { c, e in
+      let v = try await c.profileList(executable: e)
+      return DesktopCLIWitness(v, count: v.profiles.count)
+    },
     "chatSuggestions": { c, e in
       let v = try await c.chatSuggestions(executable: e)
       return DesktopCLIWitness(v, count: v.count)

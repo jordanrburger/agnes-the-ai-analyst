@@ -603,6 +603,7 @@ def test_slack_reply_approval_requires_a_person_even_with_automatic_approvals(
             return
 
         assert live.pending_approvals["appr-1"]["allow_session"] is False
+        assert live.pending_approvals["appr-1"]["always_asks"] is True
         assert _approval_decisions_written(live.handle) == []
         refused = await manager.deliver_approval_decision(
             live.chat_id, "appr-1", "allow", by_agent=True, sender_email=email

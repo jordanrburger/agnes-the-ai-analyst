@@ -4,6 +4,7 @@ import { useAgentConversationHost, type AgentConversationHost } from '../agent-c
 import { refreshAbout } from '../agent-panel-compact/useSettingsSave'
 import { agentReachKey } from '../agents-list/agentQueries'
 import { reloadRail } from '../chat/railBridge'
+import { APPROVAL_LEVEL_QUERY_KEY } from '../me-profile/approvalLevelOptions'
 import { toast } from '../../patterns/toast'
 import { changeErrorText, type SettingsChange, type SettingsChangesClient } from './api'
 
@@ -32,6 +33,7 @@ const refreshAgent = (
   void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
   void queryClient.invalidateQueries({ queryKey: ['agent-instructions', agentId] })
   void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
+  void queryClient.invalidateQueries({ queryKey: APPROVAL_LEVEL_QUERY_KEY })
   void refreshAbout(queryClient, agentId)
   reloadRail()
   host?.onSchedulesChanged(agentId)

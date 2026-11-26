@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { documentLinks, documentsOf } from './foundDocuments'
+import { documentLinks, documentsOf, searchTerms } from './foundDocuments'
 import type { ToolPart } from './model'
 
 const search = (results: unknown[]): ToolPart =>
@@ -33,6 +33,51 @@ describe('found documents', () => {
       ['rates.xlsx', null, '', true],
     ])
     expect(documentLinks(documents)).toBe('- [Acme SOW.docx](https://x.test/a)')
+  })
+
+  it('quotes and points the preview at the sentence that matched, not the chunk start', () => {
+    const [document] = documentsOf({
+      ...search([
+        {
+          file_id: 'f1',
+          corpus_id: 'col_1',
+          filename: 'SOW.md',
+          text: 'Section 38 covers interviews.\n\n## Fees\n\nThe renewal fee is 40 000 EUR per year. Travel is extra.',
+        },
+      ]),
+      args: { query: 'what is the renewal fee' },
+    })
+    expect(document?.collectionId).toBe('col_1')
+    expect(document?.snippet.startsWith('…The renewal fee is 40 000 EUR')).toBe(true)
+    expect(document?.passage).toContain('The renewal fee is 40 000 EUR per year.')
+    expect(document?.passage).not.toContain('Section 38')
+  })
+
+  it('lengthens a short passage with the text exactly as the document has it', () => {
+    const [document] = documentsOf({
+      ...search([
+        {
+          file_id: 'f1',
+          corpus_id: 'col_1',
+          filename: 'SOW.md',
+          text: 'The renewal fee is EUR 40.000 per year. Travel is extra.',
+        },
+      ]),
+      args: { query: 'renewal fee' },
+    })
+    expect(document?.passage).toBe('The renewal fee is EUR 40.000 per year. Travel is extra.')
+  })
+
+  it('keeps the start of the passage when no search word is in it', () => {
+    const [document] = documentsOf(
+      search([{ file_id: 'f1', corpus_id: 'c', filename: 'a.md', text: 'Plain text here.' }]),
+    )
+    expect(document?.snippet).toBe('Plain text here.')
+    expect(document?.passage).toBe('Plain text here.')
+  })
+
+  it('drops filler words from the search terms', () => {
+    expect(searchTerms('What is the renewal fee for Acme?')).toEqual(['renewal', 'fee', 'acme'])
   })
 
   it('ignores other tools and failed searches', () => {

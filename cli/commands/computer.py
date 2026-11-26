@@ -35,18 +35,10 @@ def _fail(resp: Any) -> None:
         typer.echo("Computers are not turned on for this server.", err=True)
     elif status == 404 and "computer_browser_disabled" in error_detail(resp):
         typer.echo("The computer browser is not turned on for this server.", err=True)
-    elif status == 404 and "computer_logins_disabled" in error_detail(resp):
-        typer.echo("Saved logins are not turned on for this server.", err=True)
-    elif status == 404 and "computer_teach_disabled" in error_detail(resp):
-        typer.echo("Teach a task is not turned on for this server.", err=True)
-    elif status == 404 and "computer_snapshots_disabled" in error_detail(resp):
-        typer.echo("Computer snapshots are not turned on for this server.", err=True)
     elif status == 404 and "snapshot_not_found" in error_detail(resp):
         typer.echo("That snapshot does not exist; `agnes computer snapshot list <computer>` shows them.", err=True)
     elif status == 409 and "computer_busy" in error_detail(resp):
         typer.echo("The computer has running sessions; stop them first.", err=True)
-    elif status == 404 and "computer_screens_disabled" in error_detail(resp):
-        typer.echo("Screens for each agent are not turned on for this server.", err=True)
     elif status == 501:
         typer.echo("This server keeps no computers (they need the Postgres app-state backend).", err=True)
     else:

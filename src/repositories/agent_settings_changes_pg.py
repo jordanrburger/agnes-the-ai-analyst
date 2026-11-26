@@ -274,6 +274,23 @@ class AgentSettingsChangesPgRepository:
             )
         return [row for row in (_decode(row, now) for row in rows) if row is not None]
 
+    def proposals_in_session(self, session_id: str, since: datetime) -> list[dict[str, Any]]:
+        now = datetime.now(UTC)
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM agent_settings_changes "
+                        "WHERE session_id = :s AND expires_at IS NOT NULL "
+                        "AND created_at >= :since ORDER BY created_at, id"
+                    ),
+                    {"s": session_id, "since": since},
+                )
+                .mappings()
+                .all()
+            )
+        return [row for row in (_decode(row, now) for row in rows) if row is not None]
+
     def transition(
         self,
         change_id: str,

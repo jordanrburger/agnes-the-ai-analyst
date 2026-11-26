@@ -11,7 +11,7 @@ they were looking at — and the templates' own comments said so out loud
 Three LIVE pages remain, each named for what it is FOR:
 
 ===========================  ==========================================
-``/semantic-layer``          **Definitions** — the words and numbers the
+``/semantic-layer``          **Semantic layer** — the words and numbers the
                              organization agreed on: the stored documents
                              on its Models tab, and the flat metric and
                              glossary registries on the other two
@@ -19,8 +19,8 @@ Three LIVE pages remain, each named for what it is FOR:
 ``/admin/semantic-sources``  **Semantic sources** — where documents come from
 ===========================  ==========================================
 
-The analyst-facing page is "Definitions" and the two admin pages keep
-"semantic layer" on purpose. It is the same rule as the rest of this table —
+The analyst-facing page is "Semantic layer" and the two admin pages add
+what they are for (health, sources). It is the same rule as the rest of this table —
 each page is named for what it is FOR — applied to two audiences: an admin
 OPERATES the layer (is it healthy, where do its documents come from), an
 analyst READS the definitions. "Semantic model" survives as the name of a
@@ -60,7 +60,7 @@ import pytest
 #: URL → the one name that page may carry. Update this table and the
 #: templates together; nothing else in the suite encodes these names.
 PAGE_NAMES: dict[str, str] = {
-    "/semantic-layer": "Definitions",
+    "/semantic-layer": "Semantic layer",
     "/admin/semantic-layer": "Semantic layer health",
     "/admin/semantic-sources": "Semantic sources",
 }
@@ -137,7 +137,7 @@ def test_every_page_under_the_area_carries_its_name(seeded_app) -> None:
     title = re.search(
         r"<title>(.*?)</title>", _render(seeded_app, "/semantic-layer/naming"), re.DOTALL
     ).group(1)
-    assert "Definitions" in title, title
+    assert "Semantic layer" in title, title
     assert "Semantic models" not in title, title
 
 

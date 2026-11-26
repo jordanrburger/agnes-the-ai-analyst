@@ -74,6 +74,7 @@ from src.repositories import semantic_source_repo
 from src.semantic.adapters import get_adapter
 from src.semantic.git_token import stored_token
 from src.semantic.importer import ImportReport, import_documents, retranslate_stale
+from src.semantic.model_filter import adapter_config, model_filter, split_documents
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +305,7 @@ def _documents_from_clone(root: Path, glob: str) -> List[str]:
 def load_documents(source: Dict[str, Any]) -> List[str]:
     """Fetch this source's payload and run it through its adapter."""
     kind = (source.get("kind") or "").strip()
-    config = source.get("config") or {}
+    config = adapter_config(source.get("config"))
     adapter = get_adapter(source.get("adapter") or "native")
 
     if kind == "upload":
@@ -352,7 +353,7 @@ def import_source(source_id: str) -> ImportReport:
         # malformed must fail without making an upstream call, and certainly
         # without importing anything under the wrong scope.
         src_name, src_ref = resolve_provenance(source)
-        documents = load_documents(source)
+        split = split_documents(load_documents(source), model_filter(source.get("config")))
         retranslate_stale()
         report = import_documents(
             {
@@ -365,8 +366,11 @@ def import_source(source_id: str) -> ImportReport:
                 "source": src_name,
                 "source_ref": src_ref,
                 "safe_prune": bool((source.get("config") or {}).get("safe_prune")),
+                "models_skipped": split.skipped,
+                "filter_changed": split.changed,
+                "definitions_filtered": split.definitions_removed,
             },
-            documents,
+            split.kept,
         )
     except Exception as exc:
         repo.record_sync(source_id, status="error", error=str(exc))

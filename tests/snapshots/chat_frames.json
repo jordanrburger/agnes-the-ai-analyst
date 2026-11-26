@@ -584,6 +584,18 @@
             "default": null,
             "title": "Allow Session"
           },
+          "always_asks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Always Asks"
+          },
           "attended": {
             "anyOf": [
               {

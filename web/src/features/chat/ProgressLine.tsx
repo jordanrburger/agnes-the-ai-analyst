@@ -1,4 +1,5 @@
 import { ChatNotice, InlineStepLabel } from '@keboola/design'
+import { isDocumentSearch } from './searchOutcome'
 import { Hand, ListChecks } from '@keboola/design/icons'
 import type { ToolPart } from './model'
 import { failedCount, groupFooter, progressLine, runVariant, WAITING_FOR_OK } from './steps'
@@ -10,11 +11,13 @@ export const ProgressLine = ({
   live,
   recovered,
   failed = false,
+  quietDocumentErrors = false,
 }: {
   parts: readonly ToolPart[]
   live: boolean
   recovered: boolean
   failed?: boolean
+  quietDocumentErrors?: boolean
 }) => {
   const running = live && parts.some((p) => p.state === 'input-available')
   const now = useNow(running)
@@ -40,7 +43,9 @@ export const ProgressLine = ({
               (p) =>
                 p.state === 'output-error' && !p.stopped && notConnectedTarget(p.result) === null,
             )
-            .map((p) => errorLine(p.result, false))
+            .map((p) =>
+              quietDocumentErrors && isDocumentSearch(p) ? '' : errorLine(p.result, false),
+            )
             .filter(Boolean),
         ),
       ]
