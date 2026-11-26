@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -52,13 +53,9 @@ def _wheel(directory, version):
     return path
 
 
-def _wait_from_a_later_process(pid, timeout_s):
-    helper_dir = os.path.dirname(h.__file__)
-    code = (
-        f"import sys; sys.path.insert(0, {helper_dir!r}); import _win_deferred_update as h; "
-        f"print(h._wait_for_exit({pid}, {timeout_s}) or 'exited')"
-    )
-    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+def _wait_from_a_later_process(helper, pid, timeout_s):
+    code = f"print(__import__('runpy').run_path({str(helper)!r})['_wait_for_exit']({pid}, {timeout_s}) or 'exited')"
+    return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def _tree(root):
@@ -82,10 +79,12 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
     )
     try:
         staging = int(holder.stdout.readline())
+        helper = tmp_path / "agnes_deferred_update.py"
+        shutil.copyfile(h.__file__, helper)
         chain = h._staging_chain(staging, None)
         assert [p.pid for p in chain][::2] == [staging, holder.pid]
         assert [os.path.basename(p.exe).lower() for p in chain] == ["python.exe", "python.exe", "agnes.exe"]
-        assert _wait_from_a_later_process(staging, 1.0) == h._STILL_RUNNING
+        assert _wait_from_a_later_process(helper, staging, 1.0) == h._STILL_RUNNING
         before = _tree(venv)
 
         assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == h._DEFERRED_RC
@@ -98,7 +97,7 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
     finally:
         holder.stdin.close()
 
-    assert _wait_from_a_later_process(staging, 60.0) == "exited"
+    assert _wait_from_a_later_process(helper, staging, 60.0) == "exited"
     assert holder.poll() is not None
     assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == 0
     assert h._installed_version_ok("2.0.0")[0]
