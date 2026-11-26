@@ -55,6 +55,8 @@ const KIND_TONES: Record<DefinitionGroupKey, string> = {
 }
 
 const NOT_REVIEWED = REVIEW_WORDS.not_reviewed
+export const definitionKind = (kind: string) => (kind === 'Ready answer' ? 'Certified query' : kind)
+
 export const NEEDS_MY_ACTION = 'Needs you'
 const STATUS_HINTS: Record<string, string> = {
   [NEEDS_MY_ACTION]: 'Waiting on you.',
@@ -162,7 +164,7 @@ export const DEFINITION_GROUPINGS: readonly IndexGrouping<KnowledgeDefinitionRow
     order: Object.values(KIND_LABELS),
     head: (label) => ({ hint: KIND_HINTS[label] }),
   },
-  { id: 'area', label: 'Domain', groupOf: (row) => row.area ?? 'No domain' },
+  { id: 'area', label: 'Category', groupOf: (row) => row.area ?? 'No category' },
   { id: 'model', label: 'Model', groupOf: (row) => row.modelName ?? 'No model' },
   { id: 'owner', label: 'Owner', groupOf: (row) => row.owner ?? 'No owner' },
   { id: 'none', label: 'No grouping' },
@@ -188,7 +190,7 @@ export const DEFINITION_FACETS: readonly Facet<KnowledgeDefinitionRow>[] = [
     order: Object.values(KIND_SINGULAR),
   },
   { key: 'status', label: 'Status', values: (row) => [statusLabel(row)], order: STATUS_ORDER },
-  { key: 'area', label: 'Domain', values: (row) => (row.area ? [row.area] : []) },
+  { key: 'area', label: 'Category', values: (row) => (row.area ? [row.area] : []) },
   { key: 'owner', label: 'Owner', values: (row) => (row.owner ? [row.owner] : []) },
 ]
 

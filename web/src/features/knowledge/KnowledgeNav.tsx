@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../bootstrap'
 import { UiIcon } from '../../chrome/railIcons'
 import { AppLink, StateView, foldText } from '../../patterns'
 import { AgnesIcon, type AgnesIconName } from '../../patterns/icons/AgnesIcon'
+import { definitionKind } from './definitionGroups'
 import { useReviewItems } from './reviewItems'
 import { decisionsAvailable } from './tabs'
 import { topicHref, type TopicShape } from './topics'
@@ -87,7 +88,8 @@ export function KnowledgeNav({
   const subjects = useMemo(() => subjectsOf(shapes.data ?? []), [shapes.data])
   const needsCount = review.pending ? 0 : review.items.length
   const search = searchStr ?? ''
-  const kindIs = (kind: string) => new URLSearchParams(search).get('kind') === kind
+  const kindIs = (kind: string) =>
+    definitionKind(new URLSearchParams(search).get('kind') ?? '') === kind
 
   const places: Place[] = [
     {

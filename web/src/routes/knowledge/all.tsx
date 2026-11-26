@@ -48,7 +48,7 @@ export const Route = createFileRoute('/knowledge/all')({
 interface AllRow {
   sel: string
   href?: string
-  kind: 'Definition' | 'Decision' | 'Learned' | 'Data' | 'Document'
+  kind: 'Semantic layer' | 'Decision' | 'Company memory' | 'Data' | 'Document'
   kindLabel: string
   glyph: { kind: string; tone: string }
   title: string
@@ -60,7 +60,7 @@ interface AllRow {
   needsYou: boolean
 }
 
-const KIND_ORDER = ['Definition', 'Decision', 'Learned', 'Data', 'Document'] as const
+const KIND_ORDER = ['Semantic layer', 'Decision', 'Company memory', 'Data', 'Document'] as const
 
 const DATA_SECTIONS = new Set(['data_package', 'recipe'])
 
@@ -86,7 +86,7 @@ function useRows() {
       const info = kindInfo(d.kind)
       out.push({
         sel,
-        kind: 'Definition',
+        kind: 'Semantic layer',
         kindLabel: KIND_SINGULAR[d.kind],
         glyph: { kind: info.glyph, tone: info.tone },
         title: d.name,
@@ -119,7 +119,7 @@ function useRows() {
       const sel = topicItemKey.memory(m.item.id)
       out.push({
         sel,
-        kind: 'Learned',
+        kind: 'Company memory',
         kindLabel: 'Company memory',
         glyph: { kind: 'memory', tone: 'memory' },
         title: m.title,

@@ -442,6 +442,11 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
   return OPEN
 }
 
+export function pageOpens(bootstrap: Bootstrap, path: string): boolean {
+  const entry = routeEntryFor(bootstrap, path)
+  return !entry || featureGate(bootstrap, entry, path).state === 'open'
+}
+
 export function gateForStatus(
   status: number,
   check: EntityCheck,

@@ -39,6 +39,7 @@ import {
   definitionAskSelection,
   definitionAskVocabulary,
   definitionFacets,
+  definitionKind,
   fromDefinition,
   fromModel,
   type KnowledgeDefinitionRow,
@@ -56,9 +57,7 @@ export const Route = createFileRoute('/knowledge/definitions/')({
   validateSearch: (raw: Record<string, unknown>): DefinitionsSearch => ({
     ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
     ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
-    ...(typeof raw.kind === 'string' && raw.kind !== ''
-      ? { kind: raw.kind === 'Ready answer' ? 'Certified query' : raw.kind }
-      : {}),
+    ...(typeof raw.kind === 'string' && raw.kind !== '' ? { kind: definitionKind(raw.kind) } : {}),
   }),
   component: KnowledgeDefinitionsRoute,
 })

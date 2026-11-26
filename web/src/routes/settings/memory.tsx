@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { pageOpens } from '../../routeGate'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
@@ -268,7 +269,11 @@ function UserMemoriesRoute() {
   return (
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
-      secondaryAction={{ label: 'Company memory I get', href: '/memory/items' }}
+      secondaryAction={
+        pageOpens(bootstrap, '/memory/items')
+          ? { label: 'Company memory I get', href: '/memory/items' }
+          : undefined
+      }
       header={{
         eyebrow: lookNext ? undefined : 'Settings',
         title: 'My memory',
