@@ -1176,9 +1176,9 @@ async def add_connector_followup(
     connector: dict = Depends(require_issue_connector),
     repo: Any = Depends(_issues_repo),
 ) -> ConnectorFollowupAdded:
-    """Add a follow-up answer to a report this answer-first connector has answered with a body. It is stored like
-    the answer, as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer
-    waits seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.
+    """Add a follow-up answer to a report this answer-first connector has answered, with or without a body. It is
+    stored as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer waits
+    seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.
     `404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,
     `429 rate_limited`."""
     from app.api.issues import _clean, _marked_duplicate, _replies_closed

@@ -1197,8 +1197,8 @@ for your reply**. With `escalate`, the hold ends and routes the report, and a
 body reaches them as **New reply**. While held, a connector sees `responder`
 null and the held responder under `answer`.
 
-The connector can add follow-up answers to a report it answered with a body
-(`POST /followups`). Each is stored like the first answer and, while the hold
+The connector can add follow-up answers to a report it answered, with or
+without a body (`POST /followups`). Each is stored like the first answer and, while the hold
 is `solved`, restarts the seven working days below.
 
 While a hold is `solved`, the reporter's or a participant's reply decides, in

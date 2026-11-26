@@ -661,8 +661,8 @@ def test_a_followup_needs_an_answer_from_this_connector_and_changes_no_other_hol
     silent = fake.file(ANA, "No answer coming")
     run_triage(silent.report_id)
     assert _answer(fake, thread_ref=silent.thread_ref, verdict="escalate").status_code == 200
-    refused = _followup(fake, thread_ref=silent.thread_ref, message_id="F2", body="Hi")
-    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "not_answered", refused.text
+    after_silence = _followup(fake, thread_ref=silent.thread_ref, message_id="F2", body="Hi")
+    assert after_silence.status_code == 201, after_silence.text
 
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE issue_reports SET external_replies_closed = true WHERE id = :i"), {"i": issue_id})

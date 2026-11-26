@@ -1956,7 +1956,7 @@ class IssueReportsPgRepository:
             hold = (
                 conn.execute(
                     sa.text(
-                        "SELECT connector_id, answer_comment_id, state FROM issue_answer_holds "
+                        "SELECT connector_id, answer_comment_id, verdict, state FROM issue_answer_holds "
                         "WHERE issue_id = :id FOR UPDATE"
                     ),
                     {"id": issue_id},
@@ -1975,7 +1975,7 @@ class IssueReportsPgRepository:
             )
             if replayed is not None:
                 return {"comment_id": replayed, "replayed": True}
-            if not answers_first or hold is None or hold["connector_id"] != connector_id or answer_comment_id is None:
+            if not answers_first or hold is None or hold["connector_id"] != connector_id or hold["verdict"] is None:
                 raise AnswerRefused("not_answered")
             if report["duplicate_of"] is not None:
                 raise IssueMarkedDuplicate(int(report["duplicate_of"]))
