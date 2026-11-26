@@ -525,7 +525,7 @@ def _run(scenario: str) -> dict:
         .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
         .replace("__SCENARIO__", json.dumps(scenario))
     )
-    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
 
@@ -537,12 +537,10 @@ def test_parallel_cold_panels_share_one_refresh():
     assert result["reads"] == {"a": 2, "b": 2}
     assert result["after"] == 2
 
-
-def test_an_announce_refetches_rows_only_when_the_data_changed():
-    result = _run("announce_refetches_only_changed_data")
-    assert result["initial"] == {"a": 1, "b": 1}
-    assert result["unchanged"] == {"a": 1, "b": 1}
-    assert result["changed"] == {"a": 2, "b": 2}
+    announced = _run("announce_refetches_only_changed_data")
+    assert announced["initial"] == {"a": 1, "b": 1}
+    assert announced["unchanged"] == {"a": 1, "b": 1}
+    assert announced["changed"] == {"a": 2, "b": 2}
 
 
 def test_the_token_is_renewed_before_it_expires():
