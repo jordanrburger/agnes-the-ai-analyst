@@ -238,9 +238,10 @@ def list_notifications(
 
 
 def _cached_admin_signals(user: dict) -> int | None:
+    from app.auth.access import is_admin_session
     from app.services.admin_dashboard import needs_fixing_if_cached
 
-    if needs_fixing_if_cached() is None:
+    if needs_fixing_if_cached() is None or not is_admin_session(user):
         return None
     return admin_signal_count(user, wait=False)
 
