@@ -17,7 +17,7 @@ _KEYED = ("caller_user_id", "caller_agent_id", "reader_credential_only", "max_te
 _SOURCE_REVISION = ("url", "auth_method", "scope", "enabled", "updated_at")
 _PER_CALLER = frozenset({*_KEYED, "sessions"})
 _UTF8_MAX = 4
-_RETAINED_FACTOR = 4
+_RETAINED_FACTOR = 6
 _NOT_SHARED = object()
 _ACTIVE: contextvars.ContextVar[SharedDispatch | None] = contextvars.ContextVar("artifact_run_dispatch", default=None)
 _PAUSED: contextvars.ContextVar[bool] = contextvars.ContextVar("artifact_run_dispatch_paused", default=False)
