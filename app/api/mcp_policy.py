@@ -1088,45 +1088,21 @@ def enforce_per_user_credential(
 
 
 class SourceUrlRefused(Exception):
-    """Raised by :func:`enforce_source_url_runtime_policy` when
-    ``mcp.source_url_runtime_enforce`` is on and a source's ``url`` fails the
-    DNS-free half of the url policy at a forward seam.
-
-    The three facts an operator needs to route themselves from a broken tool
-    call to a fix live on the exception itself, not only folded into
-    ``str()``: ``reason`` (the policy verdict, e.g.
-    ``address_in_blocked_range: 169.254.169.254``), ``admin_report_hint``
-    (where the row was already flagged, before this switch was ever turned
-    on), and ``switch`` (the name to flip off to restore the previous,
-    unenforced behavior). That split is what lets the REST seam
-    (``app/api/mcp_passthrough.py``) render a structured JSON body from the
-    attributes directly, while the MCP transport seam
-    (``app/api/mcp/tools_generator.py``) falls back to the formatted message
-    string — FastMCP tool errors are plain text.
-    """
-
     def __init__(self, source: Dict[str, Any], reason: str):
         self.source_id = source.get("id")
         self.source_name = source.get("name") or self.source_id
         self.reason = reason
-        self.switch = "mcp.source_url_runtime_enforce"
         self.admin_report_hint = (
-            "GET /api/admin/mcp-sources (or `agnes admin mcp source list`) already "
-            "flagged this source's url_policy_verdict as 'would_refuse' before this "
-            "switch was turned on"
+            "GET /api/admin/mcp-sources (or `agnes admin mcp source list`) flags this "
+            "source's url_policy_verdict as 'would_refuse'"
         )
         super().__init__(
             f"MCP source {self.source_name!r} url refused by the current url policy "
-            f"({reason}); {self.admin_report_hint}. Fix the source's url, or turn off "
-            f"the {self.switch} switch to restore the previous (unenforced) behavior."
+            f"({reason}); {self.admin_report_hint}. Fix the source's url."
         )
 
 
 def enforce_source_url_runtime_policy(source: Dict[str, Any]) -> None:
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    if not get_mcp_source_url_runtime_enforce():
-        return
     verdict = source_url_policy_verdict(source)
     if verdict is None or verdict.ok:
         return
@@ -1222,14 +1198,10 @@ def passthrough_forward_verdict(
 
 
 def report_refused_mcp_source_urls() -> int:
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    switch = "mcp.source_url_runtime_enforce"
     try:
         from src.repositories import mcp_sources_repo
 
         rows = mcp_sources_repo().list_all(enabled_only=True)
-        enforced = get_mcp_source_url_runtime_enforce()
         refused = 0
         for row in rows:
             verdict = source_url_policy_verdict(row)
@@ -1237,23 +1209,18 @@ def report_refused_mcp_source_urls() -> int:
                 continue
             refused += 1
             logger.warning(
-                "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
+                "mcp source %s (%s) url fails the source url policy (%s), so calls to it are refused until its url is fixed",
                 row.get("id"),
                 row.get("name") or row.get("id"),
                 verdict.reason,
-                switch,
-                "on" if enforced else "off",
-                "are refused until its url is fixed" if enforced else "are not refused",
             )
     except Exception:
         logger.exception("mcp source url policy report skipped: sources could not be read")
         return 0
     logger.info(
-        "mcp source url policy report: %d enabled source(s) checked, %d would be refused (%s is %s)",
+        "mcp source url policy report: %d enabled source(s) checked, %d refused",
         len(rows),
         refused,
-        switch,
-        "on" if enforced else "off",
     )
     return refused
 

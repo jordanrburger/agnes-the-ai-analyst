@@ -60,7 +60,7 @@ def vaulted(monkeypatch):
     monkeypatch.setattr(logins, "_coordination", lambda: bus)
     monkeypatch.setattr(logins, "_audit_use", lambda *a, **k: None)
     monkeypatch.setattr(
-        "src.computers.config.switch_value", lambda name: name in ("computers", "computer_browser", "computer_logins")
+        "src.computers.config.switch_value", lambda name: name in ("computers", "computer_browser")
     )
     return repo, vault, bus
 

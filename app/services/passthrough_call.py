@@ -201,7 +201,6 @@ def source_url_refused_detail(
     if authority.is_admin:
         detail["reason"] = exc.reason
         detail["admin_report"] = exc.admin_report_hint
-        detail["switch"] = exc.switch
     return detail
 
 

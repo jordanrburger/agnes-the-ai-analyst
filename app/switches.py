@@ -1415,7 +1415,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="onboarding",
-        purpose="kill",
+        purpose="config",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
         kind="bool",
@@ -1430,9 +1430,9 @@ SWITCHES: tuple[Switch, ...] = (
             "with its popover, its replay control and the profile menu's 'Start over "
             "onboarding' entry. The ADMIN setup chain is a different card and is not "
             "affected — an operator silencing the walkthrough keeps their own "
-            "instance-setup progress. ON by default — this is a kill switch for an "
-            "instance whose users already know the product, or one whose operator "
-            "would rather introduce it their own way, not a new feature. Off gates "
+            "instance-setup progress. ON by default. A per-instance setting: an "
+            "instance whose people already know the product, or whose operator "
+            "introduces it their own way, turns the tours off. Off gates "
             "UI only: /api/chat/journey keeps serving and keeps recording steps, so "
             "progress is intact and flipping it back on resumes each user exactly "
             "where they were. Deliberately NOT covered: the chat's own greeting and "
@@ -1608,26 +1608,6 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
-        ),
-    ),
-    Switch(
-        name="chat_foundation_mcp_enabled",
-        purpose="kill",
-        config_keys=("chat", "foundation_mcp_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets the docker chat sandbox reach the HTTP foundation MCP tools "
-            "(`whoami` and the rest) as server `agnes-foundation`. Off: new sessions get "
-            "no `foundation_mcp` ticket and no `agnes-foundation` server, and "
-            "`POST /api/broker/agnes-foundation` answers 404 `foundation_mcp_disabled` "
-            "for sessions already running. The stdio `agnes` server is unaffected. Read "
-            "live by the broker per request and by the chat manager at each session spawn "
-            "— no restart needed."
         ),
     ),
     Switch(
@@ -2515,24 +2495,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="library_auto_share_admin_uploads",
-        purpose="config",
-        config_keys=("library", "auto_share_admin_uploads"),
-        env_var="AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Auto-share collections an admin creates in the Library to the Everyone group, so "
-            "admin uploads are workspace-visible without a manual share step. Writes an ordinary "
-            "Everyone grant — revocable per collection in the share dialog. Off by default so an "
-            "upgrade never changes who sees data; scope is the Library/API creation path only "
-            "(analyst uploads and chat file drops stay private)."
-        ),
-    ),
-    Switch(
         name="rail_library_bands",
         purpose="config",
         config_keys=("library", "rail_bands"),
@@ -2617,25 +2579,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="mcp_query_param_token",
-        purpose="config",
-        config_keys=("mcp", "allow_query_param_token"),
-        env_var="AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Accept the MCP bearer token as a ?token= query param on SSE GET, for clients "
-            "that cannot set headers. OFF by default since an audit follow-up (was "
-            "grandfathered on) — the token lands in every request log when used (CWE-598), "
-            "plus browser history and proxy access logs. Turn this on only for a documented "
-            "client that genuinely cannot send the Authorization header; every connection "
-            "snippet Agnes hands out (/mcp-connect) is header-based already."
-        ),
-    ),
-    Switch(
         name="mcp_refresh_reuse_ends_grant",
         purpose="config",
         config_keys=("mcp", "refresh_reuse_ends_grant"),
@@ -2700,7 +2643,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_session_pool",
-        purpose="kill",
+        purpose="config",
         config_keys=("mcp", "session_pool"),
         env_var="AGNES_MCP_SESSION_POOL",
         kind="bool",
@@ -2714,7 +2657,8 @@ SWITCHES: tuple[Switch, ...] = (
             "applies to the next tool call; sessions already warm age out on their own. Turn "
             "off to go back to a process per call — the debugging shape, and the answer for "
             "an upstream that cannot survive being reused. Only stdio sources are affected; "
-            "http/sse have no spawn to amortize."
+            "http/sse have no spawn to amortize. A per-instance setting: the escape hatch for "
+            "an upstream stdio MCP server that cannot survive reuse, and for debugging."
         ),
     ),
     Switch(
@@ -2829,32 +2773,6 @@ SWITCHES: tuple[Switch, ...] = (
             "logged, fail-soft no-op rather than a login failure. AGNES_MICROSOFT_GROUP_PREFIX "
             "(env-only, no instance.yaml key — mirrors AGNES_GOOGLE_GROUP_PREFIX) narrows "
             "which fetched groups are mirrored/allowed to sign in."
-        ),
-    ),
-    Switch(
-        name="mcp_source_url_runtime_enforce",
-        purpose="kill",
-        config_keys=("mcp", "source_url_runtime_enforce"),
-        env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "Enforce the DNS-free half of the MCP source url policy (scheme + "
-            "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
-            "credential — tool calls, scheduled materialize, admin introspection and "
-            "an analyst's own connection test — not only when a source is configured. "
-            "On by default. A source whose url the policy refuses (a "
-            "link-local, reserved or unspecified literal IP, cleartext http to a "
-            "public literal IP, a non-http(s) scheme) fails at call time before any "
-            "credential is resolved; private, loopback and hostname urls are not "
-            "affected. Every such row is listed as `would_refuse` in the "
-            "`url_policy_verdict` column of the admin MCP source list (GET "
-            "/api/admin/mcp-sources or `agnes admin mcp source list`) and logged as a "
-            "WARNING at startup. Fix its url; turning this off restores the "
-            "unenforced behaviour."
         ),
     ),
     Switch(
@@ -4134,7 +4052,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Computers: a persistent machine per owner, with its own files, browser and Docker, that the "
             "owner's agents work in. Covers the `/computers` page and the agent's Computer tab, the `computers` "
-            "REST routes and the CLI. Off by default. Off: the routes answer `404 computers_disabled`, "
+            "REST routes and the CLI, including snapshots. Off by default. Off: the routes answer "
+            "`404 computers_disabled`, "
             "the page and tab are not shown and no machine is started. Read on every request."
         ),
     ),
@@ -4153,87 +4072,10 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The agent's browser in its computer: a conversation that runs in a computer gets a browser on the "
             "computer's screen that keeps its sign-ins, and each computer can limit which sites it may open. "
-            "Needs `computers`. Off by default. Off: computer conversations get no browser tools and the sites "
-            "route answers `404 computer_browser_disabled`. Read when a conversation starts."
-        ),
-    ),
-    Switch(
-        name="computer_logins",
-        purpose="rollout",
-        issue=6857,
-        introduced="2026-11-07",
-        config_keys=("features", "computer_logins_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Saved logins for a computer's browser: the owner saves a username and password for a site on a "
-            "computer, and the agent asks for it to be filled with a tool, without ever seeing the password. "
-            "Needs `computers` and `computer_browser`. Off by default. Off: the logins routes answer "
-            "`404 computer_logins_disabled`, the fill tool is hidden and the browser loads no filler. "
-            "Read when a conversation starts."
-        ),
-    ),
-    Switch(
-        name="computer_teach",
-        purpose="rollout",
-        issue=6865,
-        introduced="2026-11-07",
-        config_keys=("features", "computer_teach_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Teach a task: while the owner holds a computer's screen, the browser records navigations, clicks and "
-            "typed text (never passwords, never screenshots) as steps with the page's accessibility snapshot, and "
-            "the owner saves the recording as a private draft skill in their Library, tests it in the computer and "
-            "publishes it like any skill. Needs `computers` and `computer_browser`. Off by default. Off: the teach "
-            "routes answer `404 computer_teach_disabled` and the browser extension never records. Read on every call."
-        ),
-    ),
-    Switch(
-        name="computer_snapshots",
-        purpose="rollout",
-        issue=6932,
-        introduced="2026-11-08",
-        config_keys=("features", "computer_snapshots_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Snapshots of a computer: the owner takes a snapshot of a computer, keeping the newest five, and "
-            "restores one to put the computer back as it was. Needs `computers`. Off by default. Off: the snapshot "
-            "routes answer `404 computer_snapshots_disabled` and the computer shows no snapshots. Read on every call."
-        ),
-    ),
-    Switch(
-        name="computer_screens",
-        purpose="rollout",
-        issue=6873,
-        introduced="2026-11-07",
-        config_keys=("features", "computer_screens_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A screen of its own for each agent working in a computer: the agent's browser opens on its own display "
-            "and profile instead of the one shared screen, the sites the owner signed in to (cookies and local "
-            "storage, captured when the owner hands the computer back) are carried into each agent's profile from "
-            "the computer's login store, and the owner picks which screen to watch. Needs `computers` and "
-            "`computer_browser`. Off by default. Off: one shared screen and one browser profile, and the "
-            "login store routes answer `404 computer_screens_disabled`. Read when a conversation starts."
+            "Also covers saved logins, Teach a task, a screen for each agent and the link to allow a blocked "
+            "site. Needs `computers`. Off by default. Off: computer conversations get no browser tools and the "
+            "sites, logins, teach and login-store routes answer `404 computer_browser_disabled`. Read when a "
+            "conversation starts."
         ),
     ),
     Switch(
@@ -6595,26 +6437,6 @@ SWITCHES: tuple[Switch, ...] = (
             "refuses the reader's own permission, carries a restricted marker in its response and the agent "
             "guidance says the table is restricted instead of answering no data. Off: none of this shows and "
             "the query response has no marker, as before. Read on every call."
-        ),
-    ),
-    Switch(
-        name="computer_site_link",
-        purpose="rollout",
-        issue=7801,
-        introduced="2026-11-19",
-        config_keys=("features", "computer_site_link"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "When a computer's browser refuses a site because it is not among the computer's allowed sites, the "
-            "agent is told so and given a link for the person: it opens the computer's page with the site filled "
-            "into Add an allowed site, and the person adds it with one click. Agents still cannot change the "
-            "list. Needs `computer_browser`. Off: the agent sees only the browser's error, and the computer's "
-            "page ignores the filled-in site. Read when a conversation starts and on every page load."
         ),
     ),
     Switch(

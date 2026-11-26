@@ -2261,14 +2261,12 @@ def build_bootstrap(
         "flags": client_flags(request, raw_user),
         "version": APP_VERSION,
     }
-    from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
     from src.artifacts.spaces import reader_enabled
-    from src.computers.config import site_link_enabled as computer_site_link_enabled
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2286,7 +2284,7 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
-        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_prewarm": copilot and early_admission_enabled(chat_config),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "learned_check_results": get_learned_check_results_enabled(),
@@ -2312,7 +2310,6 @@ def build_bootstrap(
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
-        "computer_site_link": computer_site_link_enabled(),
         "better_search": bool(switch_value("better_search")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
