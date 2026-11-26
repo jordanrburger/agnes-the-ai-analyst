@@ -1327,7 +1327,9 @@ def row_scope_payload(
             if by_card["link"]:
                 payload["note"] += (
                     f". In a web chat the `query` tool shows a card with the package page link by itself for "
-                    f"{_names(by_card['link'])} (requests are not set up, so it has no Request access button)"
+                    f"{_names(by_card['link'])} (access requests are not set up here, so the card has no Request access "
+                    "button: never tell them they can request access, never suggest requesting access as a next "
+                    "step, and tell them to ask the people who manage the data)"
                 )
             payload["note"] += (
                 ": say in one sentence that it is shown, do not call package_access_offer and do not repeat its link. "

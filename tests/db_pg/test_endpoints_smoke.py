@@ -246,6 +246,8 @@ class TestDataPackageQualityReportSmoke:
         assert c.put(url, json={**doc, "findings": ["plain text"]}, headers=h).status_code == 422
         nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
         assert nan.status_code == 422 and "score" in nan.text
+        share = c.put(url, json={**doc, "components": [{"label": "Docs", "share": 140}]}, headers=h)
+        assert share.status_code == 422 and "share" in share.text
         assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
         from app import switches
         from app.api.stack_views import package_detail_payload
@@ -260,6 +262,14 @@ class TestDataPackageQualityReportSmoke:
         assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}
         assert detail.json()["quality_reports_shown"] is True
         assert package_detail_payload(pkg_id)["quality"]["notice"]["label"] == "Held"
+        readers = c.post("/api/admin/groups", json={"name": "quality-readers"}, headers=h).json()["id"]
+        assert c.post(f"/api/admin/groups/{readers}/members", json={"email": "analyst@test.com"}, headers=h).is_success
+        grant = {"group_id": readers, "resource_type": "data_package", "resource_id": pkg_id}
+        assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 201
+        schema = c.get(f"/api/v2/schema/{table_id}", headers=_analyst_headers(seeded_app_both))
+        assert schema.status_code == 200, schema.text
+        marks = schema.json()["quality"]
+        assert marks[0]["package"]["id"] == pkg_id and marks[0]["table"]["score"]["value"] == 94
         assert c.delete(url, headers=h).status_code == 204
         assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
 

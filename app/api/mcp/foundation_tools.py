@@ -8556,6 +8556,14 @@ def register_foundation_tools(
         are YOUR scoped slice, not the whole table. When present, state that
         qualification in your answer; never present a count or aggregate
         over the sample as an organization-wide figure.
+
+        ``schema.quality`` is present when a data package you can see carries
+        this table and has a stored quality report: the table's mark, the
+        package score, grade, summary and ``measured_at``. For a question about
+        the data quality of a package or table, answer from that stored report
+        first (``full_report`` links the package page with the whole report) and profile the data
+        yourself only when there is no report. Never profile a table that is
+        restricted for the person.
         """
         rows = min(max(1, rows), 50)
         async with _self_call_client() as c:
@@ -8619,10 +8627,12 @@ def register_foundation_tools(
         ``package_access_offer`` for it, since no card is shown by itself for a
         refusal. For ``restricted_tables`` in a web chat a card is shown by itself
         only for a table whose ``request_access_packages`` is not empty (with
-        Request access, or with only the package page link when requests are not
-        set up; the note says which): say in one sentence that it is shown, and do not call
-        ``package_access_offer`` or repeat its link. Without that card give the
-        package page link; with no package at all, say the table is not shared
+        Request access, or, when requests are not set up, stating the table is
+        restricted with the package page link; the note says which): say in one
+        sentence that it is shown, and do not call ``package_access_offer`` or
+        repeat its link. When requests are not set up, never say they can request
+        access: tell them to ask the people who manage the data. Without that card
+        give the package page link; with no package at all, say the table is not shared
         with them through any data package they can see and they should ask the
         people who manage the data.
 
@@ -9123,7 +9133,11 @@ def register_foundation_tools(
 
         Returns ``{"row", "detail", "access"}`` — the same body
         ``GET /api/library/{kind}/{item_id}`` and `agnes library show`
-        render.
+        render. A data package's ``detail.quality`` is its stored quality
+        report summary; for a question about a package's or table's data
+        quality, read the stored report first and profile the data yourself
+        only when there is none. Never profile a table that is restricted for
+        the person.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/library/{_library_path(kind, item_id)}", headers=headers_fn(), timeout=30)

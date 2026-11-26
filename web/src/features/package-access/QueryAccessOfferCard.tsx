@@ -12,7 +12,7 @@ function RestrictedLine({ offer }: { offer: QueryAccessOffer }) {
       <ChatCardHead title="Restricted for you" sub={`${offer.name} · ${offer.tables.join(', ')}`} />
       <ChatCardActions>
         <AppLink href={packagePath(offer.slug)} className="tw:text-sm">
-          Open the package page to request access
+          Open the package page
         </AppLink>
       </ChatCardActions>
     </ChatCard>
