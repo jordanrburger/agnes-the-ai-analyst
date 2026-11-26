@@ -152,6 +152,7 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
     if row.get("target_type") != "monitoring_finding" or not row.get("target_id"):
         return None
     from app.services.monitoring import _finding
+    from src.monitoring.authority import may_read_set
     from src.monitoring.schemas import MonitoringRefused
     from src.repositories import monitoring_repo, users_repo
 
@@ -165,6 +166,8 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
         or {}
     )
     checked = memoized(("inbox_set", finding["set_id"]), lambda: repo.get_set(finding["set_id"])) or {}
+    if checked and not may_read_set(checked, user):
+        return None
     body = finding["headline"].strip().rstrip(".")
     if checked.get("scope") == "shared":
         body += f" · From {checked['name']}"
