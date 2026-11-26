@@ -156,6 +156,7 @@ struct ContentView: View {
     reader.artifactsEnabled = { account.identity?.features.state(.canArtifacts) == .on }
     reader.onShow = { model.selectedDestination = .artifacts }
     model.artifactLinkRouter = { url in reader.openLink(url) }
+    model.artifactsHomeRequested = { reader.close() }
     coordinator.onCachesInvalidated = {
       invalidateArtifactReading()
       Task { await reader.prepare() }

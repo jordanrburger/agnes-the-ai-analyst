@@ -305,6 +305,7 @@ final class AppModel: ObservableObject {
   /// references `NSWorkspace` directly rather than using this seam.
   private let linkOpener: (String?, String) -> Void
   var artifactLinkRouter: (@MainActor (URL) -> Bool)?
+  var artifactsHomeRequested: (@MainActor () -> Void)?
 
   init(
     cli: any AgnesCLIProviding = AgnesCLIClient(),

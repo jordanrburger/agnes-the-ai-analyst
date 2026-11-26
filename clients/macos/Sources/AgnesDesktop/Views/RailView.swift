@@ -249,6 +249,7 @@ struct RailView: View {
       app.selectedDestination = .chat
       Task { await chat.beginNewConversation() }
     case .native(let destination):
+      if destination == .artifacts, app.selectedDestination == .artifacts { app.artifactsHomeRequested?() }
       app.selectedDestination = destination
     case .browser(let path):
       WebLinkOpener.open(webUrl: account.webUrl, path: path)
