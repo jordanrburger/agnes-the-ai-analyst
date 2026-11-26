@@ -43,6 +43,7 @@ export interface GoogleDrivePanelProps {
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
   entry: DriveEntry
+  uploadsShared: boolean
 }
 
 interface CollectionOption {
@@ -114,7 +115,9 @@ function SetupSummary({
             value:
               setup.collection.created && setup.collection.visibility === 'private'
                 ? 'The new Collection is private to you. Share it from the Library so people can find the documents.'
-                : 'Whoever may read the Collection can read these documents.',
+                : setup.collection.created
+                  ? 'The new Collection is shared with everyone on this workspace, so they can read these documents.'
+                  : 'Whoever may read the Collection can read these documents.',
           },
         ]}
       />
@@ -122,7 +125,13 @@ function SetupSummary({
   )
 }
 
-export function GoogleDrivePanel({ open, onOpenChange, client, entry }: GoogleDrivePanelProps) {
+export function GoogleDrivePanel({
+  open,
+  onOpenChange,
+  client,
+  entry,
+  uploadsShared,
+}: GoogleDrivePanelProps) {
   const queryClient = useQueryClient()
   const editId = entry.kind === 'edit' ? entry.connectionId : null
   const [form, setForm] = useState<DriveForm>(EMPTY_DRIVE_FORM)
@@ -200,6 +209,7 @@ export function GoogleDrivePanel({ open, onOpenChange, client, entry }: GoogleDr
       return driveErrorText(error)
     }
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    void queryClient.invalidateQueries({ queryKey: ['admin-source-connection'] })
     if (typedKey) {
       try {
         await client.storeSecret(saved.connectionId, typedKey, 'storage')
@@ -364,7 +374,9 @@ export function GoogleDrivePanel({ open, onOpenChange, client, entry }: GoogleDr
               required
             />
             <FormGroup.Help>
-              It starts private to you. Share it from the Library so people can find the documents.
+              {uploadsShared
+                ? 'It is shared with everyone on this workspace right away, so they can read the synced documents.'
+                : 'It starts private to you. Share it from the Library so people can find the documents.'}
             </FormGroup.Help>
           </FormGroup>
         )}

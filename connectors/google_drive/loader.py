@@ -3,12 +3,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-import tempfile
 from collections import deque
 from collections.abc import Iterator
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
-from uuid import uuid4
 
 SERVICE_ACCOUNT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
@@ -16,16 +14,9 @@ DOCUMENT_MIME = "application/vnd.google-apps.document"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 DOCUMENT_URL = "https://docs.google.com/document/d/{}"
 LIST_PAGE_SIZE = 1000
-DOCUMENTS_PER_BATCH = 50
 API_RETRIES = 3
 ERROR_CHARS = 200
-REQUIRED_MODULES = (
-    "langchain_core",
-    "langchain_google_community",
-    "googleapiclient",
-    "google_auth_oauthlib",
-    "google.oauth2",
-)
+REQUIRED_MODULES = ("googleapiclient", "google.oauth2")
 DRIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _STATUS_REASONS = {
@@ -44,8 +35,14 @@ class ServiceAccountMissing(RuntimeError):
     pass
 
 
-class DriveListingMismatch(RuntimeError):
+class DriveListingIncomplete(RuntimeError):
     pass
+
+
+@dataclass
+class DriveDocument:
+    page_content: str
+    metadata: dict[str, Any]
 
 
 def google_drive_dependencies() -> tuple[bool, str]:
@@ -60,8 +57,8 @@ def google_drive_dependencies() -> tuple[bool, str]:
     if not missing:
         return True, ""
     return False, (
-        "Google Drive sync needs optional packages that this server does not have "
-        f"({', '.join(missing)}). Install agnes[gdrive] or use an image that includes it."
+        "Google Drive sync needs Google API client packages that this server does not have "
+        f"({', '.join(missing)}). Install agnes[server] or use an image that includes it."
     )
 
 
@@ -125,34 +122,39 @@ def drive_error_reason(exc: Exception) -> str:
 
 
 class DriveFolderLoader:
-    def __init__(
-        self,
-        service_account_info: dict[str, Any],
-        folder_id: str,
-        *,
-        recursive: bool = False,
-        batch_size: int = DOCUMENTS_PER_BATCH,
-    ) -> None:
+    def __init__(self, service_account_info: dict[str, Any], folder_id: str, *, recursive: bool = False) -> None:
         if not DRIVE_ID.fullmatch(folder_id):
             raise ValueError("folder_id may hold only letters, digits, '-' and '_'")
         self._info = service_account_info
         self._folder_id = folder_id
         self._recursive = recursive
-        self._batch_size = batch_size
+        self.unreadable: list[str] = []
 
-    def lazy_load(self) -> Iterator[Any]:
-        credentials = build_credentials(self._info)
-        listed = self._list_documents(build_drive_service(credentials))
-        for start in range(0, len(listed), self._batch_size):
-            batch = listed[start : start + self._batch_size]
-            loaded = self._load_batch(credentials, [entry["id"] for entry in batch])
-            if len(loaded) != len(batch):
-                raise DriveListingMismatch(f"asked for {len(batch)} documents and received {len(loaded)}")
-            for entry, document in zip(batch, loaded):
-                document.metadata["source"] = DOCUMENT_URL.format(entry["id"])
-                document.metadata["title"] = entry.get("name") or ""
-                document.metadata["when"] = entry.get("modifiedTime")
-                yield document
+    def lazy_load(self) -> Iterator[DriveDocument]:
+        self.unreadable = []
+        service = build_drive_service(build_credentials(self._info))
+        service.files().get(fileId=self._folder_id, fields="id", supportsAllDrives=True).execute(
+            num_retries=API_RETRIES
+        )
+        for entry in self._list_documents(service):
+            yield DriveDocument(
+                self._export(service, entry),
+                {
+                    "source": DOCUMENT_URL.format(entry["id"]),
+                    "title": entry.get("name") or "",
+                    "when": entry.get("modifiedTime"),
+                },
+            )
+
+    def _export(self, service: Any, entry: dict[str, Any]) -> str:
+        from googleapiclient.errors import HttpError
+
+        try:
+            data = service.files().export(fileId=entry["id"], mimeType="text/plain").execute(num_retries=API_RETRIES)
+        except HttpError as exc:
+            self.unreadable.append(f"{entry.get('name') or entry['id']}: {drive_error_reason(exc)}")
+            return ""
+        return data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
 
     def _list_documents(self, service: Any) -> list[dict[str, Any]]:
         documents: dict[str, dict[str, Any]] = {}
@@ -183,23 +185,13 @@ class DriveFolderLoader:
                     includeItemsFromAllDrives=True,
                     pageSize=LIST_PAGE_SIZE,
                     pageToken=token,
-                    fields="nextPageToken, files(id,name,mimeType,modifiedTime)",
+                    fields="nextPageToken, incompleteSearch, files(id,name,mimeType,modifiedTime)",
                 )
                 .execute(num_retries=API_RETRIES)
             )
+            if response.get("incompleteSearch"):
+                raise DriveListingIncomplete("Google reported an incomplete listing of the folder")
             yield from response.get("files") or []
             token = response.get("nextPageToken")
             if not token:
                 return
-
-    def _load_batch(self, credentials: Any, document_ids: list[str]) -> list[Any]:
-        from langchain_google_community import GoogleDriveLoader
-
-        absent = Path(tempfile.gettempdir()) / f"agnes-gdrive-absent-{uuid4().hex}"
-        loader = GoogleDriveLoader(
-            document_ids=document_ids,
-            credentials=credentials,
-            service_account_key=absent / "service-account.json",
-            token_path=absent / "token.json",
-        )
-        return list(loader.load())

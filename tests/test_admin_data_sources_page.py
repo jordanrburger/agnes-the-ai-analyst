@@ -841,6 +841,16 @@ class TestDataSourcesOverviewEndpoint:
             assert cell["last_result"]["unchanged"] == 4
             assert card["feeds"]["next"] is None
             assert card["file_source"] is None
+            refused = seeded_app["client"].post(
+                "/api/admin/source-connections",
+                json={
+                    "name": "Drive refused",
+                    "source_type": "google_drive",
+                    "config": {"folder_id": "F" * 12, "collection_id": "gone"},
+                },
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            assert refused.status_code == 501
         finally:
             source_connections_repo().delete(conn_id)
 

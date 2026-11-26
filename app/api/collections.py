@@ -991,6 +991,8 @@ def update_collection(
     derived from the source scope, so a rename here would be silently
     reverted by the next sync — the "a scheduled sync must not revert a
     downstream edit" rule the semantic layer states as ``409 source_owned``.
+    A Google Drive connection never writes the name or the description, so
+    those stay editable.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -1010,7 +1012,7 @@ def update_collection(
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     managing = source_managing_connection(collection_id)
-    if managing:
+    if managing and managing.get("source_type") != "google_drive":
         _refuse_source_managed(managing, operation="edit")
 
     sent = payload.model_fields_set

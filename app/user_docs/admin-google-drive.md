@@ -34,8 +34,7 @@ other document in {{ brand }}.
    account's `client_email` (an address ending in `iam.gserviceaccount.com`) as
    a **Viewer**. A Shared Drive folder works the same way.
 3. **Add the connection.** In **Admin > Sources**, choose **Add source**, then
-   **Google Drive**. The server needs the `gdrive` extra (`agnes[gdrive]`, included in the default image, or an
-   image that includes it) and the Postgres app-state backend; without them the
+   **Google Drive**. The server needs the Postgres app-state backend; without it the
    option is not offered, and adding the connection from the command line
    answers with a message naming what is missing.
 
@@ -44,7 +43,8 @@ other document in {{ brand }}.
      service account key. The key is stored encrypted and is never shown
      again. Only a Google service account key whose `token_uri` is
      `https://oauth2.googleapis.com/token` is accepted. The panel shows the
-     account's email, the address the folder must be shared with.
+     account's email, the address the folder must be shared with. A key that
+     cannot read the folder is refused and the key already stored stays in use.
    - **Destination:** pick the Collection that receives the documents, or create
      one, and choose how often to sync. A Collection that a Google Drive
      connection feeds is managed by it, so uploads by hand into it are refused.

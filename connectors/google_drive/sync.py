@@ -7,6 +7,7 @@ from typing import Any
 
 from connectors.google_drive.loader import (
     DriveFolderLoader,
+    DriveListingIncomplete,
     ServiceAccountInvalid,
     ServiceAccountMissing,
     drive_error_reason,
@@ -62,6 +63,12 @@ def run_due(payload: dict[str, Any] | None) -> dict[str, Any]:
             totals[key if key != "failed_count" else "failed"] += value
         if error:
             errors.append({"slug": str(row.get("name") or row.get("id")), "error": error})
+    if not only:
+        taken = {str(row.get("id")) for row in selected}
+        for row in rows:
+            failure = _sync_state(_settings(row)).get("last_error")
+            if failure and str(row.get("id")) not in taken:
+                errors.append({"slug": str(row.get("name") or row.get("id")), "error": str(failure)})
     return {**totals, "connections": synced, "errors": errors}
 
 
@@ -113,6 +120,13 @@ def _failure_text(failed: dict[str, str]) -> str | None:
     return f"{len(real)} documents could not be stored, first: {real[0][:FAILURE_SAMPLE_CHARS]}"
 
 
+def _unreadable_text(loader: Loader | None) -> str | None:
+    unreadable = getattr(loader, "unreadable", None)
+    if not unreadable:
+        return None
+    return f"{len(unreadable)} documents could not be read from Google Drive, first: {unreadable[0][:FAILURE_SAMPLE_CHARS]}"
+
+
 def _sync_connection(row: dict[str, Any], *, force: bool, job_id: Any) -> tuple[dict[str, int] | None, str | None]:
     from src.ingest.langchain_source import LangChainSource
     from src.ingest.source_sync import sync_documents
@@ -122,19 +136,22 @@ def _sync_connection(row: dict[str, Any], *, force: bool, job_id: Any) -> tuple[
     started = datetime.now(UTC).isoformat()
     counts: dict[str, int] | None = None
     error: str | None = None
+    loader: Loader | None = None
     try:
         collection_id = str(config.get("collection_id") or "")
         if not collection_id or not config.get("folder_id"):
             raise SyncUnavailable("the connection has no folder or Collection yet")
         _require_collection(collection_id)
+        loader = _open_loader(connection_id, config)
         source = LangChainSource(
-            _open_loader(connection_id, config),
+            loader,
             collection_id,
             f"gdrive-{connection_id}",
             id_key="source",
             title_key="title",
             modified_key="when",
             allow_mass_delete=force,
+            trust_empty_listing=True,
         )
         result = sync_documents(source, collection_id)
         counts = {
@@ -144,10 +161,10 @@ def _sync_connection(row: dict[str, Any], *, force: bool, job_id: Any) -> tuple[
             "deleted": result.deleted,
             "failed_count": len(result.failed),
         }
-        error = _failure_text(result.failed)
+        error = _failure_text(result.failed) or _unreadable_text(loader)
     except UnsafeDeletion as exc:
         error = f"{exc}. {DELETION_REFUSED}. Check that the folder is still shared, then confirm the removal."
-    except (SyncUnavailable, ServiceAccountMissing, ServiceAccountInvalid) as exc:
+    except (SyncUnavailable, ServiceAccountMissing, ServiceAccountInvalid, DriveListingIncomplete) as exc:
         error = str(exc)
     except Exception as exc:
         logger.warning("document source sync: connection %s failed", connection_id, exc_info=True)

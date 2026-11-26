@@ -213,6 +213,7 @@ function AdminDataSourcesRoute() {
             void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
           }}
           client={client}
+          uploadsShared={overview.data?.admin_uploads_shared ?? false}
           entry={
             search.drive && search.drive !== 'new'
               ? { kind: 'edit', connectionId: search.drive }

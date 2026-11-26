@@ -2028,12 +2028,33 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
                 if reason:
                     raise HTTPException(status_code=400, detail=f"sharepoint_pem_invalid: {reason}")
         elif row.get("source_type") == "google_drive":
-            from connectors.google_drive.loader import ServiceAccountInvalid, parse_service_account
+            from connectors.google_drive.loader import (
+                ServiceAccountInvalid,
+                drive_error_reason,
+                parse_service_account,
+                probe_folder,
+            )
 
             try:
-                parse_service_account(value)
+                info = parse_service_account(value)
             except ServiceAccountInvalid as exc:
                 raise HTTPException(status_code=400, detail=f"google_drive_key_invalid: {exc}") from None
+            folder_id = str((row.get("config") or {}).get("folder_id") or "")
+            if folder_id:
+                try:
+                    await asyncio.wait_for(
+                        run_in_threadpool(probe_folder, info, folder_id), timeout=_GOOGLE_DRIVE_PROBE_TIMEOUT_S
+                    )
+                except Exception as exc:
+                    reason = (
+                        "Google Drive did not answer in time"
+                        if isinstance(exc, TimeoutError)
+                        else drive_error_reason(exc)
+                    )
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"google_drive_key_rejected: {reason}. Share the folder with {info['client_email']}; the stored key was not changed.",
+                    ) from None
         key = connection_id
 
     try:

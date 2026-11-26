@@ -11,7 +11,7 @@ export const DEFAULT_SCHEDULE = 'every 6h'
 export const driveEditHref = (id: string) =>
   `/admin/data-sources?source=${encodeURIComponent(id)}&drive=${encodeURIComponent(id)}`
 export const DEPENDENCY_MISSING_TEXT =
-  'This server does not include Google Drive support. Ask whoever runs it to install the gdrive add-on (agnes[gdrive]) or to use an image that includes it, then try again.'
+  'This server does not include the Google API client packages Google Drive needs. Ask whoever runs it to install agnes[server] or to use an image that includes it, then try again.'
 export const SYNC_FAILED_TEXT =
   'The sync could not finish. Check that the folder is still shared with the service account and that its key is still valid, then sync again.'
 export const SYNC_WATCH_MS = 5000
@@ -194,6 +194,8 @@ export function driveErrorText(error: unknown): string {
     const text = typeof detail === 'string' ? detail : ''
     if (text.startsWith('google_drive_key_invalid:'))
       return `The key was not accepted: ${text.slice('google_drive_key_invalid:'.length).trim()}. Go back, paste a correct key and try again.`
+    if (text.startsWith('google_drive_key_rejected:'))
+      return text.slice('google_drive_key_rejected:'.length).trim()
     if (text === 'connection_name_exists')
       return 'A connection with this name already exists. Go back and pick another name.'
     if (error.status === 501)

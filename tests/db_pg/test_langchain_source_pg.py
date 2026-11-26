@@ -153,6 +153,11 @@ def test_an_empty_listing_deletes_nothing_and_a_source_never_deletes_another_sou
     assert sources.resolve(CORPUS_ID, "my_docs:a") is None
     assert sources.resolve(CORPUS_ID, "myXdocs:a") is not None
 
+    emptied = sync_documents(LangChainSource(Loader(), CORPUS_ID, "my_docs", trust_empty_listing=True), CORPUS_ID)
+    assert emptied.deleted == 1
+    assert sources.resolve(CORPUS_ID, "my_docs:b") is None
+    assert sources.resolve(CORPUS_ID, "myXdocs:a") is not None
+
 
 def test_a_listing_that_would_remove_most_documents_is_refused_unless_forced_and_small_sets_are_exempt(repos):
     def run(*names: str, prefix: str = "docs", **options):

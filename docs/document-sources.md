@@ -109,8 +109,7 @@ result = sync_documents(source, collection_id)
   Cost is one full read of the source per run. The whole listing is read first and its text is spooled to a temporary
   directory (the size of the listing, removed with the source object), so a duplicate id or a refused deletion is found
   before anything is written.
-- A document stored under the prefix that the loader no longer returns is deleted. An empty listing deletes nothing,
-  and a source never deletes documents of another prefix.
+- A document stored under the prefix that the loader no longer returns is deleted. An empty listing deletes nothing unless `trust_empty_listing` is set, and a source never deletes documents of another prefix.
 - Delete guard: when at least `guard_floor` (default 10) documents are stored under the prefix and more than
   `max_delete_share` (default 0.5) of them, counted before this run's adds, are missing from the listing, `changes()` raises `UnsafeDeletion` before any add
   or delete, so a truncated listing cannot empty a Collection. `allow_mass_delete=True` bypasses it. Below
@@ -130,19 +129,20 @@ result = sync_documents(source, collection_id)
   15 minutes apart, or `manual`) and `folder_name` (display only). The service account's JSON key is the connection's
   vault secret, read on every run and never written to disk; only a key whose `token_uri` is
   `https://oauth2.googleapis.com/token` is accepted.
-- The `gdrive` extra (`agnes[gdrive]`) carries LangChain's Google loader. Without it a connection cannot be created
-  (409) and a sync reports the missing packages.
-- `DriveFolderLoader` lists the folder through the Drive v3 API and follows `nextPageToken` (LangChain's own folder
-  walk does not page), keeps Google Docs only, then exports them in batches of 50 with LangChain's loader. `source`,
-  `title` and `when` come from the listing. LangChain's loader prints and swallows an export error, so a Doc whose
-  export fails arrives empty and is skipped as `EmptyDocument` (it keeps its stored text); a failure of the metadata
-  request or of the listing raises and stops the run before any delete.
+- `DriveFolderLoader` checks that the folder is readable (a not-shared folder fails with 404 instead of listing as
+  empty), lists it through the Drive v3 API following `nextPageToken`, keeps Google Docs only and exports each one as
+  text with `files.export`. `source`, `title` and `when` come from the listing. A listing Google marks
+  `incompleteSearch` raises `DriveListingIncomplete` and stops the run before any write. A Doc whose export fails
+  arrives empty, keeps its stored text (it is skipped as `EmptyDocument`) and is named in `config.sync.last_error`.
+  The needed packages (`google-api-python-client`, `google-auth`) are part of the server extra.
+- A listing that is empty because the folder holds no Google Docs is trusted (`trust_empty_listing`), so removing the
+  last Doc removes its copy, subject to the delete guard.
 - `connectors/google_drive/sync.py::run_due` is the `document-source-sync` job, every 5 minutes. It syncs the connections
-  that are due (`config.sync.last_run_at` against `config.schedule`), oldest run first, at most 10 and 20 minutes per run.
+  that are due (`config.sync.last_run_at` against `config.schedule`), oldest run first, at most 10 per sweep, and no new connection starts after 20 minutes (one very large folder can run longer).
   Each connection uses the prefix `gdrive-<connection id>`, so two connections on one Collection never delete each other's
   documents. A payload `connection_id` syncs that connection now; `force: true` bypasses the delete guard.
 - The server writes `config.sync` (`last_run_at`, `last_job_id`, `last_result`, `last_error`); an update of the connection
-  keeps it. Deleting a connection leaves its documents in the Collection. A Collection with a Google Drive connection is
+  keeps it. Deleting a connection, or changing its Collection, leaves the documents already synced where they are; remove them from the old Collection by hand. A Collection with a Google Drive connection is
   managed like a SharePoint one: hand uploads into it are refused.
 
 ## Testing a source
