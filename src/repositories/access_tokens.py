@@ -7,6 +7,7 @@ from typing import Any
 import duckdb
 
 _DEVICE_CAP_LOCK = threading.Lock()
+_REVOKE_LOCK = threading.Lock()
 
 
 class AccessTokenRepository:
@@ -103,10 +104,11 @@ class AccessTokenRepository:
         return [dict(zip(columns, r)) for r in rows]
 
     def revoke(self, token_id: str) -> bool:
-        row = self.conn.execute(
-            "UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING id",
-            [datetime.now(UTC), token_id],
-        ).fetchone()
+        with _REVOKE_LOCK:
+            row = self.conn.execute(
+                "UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING id",
+                [datetime.now(UTC), token_id],
+            ).fetchone()
         return row is not None
 
     def revoke_for_agent(self, agent_id: str) -> None:
