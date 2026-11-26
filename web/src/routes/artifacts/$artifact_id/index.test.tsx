@@ -924,7 +924,8 @@ describe('artifact viewer parity with the reader', () => {
       json(
         dataStatus({
           refusals: [
-            { kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { query: 'mrr', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { query: 'churn', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
             { kind: 'needs_connection', source: 'Ledger', source_id: 'https://evil.example.com' },
           ],
         }),
@@ -935,6 +936,7 @@ describe('artifact viewer parity with the reader', () => {
       'href',
       '/settings/connections?source=sfdc',
     )
+    expect(screen.getAllByText('Connect Salesforce to see these numbers.')).toHaveLength(1)
     expect(screen.getByText('Connect Ledger to see these numbers.')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Connect Ledger/ })).not.toBeInTheDocument()
     const frame = await readingFrame()
