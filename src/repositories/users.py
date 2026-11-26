@@ -621,6 +621,16 @@ class UserRepository:
             "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
             [datetime.now(UTC), user_id],
         )
+        self.conn.execute(
+            "UPDATE oauth_access_tokens SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL",
+            [datetime.now(UTC), user_id],
+        )
+        self.conn.execute(
+            "UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL",
+            [datetime.now(UTC), user_id],
+        )
+        self.conn.execute("DELETE FROM mcp_user_oauth_tokens WHERE user_id = ?", [user_id])
+        self.conn.execute("DELETE FROM mcp_user_secrets WHERE user_id = ?", [user_id])
         self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
 
     # -----------------------------------------------------------------
