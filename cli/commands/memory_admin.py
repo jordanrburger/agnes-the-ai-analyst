@@ -1303,7 +1303,10 @@ def autopilot_run(
     limit: int = typer.Option(0, "--limit", help="Judge at most this many proposals; 0 judges every open one"),
     as_json: bool = typer.Option(False, "--json", help="Print the raw results"),
 ):
-    """Judge the open memory proposals now: Agnes stores or rejects each, conflicts stay with people."""
+    """Let Agnes judge the open memory proposals now.
+
+    Agnes stores or rejects each one; conflicts stay with people.
+    """
     totals = {"approved": 0, "rejected": 0, "held": 0, "skipped": 0, "error": 0}
     results: list[dict] = []
     held: set[str] = set()
