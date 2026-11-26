@@ -50,7 +50,6 @@ from app.auth.access import (
     can_user_access_collection,
     can_user_edit_collection,
     collection_edit_refusal,
-    is_user_admin,
     require_collection_edit,
     unrestricted_admin_reaches,
 )
@@ -260,78 +259,6 @@ def _file_out(row: dict, source_url: str | None = None) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _maybe_auto_share_admin_upload(corpus_id: str, user: dict) -> str:
-    """Auto-share an admin's fresh Library upload to Everyone when
-    ``library.auto_share_admin_uploads`` is on; returns the collection's
-    resulting visibility (``"workspace"`` or ``"private"``).
-
-    Writes the same ordinary Everyone grant the share dialog would, so the
-    owner can revoke it per collection there — "auto" changes the default,
-    not the mechanics. Deliberately scoped to this creation path: the
-    chat-drop path (``app.corpus_ingest.create_single_file_artefact``) never
-    routes here, so an admin's ad-hoc chat file is not published.
-
-    A failed grant write must not fail the create — the collection then
-    stays private, and that is said out loud (``visibility: "private"`` in
-    the response plus a warning log) rather than silently reproducing the
-    "only admin sees the files" state this flag exists to prevent.
-    """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.switches import switch_value
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        # Restricted principal (co-session / agent-session): never an admin,
-        # so never an auto-share. Explicit per the PRINCIPAL_TYPES seam
-        # contract (app/auth/session_principal.py) — without this the same
-        # outcome would ride an accidental TypeError into the except below.
-        return "private"
-
-    try:
-        if not switch_value("library_auto_share_admin_uploads"):
-            return "private"
-        if not is_user_admin(user["id"]):
-            return "private"
-        from app.resource_types import ResourceType
-        from src.db import SYSTEM_EVERYONE_GROUP
-        from src.repositories import resource_grants_repo, user_groups_repo
-
-        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-        if not everyone:
-            logger.warning(
-                "auto_share_admin_uploads: %r group missing — collection %s left private",
-                SYSTEM_EVERYONE_GROUP,
-                corpus_id,
-            )
-            return "private"
-        from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
-
-        # Scoped, not group-held: the switch is called
-        # `library_auto_share_admin_uploads` and means the workspace, so the
-        # grant has to say the workspace rather than name a group that
-        # usually — but not always — holds it.
-        resource_grants_repo().ensure_grant(
-            everyone["id"],
-            ResourceType.COLLECTION.value,
-            corpus_id,
-            assigned_by=user["id"],
-            source=GRANT_SOURCE,
-            scope=SCOPE_EVERYONE,
-        )
-        logger.info(
-            "collection %s auto-shared to Everyone by admin %s (library.auto_share_admin_uploads)",
-            corpus_id,
-            user.get("email"),
-        )
-        return "workspace"
-    except Exception:
-        logger.warning(
-            "auto_share_admin_uploads: grant write failed — collection %s left private",
-            corpus_id,
-            exc_info=True,
-        )
-        return "private"
-
-
 @router.post("", status_code=201)
 async def create_collection(
     payload: CreateCollectionRequest,
@@ -342,13 +269,9 @@ async def create_collection(
     The corpus is owned by the creator (``created_by``) and is private to
     them — reachable via ownership without a ``resource_grants`` row (see
     ``can_access_collection``). Admins may additionally grant a corpus to
-    groups to share it. When the instance opts into
-    ``library.auto_share_admin_uploads``, a corpus created by an admin is
-    granted to the Everyone group at creation (workspace-visible, still
-    revocable in the share dialog).
+    groups to share it.
 
-    Returns the created collection object (id, slug, name, …) plus
-    ``visibility`` (``"workspace"`` when auto-shared, else ``"private"``).
+    Returns the created collection object (id, slug, name, …).
     ``slug`` is auto-generated from ``name`` when omitted, and an explicit
     ``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always
     resolves via ``/library/{slug}``; a collision on the unique slug index
@@ -391,9 +314,7 @@ async def create_collection(
     # starts here — the Library's upload flow creates the collection first, then
     # posts the files into it.
     mark_journey(user.get("id"), catalog_discovered=True)
-    out = _collection_out(row, None)
-    out["visibility"] = _maybe_auto_share_admin_upload(corpus_id, user)
-    return out
+    return _collection_out(row, None)
 
 
 def _accessible_corpus_ids(user) -> list[str]:
@@ -435,7 +356,7 @@ def list_collections(
     }
 
 
-def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
+def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: int = 0) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
     Two different diagnoses share one empty ``results``:
@@ -463,7 +384,13 @@ def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
             "then ask an admin to grant a collection."
         )
     scope = "the selected collection" if corpus_id else f"{searched} accessible collection(s)"
-    return (
+    indexing = (
+        f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
+        "searchable yet, so the document may be there: say so briefly and suggest trying again later. "
+        if still_indexing
+        else ""
+    )
+    return indexing + (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "
         "far more often it is the wording. (This cannot speak for anything that "
@@ -663,8 +590,10 @@ async def search_collections(
         return visible_cache[corpus_id]
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
+    await run_in_threadpool(_attach_paths, results)
     turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
+    payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix)
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -693,8 +622,50 @@ async def search_collections(
         payload["candidates_capped"] = True
     if not results:
         payload["searched_collections"] = len(allowed)
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id)
+        syncing = await run_in_threadpool(_collections_first_syncing, allowed)
+        if syncing:
+            payload["still_indexing"] = len(syncing)
+            payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
+        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing))
     return payload
+
+
+_SEARCHED_NAMES_SHOWN = 5
+
+
+def _attach_paths(results: list[dict]) -> None:
+    repo = corpus_files_repo()
+    paths: dict[str, str | None] = {}
+    for hit in results:
+        file_id = hit.get("file_id")
+        if not file_id:
+            continue
+        if file_id not in paths:
+            row = repo.get(file_id)
+            paths[file_id] = row.get("path") if row else None
+        hit["path"] = paths[file_id]
+
+
+def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:
+    wanted = set(corpus_ids)
+    names = sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in wanted)
+    return {
+        "count": len(wanted),
+        "names": names[:_SEARCHED_NAMES_SHOWN],
+        "path_prefix": path_prefix,
+    }
+
+
+def _collections_first_syncing(corpus_ids: list[str]) -> list[str]:
+    repo = corpus_files_repo()
+    counts = repo.status_counts_for_corpora(list(corpus_ids))
+    in_flight = repo.in_flight_counts_for_corpora(list(corpus_ids))
+    syncing = {
+        corpus_id for corpus_id, statuses in counts.items() if not statuses.get("indexed") and in_flight.get(corpus_id)
+    }
+    if not syncing:
+        return []
+    return sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in syncing)
 
 
 def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
@@ -1294,6 +1265,16 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
         return 0
 
 
+def _restore_status_after_failed_purge(file_id: str, previous: dict) -> None:
+    cf_repo = corpus_files_repo()
+    current = cf_repo.get(file_id) or {}
+    if current.get("processing_status") != "pending":
+        return
+    cf_repo.set_status(
+        file_id, status=previous.get("processing_status") or "pending", detail=previous.get("processing_detail")
+    )
+
+
 def _purge_children_and_content(
     collection_id: str, row: dict, *, new_filename: str, defer_row_purge: bool = False
 ) -> int:
@@ -1574,9 +1555,14 @@ def _upsert_corpus_file(
             # purge, and only on the branch that actually purges — an
             # unchanged-content resync stays a no-op.
             _refuse_reingest_of_policied_file(collection_id, file_id)
-            claims_purged = _purge_children_and_content(
-                collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
-            )
+            cf_repo.set_status(file_id, status="pending")
+            try:
+                claims_purged = _purge_children_and_content(
+                    collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
+                )
+            except Exception:
+                _restore_status_after_failed_purge(file_id, existing)
+                raise
         cf_repo.update_in_place(
             file_id,
             filename=filename,
@@ -2722,8 +2708,12 @@ def reingest_file(
             raise HTTPException(status_code=409, detail="reingest_in_progress")
         _refuse_reingest_of_policied_file(collection_id, file_id)
         if role_enabled(Role.WORKER):
-            _purge_derived_tabular_row_for_file(collection_id, file_id)
             mark_reingest_requested(file_id, row.get("processing_detail"))
+            try:
+                _purge_derived_tabular_row_for_file(collection_id, file_id)
+            except Exception:
+                _restore_status_after_failed_purge(file_id, row)
+                raise
 
             from src.ingest.runner import ingest_file
 

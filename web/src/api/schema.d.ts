@@ -21455,6 +21455,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-runs/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_recent_agent_runs_api_v1_agent_runs_recent_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-runs/{run_id}/cancel": {
         parameters: {
             query?: never;
@@ -21641,6 +21657,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-settings-changes/{change_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29349,6 +29381,7 @@ export interface components {
             metrics?: {
                 [key: string]: unknown;
             }[];
+            next_step: string;
             notice?: string | null;
             problems?: unknown[];
             status: string;
@@ -29827,6 +29860,10 @@ export interface components {
             refused: number;
             remaining_exposure: components["schemas"]["AgentRunExposureOut"];
             reserved: components["schemas"]["AgentRunExposureOut"];
+        };
+        AgentRunRecentOut: {
+            data: components["schemas"]["AgentRunOut"][];
+            since: string;
         };
         AgentRunReviewOut: {
             cost_usd: number;
@@ -36750,7 +36787,6 @@ export interface components {
             tables?: components["schemas"]["SourceTablesCell"] | null;
         };
         DataSourcesOverview: {
-            admin_uploads_shared: boolean;
             can_store_secrets: boolean;
             sources: components["schemas"]["DataSourceCard"][];
         };
@@ -40211,6 +40247,7 @@ export interface components {
         HomePageData: {
             agents: boolean;
             artifacts: boolean;
+            focus: boolean;
             guided_add: boolean;
             monitored_indicators: boolean;
         };
@@ -41110,6 +41147,7 @@ export interface components {
             webhook_delivered_at?: string | null;
         };
         IssueTriageView: {
+            duplicate_refusal?: ("not_triaged" | "report_resolved" | "has_duplicates" | "relink_pending" | "withdraw_not_available") | null;
             marks_duplicate: boolean;
             moves: components["schemas"]["IssueResponderMoveView"][];
             reassign_to: components["schemas"]["IssueResponderRef"][];
@@ -126993,6 +127031,50 @@ export interface operations {
             };
         };
     };
+    list_recent_agent_runs_api_v1_agent_runs_recent_get: {
+        parameters: {
+            query: {
+                since: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunRecentOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_agent_run_api_v1_agent_runs__run_id__cancel_post: {
         parameters: {
             query?: never;
@@ -127177,7 +127259,7 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
-                status?: ("pending" | "applied" | "declined" | "undone" | "expired" | "failed") | null;
+                status?: ("pending" | "applied" | "declined" | "undone" | "expired" | "failed" | "withdrawn") | null;
                 limit?: number;
                 cursor?: string | null;
             };
@@ -127525,6 +127607,49 @@ export interface operations {
         };
     };
     undo_settings_change_in_chat_api_v1_agent_settings_changes__change_id__undo_in_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post: {
         parameters: {
             query?: never;
             header?: {

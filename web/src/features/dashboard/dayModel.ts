@@ -53,7 +53,13 @@ export type DayItem =
       about?: Extract<ChatAbout, { kind: 'issue' }>
       mentions?: MeetingTime[]
     })
-  | (DayItemBase & { kind: 'agent'; at: string; agent: AgentIndexRow; urgent?: boolean })
+  | (DayItemBase & {
+      kind: 'agent'
+      at: string
+      agent: AgentIndexRow
+      urgent?: boolean
+      adminFix?: boolean
+    })
   | (DayItemBase & { kind: 'inbox'; at: string; item: InboxItem })
   | (DayItemBase & { kind: 'signal'; at: string; signal: AdminSignal })
 
@@ -275,6 +281,7 @@ export function agentGroup(summary: HomeSummary): DayGroup {
       action: row.action,
       source: AGNES_SOURCE,
       urgent: row.agent.failed || row.action.label === 'Reconnect',
+      adminFix: row.adminFix,
     })),
   }
 }

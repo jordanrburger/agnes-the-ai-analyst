@@ -3146,15 +3146,6 @@ def get_memory_rules_budget() -> RulesBudget:
     return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
-def get_mcp_source_url_runtime_enforce() -> bool:
-    return feature_enabled(
-        "mcp",
-        "source_url_runtime_enforce",
-        env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=True,
-    )
-
-
 def get_guardrails_blocked_quota_per_day() -> int:
     """Per-submitter cap on `blocked_llm` + `review_error` rows in the
     trailing 24h.
@@ -3172,6 +3163,14 @@ def get_guardrails_blocked_quota_per_day() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 50
+
+
+def get_guardrails_dryrun_reviews_per_hour() -> int:
+    val = get_value("guardrails", "dryrun_reviews_per_hour", default=30)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 30
 
 
 def get_guardrails_blocked_bundle_ttl_days() -> int:

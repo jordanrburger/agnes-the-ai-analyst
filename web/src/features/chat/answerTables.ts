@@ -1,6 +1,6 @@
 import type { ToolPart } from './model'
 import type { Segment } from './segments'
-import { documentsOf, type FoundDocument } from './foundDocuments'
+import { withDocumentSearch, type DocumentSearch } from './documentSearch'
 import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
 import { splitViews } from './genui/fence'
@@ -291,7 +291,7 @@ export const tableFileName = (part: ToolPart) =>
     .replace(/^-|-$/g, '') || 'agnes-table'
 
 export type AnswerExtra =
-  | { kind: 'documents'; key: string; documents: FoundDocument[] }
+  | { kind: 'documents'; key: string; search: DocumentSearch }
   | { kind: 'table'; key: string; table: AnswerTable; name: string; title: string }
   | {
       kind: 'number'
@@ -319,12 +319,7 @@ export const answerExtras = (
       const table = answerTableOf(part)
       return table ? [{ part, table }] : []
     })
-    const shown: AnswerExtra[] = segment.parts.flatMap((part) => {
-      const documents = documentsOf(part)
-      return documents.length > 0
-        ? [{ kind: 'documents' as const, key: part.tool_use_id, documents }]
-        : []
-    })
+    const shown: AnswerExtra[] = []
     for (const { part, table } of found) {
       const number = found.length === 1 && isDataLookup(part) ? keyNumberOf(table) : null
       if (number && viewShows(answer, number.value)) continue
@@ -359,10 +354,14 @@ export const settledExtras = (segments: readonly Segment[]): Map<string, AnswerE
       ? [segment]
       : [],
   )
-  return new Map(
-    [...answerExtras(closed, '')].flatMap(([key, shown]) => {
-      const kept = shown.filter((extra) => extra.kind !== 'table')
-      return kept.length > 0 ? [[key, kept] as const] : []
-    }),
+  return withDocumentSearch(
+    new Map(
+      [...answerExtras(closed, '')].flatMap(([key, shown]) => {
+        const kept = shown.filter((extra) => extra.kind !== 'table')
+        return kept.length > 0 ? [[key, kept] as const] : []
+      }),
+    ),
+    closed,
+    false,
   )
 }

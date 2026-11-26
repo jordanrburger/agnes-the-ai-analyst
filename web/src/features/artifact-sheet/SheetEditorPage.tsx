@@ -20,6 +20,7 @@ import { ImportSheetDialog, PublishSheetDialog, ResetSheetDialog } from './Sheet
 import { contentKind, sheetEditState, sheetEditors } from './sheetArtifact'
 import { NOTICES, SheetSync, refreshInPlace, settleWithin } from './sheetSync'
 import { SheetTopBar } from './SheetTopBar'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 
 type Engine = typeof import('./engine')
 
@@ -116,7 +117,7 @@ export function SheetEditorPage({
         state={missing ? 'not_found' : 'failed'}
         message={
           missing
-            ? 'This artifact does not exist, or you cannot see it. A link copied from a chat or an editor may have lost a trailing _ or -.'
+            ? `This artifact does not exist, or you cannot see it. ${CUT_LINK_HINT}`
             : humanError(record.error)
         }
         action={

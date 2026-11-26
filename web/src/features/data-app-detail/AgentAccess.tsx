@@ -20,6 +20,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { SettingRow } from '../../patterns/SettingRow'
 import { toast } from '../../patterns/toast'
 import { agentAccessNeedsPostgres, agentViewsSwitchedOff, dataAppDetailApi } from './api'
+import { problemText } from './agentAccessProblems'
 import { AGENT_ACCESS_QUERY_KEY } from './keys'
 import type {
   AgentAccess,
@@ -36,24 +37,6 @@ const WRITER = 'The agent that builds the app writes it into agnes-config/views.
 const NEEDS_DESCRIPTION = `The app has no description for agents yet. ${WRITER}`
 const NEEDS_SYNC = 'The description changed. Sync to use it.'
 const READY = 'Ready. Agents can read this app.'
-const GENERIC_PROBLEM =
-  'The description in agnes-config/views.json has a problem. Ask the agent that builds the app to fix it, then deploy and sync again.'
-
-const PROBLEM_MESSAGES: Record<string, string> = {
-  manifest_missing: NEEDS_DESCRIPTION,
-  app_not_running:
-    'The app is not running, so its description could not be read. Start the app, then sync again.',
-  app_unreachable: 'The app could not be reached. Check that it is running, then sync again.',
-}
-
-function problemText(problem: AgentAccessProblem): string {
-  const known = PROBLEM_MESSAGES[problem.code]
-  if (known) return known
-  const detail = problem.detail
-  const message = typeof detail === 'string' ? detail : detail && detail.message
-  return typeof message === 'string' && /\s/.test(message) ? message : GENERIC_PROBLEM
-}
-
 function syncProblems(error: unknown): AgentAccessProblem[] {
   if (!(error instanceof ApiError)) return []
   const detail = error.detail as { problems?: AgentAccessProblem[] } | undefined

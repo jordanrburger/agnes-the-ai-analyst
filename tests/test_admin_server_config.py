@@ -608,6 +608,33 @@ class TestPostServerConfigKaiSandboxCap:
         assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["default"] == gw.DEFAULT_MAX_TOTAL_SANDBOXES
 
 
+class TestPostServerConfigCollectionsAnyTermCap:
+    def test_the_cap_saved_through_the_settings_is_listed_stored_and_read_by_the_search(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        from src.repositories.corpus_chunks_pg import _any_term_cap
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        listing = c.get("/api/admin/server-config", headers=_auth(token)).json()
+        spec = listing["known_fields"]["collections"]["search_any_term_max_terms"]
+        assert (spec["kind"], spec["default"]) == ("int", 8)
+        assert _any_term_cap() == 8
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"collections": {"search_any_term_max_terms": 4}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["collections"]["search_any_term_max_terms"] == 4
+        assert _any_term_cap() == 4
+
+
 class TestPostServerConfigDailyBackupRetention:
     def test_admin_can_set_the_daily_backup_retention(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -1780,8 +1807,6 @@ class TestRedactionHelpers:
 
         # keboola_token_header switch → auth.keboola.allow_token_header (has "token")
         assert not _is_secret_key("allow_token_header")
-        # pre-existing sibling from the same failure mode
-        assert not _is_secret_key("allow_query_param_token")
         # real secrets are still masked
         assert _is_secret_key("client_secret")
         assert _is_secret_key("bot_token")

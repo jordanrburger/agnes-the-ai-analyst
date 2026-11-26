@@ -125,6 +125,7 @@ const STATUS: Record<string, { label: string; tone: StatusTone }> = {
   declined: { label: 'Declined', tone: 'stopped' },
   undone: { label: 'Undone', tone: 'stopped' },
   expired: { label: 'Expired', tone: 'stopped' },
+  withdrawn: { label: 'Withdrawn', tone: 'stopped' },
 }
 
 export const changeStatusBadge = (change: Pick<SettingsChange, 'status'>) =>
@@ -138,5 +139,6 @@ export const changeHeading = (change: SettingsChange): string => {
   if (change.status === 'applying') return `${agent}: applying a change`
   if (change.status === 'undone') return `${agent}: change undone`
   if (change.status === 'declined') return `${agent}: change declined`
+  if (change.status === 'withdrawn') return `${agent} withdrew this change, nothing was changed`
   return `${agent}: settings changed`
 }

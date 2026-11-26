@@ -66,8 +66,11 @@ schedules=[...])`, the full list, each `{name, schedule_local, prompt,
 enabled}`. The cadence in the owner's local time, as `daily HH:MM`,
 `cron m h dom mon dow`, `every Nm` or `every Nh`; the prompt a complete
 instruction for a run nobody answers, saying where the result goes (the
-agent's own conversation unless the job names a channel). In the owner's own turn it is
-applied at once and the chat shows Undo. One call carries the whole list in
+agent's own conversation unless the job names a channel). A cadence without a
+time gets a default, not a question: weekly `cron 0 9 * * 1`, daily
+`daily 09:00`, monthly `cron 0 9 1 * *` (`cron 0 9 2 * *` when the 1st is
+refused as `invalid_schedule`). Go by its `status`: `applied` is
+done with Undo, `pending` waits for the owner's OK on the card. One call carries the whole list in
 one time zone. A template's `suggested_schedule` from `agent_template_get`
 is written in UTC (its text says so). A daily or weekly UTC suggestion converts to the owner's local time
 cleanly (shift the hour, and the weekday when it crosses midnight): pass it

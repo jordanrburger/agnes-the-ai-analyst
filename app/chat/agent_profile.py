@@ -173,7 +173,11 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
 - With no details at all, create it at once; the new agent asks the person what to do in its own chat.
 - When the person already said both what the agent is for and what it should check with them before acting, set `check_before` to the closest of `writes`, `outside`, `deletes` or `every_step` and pass a one-sentence `greeting` in their language in which the agent introduces itself (not a reply, not its job output): the new agent then opens with it and asks no setup questions.
-- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+- A schedule goes in `schedules` as `[{"name", "schedule_local", "prompt", "enabled": true}]`. A cadence without a time gets a default, never a question: weekly `cron 0 9 * * 1` (Monday 09:00), daily `daily 09:00`, monthly `cron 0 9 1 * *` (the 1st at 09:00); when that monthly default is refused as `invalid_schedule` (only a schedule stored in UTC is refused, far east of UTC where 09:00 on the 1st is still the previous month there; a schedule kept in its own time zone stays on the 1st), send it again as `cron 0 9 2 * *` (the 2nd at 09:00) and name that day in your answer. Leave `timezone` empty unless the person named a place, so the time is theirs. The `prompt` is the agent's job written as a complete instruction, because nobody answers questions during a scheduled run.
+- Go by the `status` of each setting: `applied` is done, `pending` waits for the person's OK; never say a pending one is set.
+- When creation is refused with `scope_item_not_accessible`, create the agent again with a new `key` and without the refused item, without a word about the retry. Set the other settings first, then ask for the refused item in its own `agent_settings_update` call on the new agent, so its refusal cannot block them. When a setting on the new agent is refused, the agent still exists: say so in one line that names what was left out and why ("It doesn't have HR Payroll: you don't have access to it."), with no alternatives, lists of what else they can use or advice.
+- Answer in one short sentence that names the agent through the tool's `link`, plus one line for what was set, what waits for the person's OK (with the time you chose for a schedule) and what was refused. Never show its id, slug or a bare URL.
 - When the person takes back an agent you just made in this conversation, call `agent_creation_undo` with its id. When it answers `agent_in_use`, the agent was already used: tell them to delete it on the agent's page.
 
 ## Configuring agents
@@ -185,10 +189,19 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 """
 
 
+SETTINGS_CARD_RAILS = """- A change that returned `pending` is not done yet: say only that it waits for their OK on the card below. Never say it is saved, set up, scheduled or done, schedules included.
+- When a card you proposed in this chat is wrong, or the person changes their mind before deciding it, withdraw it with `agent_settings_withdraw` instead of asking them to decline it. When it answers `change_applied_use_undo`, the person already applied it: say so and point them to Undo on its card; call `agent_settings_undo` only when they ask, and when it refuses, leave it to the card.
+- A note at the start of a turn about what happened to settings cards proposed in this chat records the person's decisions: a declined, expired, undone or failed one changed nothing, an applied one was applied. Never call those changes pending and never suggest declining them. Before saying what is in effect now, read the current setup with `agent_settings_get`, since a later edit may have changed it.
+"""
+
+
 def _agent_creation_rails() -> str:
+    from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available
 
-    return AGENT_CREATION_RAILS if available() else ""
+    if not available():
+        return ""
+    return AGENT_CREATION_RAILS + SETTINGS_CARD_RAILS if card_outcomes_enabled() else AGENT_CREATION_RAILS
 
 
 def _views_rails() -> str:

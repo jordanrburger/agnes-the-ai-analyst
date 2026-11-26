@@ -125,12 +125,6 @@ def approvable_native_foundation_tool_names() -> frozenset[str]:
         return frozenset()
 
 
-def native_foundation_approvals_available() -> bool:
-    from app.chat.config import foundation_mcp_enabled
-
-    return foundation_mcp_enabled()
-
-
 def _is_foundation_namespace_name(name: str) -> bool:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
 
@@ -254,8 +248,6 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
         elif rest in approvable_agnes_tool_names(False):
             foundation = rest
     elif server == FOUNDATION_MCP_SERVER:
-        if not native_foundation_approvals_available():
-            return []
         if _is_foundation_namespace_name(rest):
             if rest in approvable_native_foundation_tool_names():
                 foundation = rest

@@ -230,6 +230,7 @@ export const BootstrapSchema = z.object({
       agents: z.boolean(),
       guided_add: z.boolean().optional(),
       monitored_indicators: z.boolean().optional(),
+      focus: z.boolean().optional(),
     })
     .optional(),
   settings: z
@@ -310,7 +311,7 @@ export const BootstrapSchema = z.object({
       sharepoint_site_registration: z.boolean().optional(),
       connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
-      computer_site_link: z.boolean().optional(),
+      better_search: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

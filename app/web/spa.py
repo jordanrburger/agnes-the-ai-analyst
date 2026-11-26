@@ -1863,12 +1863,14 @@ def read_manifest(path: Path | None = None) -> dict[str, Any] | None:
     return manifest
 
 
-def page_skeleton(path: str) -> Markup:
+def page_skeleton(path: str, user_id: str | None = None) -> Markup:
     try:
         skeletons = json.loads(PAGE_SKELETON_PATH.read_text(encoding="utf-8"))
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
+        if kind == "home" and not _home_focus_enabled(user_id):
+            kind = "page"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")
 
 
@@ -2259,14 +2261,12 @@ def build_bootstrap(
         "flags": client_flags(request, raw_user),
         "version": APP_VERSION,
     }
-    from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
     from src.agent_chat_setup.switch import available as agent_chat_setup_available
     from src.artifacts.spaces import reader_enabled
-    from src.computers.config import site_link_enabled as computer_site_link_enabled
     from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
@@ -2284,7 +2284,7 @@ def build_bootstrap(
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
-        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_prewarm": copilot and early_admission_enabled(chat_config),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "learned_check_results": get_learned_check_results_enabled(),
@@ -2310,7 +2310,7 @@ def build_bootstrap(
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
-        "computer_site_link": computer_site_link_enabled(),
+        "better_search": bool(switch_value("better_search")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
@@ -2341,7 +2341,7 @@ def _framed(request: Request) -> bool:
     return embedded_page(request.scope) is not None
 
 
-def _home_features() -> dict[str, bool]:
+def _home_features(user_id: str | None = None) -> dict[str, bool]:
     def safe(check: Callable[[], bool]) -> bool:
         try:
             return bool(check())
@@ -2353,6 +2353,7 @@ def _home_features() -> dict[str, bool]:
         "agents": safe(get_agent_profiles_enabled),
         "guided_add": safe(_home_guided_add_enabled),
         "monitored_indicators": safe(_home_monitoring_enabled),
+        "focus": safe(lambda: _home_focus_enabled(user_id)),
     }
 
 
@@ -2360,6 +2361,25 @@ def _home_guided_add_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("home_numbers_guided_add"))
+
+
+def _home_focus_enabled(user_id: str | None = None) -> bool:
+    from app.instance_config import get_value
+    from app.switches import switch_value
+
+    if not switch_value("home_focus_layout"):
+        return False
+    raw = get_value("features", "home_focus_layout_groups", default=None)
+    items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list | tuple) else []
+    include = {item.strip().lower() for item in items if isinstance(item, str) and item.strip()}
+    if not include:
+        return True
+    if not user_id:
+        return False
+    from src.repositories import user_group_members_repo
+
+    groups = {str(name).lower() for name in user_group_members_repo().list_group_names_for_user(str(user_id))}
+    return bool(include & groups)
 
 
 def _home_monitoring_enabled() -> bool:
@@ -2636,7 +2656,9 @@ def render_shell(
             spa_asset_tags=asset_tags(
                 None if serving_from_dev else read_manifest(), dev_server, ROUTE_CHUNKS.get(route.path)
             ),
-            spa_skeleton=Markup("") if serving_from_dev or not_found or error_page else page_skeleton(route.path),
+            spa_skeleton=Markup("")
+            if serving_from_dev or not_found or error_page
+            else page_skeleton(route.path, (user or {}).get("id")),
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )

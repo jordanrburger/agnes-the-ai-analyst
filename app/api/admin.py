@@ -5432,6 +5432,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "collections",
     "backup",
     "telemetry",
     "certified_queries",
@@ -5857,6 +5858,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
+    "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -6479,17 +6481,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "require_admin still refuses everyone else, and admin MUTATIONS "
                 "are always refused from sandboxes regardless of this switch. "
                 "Read live per request by the broker; no restart needed."
-            ),
-        },
-        "foundation_mcp_enabled": {
-            "kind": "bool",
-            "default": _flag_default("chat", "foundation_mcp_enabled", True),
-            "hint": (
-                "ON by default: the docker chat sandbox reaches the HTTP foundation "
-                "MCP tools as server `agnes-foundation`. Turning it OFF stops new "
-                "sessions from getting the server or its ticket and makes the "
-                "broker route answer 404 for running ones. Read live; no restart "
-                "needed."
             ),
         },
         "tool_search_always_load": {
@@ -8889,6 +8880,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every run. Also list any table that references a skipped table through a "
                 "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
                 "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+            ),
+        },
+    },
+    "collections": {
+        "search_any_term_max_terms": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many words of a question the second, any-word pass of a Collections search may use "
+                "when the all-words pass finds too little. The default, 8, uses the first eight different words of "
+                "the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest "
+                "of the first 64 different words of the question instead. Common filler words are left out in both cases. Lower it on an instance with a very large corpus, "
+                "where a long question runs past the 10 second limit of that pass. Applies to every search "
+                "that uses the Collections index, including the documents gathered for monitored "
+                "indicators. Postgres only. Read on every search, so a save applies at once."
             ),
         },
     },
@@ -12865,6 +12871,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "settings_card_outcomes": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_card_outcomes", False),
+            "hint": (
+                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
+                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
+            ),
+        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -13005,6 +13019,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Unset, it follows the new look: whoever sees the new look gets Home. "
                 "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
+            ),
+        },
+        "home_focus_layout_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members get Home in one column while home_focus_layout is on. "
+                "Empty means everyone. Names are case-insensitive; a name with no matching group is "
+                "ignored. Read on every page load."
             ),
         },
         "home_numbers_guided_add": {
@@ -13425,14 +13449,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_user_memory": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_user_memory", False),
+            "default": _flag_default("features", "chat_user_memory", True),
             "hint": (
                 "Web chat on the kai-agent provider remembers its user between "
-                "conversations: the agent proposes a note, nothing is saved until "
-                "the user approves it, and approved notes load into every later "
-                "conversation. OFF by default. Requires a Postgres-backed instance "
-                "and agent profiles. Turning it off keeps saved notes and stops "
-                "using them."
+                "conversations: the agent saves a note automatically, the user can "
+                "undo or edit it, and saved notes load into that user's own later "
+                "conversations, never a shared one or one started without memory. "
+                "Each user can choose to be asked before a note is saved or turn "
+                "memory off for themselves. ON by default. Requires a Postgres-backed "
+                "instance and agent profiles. Turning it off keeps saved notes and "
+                "stops using them."
             ),
         },
         "graph_merge_tools": {
@@ -13541,18 +13567,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "https://vertexaisearch.cloud.google.com/oauth-redirect."
             ),
         },
-        "allow_query_param_token": {
-            "kind": "bool",
-            "default": _flag_default("mcp", "allow_query_param_token", False),
-            "hint": (
-                "Accept an MCP access token in the `?token=` query string as "
-                "well as the Authorization header. OFF by default (audit "
-                "follow-up) — a URL travels through proxy logs, browser history "
-                "and Referer headers (CWE-598). Turn it on only for a client "
-                "that genuinely cannot set the Authorization header; every "
-                "connection snippet Agnes hands out is header-based already."
-            ),
-        },
         "refresh_reuse_ends_grant": {
             "kind": "bool",
             "default": _flag_default("mcp", "refresh_reuse_ends_grant", False),
@@ -13651,18 +13665,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "so users are not shown a setup path that cannot work for them. UI "
                 "only — the MCP protocol endpoints keep serving in-network clients "
                 "regardless."
-            ),
-        },
-        "source_url_runtime_enforce": {
-            "kind": "bool",
-            "default": _flag_default("mcp", "source_url_runtime_enforce", True),
-            "hint": (
-                "Enforce the scheme/literal-IP half of the url policy every time an "
-                "http/sse MCP source is dialed with a credential, not only when it is "
-                "configured. On by default. A source listed as would_refuse in "
-                "the url_policy_verdict column of the MCP source list fails at call "
-                "time; fix its url. Private, loopback and hostname urls are not "
-                "affected. Turning this off restores the unenforced behaviour."
             ),
         },
     },
@@ -14603,6 +14605,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "disables the quota. Default 50."
             ),
         },
+        "dryrun_reviews_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Per-user cap on new LLM reviews started by the Library "
+                "pre-submit dry-run in any hour, counted separately for "
+                "the security review and the skill craft review. Half is "
+                "available at once, the rest refills evenly. A dry-run of "
+                "a bundle reviewed in the last 15 minutes reuses that "
+                "verdict and does not count. Over the cap the security "
+                "pre-check answers 429 and the upload gets the regular "
+                "review. 0 disables the cap. Default 30."
+            ),
+        },
         "blocked_bundle_ttl_days": {
             "kind": "int",
             "default": 30,
@@ -14635,19 +14651,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Organization, Verified, or Community. Turn it off to restore "
                 "the older look, where an unverified item is marked only by the "
                 "absence of a marker. Organization and Verified are unaffected."
-            ),
-        },
-        "auto_share_admin_uploads": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Share a collection an admin creates in the Library with the "
-                "Everyone group at creation, so admin uploads are visible to "
-                "the whole workspace with no manual share step. The grant is "
-                "an ordinary Everyone grant — revocable per collection in the "
-                "Share dialog. Off by default: turning it on changes only "
-                "collections created afterwards. Non-admin uploads and chat "
-                "file drops stay private."
             ),
         },
         "rail_bands": {
@@ -14723,15 +14726,14 @@ def _declared_boolean_fields() -> frozenset[str]:
     returns ``"***"``, the UI's bool renderer coerces with ``!!value``, and
     ``!!"***"`` is ``true``: an operator who turned a switch OFF sees it ON and
     the next "Save section" posts ``true``, silently undoing what they did.
-    That is exactly what happened to ``mcp.allow_query_param_token``, whose
-    name contains the substring "token" (Devin Review on #1183).
+    That is exactly what happened to a boolean whose name contained the
+    substring "token" (Devin Review on #1183).
 
     Derived from the registry rather than an allowlist so a future boolean is
     covered without anyone remembering this failure mode. Both registries feed
     it: the ``_KNOWN_FIELDS`` panel declarations AND the ``SWITCHES`` registry
     — a bool switch whose leaf name carries a redactor substring (e.g.
-    ``auth.keboola.allow_token_header`` / ``mcp.allow_query_param_token``, both
-    matching "token") would otherwise render as ``***`` on the settings screen,
+    ``auth.keboola.allow_token_header``, matching "token") would otherwise render as ``***`` on the settings screen,
     the same failure mode this guards against.
     """
     from_known = {
@@ -24026,11 +24028,7 @@ def policy_builder_columns(
     # found" and only surfacing the real reason once a compile is attempted.
     base_rows, columns_error = _policy_builder_schema_columns(table_id, row, conn, bq)
 
-    # A profile may be keyed by the registry id or the table name depending
-    # on when/how it was saved (mirrors `catalog.py::get_table_profile`'s own
-    # `repo.get(table_name)` lookup -- profiles are keyed by whichever the
-    # caller passed at save time, historically the name).
-    profile = profile_repo().get(table_id) or profile_repo().get(name)
+    profile = profile_repo().get(table_id)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
     # No profile yet -- kick off a one-table on-demand background profile
@@ -27244,7 +27242,6 @@ class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
-    admin_uploads_shared: bool = False
     sources: list[DataSourceCard]
 
 
@@ -27392,7 +27389,6 @@ def get_data_sources_overview(
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
-    from app.switches import switch_value
     from app.web.source_state import source_inventory
 
     inventory = source_inventory(user=user)
@@ -27400,7 +27396,6 @@ def get_data_sources_overview(
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
-        admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

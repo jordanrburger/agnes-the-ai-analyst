@@ -93,6 +93,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  alwaysAsks?: boolean
   durable?: boolean
 }
 

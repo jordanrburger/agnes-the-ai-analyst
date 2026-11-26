@@ -58,6 +58,7 @@ export interface ComposerProps {
   hasAttachments?: boolean
   attachments?: ComposerAttachment[]
   onRemoveAttachment?: (id: string) => void
+  glowOnHover?: boolean
 }
 
 export interface ComposerAttachment {
@@ -162,11 +163,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     hasAttachments = false,
     attachments = [],
     onRemoveAttachment,
+    glowOnHover = false,
   },
   ref,
 ) {
   const input = useRef<HTMLTextAreaElement | null>(null)
   const [focused, setFocused] = useState(false)
+  const [hovered, setHovered] = useState(false)
   const [dragging, setDragging] = useState(false)
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
 
@@ -212,11 +215,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }
 
   return (
-    <div className={`composer composer--${size}`} data-footer={footer ? '' : undefined}>
+    <div
+      className={`composer composer--${size}`}
+      data-footer={footer ? '' : undefined}
+      onPointerEnter={(event) => event.pointerType === 'mouse' && setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+    >
       {above ? <div className="composer__above">{above}</div> : null}
       <AiBeam
         active={busy}
-        ready={!busy && (focused || value.length > 0)}
+        ready={!busy && !disabled && (focused || (glowOnHover && hovered) || value.length > 0)}
         radius={withFiles ? 22 : size === 'large' ? 30 : 26}
       >
         <form

@@ -76,6 +76,7 @@ export interface components {
         };
         ApprovalRequestFrame: {
             allow_session?: boolean | null;
+            always_asks?: boolean | null;
             attended?: boolean | null;
             command: string;
             command_cut?: boolean | null;

@@ -114,11 +114,10 @@ sandbox. Set it with `runtime` on `POST`/`PUT /api/v1/agents*`,
 `agnes agent create|update --runtime`, or **Runtime** in the builder's
 Execution section; every agent row also reports `effective_runtime`, what its
 runs use right now. `tools` is refused with `409 tools_runtime_unavailable`
-while the `inprocess_llm_runtime` switch or `chat.foundation_mcp_enabled` is
-off (`501 requires_postgres_backend` on the DuckDB app-state backend), and an
-agent already set to `tools` runs in a sandbox while either is off. Turning
-either off also stops a tools run in progress at its next tool call or model
-request.
+while the `inprocess_llm_runtime` switch is off (`501
+requires_postgres_backend` on the DuckDB app-state backend), and an agent
+already set to `tools` runs in a sandbox while it is off. Turning it off also
+stops a tools run in progress at its next tool call or model request.
 
 Which runs use it: the agent API (`POST /api/v1/agents/{slug}/responses`, both
 the synchronous call and a background or degraded job), schedules and triggers
@@ -771,6 +770,7 @@ above do not cover.
 | Answer | Meaning |
 |---|---|
 | `404 trigger_not_found` | unknown id, disabled trigger, deleted agent, or the feature is off |
+| `403 agent_owner_deactivated` | the agent owner's account is deactivated; the delivery is recorded as `owner_deactivated` and starts no run |
 | `413 payload_too_large` | body over 1 MiB |
 | `401 bad_signature` / `401 stale_timestamp` | the delivery did not authenticate; audited as `agent_trigger.rejected` |
 | `429 rate_limited` | the trigger accepted `rate_limit_per_hour` deliveries in the last hour (default 60) |

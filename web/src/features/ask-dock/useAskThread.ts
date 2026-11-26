@@ -10,6 +10,7 @@ import {
   type OpenSocket,
   type SendContext,
 } from '../chat/stream'
+import { chatErrorCopy, chatErrorRetryable } from '../chat/errorCopy'
 import { approvalCard } from '../chat/transcriptReducer'
 import { userBlocks } from '../chat/userBlocks'
 
@@ -24,6 +25,7 @@ export interface AskAnswer {
   chatId: string | null
   turnId: string | null
   error: string | null
+  retryable?: boolean
   approval: ApprovalCard | null
 }
 
@@ -78,16 +80,63 @@ export function answersFrom(chatId: string, messages: readonly HistoryMessage[])
   for (const message of messages) {
     const content = typeof message.content === 'string' ? message.content : ''
     if (message.role === 'user') {
-      if (open?.text) out.push(open)
-      const blocks = userBlocks(content)
+      if (open && (open.text || open.status === 'failed')) out.push(open)
+      const blocks = quotedInline(userBlocks(content))
       open = finished(blocks.question, '', chatId, message.turn_id ?? null, blocks.quote)
     } else if (message.role === 'assistant' && open) {
       open.text = open.text ? `${open.text}\n\n${content}` : content
       open.turnId = open.turnId ?? message.turn_id ?? null
+      const failure = turnFailure(message)
+      if (failure) Object.assign(open, failure)
     }
   }
-  if (open?.text) out.push(open)
+  if (open && (open.text || open.status === 'failed')) out.push(open)
   return out
+}
+
+function turnFailure(message: HistoryMessage): Partial<AskAnswer> | null {
+  const marker = message.tool_calls?.find(
+    (call) => call.interrupted === true && call.reason !== 'stopped_by_user',
+  )
+  if (!marker) return null
+  const field = (key: string) => {
+    const value = (marker as Record<string, unknown>)[key]
+    return typeof value === 'string' ? value : ''
+  }
+  const kind = field('error_kind') || (marker.reason ?? '')
+  return { status: 'failed', ...failureOf(field('error_message'), kind) }
+}
+
+const SELECTION_REFUSED = /^(artifact_chat_disabled|selection_[a-z_]+)$/
+
+const QUOTED_INLINE = '\n\nThe passage I mean, quoted from the page:\n'
+
+function quotedInline<T extends { question: string; quote: string | null }>(blocks: T): T {
+  const at = blocks.question.indexOf(QUOTED_INLINE)
+  if (at < 0 || blocks.quote) return blocks
+  const quote = blocks.question
+    .slice(at + QUOTED_INLINE.length)
+    .split('\n')
+    .map((line) => line.replace(/^> ?/, ''))
+    .join('\n')
+  return { ...blocks, question: blocks.question.slice(0, at), quote }
+}
+
+function withQuote(question: string, quote: string): string {
+  return `${question}${QUOTED_INLINE}${quote
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n')}`
+}
+
+const SERVER_WORDED = /^(companion|agent)_access$/
+
+function failureOf(message: string, kind: string): Pick<AskAnswer, 'error' | 'retryable'> {
+  const worded = SERVER_WORDED.test(kind) && message
+  return {
+    error: worded ? message : chatErrorCopy('Agnes', message, kind),
+    retryable: !worded && chatErrorRetryable(kind),
+  }
 }
 
 export function useAskThread(
@@ -117,8 +166,13 @@ export function useAskThread(
     decide: (choice: ApprovalChoice) => void
   } | null>(null)
   const round = useRef(0)
-  const last = useRef<{ question: string; context?: SendContext } | null>(null)
+  const last = useRef<{
+    question: string
+    context?: SendContext
+    shown?: { question: string; quote: string }
+  } | null>(null)
   const stopped = useRef(-1)
+  const resumed = useRef<{ chatId: string; turnId: string | null } | null>(null)
   useEffect(
     () => () => {
       round.current += 1
@@ -134,6 +188,7 @@ export function useAskThread(
     stream.current = null
     session.current = null
     adopting.current = null
+    resumed.current = null
     turns.current = new Set()
     inFlight.current = false
     current.current = null
@@ -164,14 +219,80 @@ export function useAskThread(
         setHistory((h) => [...earlier, ...h])
         return
       }
+      const pending = messages.at(-1)
+      const running =
+        pending?.role === 'user'
+          ? await client
+              .status(id, pending.turn_id ? [pending.turn_id] : [])
+              .then((s) => s.state === 'running' || s.state === 'possibly_running')
+              .catch(() => false)
+          : false
+      if (epoch.current !== mine || round.current !== asked) return
+      const settle = async (finishedTurn: boolean) => {
+        const after = await client.messages(id, true).catch(() => null)
+        if (epoch.current !== mine || round.current !== asked) return
+        const rows = after?.messages ?? messages
+        for (const message of rows) if (message.turn_id) turns.current.add(message.turn_id)
+        const all = answersFrom(id, rows)
+        const last = rows.at(-1)
+        if (last?.role === 'user') {
+          const blocks = userBlocks(typeof last.content === 'string' ? last.content : '')
+          setHistory(all)
+          setAnswer({
+            ...finished(blocks.question, '', id, last.turn_id ?? null, blocks.quote),
+            status: 'failed',
+            error: finishedTurn
+              ? 'Agnes didn’t answer this. Try again.'
+              : 'Agnes is still working on this. Reload the page in a minute to see the answer.',
+            retryable: finishedTurn,
+          })
+          return
+        }
+        setHistory(all.slice(0, -1))
+        setAnswer(all.at(-1) ?? null)
+        if (finishedTurn) opts.current.onDone?.({ chatId: id, turnId: all.at(-1)?.turnId ?? null })
+      }
+      if (running && pending) {
+        const blocks = userBlocks(typeof pending.content === 'string' ? pending.content : '')
+        setHistory(earlier)
+        setAnswer({
+          ...finished(blocks.question, '', id, pending.turn_id ?? null, blocks.quote),
+          status: 'working',
+          note: 'Still working on this',
+        })
+        resumed.current = { chatId: id, turnId: pending.turn_id ?? null }
+        void (async () => {
+          for (let tries = 0; tries < 150; tries++) {
+            await new Promise((done) => window.setTimeout(done, tries < 30 ? 2000 : 5000))
+            if (epoch.current !== mine || round.current !== asked) return
+            const now = await client.status(id, []).catch(() => null)
+            if (!now || now.state === 'running' || now.state === 'possibly_running') continue
+            resumed.current = null
+            await settle(true)
+            return
+          }
+          resumed.current = null
+          await settle(false)
+        })()
+        return
+      }
+      if (pending?.role === 'user') {
+        await settle(false)
+        return
+      }
       setHistory(earlier.slice(0, -1))
       setAnswer(earlier.at(-1) ?? null)
     })().finally(() => {
       if (epoch.current === mine) setResuming(false)
     })
   }, [scope, api])
-  const run = async (question: string, context: SendContext | undefined, replace: boolean) => {
-    last.current = { question, context }
+  const run = async (
+    question: string,
+    context: SendContext | undefined,
+    replace: boolean,
+    shown?: { question: string; quote: string },
+  ) => {
+    last.current = { question, context, shown }
     const waiting = adopting.current
     round.current += 1
     const mine = round.current
@@ -191,13 +312,13 @@ export function useAskThread(
       !replace &&
       before &&
       (before.status === 'done' || before.status === 'failed') &&
-      before.text
+      (before.text || before.status === 'failed')
     )
       setHistory((h) => [...h, before])
     const exact = context?.selection?.exact
     setAnswer({
-      question,
-      quote: typeof exact === 'string' && exact ? exact : null,
+      question: shown?.question ?? question,
+      quote: shown?.quote ?? (typeof exact === 'string' && exact ? exact : null),
       text: '',
       status: 'starting',
       note: 'Getting Agnes ready',
@@ -234,6 +355,7 @@ export function useAskThread(
     const earlier = new Set(turns.current)
     let own: string | null = null
     let acked = false
+    let refusal = ''
     const onFrame = (frame: ServerFrame) => {
       if (round.current !== mine) return
       if (frame.type === 'user_message_ack') {
@@ -242,6 +364,15 @@ export function useAskThread(
           own = frame.turn_id ?? null
           if (own) patch({ turnId: own })
         }
+        return
+      }
+      if (frame.type === 'user_message_nack') {
+        if (frame.client_msg_id !== msgId) return
+        if (typeof exact === 'string' && exact && SELECTION_REFUSED.test(frame.reason ?? '')) {
+          void run(withQuote(question, exact), undefined, true, { question, quote: exact })
+          return
+        }
+        patch({ status: 'failed', ...failureOf(frame.message || refusal, frame.reason ?? '') })
         return
       }
       const turn = 'turn_id' in frame && typeof frame.turn_id === 'string' ? frame.turn_id : null
@@ -280,13 +411,8 @@ export function useAskThread(
           if (frame.type === 'done') opts.current.onDone?.({ chatId: chatNow, turnId: own })
           break
         case 'error':
-          fail(
-            frame.message?.includes('not_configured')
-              ? 'Agnes’s AI isn’t set up on this workspace yet, so it can’t answer here. Ask your admin.'
-              : frame.kind === 'engine_error' || !frame.message
-                ? 'Agnes couldn’t answer right now. Try again in a moment, or open it in chat.'
-                : frame.message,
-          )
+          refusal = frame.message ?? ''
+          patch({ status: 'failed', ...failureOf(refusal, frame.kind ?? '') })
           break
         default:
           break
@@ -348,15 +474,26 @@ export function useAskThread(
   }
   const stop = () => {
     stopped.current = round.current
+    const waiting = !stream.current ? resumed.current : null
+    if (waiting?.turnId) {
+      resumed.current = null
+      round.current += 1
+      void chatApi(api)
+        .cancel(waiting.chatId, [waiting.turnId])
+        .catch(() => undefined)
+    }
     stream.current?.stop()
     setAnswer((a) => (a && a.status !== 'done' ? { ...a, status: 'done' } : a))
   }
   const ask = (question: string, context?: SendContext) => run(question, context, false)
   const retry = () => {
-    if (last.current) void run(last.current.question, last.current.context, true)
+    if (last.current)
+      void run(last.current.question, last.current.context, true, last.current.shown)
+    else if (latest.current) void run(latest.current.question, undefined, true)
   }
   const decide = (choice: ApprovalChoice) => current.current?.decide(choice)
-  return { answer, history, chatId, resuming, ask, stop, clear: reset, retry, decide }
+  const canRetry = last.current !== null || !answer?.quote
+  return { answer, history, chatId, resuming, ask, stop, clear: reset, retry, decide, canRetry }
 }
 
 export type AskThread = ReturnType<typeof useAskThread>

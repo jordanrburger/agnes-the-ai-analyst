@@ -22,13 +22,17 @@ export function sharingReadout(app: DataAppDetail): string {
   return VISIBILITY_LABEL[app.visibility]
 }
 
-export function appState(app: Pick<DataAppDetail, 'state' | 'state_label'>): {
+export function appState(
+  app: Pick<DataAppDetail, 'state' | 'state_label'> & { state_detail?: string | null },
+): {
   tone: StatusTone
   label: string
 } {
   if (app.state === 'running') return { label: 'Running', tone: 'ready' }
   if (app.state === 'failed' || app.state === 'error') return { label: 'Failed', tone: 'failed' }
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
+  if (app.state === 'deploying' && app.state_detail === 'waking')
+    return { label: 'Starting', tone: 'running' }
   if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
   if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
   if (app.state === 'created') return { label: NOT_PUBLISHED, tone: 'draft' }

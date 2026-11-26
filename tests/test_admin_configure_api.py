@@ -1417,27 +1417,11 @@ class TestDocumentedServerConfigKeysAreWritable:
         assert _is_secret_key("bot_token") and _is_secret_key("signing_secret")
         assert not _is_secret_key("transport")
 
-    def test_the_mcp_token_flag_renders_as_a_boolean(self):
-        from app.api.admin import _EDITABLE_SECTIONS, _KNOWN_FIELDS
-
-        assert "mcp" in _EDITABLE_SECTIONS
-        field = _KNOWN_FIELDS["mcp"]["allow_query_param_token"]
-        assert field["kind"] == "bool"
-        assert field["default"] is False, "off by default since #1656; the switch opts back in"
-
-
 class TestBooleanConfigFieldsAreNeverMasked:
-    """`_mask(False)` returns `"***"`, and the admin UI's bool renderer coerces
-    with `!!value` — so masking a boolean makes an OFF switch display as ON,
-    and the next "Save section" posts `true` and silently undoes the operator's
-    change. `mcp.allow_query_param_token` hit this because its name contains
-    the substring "token" (Devin Review on #1183).
-    """
-
     def test_a_declared_boolean_is_not_treated_as_a_secret(self):
         from app.api.admin import _is_secret_key
 
-        assert _is_secret_key("allow_query_param_token") is False
+        assert _is_secret_key("session_pool") is False
         # ...while an actual credential still is.
         assert _is_secret_key("keboola_token") is True
         assert _is_secret_key("api_token") is True
@@ -1445,8 +1429,8 @@ class TestBooleanConfigFieldsAreNeverMasked:
     def test_a_false_boolean_survives_redaction_verbatim(self):
         from app.api.admin import _redact
 
-        out = _redact({"mcp": {"allow_query_param_token": False}})
-        assert out == {"mcp": {"allow_query_param_token": False}}, (
+        out = _redact({"mcp": {"session_pool": False}})
+        assert out == {"mcp": {"session_pool": False}}, (
             "masked to a truthy string — the UI would show the switch as ON"
         )
         # The masking that matters is untouched.

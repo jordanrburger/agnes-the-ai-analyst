@@ -278,7 +278,8 @@ user sees there, and when to send them.
   calls are on, *Phone numbers* — a phone call to an agent is accepted only
   from a registered one — plus *Recent phone calls* with *I did not make this
   call*), `/settings/connections`, `/settings/memory`, `/settings/access`
-  (group memberships, effective access, table rules and, for admins, the
+  (group memberships, effective access, table rules, *Agent approvals*
+  (how much agents may do without asking) and, for admins, the
   admin-mode switch) and `/settings/api` (personal access tokens and
   session troubleshooting).
 - `/auth/password/change` — self-serve password change (Settings › Profile →

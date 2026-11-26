@@ -158,6 +158,9 @@ MESSAGES = {
     "unknown_git_host": "Agnes cannot store a token for that Git host.",
     "unknown_secret_kind": "Agnes cannot store that kind of secret.",
     "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
+    "change_applied_use_undo": "This change was already applied. The person takes it back with Undo on its card.",
+    "change_from_another_chat": "Only a change proposed in this chat can be withdrawn here.",
+    "settings_card_outcomes_disabled": "Withdrawing a proposed change is not turned on on this instance.",
 }
 
 
@@ -1459,7 +1462,7 @@ def secret_card(
 @router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
-    status: Literal["pending", "applied", "declined", "undone", "expired", "failed"] | None = None,
+    status: Literal["pending", "applied", "declined", "undone", "expired", "failed", "withdrawn"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, max_length=500),
     user: dict = Depends(require_person_credential_for_agents),
@@ -1640,3 +1643,38 @@ def decline_settings_change(change_id: str, user: dict = Depends(require_person_
         raise _err(409, "change_not_pending")
     _audit("agent.settings_change.decline", user_id, claimed)
     return change_view(claimed)
+
+
+def _withdraw_refusal(row: dict[str, Any] | None) -> HTTPException:
+    status = row["status"] if row else None
+    if status == "applied":
+        return _err(409, "change_applied_use_undo")
+    if status == "applying":
+        return _err(409, "change_in_progress")
+    return _err(409, "change_not_pending")
+
+
+@router.post("/{change_id}/withdraw", response_model=AgentSettingsChangeOut)
+def withdraw_settings_change(
+    change_id: str,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict:
+    """Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`)."""
+    from app.api.agent_settings_outcomes import enabled as outcomes_enabled
+
+    if not outcomes_enabled():
+        raise _err(404, "settings_card_outcomes_disabled")
+    session_id, owner_id, _email = principal
+    owner = _owner(owner_id)
+    if not _human_turn(session_id, owner):
+        raise _err(403, "human_turn_required")
+    row = _owned_change(change_id, owner_id, reap=False)
+    if str(row.get("session_id") or "") != session_id:
+        raise _err(403, "change_from_another_chat")
+    if row["status"] != "pending":
+        raise _withdraw_refusal(row)
+    withdrawn = agent_settings_changes_repo().transition(change_id, "pending", "withdrawn", owner_id)
+    if withdrawn is None:
+        raise _withdraw_refusal(agent_settings_changes_repo().get(change_id))
+    _audit("agent.settings_change.withdraw", owner_id, withdrawn)
+    return change_view(withdrawn)

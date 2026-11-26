@@ -102,7 +102,6 @@ from app.chat.config import (
     ChatConfig,
     concurrency_cap_for,
     daily_spend_cap_for,
-    foundation_mcp_enabled,
     sandbox_rails_url,
 )
 from app.chat.context_clear import is_clear_command
@@ -1315,6 +1314,7 @@ class LiveSession:
     memory_notes_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
+    settings_card_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -1658,7 +1658,7 @@ _LOGIN_SCRUB_CACHE_SECONDS = 5.0
 
 
 def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[str, str]:
-    from src.computers.config import browser_enabled, screens_enabled, site_link_enabled
+    from src.computers.config import browser_enabled
 
     if not browser_enabled():
         return {}
@@ -1666,7 +1666,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     env = {"AGNES_COMPUTER_BROWSER": "1", "AGNES_COMPUTER_ID": str(computer["id"])}
     if sites:
         env["AGNES_COMPUTER_ALLOWED_SITES"] = ";".join(sites)
-    if sites and site_link_enabled():
+    if sites:
         from urllib.parse import quote
 
         from app.auth.public_url import shareable_origin
@@ -1677,7 +1677,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     from src.computers.logins import extension_env
 
     env.update(extension_env(computer))
-    if screens_enabled() and "AGNES_COMPUTER_LOGIN_TOKEN" in env:
+    if "AGNES_COMPUTER_LOGIN_TOKEN" in env:
         from src.computers.screens import profile_key
 
         env["AGNES_COMPUTER_SCREENS"] = "1"
@@ -6016,13 +6016,11 @@ class ChatManager:
             self._accepted_msg_ids.popitem(last=False)
 
     async def _fast_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import fast_conversation_allowed, fast_conversation_fresh, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -6044,13 +6042,11 @@ class ChatManager:
         return await self._preparation_owner_free(chat_id)
 
     async def _runtime_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import copilot_enabled, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -8055,8 +8051,6 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
             if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
                 env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
-        if not foundation_mcp_enabled():
-            env["AGNES_FOUNDATION_MCP"] = "0"
         from app.chat.tool_search import tool_search_enabled
 
         if tool_search_enabled():
@@ -8503,8 +8497,7 @@ class ChatManager:
         scopes["data_apps"] = "data_apps"
         if fixed:
             scopes["model"] = FAST_CONVERSATION_SCOPE
-        if foundation_mcp_enabled():
-            scopes["foundation_mcp"] = "foundation_mcp"
+        scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)
         if agent_id and _agent_uses_git_broker(agent_id):
             scopes["git"] = "git"
@@ -10941,6 +10934,7 @@ class ChatManager:
         standing_version: str | None = None
         standing_note = ""
         setup_version: str | None = None
+        outcomes_to_tell: dict[str, str] = {}
         computer_notice: str | None = None
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
@@ -11034,6 +11028,9 @@ class ChatManager:
                     setup_version, setup_note = await self._own_settings_turn(live)
                     if setup_note:
                         wire_text = f"{setup_note}\n{wire_text}"
+                    outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
+                    if outcomes_note:
+                        wire_text = f"{outcomes_note}\n{wire_text}"
                     computer_notice = self._computer_notices.get(live.chat_id)
                     if computer_notice:
                         wire_text = f"{computer_notice}\n{wire_text}"
@@ -11114,6 +11111,7 @@ class ChatManager:
                     live.standing_instructions_version = standing_version
                 if setup_version is not None:
                     live.own_settings_version = setup_version
+                live.settings_card_outcomes_told.update(outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
@@ -12278,6 +12276,17 @@ class ChatManager:
             return None, ""
         return version, note
 
+    async def _settings_card_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
+        if getattr(live, "channel_seat", False):
+            return {}, ""
+        from app.api.agent_settings_outcomes import outcomes_turn
+
+        try:
+            return await asyncio.to_thread(outcomes_turn, live.chat_id, dict(live.settings_card_outcomes_told))
+        except Exception:
+            logger.warning("settings card outcomes not read for session %s", live.chat_id, exc_info=True)
+            return {}, ""
+
     async def _standing_instructions_turn(
         self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
     ) -> tuple[Any, str | None, str]:
@@ -12496,6 +12505,7 @@ class ChatManager:
             await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.PREVIEW_REFUSAL)
             return False
         frame["allow_session"] = False
+        frame["always_asks"] = True
         live.slack_post_approvals[request_id] = approval_digest
         return True
 
@@ -12520,6 +12530,7 @@ class ChatManager:
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+            frame["always_asks"] = True
         if sharing:
             live.sharing_approvals.add(request_id)
 

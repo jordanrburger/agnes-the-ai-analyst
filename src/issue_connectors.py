@@ -24,6 +24,7 @@ DEFAULT_TITLE_MAX_LENGTH = 120
 BODY_MAX_LENGTH = 8000
 CAP_WINDOW_SECONDS = 60
 BREAKER_WINDOW_SECONDS = 600
+SCREENSHOT_WAIT_SECONDS = 20.0
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
 

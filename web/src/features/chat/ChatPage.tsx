@@ -7,6 +7,7 @@ import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
 import { PageTitledContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
@@ -159,6 +160,8 @@ import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
 import { useModelChoice, type ModelChoice } from './useModelChoice'
 import { ModelPicker } from './ModelPicker'
+import { ApprovalLevelPicker } from './ApprovalLevelPicker'
+import { StopAskingContext, useChatApprovalLevel } from './useChatApprovalLevel'
 import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
@@ -363,6 +366,7 @@ export const ChatPage = ({
   onClearAgent,
   onNewChat,
 }: ChatPageProps) => {
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const client = useMemo(() => chatApi(api), [api])
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
@@ -1028,6 +1032,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       if (attachments.count > 0) {
@@ -1060,6 +1065,11 @@ export const ChatPage = ({
     preview: landingPreview,
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
+  })
+  const approvalLevel = useChatApprovalLevel({
+    api,
+    agentId: agentId ?? landingAgent?.id ?? null,
+    isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
   })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
@@ -1281,6 +1291,19 @@ export const ChatPage = ({
     textareaRef,
   })
 
+  const afterAppSaved = (deliver: () => void) => {
+    const pane = appPaneRef.current
+    if (!pane?.hasUnsaved()) {
+      deliver()
+      return
+    }
+    void pane.flush().then((saved) => {
+      if (saved) toast.success('Saved your edits to the draft before sending')
+      else toast.warning("Couldn't save your edits to the draft before sending")
+      deliver()
+    })
+  }
+
   const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
     dismissTourIfShowing()
@@ -1303,18 +1326,7 @@ export const ChatPage = ({
         session.localReply(greetingFor(brand))
       }
     }
-    const sendToAgent = () => {
-      const pane = appPaneRef.current
-      if (!pane?.hasUnsaved()) {
-        deliverToAgent()
-        return
-      }
-      void pane.flush().then((saved) => {
-        if (saved) toast.success('Saved your edits to the draft before sending')
-        else toast.warning("Couldn't save your edits to the draft before sending")
-        deliverToAgent()
-      })
-    }
+    const sendToAgent = () => afterAppSaved(deliverToAgent)
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
       return
@@ -1592,7 +1604,12 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
+      model={
+        <>
+          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
+          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
+        </>
+      }
       call={
         target ? (
           <CallButton
@@ -1629,7 +1646,7 @@ export const ChatPage = ({
       }
     : null
 
-  return (
+  const page = (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
       style={host ? undefined : { height: viewport.height }}
@@ -1670,6 +1687,8 @@ export const ChatPage = ({
               dock={dock}
               open={sidePane.isOpen('artifact')}
               onHide={discuss.hideDock}
+              api={api}
+              nearbyOn={nearbyEnabled}
             />
             {chatId && lookNext && !panelInParent && (
               <ConversationFilesPanel
@@ -2239,5 +2258,8 @@ export const ChatPage = ({
         )}
       </ChatLayout>
     </div>
+  )
+  return (
+    <StopAskingContext.Provider value={approvalLevel.stopAsking}>{page}</StopAskingContext.Provider>
   )
 }

@@ -32,26 +32,6 @@ def browser_enabled() -> bool:
     return enabled() and bool(switch_value("computer_browser"))
 
 
-def logins_enabled() -> bool:
-    return browser_enabled() and bool(switch_value("computer_logins"))
-
-
-def teach_enabled() -> bool:
-    return browser_enabled() and bool(switch_value("computer_teach"))
-
-
-def snapshots_enabled() -> bool:
-    return enabled() and bool(switch_value("computer_snapshots"))
-
-
-def screens_enabled() -> bool:
-    return browser_enabled() and bool(switch_value("computer_screens"))
-
-
-def site_link_enabled() -> bool:
-    return browser_enabled() and bool(switch_value("computer_site_link"))
-
-
 def settings() -> ComputerSettings:
     def get(key: str, default):
         value = instance_config.get_value("computers", key, default=default)
