@@ -75,13 +75,7 @@ EXCLUDED_FROM_SWEEP = {
     "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "computers": "starts machines on the host and needs the runner sidecar; covered by computers acceptance",
     "computer_browser": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_logins": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
-    "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_site_link": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
-    "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
@@ -120,7 +114,6 @@ EXCLUDED_FROM_SWEEP = {
     "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
     "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
-    "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
@@ -295,12 +288,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_row_edges": SweptFlag(("extraction", "facts", "table_row_edges_enabled")),
     "extraction_facts_table_reask": SweptFlag(("extraction", "facts", "table_reask_enabled")),
     "extraction_facts_attribute_detail": SweptFlag(("extraction", "facts", "attribute_detail_enabled")),
-    "mcp_query_param_token": SweptFlag(
-        ("mcp", "allow_query_param_token"),
-        (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
-    ),
     "mcp_source_url_strict": SweptFlag(("mcp", "source_url_strict")),
-    "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
@@ -598,7 +586,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
-        inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
+        inert_while_off=("corporate_memory_v2", "session_analysis"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
     "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
@@ -632,7 +620,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
     ),
     "knowledge_repository_capture": SweptFlag(
-        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
+        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)
     ),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),

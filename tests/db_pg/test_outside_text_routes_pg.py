@@ -50,7 +50,6 @@ def test_the_foundation_route_refuses_a_write_of_an_outside_text_session(client,
     from src.repositories import ticket_repo
 
     reached = _forwarded(monkeypatch, sandbox_foundation)
-    monkeypatch.setattr("app.api.broker.foundation_mcp_enabled", lambda: True)
     ticket = ticket_repo().mint(_session("webhook"), "foundation_mcp", ttl_seconds=60)
     response = client.post(
         "/api/broker/agnes-foundation", headers={"Authorization": f"Bearer {ticket}"}, json=_call(tool)

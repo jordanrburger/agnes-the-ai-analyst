@@ -190,6 +190,13 @@ final class VocabularyTests: XCTestCase {
       ["desktop_only:desktop.menu_settings", "menu.profile"],
       ["agents.ready", "agents.status_ready"],
       ["agents.status_draft", "desktop_only:artifacts.status_draft"],
+      ["agents.untitled", "desktop_only:artifacts.untitled"],
+      ["desktop_only:reader.pages", "search.group_pages"],
+      ["desktop_only:artifacts.filter_owner", "desktop_only:library.column_owner"],
+      ["desktop_only:agents.details", "desktop_only:reader.details"],
+      ["desktop_only:chat.question_dismiss", "desktop_only:comments.dismiss"],
+      ["desktop_only:comments.status_open", "desktop_only:inbox.open"],
+      ["desktop_only:comments.reopen", "desktop_only:rail.reopen_topic"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

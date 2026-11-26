@@ -5341,7 +5341,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -5368,7 +5368,7 @@
           },
           "logins": {
             "default": false,
-            "description": "Saved logins are on for this computer (the `computer_logins` switch is on).",
+            "description": "Saved logins are on for this computer (the `computer_browser` switch is on).",
             "title": "Logins",
             "type": "boolean"
           },
@@ -5425,7 +5425,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -5442,7 +5442,7 @@
           },
           "snapshots": {
             "default": false,
-            "description": "Snapshots are on for this computer (the `computer_snapshots` switch is on).",
+            "description": "Snapshots are on for this computer (always true).",
             "title": "Snapshots",
             "type": "boolean"
           },
@@ -5459,7 +5459,7 @@
                 "type": "null"
               }
             ],
-            "description": "Teach a task is on for this computer (the `computer_teach` switch) and its state."
+            "description": "Teach a task is on for this computer (the `computer_browser` switch) and its state."
           },
           "view_path": {
             "title": "View Path",
@@ -45224,7 +45224,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -45251,7 +45251,7 @@
           },
           "logins": {
             "default": false,
-            "description": "Saved logins are on for this computer (the `computer_logins` switch is on).",
+            "description": "Saved logins are on for this computer (the `computer_browser` switch is on).",
             "title": "Logins",
             "type": "boolean"
           },
@@ -45293,7 +45293,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -45310,7 +45310,7 @@
           },
           "snapshots": {
             "default": false,
-            "description": "Snapshots are on for this computer (the `computer_snapshots` switch is on).",
+            "description": "Snapshots are on for this computer (always true).",
             "title": "Snapshots",
             "type": "boolean"
           },
@@ -45327,7 +45327,7 @@
                 "type": "null"
               }
             ],
-            "description": "Teach a task is on for this computer (the `computer_teach` switch) and its state."
+            "description": "Teach a task is on for this computer (the `computer_browser` switch) and its state."
           },
           "view_path": {
             "title": "View Path",
@@ -46257,6 +46257,19 @@
             ],
             "description": "Required on a `thread.requested` ack: the thread the connector opened.",
             "title": "Thread Ref"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's web address: an absolute https URL.",
+            "title": "Thread Url"
           }
         },
         "required": [
@@ -47200,6 +47213,19 @@
             "minLength": 1,
             "title": "Thread Ref",
             "type": "string"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's web address: an absolute https URL.",
+            "title": "Thread Url"
           },
           "title": {
             "anyOf": [
@@ -58825,11 +58851,6 @@
       "DataSourcesOverview": {
         "description": "Every source on this instance, connection rows first, derived ones last.",
         "properties": {
-          "admin_uploads_shared": {
-            "default": false,
-            "title": "Admin Uploads Shared",
-            "type": "boolean"
-          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
             "type": "boolean"
@@ -82604,7 +82625,7 @@
                 "type": "null"
               }
             ],
-            "description": "With the `computer_screens` switch on and the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+            "description": "With the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
             "title": "Held Profile"
           }
         },
@@ -88844,6 +88865,18 @@
             "description": "The Issue Connector the comment or report came through.",
             "title": "Name",
             "type": "string"
+          },
+          "thread_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The web address of the connector's thread, when known.",
+            "title": "Thread Url"
           }
         },
         "required": [
@@ -256886,7 +256919,7 @@
         ]
       },
       "post": {
-        "description": "Create a new file corpus (any authenticated user).\n\nThe corpus is owned by the creator (``created_by``) and is private to\nthem \u2014 reachable via ownership without a ``resource_grants`` row (see\n``can_access_collection``). Admins may additionally grant a corpus to\ngroups to share it. When the instance opts into\n``library.auto_share_admin_uploads``, a corpus created by an admin is\ngranted to the Everyone group at creation (workspace-visible, still\nrevocable in the share dialog).\n\nReturns the created collection object (id, slug, name, \u2026) plus\n``visibility`` (``\"workspace\"`` when auto-shared, else ``\"private\"``).\n``slug`` is auto-generated from ``name`` when omitted, and an explicit\n``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always\nresolves via ``/library/{slug}``; a collision on the unique slug index\nreturns **409**.",
+        "description": "Create a new file corpus (any authenticated user).\n\nThe corpus is owned by the creator (``created_by``) and is private to\nthem \u2014 reachable via ownership without a ``resource_grants`` row (see\n``can_access_collection``). Admins may additionally grant a corpus to\ngroups to share it.\n\nReturns the created collection object (id, slug, name, \u2026).\n``slug`` is auto-generated from ``name`` when omitted, and an explicit\n``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always\nresolves via ``/library/{slug}``; a collision on the unique slug index\nreturns **409**.",
         "operationId": "create_collection_api_collections_post",
         "parameters": [
           {
@@ -271240,7 +271273,7 @@
     },
     "/api/issue-connector/v1/followups": {
       "post": {
-        "description": "Add a follow-up answer to a report this answer-first connector has answered with a body. It is stored like\nthe answer, as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer\nwaits seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
+        "description": "Add a follow-up answer to a report this answer-first connector has answered, with or without a body. It is\nstored as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer waits\nseven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
         "operationId": "add_connector_followup_api_issue_connector_v1_followups_post",
         "parameters": [
           {
@@ -318506,7 +318539,7 @@
     },
     "/api/v1/computers/{computer_id}/snapshots": {
       "get": {
-        "description": "The snapshots of a computer you own, newest first, each with its `name` and `created_at`. `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off.",
+        "description": "The snapshots of a computer you own, newest first, each with its `name` and `created_at`.",
         "operationId": "list_computer_snapshots_api_v1_computers__computer_id__snapshots_get",
         "parameters": [
           {
@@ -318573,7 +318606,7 @@
         ]
       },
       "post": {
-        "description": "Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet, `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot`.",
+        "description": "Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet. Audited as `computer.snapshot`.",
         "operationId": "take_computer_snapshot_api_v1_computers__computer_id__snapshots_post",
         "parameters": [
           {
@@ -318638,7 +318671,7 @@
     },
     "/api/v1/computers/{computer_id}/snapshots/{name}/restore": {
       "post": {
-        "description": "Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again), `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot_restore`.",
+        "description": "Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again). Audited as `computer.snapshot_restore`.",
         "operationId": "restore_computer_snapshot_api_v1_computers__computer_id__snapshots__name__restore_post",
         "parameters": [
           {

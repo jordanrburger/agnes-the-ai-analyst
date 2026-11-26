@@ -1136,7 +1136,7 @@ class TestComputerLoginsSmoke:
         assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
         monkeypatch.setattr(
             "src.computers.config.switch_value",
-            lambda name: name in ("computers", "computer_browser", "computer_logins"),
+            lambda name: name in ("computers", "computer_browser"),
         )
         if seeded_app_both["backend"] == "duckdb":
             assert c.get("/api/v1/computers/x/logins", headers=h).status_code == 501
@@ -1168,7 +1168,7 @@ class TestComputerTeachSmoke:
         assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
         monkeypatch.setattr(
             "src.computers.config.switch_value",
-            lambda name: name in ("computers", "computer_browser", "computer_teach"),
+            lambda name: name in ("computers", "computer_browser"),
         )
         if seeded_app_both["backend"] == "duckdb":
             assert c.get("/api/v1/computers/x/teach", headers=h).status_code == 501
@@ -1206,7 +1206,7 @@ class TestComputerScreensSmoke:
         assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
         monkeypatch.setattr(
             "src.computers.config.switch_value",
-            lambda name: name in ("computers", "computer_browser", "computer_screens"),
+            lambda name: name in ("computers", "computer_browser"),
         )
         if seeded_app_both["backend"] == "duckdb":
             assert c.get("/api/v1/computers/x/login-store", headers=h).status_code == 501
@@ -2687,8 +2687,14 @@ class TestIssueConnectorsSmoke:
         assert me.status_code == 200 and me.json()["name"] == "Help desk", me.text
         poster = {"user_id": "U1", "name": "Ana"}
         report = {"thread_ref": "T1", "message_id": "M1", "poster": poster, "body": "Broken"}
-        filed = client.post("/api/issue-connector/v1/reports", json=report, headers=token)
+        filed = client.post(
+            "/api/issue-connector/v1/reports",
+            json={**report, "thread_url": "https://chat.example.com/t/1"},
+            headers=token,
+        )
         assert filed.status_code == 201, filed.text
+        via = client.get(f"/api/issues/{filed.json()['report']['id']}", headers=admin).json()["via"]
+        assert via["thread_url"] == "https://chat.example.com/t/1", via
         comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
         assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
         resolve = {"thread_ref": "T1", "actor": poster}

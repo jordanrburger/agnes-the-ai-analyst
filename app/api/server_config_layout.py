@@ -4032,15 +4032,6 @@ FIELDS: dict[str, _Field] = {
         "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
         "localhost, 127.0.0.1 or ::1 are always allowed.",
     },
-    "mcp.allow_query_param_token": {
-        "label": "Accept MCP token in URL",
-        "area": "integrations",
-        "group": "MCP access",
-        "tier": "advanced",
-        "help": "Accepts an MCP access token in the web address as well as the "
-        "header. Off by default because addresses leak into logs and "
-        "browser history.",
-    },
     "mcp.refresh_reuse_ends_grant": {
         "label": "Disconnect a tool that reuses an old token",
         "area": "integrations",
@@ -4121,14 +4112,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the pages where people connect AI tools via MCP. On by default. "
         "Turn off if your instance is intranet-only and cloud tools cannot "
         "reach it.",
-    },
-    "mcp.source_url_runtime_enforce": {
-        "label": "Check MCP address on every call",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "advanced",
-        "help": "Re-checks an MCP source's address every time it is called with "
-        "a credential, not only when saved. On by default.",
     },
     "features.mcp_edge_identity": {
         "label": "Trust an edge proxy's identity",
@@ -5732,15 +5715,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 30,
     },
-    "library.auto_share_admin_uploads": {
-        "label": "Share admin uploads with everyone",
-        "area": "knowledge",
-        "group": "Library",
-        "tier": "advanced",
-        "help": "Shares collections an admin creates with everyone when they "
-        "are made. Off by default. It can still be revoked per "
-        "collection.",
-    },
     "features.connection_agent_tool_grants": {
         "label": "Show which connection tools agents get",
         "area": "knowledge",
@@ -6528,14 +6502,6 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "The longest query text the server accepts. Longer queries are refused before they run.",
     },
-    "chat.foundation_mcp_enabled": {
-        "label": "Give chat sandboxes the built-in tools server",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
-        "that access, including for chats already running.",
-    },
     "features.mcp_skill_read": {
         "label": "Read skills over MCP",
         "area": "integrations",
@@ -7117,7 +7083,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "basic",
-        "help": "Chat can keep notes about a person, with their approval, and use them next time.",
+        "help": "Chat keeps notes about a person and uses them next time. Each person can undo a note or turn it off.",
         "control": "toggle",
         "essential": 9,
     },
@@ -7596,56 +7562,6 @@ FIELDS: dict[str, _Field] = {
         "computer can limit which sites it opens. Needs Computers.",
         "control": "toggle",
         "essential": 47,
-    },
-    "features.computer_logins_enabled": {
-        "label": "Saved logins for a computer",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "The owner saves a site's username and password on a computer and the agent has it filled without ever "
-        "seeing the password. Needs Computers and the agent browser.",
-        "control": "toggle",
-        "essential": 48,
-    },
-    "features.computer_teach_enabled": {
-        "label": "Teach a task",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "While the owner holds a computer's screen, the browser records the steps (never passwords or "
-        "screenshots) and saves them as a private draft skill. Needs Computers and the agent browser.",
-        "control": "toggle",
-        "essential": 49,
-    },
-    "features.computer_snapshots_enabled": {
-        "label": "Computer snapshots",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "The owner takes snapshots of a computer (the newest five are kept) and restores one to put the "
-        "computer back as it was. Needs Computers.",
-        "control": "toggle",
-        "essential": 51,
-    },
-    "features.computer_screens_enabled": {
-        "label": "A screen for each agent",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "Each agent working in a computer gets its own screen and browser profile, carrying in the sites the owner "
-        "signed in to. Needs Computers and the agent browser.",
-        "control": "toggle",
-        "essential": 50,
-    },
-    "features.computer_site_link": {
-        "label": "Link to allow a blocked site",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "advanced",
-        "help": "When a computer's browser refuses a site that is not among its allowed sites, the agent gives the "
-        "person a link that opens Add an allowed site with that site filled in, for them to confirm. Needs Computers "
-        "and the agent browser.",
-        "control": "toggle",
     },
     "computers.backend": {
         "label": "Computer backend",
@@ -8973,11 +8889,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         (
             "features.computer_browser_enabled",
-            "features.computer_logins_enabled",
-            "features.computer_teach_enabled",
-            "features.computer_screens_enabled",
-            "features.computer_snapshots_enabled",
-            "features.computer_site_link",
             "computers.",
         ),
         {"key": "features.computers_enabled", "values": [True]},

@@ -1807,8 +1807,6 @@ class TestRedactionHelpers:
 
         # keboola_token_header switch → auth.keboola.allow_token_header (has "token")
         assert not _is_secret_key("allow_token_header")
-        # pre-existing sibling from the same failure mode
-        assert not _is_secret_key("allow_query_param_token")
         # real secrets are still masked
         assert _is_secret_key("client_secret")
         assert _is_secret_key("bot_token")

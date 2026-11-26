@@ -114,11 +114,10 @@ sandbox. Set it with `runtime` on `POST`/`PUT /api/v1/agents*`,
 `agnes agent create|update --runtime`, or **Runtime** in the builder's
 Execution section; every agent row also reports `effective_runtime`, what its
 runs use right now. `tools` is refused with `409 tools_runtime_unavailable`
-while the `inprocess_llm_runtime` switch or `chat.foundation_mcp_enabled` is
-off (`501 requires_postgres_backend` on the DuckDB app-state backend), and an
-agent already set to `tools` runs in a sandbox while either is off. Turning
-either off also stops a tools run in progress at its next tool call or model
-request.
+while the `inprocess_llm_runtime` switch is off (`501
+requires_postgres_backend` on the DuckDB app-state backend), and an agent
+already set to `tools` runs in a sandbox while it is off. Turning it off also
+stops a tools run in progress at its next tool call or model request.
 
 Which runs use it: the agent API (`POST /api/v1/agents/{slug}/responses`, both
 the synchronous call and a background or degraded job), schedules and triggers
