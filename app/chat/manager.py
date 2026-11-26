@@ -12537,6 +12537,7 @@ class ChatManager:
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+            frame["always_asks"] = True
         if sharing:
             live.sharing_approvals.add(request_id)
 
