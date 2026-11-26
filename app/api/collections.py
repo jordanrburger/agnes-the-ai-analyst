@@ -522,6 +522,7 @@ async def search_collections(
     k: int = 10,
     corpus_id: str | None = None,
     path_prefix: str | None = None,
+    body_only: bool = False,
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -544,6 +545,10 @@ async def search_collections(
     conversation's permanent title. The count is what makes the difference
     checkable, and the hint names the three engine behaviors that make a
     reasonable query miss (see ``src.ingest.retrieval``).
+
+    ``body_only=true`` returns only passages whose text matched: the file-name
+    fallback is skipped, so files matched by name cannot take the ``k`` slots
+    a caller listing content matches needs.
 
     Very large corpora are bounded server-side: candidate selection runs in
     SQL under ``min(knowledge.retrieval.max_candidate_chunks,
@@ -611,7 +616,7 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix)
+        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix, body_only=body_only)
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,

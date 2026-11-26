@@ -803,6 +803,7 @@ def _search_with_meta(
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    body_only: bool = False,
 ) -> dict[str, Any]:
     """``search()``'s full contract, including the candidate-set metadata
     ``search()`` itself folds into ``SearchResults.capped``.
@@ -997,16 +998,18 @@ def _search_with_meta(
     # `fallback_pool` (body candidates + filename candidates), and
     # `_load_pool_names` resolves names for exactly that pool — never an
     # unbounded full corpus listing.
-    top, confidence, filename_ids = apply_filename_fallback(
-        fallback_pool,
-        query,
-        _filename,
-        top,
-        confidence,
-        k=k,
-        prepare=_load_pool_names,
-        body_unavailable=body_timed_out and not body_chunks,
-    )
+    filename_ids: set = set()
+    if not body_only:
+        top, confidence, filename_ids = apply_filename_fallback(
+            fallback_pool,
+            query,
+            _filename,
+            top,
+            confidence,
+            k=k,
+            prepare=_load_pool_names,
+            body_unavailable=body_timed_out and not body_chunks,
+        )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
     results: list[dict[str, Any]] = []
@@ -1055,10 +1058,11 @@ def search_with_meta(
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    body_only: bool = False,
 ) -> dict[str, Any]:
     reset = _TOKEN_MEMO.set({})
     try:
-        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix)
+        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, body_only=body_only)
     finally:
         _TOKEN_MEMO.reset(reset)
 

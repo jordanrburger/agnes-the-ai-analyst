@@ -98973,6 +98973,7 @@ export interface operations {
                 k?: number;
                 corpus_id?: string | null;
                 path_prefix?: string | null;
+                body_only?: boolean;
             };
             header?: {
                 authorization?: string | null;

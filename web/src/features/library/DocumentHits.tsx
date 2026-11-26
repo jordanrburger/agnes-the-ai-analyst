@@ -49,7 +49,12 @@ export const searchDocuments = async (
     const value = await unwrap(
       api.GET('/api/collections/search', {
         params: {
-          query: { q, k: SHOWN_HITS, ...(collectionId ? { corpus_id: collectionId } : {}) },
+          query: {
+            q,
+            k: SHOWN_HITS,
+            body_only: true,
+            ...(collectionId ? { corpus_id: collectionId } : {}),
+          },
         },
         signal,
       }),

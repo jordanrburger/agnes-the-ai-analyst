@@ -254,6 +254,17 @@ class TestAHumanCanTellWhichKindOfHitItIs:
         cid = _seed("label-api", "quarterly-report.md", [{"ordinal": 0, "text": "alpha bravo"}])
         assert search(collection_scope([cid]), "quarterly-report")[0]["matched_on"] == "filename"
 
+    def test_a_body_only_search_leaves_files_matched_by_name_out(self, e2e_env):
+        from src.ingest.retrieval import search_with_meta
+
+        named = _seed("body-only-name", "quarterly-risk.md", [{"ordinal": 0, "text": "alpha bravo"}])
+        body = _seed("body-only-text", "operations.md", [{"ordinal": 0, "text": "the quarterly risk review"}])
+        only_name = collection_scope([named])
+        assert search_with_meta(only_name, "quarterly risk")["results"], "precondition: the name alone matches"
+        assert search_with_meta(only_name, "quarterly risk", body_only=True)["results"] == []
+        hits = search_with_meta(collection_scope([named, body]), "quarterly risk", body_only=True)["results"]
+        assert [(r["filename"], r["matched_on"]) for r in hits] == [("operations.md", "body")]
+
 
 class TestTheTriggerSurvivesAnOrdinarySentence:
     """Devin Review on #1267, third round: the headline case still missed.
