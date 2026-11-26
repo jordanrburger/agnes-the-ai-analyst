@@ -24,10 +24,10 @@ def misc_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def _register_tables(engine, *table_ids):
-    from src.repositories.table_registry_pg import TableRegistryPgRepository
+    from src.repositories import table_registry_repo
 
     for table_id in table_ids:
-        TableRegistryPgRepository(engine).register(id=table_id, name=table_id)
+        table_registry_repo().register(id=table_id, name=table_id)
 
 
 def test_profile_save_and_get(misc_engine):

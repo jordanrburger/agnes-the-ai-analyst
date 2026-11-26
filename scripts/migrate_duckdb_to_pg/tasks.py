@@ -630,7 +630,36 @@ class CorpusChunksCopyTask(GenericCopyTask):
         return considered
 
 
+@dataclass
+class RecomputedTableSkipTask(GenericCopyTask):
+    def run(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+        *,
+        dry_run: bool = False,
+    ) -> int:
+        log.info("migrate %s: skipped, its rows are recomputed on the target", self.table_name)
+        return 0
+
+    def validate(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+    ) -> Dict[str, Any]:
+        with pg_engine.connect() as conn:
+            pg_count = conn.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(self.target_table)}")).scalar()
+        return {
+            "table": self.target_table,
+            "duckdb_rows": 0,
+            "pg_rows": int(pg_count or 0),
+            "missing_count": 0,
+            "checksum_match": True,
+        }
+
+
 EXPLICIT_TASKS: Dict[str, GenericCopyTask] = {
+    "table_profiles": RecomputedTableSkipTask(table_name="table_profiles", pk_columns=["table_id"]),
     "corpus_chunks": CorpusChunksCopyTask(table_name="corpus_chunks", pk_columns=["id"]),
     "resource_grants": GenericCopyTask(
         table_name="resource_grants",

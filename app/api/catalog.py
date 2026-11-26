@@ -178,15 +178,12 @@ def get_table_profile(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Get profiler data for a specific table."""
-    # Check table-level access
-    if not can_access_table(user, table_name, conn):
-        raise _access_denied(table_name, user, conn)
-    _refuse_materialized_bigquery_profile(table_name, user)
-    registry = table_registry_repo()
-    owner = registry.get(table_name)
+    owner = table_registry_repo().get(table_name)
     owner_id = owner["id"] if owner else profile_owner_ids_by_name().get(table_name)
-    if owner_id and owner_id != table_name and not can_access_table(user, owner_id, conn):
-        raise _access_denied(owner_id, user, conn)
+    subject = owner_id or table_name
+    if not can_access_table(user, subject, conn):
+        raise _access_denied(subject, user, conn)
+    _refuse_materialized_bigquery_profile(subject, user)
     profile = profile_repo().get(owner_id) if owner_id else None
     if not profile or not owner_id:
         # Fallback: try loading from profiles.json on disk
@@ -396,10 +393,11 @@ def refresh_profile(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Re-generate profile for a table on demand."""
-    # Check table-level access
-    if not can_access_table(user, table_name, conn):
-        raise _access_denied(table_name, user, conn)
-    _refuse_materialized_bigquery_profile(table_name, user)
+    owner_id = profile_owner_ids_by_name().get(table_name)
+    subject = owner_id or table_name
+    if not can_access_table(user, subject, conn):
+        raise _access_denied(subject, user, conn)
+    _refuse_materialized_bigquery_profile(subject, user)
     from app.utils import resolve_local_layout_target
     from src.profiler import TableInfo, profile_table
 
@@ -428,13 +426,8 @@ def refresh_profile(
     target = resolve_local_layout_target(table_name)
     if target is None:
         raise HTTPException(status_code=404, detail=f"No parquet for '{table_name}'")
-    owner_id = profile_owner_ids_by_name().get(table_name)
     if owner_id is None:
         raise HTTPException(status_code=404, detail=f"No single registered table is named '{table_name}'")
-    if owner_id != table_name:
-        if not can_access_table(user, owner_id, conn):
-            raise _access_denied(owner_id, user, conn)
-        _refuse_materialized_bigquery_profile(owner_id, user)
 
     try:
         table_info = TableInfo(name=table_name, table_id=owner_id)
