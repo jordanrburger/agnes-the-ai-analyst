@@ -1868,8 +1868,15 @@ class TestReap:
         repo.set_state(stopped, "error", "container stopped while state=running")
         refused = repo.create(slug="refused1", name="Refused1", owner_user_id="owner1", sleep_mode="pause")
         repo.record_deploy(refused, "")
-        unpause_refused = 'docker_error: 500 Server Error for .../unpause: ("Container c1 is not paused")'
+        docker_api = "docker_error: {} for http+docker://localhost/v1.51/containers/c1/{}"
+        unpause_refused = docker_api.format(
+            "500 Server Error", 'unpause: Internal Server Error ("Container c1 is not paused")'
+        )
+        pause_refused = docker_api.format("409 Client Error", 'pause: Conflict ("container c1 is not running")')
         repo.set_state(refused, "error", unpause_refused)
+        idle = repo.create(slug="idle1", name="Idle1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(idle, "")
+        repo.set_state(idle, "error", f"reap-idle stop failed: {pause_refused}")
         recreated = repo.create(slug="recreated1", name="Recreated1", owner_user_id="owner1")
         repo.record_deploy(recreated, "abc")
         repo.set_state(recreated, "error", unpause_refused)
@@ -1882,14 +1889,14 @@ class TestReap:
         never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
         repo.set_state(never, "error", "container absent")
 
-        woken = ["crash1", "paused1", "refused1", "stopped1"] if detail else []
+        woken = ["crash1", "idle1", "paused1", "refused1", "stopped1"] if detail else []
         fake_runner._status = status
         assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == woken
         for slug in woken:
             row = repo.get_by_slug(slug)
             assert (row["state"], row["state_detail"]) == ("sleeping", detail)
-        kept = {"crash1", "paused1", "refused1", "stopped1", "recreated1", "failed1", "broke1", "never1"} - set(woken)
-        for slug in kept:
+        kept = {"crash1", "idle1", "paused1", "refused1", "stopped1", "recreated1", "failed1", "broke1", "never1"}
+        for slug in kept - set(woken):
             assert repo.get_by_slug(slug)["state"] == "error"
 
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
