@@ -126,6 +126,10 @@ describe('answer tables', () => {
     expect(answerExtras([{ key: 's1', parts: [count] }], metrics(99)).get('s1')?.[0]?.kind).toBe(
       'number',
     )
+    const hidden = `There are 1,204.\n\n\`\`\`agnes-view\n${JSON.stringify({ blocks: [{ type: 'table', columns: [{ key: 'name' }], rows: [{ name: 'CZ', n: 1204 }] }] })}\n\`\`\``
+    expect(answerExtras([{ key: 's1', parts: [count] }], hidden).get('s1')?.[0]?.kind).toBe(
+      'number',
+    )
     const record = lookup(
       { columns: ['month', 'mrr'], rows: [['2026-10', 5]] },
       { tool_use_id: 'm' },

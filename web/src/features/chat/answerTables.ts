@@ -211,11 +211,17 @@ const figuresOf = (blocks: readonly ViewBlock[]): number[] =>
       return block.items.flatMap((item) => (typeof item.value === 'number' ? [item.value] : []))
     if (block.type === 'table')
       return block.rows.flatMap((row) =>
-        Object.values(row).filter((v): v is number => typeof v === 'number'),
+        block.columns.flatMap((column) => {
+          const value = row[column.key]
+          return typeof value === 'number' ? [value] : []
+        }),
       )
     if (block.type === 'chart')
       return block.data.flatMap((row) =>
-        Object.values(row).filter((v): v is number => typeof v === 'number'),
+        block.series.flatMap((key) => {
+          const value = row[key]
+          return typeof value === 'number' ? [value] : []
+        }),
       )
     return []
   })

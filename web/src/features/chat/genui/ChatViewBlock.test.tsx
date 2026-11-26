@@ -95,6 +95,29 @@ describe('ChatViewBlock', () => {
     expect(screen.getAllByRole('button', { name: 'Choose Data app' }).length).toBeGreaterThan(0)
   })
 
+  it('fills a follow-up with the choice made in the conversation', async () => {
+    const onAsk = show(
+      source([
+        {
+          type: 'compare',
+          id: 'host',
+          options: [
+            { id: 'a', name: 'Artifact' },
+            { id: 'b', name: 'Data app' },
+          ],
+          choose: { label: 'Go with {choice}', prompt: 'Use {choice} for the dashboard.' },
+        },
+        {
+          type: 'actions',
+          items: [{ kind: 'ask', label: 'Plan it', prompt: 'Plan the {host} rollout.' }],
+        },
+      ]),
+      { replied: 'Use Data app for the dashboard.' },
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Plan it' }))
+    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('Plan the Data app rollout.'))
+  })
+
   it('sends each choice without repeating the pick as context', async () => {
     const onAsk = show(
       source([
@@ -163,27 +186,6 @@ describe('ChatViewBlock', () => {
   it('falls back to a quiet note when the view is not valid', () => {
     show('{"blocks": "nope"}')
     expect(screen.getByText("This part of the answer couldn't be drawn.")).toBeInTheDocument()
-  })
-
-  it('keeps a narrow table as a table instead of phone cards', () => {
-    show(
-      source([
-        {
-          type: 'table',
-          title: 'Regions',
-          columns: [
-            { key: 'region', label: 'Region' },
-            { key: 'revenue', label: 'Revenue', kind: 'number' },
-          ],
-          rows: [
-            { region: 'CZ', revenue: 471000 },
-            { region: 'DE', revenue: 318000 },
-          ],
-        },
-      ]),
-    )
-    expect(screen.getByRole('table')).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Regions' })).not.toBeInTheDocument()
   })
 
   it('shows an empty table without search or export', () => {

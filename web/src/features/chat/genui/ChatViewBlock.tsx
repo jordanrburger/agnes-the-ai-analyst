@@ -109,6 +109,7 @@ import {
   scheduleDefault,
   tabValue,
   valueOf,
+  withReplies,
 } from './viewModel'
 import {
   currentValues,
@@ -257,7 +258,7 @@ function ActionButton({ action, ctx }: { action: ViewAction; ctx: Ctx }) {
         ? 'Pick an option first'
         : undefined
   const sent =
-    sentPrompts(ctx.values).includes(prompt) || repliesOf(ctx.host).includes(plain(prompt))
+    sentPrompts(ctx.values).includes(prompt) || repliesOf(ctx.host?.replied).includes(plain(prompt))
   return (
     <Tooltip
       tooltip={reason ?? (sent ? 'Sent' : `Sends: ${prompt}`)}
@@ -523,8 +524,8 @@ const REPLY_SEP = '\u0000'
 
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
 
-const repliesOf = (host: ViewHost | null): string[] =>
-  host?.replied ? host.replied.split(REPLY_SEP).map(plain) : []
+const repliesOf = (replied: string | undefined): string[] =>
+  replied ? replied.split(REPLY_SEP).map(plain) : []
 
 const sentPrompts = (values: ViewValues): readonly string[] => {
   const sent = values[SENT_KEY]
@@ -1013,21 +1014,7 @@ function ProgressView({ block }: { block: ProgressBlock }) {
 
 function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
   const choose = block.choose
-  const replies = repliesOf(ctx.host)
-  const replied = choose
-    ? replies
-        .map((reply) =>
-          block.options.find(
-            (option) =>
-              plain(
-                fillPrompt(choose.prompt, ctx.view, ctx.values, { choice: option.name }, ctx.now),
-              ) === reply,
-          ),
-        )
-        .filter((option) => option !== undefined)
-        .at(-1)
-    : undefined
-  const picked = replied?.id ?? comparePicked(block, valueOf(block, ctx.values, ctx.now))
+  const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const ask = ctx.ask
   const criteria = block.criteria ?? []
   return (
@@ -1453,7 +1440,12 @@ function ParsedView({ view, dropped, viewKey }: { view: View; dropped: number; v
         focusComposer()
       }
     : undefined
-  const ctx: Ctx = { view, values, set, host, now, ask, refer, expanded: false }
+  const replied = host?.replied
+  const shown = useMemo(
+    () => withReplies(view, values, repliesOf(replied), now),
+    [view, values, replied, now],
+  )
+  const ctx: Ctx = { view, values: shown, set, host, now, ask, refer, expanded: false }
   return (
     <ChatView
       label={view.title ?? 'Answer view'}
