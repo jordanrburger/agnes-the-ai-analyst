@@ -76,7 +76,7 @@ export const QuickFeedbackCard = ({
         tabIndex={-1}
         role="group"
         aria-label="What was wrong with this answer?"
-        className="tw:rounded-xl tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        className="chat-quick-focus tw:p-0.5 tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       >
         <Card bordered padding="medium">
           <div className="tw:flex tw:flex-col tw:gap-4">

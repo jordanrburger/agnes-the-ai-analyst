@@ -2193,7 +2193,10 @@ export const ChatPage = ({
         )}
         <VoiceCallBar voice={voiceCall} />
         {!showLanding && pendingDecisions.length > 0 && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+          <div
+            className="chat-gutter tw:mx-auto tw:flex tw:min-h-0 tw:w-full tw:flex-col tw:px-4 tw:pb-2"
+            style={chatColumn}
+          >
             <ChatDock label="Waiting for your answer">
               {pendingDecisions.map((card) => (
                 <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />
