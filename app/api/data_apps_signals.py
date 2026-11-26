@@ -50,6 +50,10 @@ class SignalsStateOut(BaseModel):
     app: str
     declared: bool
     source: str = ""
+    last_reported_at: str | None = Field(
+        default=None, description="When the app last reported its signals, whether or not anything changed."
+    )
+    last_reported_via: str | None = Field(default=None, description="`publish` or `refresh`.")
     kinds: list[dict[str, Any]] = Field(default_factory=list)
     following: list[str] = Field(default_factory=list)
     follows_all: bool = False

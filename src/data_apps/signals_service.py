@@ -133,12 +133,12 @@ def _recipients(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[s
     return out
 
 
-def publish(row: Mapping[str, Any], declaration: ViewsDeclaration, raw: Any) -> dict[str, int]:
+def publish(row: Mapping[str, Any], declaration: ViewsDeclaration, raw: Any, via: str = "publish") -> dict[str, int]:
     from app.notifications import publish_notification, record_in_inbox, resolve_target_notifications
     from src.repositories import data_app_signals_repo
 
     signals = normalise(raw, declaration)
-    delta = data_app_signals_repo().replace_snapshot(row["id"], signals)
+    delta = data_app_signals_repo().replace_snapshot(row["id"], signals, via=via)
     recipients = _recipients(row, declaration)
     for signal in delta["resolved"]:
         resolve_target_notifications(
@@ -194,7 +194,7 @@ def refresh(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[str, 
         raise SignalError(
             "signals_source_failed", {"status_code": result["status_code"], "truncated": result["truncated"]}
         )
-    return publish(row, declaration, _answer_signals(result["body"]))
+    return publish(row, declaration, _answer_signals(result["body"]), via="refresh")
 
 
 def state_for(row: Mapping[str, Any], declaration: ViewsDeclaration | None, user_id: str) -> dict[str, Any]:
@@ -204,11 +204,14 @@ def state_for(row: Mapping[str, Any], declaration: ViewsDeclaration | None, user
     kinds = [k.public() for k in declaration.signals] if declaration else []
     declared = [k["kind"] for k in kinds]
     follow = repo.get_follow(user_id, row["id"])
+    reported = repo.last_reported(row["id"])
     following = sorted(followed_kinds(row, user_id, follow, declared))
     return {
         "app": row["slug"],
         "declared": bool(kinds),
         "source": declaration.signals_source if declaration else "",
+        "last_reported_at": reported["reported_at"].isoformat() if reported else None,
+        "last_reported_via": reported["via"] if reported else None,
         "kinds": kinds,
         "following": following,
         "follows_all": follow is None

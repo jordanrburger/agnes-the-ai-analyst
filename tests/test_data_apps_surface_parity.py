@@ -239,6 +239,13 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "ui_commands_poll": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "agent_info": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
+    "signals_list": ("web/src/features/data-app-detail/Signals.tsx", "SignalsBlock"),
+    "signals_publish": (
+        "",
+        "exempt: an app reports its signals with its own token or a scheduled job; the page shows what it reported",
+    ),
+    "signals_refresh": ("web/src/features/data-app-detail/Signals.tsx", "Refresh button"),
+    "signals_follow": ("web/src/features/data-app-detail/Signals.tsx", "a switch per kind"),
     "agent_access_set": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "agent_access_sync": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),

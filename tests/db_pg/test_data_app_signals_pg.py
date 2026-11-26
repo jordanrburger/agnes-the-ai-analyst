@@ -37,6 +37,10 @@ def test_snapshot_adds_changes_and_resolves(pg_engine_at_head):
     assert [s["signal_id"] for s in gone["resolved"]] == ["b"]
     assert [s["signal_id"] for s in repo.list_signals("app1")] == ["a"]
 
+    assert repo.last_reported("app1")["via"] == "publish"
+    repo.replace_snapshot("app1", [_signal("a")], via="refresh")
+    assert repo.last_reported("app1")["via"] == "refresh"
+
     back = repo.replace_snapshot("app1", [_signal("a"), _signal("b")])
     assert [s["signal_id"] for s in back["added"]] == ["b"]
 

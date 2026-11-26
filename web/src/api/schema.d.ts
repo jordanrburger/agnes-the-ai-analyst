@@ -51068,6 +51068,8 @@ export interface components {
             kinds?: {
                 [key: string]: unknown;
             }[];
+            last_reported_at?: string | null;
+            last_reported_via?: string | null;
             signals?: {
                 [key: string]: unknown;
             }[];

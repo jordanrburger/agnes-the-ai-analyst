@@ -1085,25 +1085,23 @@ synced, and the reasons are listed.
 ## Putting what needs a person on Home
 
 An app can tell people about what needs them. Each such thing is an **app signal**:
-one item in the [Inbox](/inbox), counted under **Needs you** on [Home](/dashboard),
-that opens the app (or a tab of it). When the app stops reporting it, the item is
-resolved. It is part of agent access to data apps, so it works once an admin has turned
-that on.
+something the app found that a person has to act on, such as a failed check, a
+payment waiting for approval or a number that went out of range. A signal is one
+item in the [Inbox](/inbox), counted under **Needs you** on [Home](/dashboard), that
+opens the app (or a tab of it). When the app stops reporting it, the item is
+resolved. A signal is not an [alert](#alerts-for-your-app), which tells the owner
+that a deploy succeeded or failed or that the app errored. It is part of agent
+access to data apps, so it works once an admin has turned that on.
+
+Until an app lists its kinds of signal, the **Signals** section of its page says
+what signals are and how to add them, and offers to start that in chat.
 
 **For the person who builds the app.** List the kinds of signal in
-`agnes-config/views.json` and name a read-only action that returns what is open
-right now. The action is declared like any other, with `"read_only": true`
-(see [Letting agents write through the app](#letting-agents-write-through-the-app)):
+`agnes-config/views.json`:
 
 ```json
 {
-  "actions": [
-    {"name": "list-signals", "description": "What needs a person right now.", "method": "POST",
-     "path": "/api/signals", "read_only": true}
-  ],
-  "identity_headers": {"x-user-email": "{email}"},
   "signals": {
-    "source": "list-signals",
     "kinds": [
       {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
       {"kind": "cash", "label": "Cash warnings"}
@@ -1112,18 +1110,33 @@ right now. The action is declared like any other, with `"read_only": true`
 }
 ```
 
-The action answers `{"signals": [{"id": "invoice-4411", "kind": "month-end",
-"title": "Two bank items have no match", "body": "optional detail",
-"severity": "warning", "tab": "bank"}]}`. **Refresh** in the Signals section of the
-app page, `agnes app signals refresh <slug>` or `POST /api/data-apps/<slug>/signals/snapshots`
-runs it as the app's owner and the app has to be running. The `id` is yours and stays
-the same for the same thing, so asking again changes nothing, and a signal missing from
-the answer is resolved. `severity` is `info`, `warning` (the default) or `critical`;
-`tab` must be a tab the app declares. Publish only what a person has to act on: every
-signal lands in Needs you. Draft apps and linked apps cannot publish. An app can also
-push the full list itself with its own token (`PUT /api/data-apps/<slug>/signals`,
-`agnes app signals publish <slug> --file signals.json`); then `signals` may be just the
-list of kinds and `source` is not needed.
+Then the app reports what is open right now. It sends the full list of open
+signals, each time it knows them:
+`PUT /api/data-apps/<slug>/signals` with the app's own token (`AGNES_TOKEN`) and
+`{"signals": [{"id": "invoice-4411", "kind": "month-end", "title": "Two bank items have no match",
+"body": "optional detail", "severity": "warning", "tab": "bank"}]}`. From a terminal,
+`agnes app signals publish <slug> --file signals.json`. The `id` is yours and stays
+the same for the same thing, so sending it again changes nothing, and a signal left
+out of the list is resolved. `severity` is `info`, `warning` (the default) or
+`critical`; `tab` must be a tab the app declares. Publish only what a person has to
+act on: every signal lands in Needs you. Draft apps and linked apps cannot publish.
+
+**Reporting while the app sleeps.** An app that is asleep runs no code, so it
+cannot report. Let a [scheduled job](#running-jobs-on-a-schedule) do it: declare
+a job in `agnes-config/jobs.json` that computes the signals and sends them with
+the job's own token (the `AGNES_TOKEN` variable, as in the running app), and it
+runs on its schedule while the app is asleep:
+
+```json
+[{"name": "signals", "command": "node report-signals.js", "schedule": "every 30m"}]
+```
+
+The Signals section shows when the app last reported, so a stale list is easy to
+spot. If the app also declares a read-only action that returns the open signals
+(`"read_only": true` on the action) and names it as `"source"` next to `"kinds"`,
+**Refresh** on the Signals section (or `agnes app signals refresh <slug>`) asks the
+app for them right now. That needs the app to be running, and a sleeping app is
+woken first.
 
 **For everyone who uses the app.** The app's owner sees every kind until they choose.
 Anyone else who can open the app chooses what reaches them in the **Signals** section

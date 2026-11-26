@@ -30,7 +30,9 @@ class DataAppSignalsPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
-    def replace_snapshot(self, app_id: str, signals: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    def replace_snapshot(
+        self, app_id: str, signals: list[dict[str, Any]], *, via: str = "publish"
+    ) -> dict[str, list[dict[str, Any]]]:
         added: list[dict[str, Any]] = []
         changed: list[dict[str, Any]] = []
         resolved: list[dict[str, Any]] = []
@@ -80,7 +82,26 @@ class DataAppSignalsPgRepository:
                     {"a": app_id, "s": signal_id},
                 )
                 resolved.append(before)
+            conn.execute(
+                sa.text(
+                    "INSERT INTO data_app_signal_reports (app_id, via) VALUES (:a, :v) "
+                    "ON CONFLICT (app_id) DO UPDATE SET reported_at = now(), via = EXCLUDED.via"
+                ),
+                {"a": app_id, "v": via},
+            )
         return {"added": added, "changed": changed, "resolved": resolved}
+
+    def last_reported(self, app_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT reported_at, via FROM data_app_signal_reports WHERE app_id = :a"),
+                    {"a": app_id},
+                )
+                .mappings()
+                .first()
+            )
+            return dict(row) if row else None
 
     def get_follow(self, user_id: str, app_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -120,3 +141,4 @@ class DataAppSignalsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM data_app_signals WHERE app_id = :a"), {"a": app_id})
             conn.execute(sa.text("DELETE FROM data_app_signal_follows WHERE app_id = :a"), {"a": app_id})
+            conn.execute(sa.text("DELETE FROM data_app_signal_reports WHERE app_id = :a"), {"a": app_id})

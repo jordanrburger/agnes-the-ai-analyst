@@ -8,3 +8,5 @@
   follow` or `PUT /api/data-apps/{slug}/signals/follow`; the owner follows every kind until they choose. It is part
   of "Agent access to data apps" and needs Postgres; read `GET /api/data-apps/{slug}/signals` or `agnes app signals
   list` for the kinds and open signals.
+  Until an app lists kinds, the Signals section explains what signals are and how to add them; it also shows when
+  the app last reported, and a scheduled app job can report while the app sleeps.

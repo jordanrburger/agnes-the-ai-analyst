@@ -207,6 +207,8 @@ export interface AppSignals {
   app: string
   declared: boolean
   source?: string
+  last_reported_at?: string | null
+  last_reported_via?: string | null
   kinds: AppSignalKind[]
   following: string[]
   follows_all: boolean
