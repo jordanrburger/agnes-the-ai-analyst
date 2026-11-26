@@ -458,7 +458,7 @@
       if (initial) { return; }
       if (!changed) {
         registry.slice().forEach(function (el) {
-          if (el._results && el._results.some(function (result) { return !result.ok; })) { el.update(); }
+          if (el._failed) { el.update(); }
         });
         return;
       }
@@ -626,8 +626,10 @@
           }));
         }).then(function (results) {
           if (self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
+          var shown = queryNames(self);
           self._rendered = true;
           self._results = results;
+          self._failed = results.some(function (result, i) { return !!shown[i] && !result.ok; });
           self._waitingKey = null;
           self._shownKey = key;
           self._shownSelection = requested;
