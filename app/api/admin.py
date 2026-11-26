@@ -12640,9 +12640,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "mcp_fast_start_windows", False),
             "hint": (
                 "Let agnes mcp on Windows start the stdio MCP server before the "
-                "rest of the CLI loads, as it always does on macOS and Linux. ON "
-                "by default. OFF: the CLI loads in full first and sets up the "
-                "console for UTF-8 before the server starts."
+                "rest of the CLI loads, as it always does on macOS and Linux. OFF "
+                "by default until verified on Windows: the fast path skips the "
+                "console UTF-8 setup the full CLI performs."
             ),
         },
         "data_app_autoscaling_enabled": {

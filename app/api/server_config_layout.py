@@ -3840,7 +3840,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "Lets the MCP server start faster on Windows by skipping some console setup. On by default.",
+        "help": "Lets the MCP server start faster on Windows by skipping some "
+        "console setup. Off by default until verified on Windows.",
     },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
@@ -4415,7 +4416,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
-        "database never makes Agnes refuse or lose a batch. On by default.",
+        "database never makes Agnes refuse or lose a batch. Off by default.",
         "control": "toggle",
     },
     "features.otlp_grouped_drain": {
