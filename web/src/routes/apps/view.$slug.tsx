@@ -18,7 +18,7 @@ import { AccessChip } from '../../features/data-app-view/AccessChip'
 import { accessChip } from '../../features/data-app-view/accessSummary'
 import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
 import { UnavailableState } from '../../features/data-app-view/UnavailableState'
-import { useAnswering } from '../../features/data-app-view/useAnswering'
+import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAnswering'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
@@ -120,8 +120,8 @@ function DataAppViewRoute() {
 
   const [attempt, setAttempt] = useState(0)
   const silent = useAnswering(client, slug, running && app?.state === 'running')
-  const [frameLoading, setFrameLoading] = useState(false)
-  const answering = frameLoading ? null : silent.answering
+  const [frameLoadStart, setFrameLoadStart] = useState<number | null>(null)
+  const answering = useFrameGrace(frameLoadStart) ? null : silent.answering
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
@@ -467,7 +467,7 @@ function DataAppViewRoute() {
             title={title}
             openHref={entity.url}
             onRetry={() => setAttempt((n) => n + 1)}
-            onLoading={setFrameLoading}
+            onLoadStart={setFrameLoadStart}
           />
         )
         if (!activeTab) return withAsk(open('', entity.name))

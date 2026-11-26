@@ -21,17 +21,17 @@ function OpenElsewhere({ href }: { href: string }) {
 function Frame({
   src,
   title,
-  onLoading,
+  onLoadStart,
 }: {
   src: string
   title: string
-  onLoading?: (loading: boolean) => void
+  onLoadStart?: (startedAt: number | null) => void
 }) {
   const [loaded, setLoaded] = useState(false)
   useEffect(() => {
-    onLoading?.(!loaded)
-  }, [loaded, onLoading])
-  useEffect(() => () => onLoading?.(false), [onLoading])
+    onLoadStart?.(loaded ? null : Date.now())
+  }, [loaded, onLoadStart])
+  useEffect(() => () => onLoadStart?.(null), [onLoadStart])
   return (
     <div className="app-frame tw:relative tw:h-0 tw:min-h-0 tw:w-full tw:flex-1">
       <iframe
@@ -56,13 +56,20 @@ export interface AppCanvasProps {
   title: string
   openHref: string
   onRetry: () => void
-  onLoading?: (loading: boolean) => void
+  onLoadStart?: (startedAt: number | null) => void
 }
 
 const OWNER_ONLY_MESSAGE =
   "Showing it here needs an app address of its own, which this app doesn't have yet. Only its owner can view it inside Agnes on the shared address. You can still open it in a new tab."
 
-export function AppCanvas({ grant, target, title, openHref, onRetry, onLoading }: AppCanvasProps) {
+export function AppCanvas({
+  grant,
+  target,
+  title,
+  openHref,
+  onRetry,
+  onLoadStart,
+}: AppCanvasProps) {
   if (target.mode === 'owner_only')
     return (
       <StateView
@@ -108,7 +115,7 @@ export function AppCanvas({ grant, target, title, openHref, onRetry, onLoading }
         }
       />
     )
-  return <Frame key={target.src} src={target.src} title={title} onLoading={onLoading} />
+  return <Frame key={target.src} src={target.src} title={title} onLoadStart={onLoadStart} />
 }
 
 export function SettingsBlocked({

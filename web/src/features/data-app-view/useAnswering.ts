@@ -4,6 +4,7 @@ import type { DataAppReadiness } from '../data-app-detail/types'
 
 const SECOND_LOOK_MS = 4000
 const RECHECK_MS = 60_000
+export const FRAME_GRACE_MS = 25_000
 
 interface ReadinessClient {
   readiness: (
@@ -58,4 +59,17 @@ export function useAnswering(client: ReadinessClient, slug: string, enabled: boo
     checking: query.isFetching,
     retry: () => setRetriedAt(Date.now()),
   }
+}
+
+export function useFrameGrace(loadStart: number | null, graceMs = FRAME_GRACE_MS): boolean {
+  const [expiredFor, setExpiredFor] = useState<number | null>(null)
+  useEffect(() => {
+    if (loadStart === null) return
+    const timer = setTimeout(
+      () => setExpiredFor(loadStart),
+      Math.max(0, loadStart + graceMs - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [loadStart, graceMs])
+  return loadStart !== null && expiredFor !== loadStart
 }
