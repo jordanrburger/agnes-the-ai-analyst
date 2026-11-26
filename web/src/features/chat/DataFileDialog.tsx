@@ -64,8 +64,8 @@ export const DataFileDialog = ({
       body={
         <>
           <p>
-            Add a CSV, Parquet or Excel file that {brand} can query like a table in this conversation.
-            Only you and this conversation see it. Max 20 MB.
+            Add a CSV, Parquet or Excel file that {brand} can query like a table in this
+            conversation. Only you and this conversation see it. Max 20 MB.
           </p>
           <p>Already uploaded it in another chat? Use + › From another chat instead.</p>
         </>
