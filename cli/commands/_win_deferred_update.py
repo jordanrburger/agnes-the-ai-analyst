@@ -657,8 +657,9 @@ def _installed_version_ok(expected_version: str) -> tuple[bool, str]:
     actual = tokens[-1] if tokens else ""
     if r.returncode == 0 and _same_version(actual, expected_version):
         return True, actual
+    tail = output_tail(r.stderr or "", 120)
     return False, (f"verify reported '{actual}' rc={r.returncode}, "
-                   f"expected {expected_version}")
+                   f"expected {expected_version}" + (f": {tail}" if tail else ""))
 
 
 def _sha256(path: str) -> str:
