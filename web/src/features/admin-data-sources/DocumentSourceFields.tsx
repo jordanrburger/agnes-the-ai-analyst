@@ -378,7 +378,9 @@ export function DocumentSourceFields({
                 id="document-source-collection"
                 placeholder="Choose a collection"
                 items={destinations}
-                value={value.collection_id}
+                value={
+                  destinations.find((option) => option.value === value.collection_id)?.value ?? ''
+                }
                 state={fallbackDestinationError ? 'error' : 'default'}
                 aria-invalid={fallbackDestinationError ? true : undefined}
                 aria-describedby={
