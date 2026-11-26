@@ -647,14 +647,10 @@ class RecomputedTableSkipTask(GenericCopyTask):
         duck_conn: duckdb.DuckDBPyConnection,
         pg_engine: Engine,
     ) -> Dict[str, Any]:
-        with pg_engine.connect() as conn:
-            pg_count = conn.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(self.target_table)}")).scalar()
         return {
             "table": self.target_table,
-            "duckdb_rows": 0,
-            "pg_rows": int(pg_count or 0),
-            "missing_count": 0,
-            "checksum_match": True,
+            "not_copied": True,
+            "reason": "recomputed on the target",
         }
 
 
