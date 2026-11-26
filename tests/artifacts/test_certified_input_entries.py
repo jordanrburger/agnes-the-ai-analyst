@@ -798,3 +798,22 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
     assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
     assert len(charged) == 2 and audited == ["t-search_issues"] * 2
     assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2
+
+
+def test_plain_sql_entries_run_while_the_certified_entries_fetch(
+    svc, repos, live, joined, upstream, runner, monkeypatch
+):
+    plain = {"name": "amounts", "sql": "SELECT amount FROM subs", "description": None}
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY), plain])
+    overlapped: list[bool] = []
+    real = runner.run
+
+    def run(sql, **kwargs):
+        if kwargs.get("inputs") is None:
+            overlapped.append(upstream.entered.wait(10))
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert overlapped == [True]
+    assert results["big"]["rows"] == [[1]]
