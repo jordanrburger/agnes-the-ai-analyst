@@ -1177,11 +1177,11 @@ class CopilotBridge:
     async def settle_parked(self, session: Any) -> bool:
         if not self.parked or self.cause != "awaiting_approval" or session is None or not self.maintenance_pending():
             return False
-        for entry in self.follow_ups:
-            if entry["state"] == "steered":
-                await self.withdraw_follow_up(session, entry)
         try:
             async with asyncio.timeout(_MAINTENANCE_CLEANUP_SECONDS):
+                for entry in self.follow_ups:
+                    if entry["state"] == "steered":
+                        await self.withdraw_follow_up(session, entry)
                 result = await session.rpc.history.cancel_background_compaction()
             if getattr(result, "cancelled", None) is True:
                 self.diagnostics["maintenance_cancellations"] = min(
