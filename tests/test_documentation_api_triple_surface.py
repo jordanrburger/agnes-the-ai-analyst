@@ -2336,14 +2336,6 @@ _EXEMPT: dict[str, str] = {
         "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
         "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
     ),
-    "/api/artifacts/{artifact_id}/read-aloud": (
-        "the viewer's play button: how many audio parts a version is read in and in which language; no CLI or MCP "
-        "twin by design, since an agent reads the text itself through `artifact_content` and `agnes artifact read`"
-    ),
-    "/api/artifacts/{artifact_id}/read-aloud/{index}": (
-        "one audio part of a version read aloud, played by the viewer; no CLI or MCP twin by design: the response "
-        "is an MP3 byte stream for a person listening, not a JSON-shaped tool result"
-    ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
         "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "

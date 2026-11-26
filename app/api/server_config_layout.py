@@ -1236,35 +1236,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
-    "artifacts.read_aloud.model_url": {
-        "label": "Read aloud model download address",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Where the voice model is downloaded from once; {revision} and {file} are filled in, and every file is "
-        "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
-    },
-    "artifacts.read_aloud.cpu_threads": {
-        "label": "Read aloud decoder threads",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
-    },
-    "artifacts.read_aloud.cache_max_mb": {
-        "label": "Read aloud audio storage (MB)",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Most disk space kept for made audio; the versions heard least recently are removed first.",
-    },
-    "artifacts.read_aloud.download_deadline_s": {
-        "label": "Read aloud model download time limit (s)",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Longest the one-off model download may take; past it the download is retried by the next job.",
-    },
     "artifacts.readable_link.burst": {
         "label": "Readable link lookups before the slowdown",
         "area": "integrations",
@@ -7041,16 +7012,6 @@ FIELDS: dict[str, _Field] = {
         "help": "People and agents with edit access create spreadsheet artifacts with formulas, edit one shared draft "
         "together and publish it as a read-only page with an xlsx download. Off: Sheets cannot be created or changed; "
         "published Sheets stay readable.",
-        "control": "toggle",
-    },
-    "features.artifact_read_aloud": {
-        "label": "Read aloud",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "A speaker button on an artifact page reads it aloud in an open voice that runs on this instance, in the "
-        "document's language or one the reader picks. The text never leaves the instance; each voice is downloaded once. "
-        "Off: the button is hidden.",
         "control": "toggle",
     },
     "features.artifact_content_and_design_separation": {
