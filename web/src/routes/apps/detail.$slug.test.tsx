@@ -507,10 +507,25 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
-    expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
     expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Deploy the latest code' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
+  })
+
+  it('opens a running app inside Agnes and moves Redeploy to the menu', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'user_1', { switches: { plugins_destination: false, data_app_viewer: true } })
+    await screen.findByText('My App')
+    expect(screen.getByRole('link', { name: 'Open My App inside Agnes' })).toHaveAttribute(
+      'href',
+      `/apps/view/${SLUG}`,
+    )
+    expect(screen.queryByRole('button', { name: 'Deploy the latest code again' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Redeploy' })).toBeInTheDocument()
   })
 
   it('hides Discuss in Agnes for a managed linked app', async () => {

@@ -30,8 +30,17 @@ export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeo
   return row.app ? APP : row.is_space ? SPACE : PAGE
 }
 
-export function appDetailsHref(app: DataAppRow): string {
+export function appDetailsHref(app: Pick<DataAppRow, 'slug'>): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
+}
+
+export function appOpenHref(
+  app: Pick<DataAppRow, 'slug' | 'kind'> & { is_draft?: boolean | null },
+  inAgnes: boolean,
+): string | null {
+  return inAgnes && app.kind !== 'linked' && !app.is_draft
+    ? `/apps/view/${encodeURIComponent(app.slug)}`
+    : null
 }
 
 type AppLike = Pick<DataAppRow, 'kind' | 'state'> & { trashed_at?: string | null }

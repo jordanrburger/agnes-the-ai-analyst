@@ -63,6 +63,7 @@ const ICON = 14
 
 export interface RowContext {
   me: string | null
+  appOpenHref?: (row: ArtifactRowData) => string | null
   activeTags?: readonly string[]
   activeTopics?: readonly string[]
   onTopic?: (topic: string) => void
@@ -98,10 +99,15 @@ export interface RowContext {
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
 
+function inAgnesHref(row: ArtifactRowData, ctx: Pick<RowContext, 'appOpenHref'>): string | null {
+  return row.app ? (ctx.appOpenHref?.(row) ?? null) : null
+}
+
 function opensInNewTab(
   row: ArtifactRowData,
-  ctx: Pick<RowContext, 'viewer' | 'pageLinks'>,
+  ctx: Pick<RowContext, 'viewer' | 'pageLinks' | 'appOpenHref'>,
 ): string | null {
+  if (inAgnesHref(row, ctx)) return null
   return ctx.viewer && !row.app ? null : readerUrl(row, ctx.pageLinks)
 }
 
@@ -412,7 +418,10 @@ function TitleLine({
         rel: 'noopener noreferrer',
         onClick: toggleWhileSelecting(row, ctx),
       }
-    : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
+    : {
+        href: inAgnesHref(row, ctx) ?? ctx.detailsHref(row),
+        onClick: toggleWhileSelecting(row, ctx),
+      }
   return (
     <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
@@ -925,7 +934,7 @@ function PreviewLink({
   className?: string
 }) {
   const opens = opensInNewTab(row, ctx)
-  const href = opens ?? (ctx.viewer ? ctx.detailsHref(row) : null)
+  const href = opens ?? inAgnesHref(row, ctx) ?? (ctx.viewer ? ctx.detailsHref(row) : null)
   if (!href) return <>{preview}</>
   return (
     <AppLink

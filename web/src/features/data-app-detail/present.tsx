@@ -31,6 +31,7 @@ export function appState(app: Pick<DataAppDetail, 'state' | 'state_label'>): {
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
   if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
   if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
+  if (app.state === 'created') return { label: NOT_PUBLISHED, tone: 'draft' }
   return { label: sentenceWord(app.state_label || app.state), tone: 'draft' }
 }
 
