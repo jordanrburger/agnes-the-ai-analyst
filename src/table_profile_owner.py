@@ -1,9 +1,3 @@
-"""Which registered table a profile computed from a parquet named ``name`` belongs to.
-
-A parquet is named after ``table_registry.name``, which carries no unique
-constraint, so a name is an owner only when exactly one registry row has it.
-"""
-
 from __future__ import annotations
 
 from src.repositories import table_registry_repo

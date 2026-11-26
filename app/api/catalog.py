@@ -431,8 +431,10 @@ def refresh_profile(
     owner_id = profile_owner_ids_by_name().get(table_name)
     if owner_id is None:
         raise HTTPException(status_code=404, detail=f"No single registered table is named '{table_name}'")
-    if owner_id != table_name and not can_access_table(user, owner_id, conn):
-        raise _access_denied(owner_id, user, conn)
+    if owner_id != table_name:
+        if not can_access_table(user, owner_id, conn):
+            raise _access_denied(owner_id, user, conn)
+        _refuse_materialized_bigquery_profile(owner_id, user)
 
     try:
         table_info = TableInfo(name=table_name, table_id=owner_id)

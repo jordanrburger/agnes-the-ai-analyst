@@ -2577,6 +2577,11 @@ def _run_sync(
                         continue
                     owner_id = profile_owner_by_name.get(table_name)
                     if owner_id is None:
+                        print(
+                            f"[SYNC] Profile {table_name}: skipped, no single registered table has this name",
+                            file=_sys.stderr,
+                            flush=True,
+                        )
                         continue
                     try:
                         profile = run_profiler_worker(table_name, owner_id, str(pq_path), timeout_sec=600)
