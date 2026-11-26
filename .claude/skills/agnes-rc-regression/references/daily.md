@@ -204,7 +204,10 @@ says otherwise and re-runs every major or blocker once before the report.
 The lead's corrections go into `$RUN/triage/lead.jsonl`, one object per line
 with `id` and only the fields it changes, as in
 [`findings.md`](findings.md#triage-overrides--runtriageleadjsonl); the last
-line for an id wins. A finding the lead could not reproduce gets its
+line for an id wins. In daily mode the fields are `severity`, `class`, `pr`,
+`repro_count`, `status` and `lead_note`: there is no baseline instance, so
+`baseline_result` and `regression_of` do not apply, and a corrected class goes
+into `class` with the PR that changed the code path in `pr`. A finding the lead could not reproduce gets its
 `repro_count` lowered and a `lead_note` that says why; one that is not a
 defect gets `status` `not-a-bug` (or `duplicate`, `resolved`) and leaves the
 counts. A failed scripted check that reproduces is a finding too: the lead

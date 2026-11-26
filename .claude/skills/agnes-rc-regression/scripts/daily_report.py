@@ -123,6 +123,18 @@ def charter(run: Path, cid: str, overrides: dict[str, dict]) -> dict:
     }
 
 
+def failure_reasons(check: dict) -> list[str]:
+    stated = check.get("reasons") or ([check["reason"]] if check.get("reason") else [])
+    if stated:
+        return stated
+    found = []
+    for field, label in (("page_errors", "page error"), ("http_5xx", "HTTP 5xx"), ("console_errors", "console error")):
+        items = check.get(field) or []
+        if items:
+            found.append(f"{len(items)} {label}(s), first: {items[0]}")
+    return found or ["failed without a recorded reason"]
+
+
 def health(run: Path, slow: float) -> dict:
     path = run / "lead" / "health.log"
     samples = [line.split() for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
@@ -209,8 +221,7 @@ def main() -> None:
             {
                 "check": r["check"],
                 "where": " ".join(str(r[k]) for k in ("persona", "path") if r.get(k)),
-                "reasons": r.get("reasons") or ([r["reason"]] if r.get("reason") else []),
-                "console_errors": len(r.get("console_errors") or []),
+                "reasons": failure_reasons(r),
             }
             for r in checks
             if r.get("result") == "fail"
@@ -249,8 +260,9 @@ def main() -> None:
     for fid in unknown_overrides:
         print(f"warning: triage/lead.jsonl overrides {fid}, which no findings.jsonl has")
     for r in summary["scripted_check_failures"]:
-        detail = "; ".join(r["reasons"]) or f"{r['console_errors']} console error(s)"
-        print("scripted check failed:", " ".join(x for x in (r["check"], r["where"]) if x), "-", detail)
+        print(
+            "scripted check failed:", " ".join(x for x in (r["check"], r["where"]) if x), "-", "; ".join(r["reasons"])
+        )
     print(
         "agent-minutes:",
         summary["agent_minutes"],
