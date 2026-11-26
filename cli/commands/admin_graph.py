@@ -87,7 +87,7 @@ def collection_extract(
     has more requirements: see the multi-process section of
     `docs/DEPLOYMENT.md`.
 
-    Needs a full admin credential: the token a plain `agnes login` issues is
+    Needs a full admin credential: the token a plain `agnes auth login` issues is
     narrowed and is refused. Use a full-surface personal access token, or run
     `agnes init --as-admin --server-url <url>` (add `--force` in a workspace
     that is already set up).

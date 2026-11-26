@@ -1249,7 +1249,7 @@ feeds is refused: use `agnes admin sharepoint facts-extract` for it. The job run
 that lane: the `extraction-worker` service, or a worker with `extraction` in
 `AGNES_WORKER_LANES`. A worker split from the app has more requirements, listed in
 the multi-process section of the deployment guide. The command needs a
-full admin credential: the token a plain `agnes login` issues is refused. Use a
+full admin credential: the token a plain `agnes auth login` issues is refused. Use a
 full-surface personal access token, or run `agnes init --as-admin --server-url <url>`
 (add `--force` in a workspace that is already set up).
 
@@ -1262,7 +1262,7 @@ quote and relationship, and each person still sees only what their collections
 allow.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
-they work on entities whatever collection they came from. The token `agnes login`
+they work on entities whatever collection they came from. The token `agnes auth login`
 creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
 or use a full-surface personal access token.
 
