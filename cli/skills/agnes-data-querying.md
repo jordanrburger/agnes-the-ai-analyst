@@ -40,9 +40,9 @@ its link. Without that card give the package page link from
 `request_access_packages`; with no package at all, say the table is not shared
 with them through any data package they can see and they should ask the people
 who manage the data. For a source refusal (403), or when you ran `agnes query` in
-Bash, follow the note it prints: when the note gives a package page link, call
+Bash, look at what it prints: when it gives a package page link, call
 `package_access_offer` in a web chat, and anywhere else give that link; when it
-says no card is shown because the table is in no data package they can see, do
+gives no package page link, the table is in no data package they can see, so do
 not call the tool and tell them to ask the people who manage the data.
 
 Tables in `agnes catalog` have a `query_mode`:
