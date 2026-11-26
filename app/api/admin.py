@@ -7496,6 +7496,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "endpoint. Read on every call."
                     ),
                 },
+                "background_cpu_percent_max": {
+                    "kind": "int",
+                    "default": 100,
+                    "hint": (
+                        "Ceiling, 1 to 100, for the share of a CPU that background embedding may use while the app "
+                        "container is idle. After each run the share rises by 25 points from the floor above while no "
+                        "task waits for CPU and the container is not throttled, and falls back to the floor as soon as "
+                        "one does. Set it equal to the floor to turn this off. Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",

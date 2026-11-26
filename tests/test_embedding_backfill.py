@@ -95,5 +95,33 @@ def test_the_rest_follows_cpu_seconds_not_wall_time(monkeypatch, threads, percen
 
     monkeypatch.setattr(embeddings, "encode_threads", lambda: threads)
     monkeypatch.setattr(embeddings, "background_cpu_percent", lambda: percent)
+    monkeypatch.setattr(embeddings, "_container_busy", lambda: True)
 
     assert embeddings.background_rest_seconds(40.0) == rest
+
+
+def test_the_pace_rises_while_the_container_is_idle_and_falls_back_when_tasks_wait_for_cpu(monkeypatch, tmp_path):
+    import src.ingest.embeddings as embeddings
+
+    pressure, stat = tmp_path / "cpu.pressure", tmp_path / "cpu.stat"
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_PRESSURE", pressure)
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_STAT", stat)
+    monkeypatch.setattr(embeddings, "_pace", {"percent": 0, "periods": 0, "throttled": 0})
+    monkeypatch.setattr(embeddings, "encode_threads", lambda: 1)
+    monkeypatch.setattr(embeddings, "background_cpu_percent", lambda: 25)
+    monkeypatch.setattr(embeddings, "background_cpu_ceiling", lambda: 75)
+
+    def rest(waiting: float, periods: int, throttled: int) -> float:
+        pressure.write_text(
+            f"some avg10={waiting} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n"
+        )
+        stat.write_text(f"nr_periods {periods}\nnr_throttled {throttled}\n")
+        return round(embeddings.background_rest_seconds(40.0), 1)
+
+    assert [rest(0.0, 100, 0), rest(0.2, 200, 1), rest(0.0, 300, 1), rest(0.0, 400, 1)] == [40.0, 13.3, 13.3, 13.3]
+    assert rest(9.0, 500, 1) == 120.0
+    assert rest(0.0, 600, 1) == 40.0
+    assert rest(0.0, 700, 40) == 120.0
+    pressure.unlink()
+    stat.unlink()
+    assert round(embeddings.background_rest_seconds(40.0), 1) == 120.0
