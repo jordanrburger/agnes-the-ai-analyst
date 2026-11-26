@@ -2697,16 +2697,42 @@ def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
     return sorted(hidden)
 
 
+def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("email")
+    if not isinstance(section, dict):
+        return
+    address = section.get("from_address")
+    if address in (None, ""):
+        return
+    from app.auth._common import MAX_SENDER_ADDRESS_CHARS, valid_sender_address
+
+    if not valid_sender_address(address):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "email.from_address must be one e-mail address such as agnes@example.com, without spaces or "
+                f"line breaks and at most {MAX_SENDER_ADDRESS_CHARS} characters"
+            ),
+        )
+
+
 def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
+    hidden: list[str] = []
     patch = sections.get("corporate_memory_v2")
-    if not isinstance(patch, dict):
-        return []
-    try:
-        _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
-    except HTTPException:
-        patch.pop("auto_audience_hints")
-        return ["corporate_memory_v2.auto_audience_hints"]
-    return []
+    if isinstance(patch, dict):
+        try:
+            _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
+        except HTTPException:
+            patch.pop("auto_audience_hints")
+            hidden.append("corporate_memory_v2.auto_audience_hints")
+    email = sections.get("email")
+    if isinstance(email, dict):
+        try:
+            _validate_email_section({"email": email})
+        except HTTPException:
+            email.pop("from_address")
+            hidden.append("email.from_address")
+    return hidden
 
 
 def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -16355,6 +16381,7 @@ def update_server_config(
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
     _validate_access_requests_section(request.sections)
+    _validate_email_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
