@@ -552,6 +552,15 @@ def test_confluence_service_worker_preserves_index_until_a_complete_inventory_co
         0,
         [],
     )
+    files.set_status(primary, status="rejected")
+    chunks.delete_for_file(primary)
+    reads.clear()
+    recovered = run_due(payload)
+    assert (recovered["failed"], recovered["updated"], recovered["unchanged"]) == (0, 1, 1)
+    assert set(reads) == {"720", landing_id}
+    assert files.get(primary)["processing_status"] == "indexed"
+    assert "Pilot index marker for runbook 720" in " ".join(chunks.list_text_for_file(primary))
+
     for permission_status, page_inventory, detail in (
         (403, inventory, "returned 403"),
         (200, {None: (200, ["591"], "next"), "next": (503, [], None)}, "returned 503"),

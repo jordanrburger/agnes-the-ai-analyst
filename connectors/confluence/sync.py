@@ -66,9 +66,13 @@ def _sync_space(
         if not token:
             raise ConfluenceSourceError("the Confluence service account token has not been stored")
         prefix = service_stable_id_prefix(connection_id, config)
-        stored = corpus_file_sources_repo().stable_ids(collection_id, prefix)
+        source_files = corpus_file_sources_repo()
+        stored = source_files.stable_ids(collection_id, prefix)
         saved = sync_state(config).get("inventory")
-        previous = {stable_id: saved.get(stable_id, "") if isinstance(saved, dict) else "" for stable_id in stored}
+        previous = dict.fromkeys(stored, "")
+        if isinstance(saved, dict) and saved:
+            indexed = source_files.stable_ids(collection_id, prefix, indexed_only=True)
+            previous.update({stable_id: saved.get(stable_id, "") for stable_id in stored & indexed})
         with open_service_source(connection_id, config, token, previous) as source:
             changes = list(source.changes(None))
             _, inventory = source.completed_checkpoint()
@@ -109,6 +113,12 @@ def _sync_space(
                 )
                 result.deleted = removed.deleted
                 result.failed.update(removed.failed)
+        checkpoint = None
+        if not result.failed:
+            indexed = source_files.stable_ids(collection_id, prefix, indexed_only=True)
+            checkpoint = {
+                stable_id: fingerprint for stable_id, fingerprint in inventory.items() if stable_id in indexed
+            }
     error = None
     if result.failed:
         failed_count = len(result.failed)
@@ -128,5 +138,5 @@ def _sync_space(
             "failed_count": len(result.failed),
         },
         error,
-        dict(inventory) if error is None else None,
+        checkpoint,
     )
