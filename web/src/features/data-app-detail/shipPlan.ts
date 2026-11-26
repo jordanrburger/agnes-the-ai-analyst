@@ -22,17 +22,20 @@ export function shipPlan(input: {
   liveSha: string | null | undefined
   headSha: string | null | undefined
   newCommits: ShipCommit[]
+  branch?: string | null
 }): ShipPlan {
-  const { name, liveSha, headSha, newCommits } = input
+  const { name, liveSha, headSha, newCommits, branch } = input
   if (!headSha)
     return {
       title: `Deploy the latest code to ${name}?`,
-      body: `It replaces the version that's live now. ${RESTART}`,
+      body: branch
+        ? `It deploys whatever is on the ${branch} branch now and replaces the version that's live. ${RESTART}`
+        : `It replaces the version that's live now. ${RESTART}`,
       confirmLabel: 'Deploy',
       sha: null,
       commits: [],
     }
-  if (headSha === liveSha || newCommits.length === 0)
+  if (headSha === liveSha)
     return {
       title: `Redeploy ${name}?`,
       body: `It ships ${shortSha(headSha)} again, the version that's live now. ${RESTART}`,
@@ -40,9 +43,12 @@ export function shipPlan(input: {
       sha: headSha,
       commits: [],
     }
+  const since = newCommits.length
+    ? `${pluralize(newCommits.length, 'new commit')} since the live version ${shortSha(liveSha)}`
+    : `in place of the live version ${shortSha(liveSha)}`
   return {
     title: `Deploy the latest code to ${name}?`,
-    body: `It ships ${shortSha(headSha)}, ${pluralize(newCommits.length, 'new commit')} since the live version ${shortSha(liveSha)}. ${RESTART}`,
+    body: `It ships ${shortSha(headSha)}, ${since}. ${RESTART}`,
     confirmLabel: `Deploy ${shortSha(headSha)}`,
     sha: headSha,
     commits: newCommits.slice(0, 3),

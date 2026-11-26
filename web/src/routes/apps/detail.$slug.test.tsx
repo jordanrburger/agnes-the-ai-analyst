@@ -283,7 +283,7 @@ describe('DataAppDetailPage', () => {
     expect(stopped).toBe(false)
   })
 
-  it('deploys exactly the commit the confirmation named', async () => {
+  it('deploys the main commit the confirmation named, not the live one', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
@@ -294,21 +294,22 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
-    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+    const mainSha = '1234567890abcdef'
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, (req) =>
       json({
         base_sha: HOSTED_APP.deployed_sha,
-        head_sha: HOSTED_APP.deployed_sha,
+        head_sha:
+          new URL(req.url).searchParams.get('head') === 'main' ? mainSha : HOSTED_APP.deployed_sha,
         files: [],
         commits: [],
-        undeployed_main: [],
+        undeployed_main: [{ sha: mainSha, message: 'Fix accrual', author_name: 'Dana' }],
         behind: null,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
-    await user.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
-    )
-    await waitFor(() => expect(body).toEqual({ sha: 'abcdef0123456789' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(await within(dialog).findByRole('button', { name: /^Deploy 1234567/ }))
+    await waitFor(() => expect(body).toEqual({ sha: mainSha }))
   })
 
   it('deploys a draft app in dev mode', async () => {

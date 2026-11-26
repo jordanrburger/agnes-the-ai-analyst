@@ -41,6 +41,9 @@ export type DataAppActionTarget = Pick<
   | 'slug'
   | 'state'
   | 'deployed_sha'
+  | 'last_deploy_at'
+  | 'repo_branch'
+  | 'repo_mode'
   | 'trashed_at'
   | 'url'
 >
@@ -298,7 +301,9 @@ export function useDataAppHeaderActions(
           ? 'Redeploy'
           : 'Deploy'
   const neverDeployed = app.state === 'created'
-  const replacesLive = app.is_draft !== true && Boolean(app.deployed_sha)
+  const replacesLive =
+    app.is_draft !== true &&
+    (Boolean(app.deployed_sha) || (app.repo_mode === 'external' && Boolean(app.last_deploy_at)))
   const shipLatest = () =>
     replacesLive ? setConfirmingDeploy(true) : deploy.mutate({ draft: app.is_draft === true })
   const deployButton = (

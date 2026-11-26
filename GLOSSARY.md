@@ -931,6 +931,10 @@ _Avoid_: Branch (except in git commands), dev copy, staging app, Draft Artifact,
 The code a running App was deployed from, named by when it was deployed and its short commit, never by a number. Not an App draft, which is code that has not been published.
 _Avoid_: Version 4, release, production copy
 
+**Redeploy** (an App):
+Deploying an App that already has a Live version again. Agnes first asks, naming what ships: the live commit again when `main` has nothing new, or the newest commit on `main` and the commits since the live one. The deploy ships exactly the commit it named and restarts the App. An App that clones an external Git repository deploys whatever is on its branch. Not Start, which brings back the last version that ran without deploying newer code.
+_Avoid_: Rebuild, restart, reinstall
+
 **Publish (an app draft)**:
 Making an App draft's code the App's live code: Agnes deploys it and removes the draft; a deploy still starting keeps the draft. It waits until the draft has been updated from live. Not publishing an Artifact version or a Working copy, and not the Publish surface.
 _Avoid_: Merge, promote, ship, release
