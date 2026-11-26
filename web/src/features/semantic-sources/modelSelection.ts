@@ -146,7 +146,10 @@ function allMetrics(model: SemanticPreviewModel) {
 }
 
 export function removedObjects(settings: ModelSettings, model: SemanticPreviewModel): Removed {
-  const datasets = new Set(excludedOf(settings, model.name, 'datasets'))
+  const tableNames = new Set((model.datasets ?? []).map((d) => d.name))
+  const datasets = new Set(
+    excludedOf(settings, model.name, 'datasets').filter((name) => tableNames.has(name)),
+  )
   const fieldsOut = new Set(excludedOf(settings, model.name, 'fields'))
   const fields = new Set(
     (model.datasets ?? [])

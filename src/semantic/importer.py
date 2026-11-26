@@ -440,10 +440,12 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     valid_model_ids: list[str] = []
 
     validated = [(text, validate_document(text), _content_hash(text)) for text in documents]
+    identities = list(source.get("document_identities") or [])
     named = [
         (index, name)
         for index, (_text, result, _hash) in enumerate(validated)
-        if result.ok and (name := _model_name(result.parsed)) is not None
+        if result.ok
+        and (name := (identities[index] if index < len(identities) else None) or _model_name(result.parsed)) is not None
     ]
     stored_upstreams = stored_upstream_ids(existing_rows)
     incoming_upstreams = upstream_ids(validated[index][1].parsed for index, _name in named)

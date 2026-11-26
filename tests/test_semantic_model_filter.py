@@ -1,7 +1,10 @@
 import json
+from unittest.mock import patch
 
 import pytest
 import yaml
+
+import src.semantic.document_validation as dv
 
 from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY
 from src.semantic.model_filter import describe_document, model_filter, split_documents
@@ -79,17 +82,49 @@ def test_a_left_out_column_takes_the_metric_that_reads_it(metrics, extensions):
     assert "revenue" in describe_document(text, flt)[0]["removed"]["metrics"]
 
 
-def test_each_model_of_a_multi_model_document_is_chosen_on_its_own():
+def test_each_model_of_a_multi_model_document_is_chosen_on_its_own_and_keeps_its_identity():
     text = _doc(_orders_model("sales"), _orders_model("finance"))
 
-    split = split_documents([text], model_filter({"exclude_models": ["finance"]}))
+    split = split_documents([text], model_filter({"exclude_models": ["sales"]}))
 
-    assert split.skipped == ["finance"]
-    assert [m["name"] for m in yaml.safe_load(split.kept[0])["semantic_model"]] == ["sales"]
+    assert split.skipped == ["sales"]
+    assert [m["name"] for m in yaml.safe_load(split.kept[0])["semantic_model"]] == ["finance"]
+    assert split.identities == ["sales"]
     assert [m["name"] for m in describe_document(text, model_filter(None))] == ["sales", "finance"]
 
 
-def test_a_root_level_model_is_read_and_left_out_by_name():
-    root = yaml.safe_dump({"version": "0.3.0", **_orders_model("powerbi_model")}, sort_keys=False)
+def _root(model):
+    return yaml.safe_dump({"version": "0.3.0.dev0", **model}, sort_keys=False)
 
-    assert [m["name"] for m in describe_document(root, model_filter(None))] == ["powerbi_model"]
+
+@pytest.mark.parametrize("switch_on", [True, False])
+def test_preview_lists_a_root_level_model_only_when_sync_accepts_it(switch_on):
+    with patch.object(dv, "ossie_0_3_enabled", lambda: switch_on):
+        described = describe_document(_root(_orders_model("powerbi_model")), model_filter(None))
+
+    assert [m["name"] for m in described] == (["powerbi_model"] if switch_on else [None])
+
+
+def test_a_0_3_dataset_metric_goes_with_the_bare_column_it_reads():
+    model = _orders_model()
+    model["datasets"][0]["metrics"] = [
+        {"name": "revenue", "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}]}}
+    ]
+    flt = model_filter({"exclude_objects": {"sales": {"fields": ["orders.amount"]}}})
+
+    with patch.object(dv, "ossie_0_3_enabled", lambda: True):
+        split = split_documents([_root(model)], flt)
+
+    assert yaml.safe_load(split.kept[0])["datasets"][0]["metrics"] == []
+
+
+def test_a_term_in_nonportable_extensions_can_be_left_out():
+    model = _orders_model()
+    model["nonportable_extensions"] = [{"vendor_name": "AGNES", "data": {"glossary": [{"term": "Revenue"}]}}]
+    flt = model_filter({"exclude_objects": {"sales": {"glossary": ["Revenue"]}}})
+
+    with patch.object(dv, "ossie_0_3_enabled", lambda: True):
+        assert describe_document(_root(model), model_filter(None))[0]["glossary"] == ["Revenue"]
+        split = split_documents([_root(model)], flt)
+
+    assert yaml.safe_load(split.kept[0])["nonportable_extensions"][0]["data"]["glossary"] == []
