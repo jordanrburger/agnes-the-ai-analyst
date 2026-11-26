@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from src.brain_pages.audience import Audience, proposal_in_brain
+from src.brain_pages.audience import Audience, autopilot, proposal_in_brain
 from src.corporate_memory.scope import MemoryReader
 
 ITEM_ACTIVE = "active"
@@ -70,7 +70,23 @@ def _other_side(proposal: Mapping[str, Any], people: People) -> dict | None:
         return None
     author = statement_author(dict(proposal))
     name = str(people.get(author).get("name") or "").strip() if author else ""
+    if not name and autopilot():
+        name = _names(_proposal_people(proposal), people)
     return {"statement": statement, "who": name or None}
+
+
+def _proposal_people(proposal: Mapping[str, Any]) -> list[str]:
+    from src.company_decisions.open_items import _proposal_authors
+
+    return sorted(_proposal_authors(proposal))
+
+
+def _names(user_ids: list[str], people: People) -> str:
+    from src.service_accounts import is_person
+
+    rows = [people.get(u) for u in user_ids]
+    names = [str(r.get("name") or "").strip() for r in rows if r and is_person(r)]
+    return " and ".join([n for n in dict.fromkeys(names) if n][:2])
 
 
 def conflicts_for(
@@ -105,3 +121,17 @@ def conflicts_for(
             if side is not None and side not in found[item_id]:
                 found[item_id].append(side)
     return found
+
+
+def with_own_views(items: list[dict], people: People) -> list[dict]:
+    from src.repositories import memory_items_repo
+
+    disputed = [str(i["id"]) for i in items if i.get("conflicts")]
+    if not disputed:
+        return items
+    teachers = memory_items_repo().teachers(disputed, reader=org_reader())
+    out = []
+    for item in items:
+        names = _names(sorted(teachers.get(str(item["id"]), frozenset())), people)
+        out.append({**item, "who": names} if names and item.get("conflicts") else item)
+    return out

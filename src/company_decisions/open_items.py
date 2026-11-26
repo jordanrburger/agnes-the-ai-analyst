@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from datetime import datetime
 from typing import Any
@@ -19,6 +19,7 @@ MATCH_LEXICAL = "lexical"
 SAME_TOPIC_EMBEDDING = 0.62
 SAME_TOPIC_LEXICAL = 0.3
 STATEMENT_MAX = 600
+AUTOPILOT = "brain_autopilot"
 
 _DEFINING = (
     r"(?:compute|computes|computed|calculate|calculates|calculated|count|counts|counted|define|defines|defined|"
@@ -53,10 +54,16 @@ class OpenItem:
     waits_for_review: bool = False
     domain_ids: tuple[str, ...] = ()
     expected_statement: str | None = None
+    sides: tuple[tuple[str, frozenset[str]], ...] = ()
+    owner_ids: frozenset[str] = field(default_factory=frozenset)
 
     @property
     def public_id(self) -> str:
         return public_id(self.key)
+
+    @property
+    def parties(self) -> frozenset[str]:
+        return self.owner_ids.union(*(people for _, people in self.sides))
 
 
 @dataclass(frozen=True)
@@ -65,6 +72,13 @@ class Definition:
     text: str
     source: str
     variants: frozenset[str]
+    metric_id: str | None = None
+
+
+def autopilot() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(AUTOPILOT))
 
 
 def public_id(key: str) -> str:
@@ -166,7 +180,13 @@ def load_definitions(user: Mapping[str, Any] | None = None) -> list[Definition]:
         variants = {_fold(v) for v in (row.get("name"), row.get("display_name"), *(row.get("synonyms") or [])) if v}
         key = _fold(name)
         if key not in found:
-            found[key] = Definition(name, text, f"Metric: {row.get('name') or name}", frozenset(variants))
+            found[key] = Definition(
+                name,
+                text,
+                f"Metric: {row.get('name') or name}",
+                frozenset(variants),
+                str(row["id"]) if row.get("id") else None,
+            )
     return list(found.values())
 
 
@@ -208,6 +228,7 @@ def _clash_items(
                     item_ids=(str(item["id"]),),
                     author_ids=teachers.get(str(item["id"]), frozenset()),
                     domain_ids=_domains(item.get("domain_ids")),
+                    sides=(("A", frozenset()), ("B", teachers.get(str(item["id"]), frozenset()))),
                 )
             )
             break
@@ -275,6 +296,7 @@ def _conflicts(
         readings.append(Reading("B", newer, "A newer statement"))
         text = f"{subject}. {newer}"
         terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
+        current_people = frozenset().union(*(teachers.get(str(i["id"]), frozenset()) for i in current))
         out.append(
             OpenItem(
                 key=f"conflict:{proposal['id']}:{_digest(newer)}",
@@ -291,6 +313,7 @@ def _conflicts(
                 ),
                 domain_ids=_domains(payload.get("domain_ids")),
                 expected_statement=newer,
+                sides=(("A", current_people), ("B", _proposal_authors(proposal))),
             )
         )
     return out
@@ -332,6 +355,7 @@ def _held_for_definitions(proposals: Sequence[Mapping[str, Any]], definitions: S
                 waits_for_review=True,
                 domain_ids=_domains(payload.get("domain_ids")),
                 expected_statement=statement,
+                sides=(("A", frozenset()), ("B", _proposal_authors(proposal))),
             )
         )
     return out
@@ -391,9 +415,14 @@ def _open_memory_proposals() -> list[dict[str, Any]]:
     return out
 
 
+def _company_proposal(proposal: Mapping[str, Any]) -> bool:
+    payload = proposal.get("payload") or {}
+    return payload.get("admin_only") is not True and (proposal.get("scope") or payload.get("scope") or "all") == "all"
+
+
 def _reaches_proposal(proposal: Mapping[str, Any], user_id: str, domain_ids: frozenset[str] | None) -> bool:
     payload = proposal.get("payload") or {}
-    if payload.get("admin_only") is True or (proposal.get("scope") or payload.get("scope") or "all") != "all":
+    if not _company_proposal(proposal):
         return False
     domains = [str(d) for d in payload.get("domain_ids") or []]
     if domain_ids is not None and domains and not set(domains) & domain_ids:
@@ -407,41 +436,118 @@ def _screened(item: OpenItem, people: Any) -> bool:
     return blocked_by([item.subject, *(r.statement for r in item.readings)], people) is None
 
 
-def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> list[OpenItem]:
-    from src.corporate_memory.delivery import audience_for, select_items
-    from src.corporate_memory.question_screen import load_people
+def _is_conflict_proposal(proposal: Mapping[str, Any]) -> bool:
+    return (
+        bool((proposal.get("payload") or {}).get("conflict_item_ids")) or proposal.get("action") == "resolve_conflict"
+    )
+
+
+def metric_owner_ids(terms: Iterable[str], definitions: Sequence[Definition]) -> frozenset[str]:
+    from src.semantic.metric_owner_routes import live_owners
+
+    wanted = {_fold(t) for t in terms}
+    metrics = {d.metric_id for d in definitions if d.metric_id and (d.variants & wanted or _fold(d.term) in wanted)}
+    if not metrics:
+        return frozenset()
+    owners = live_owners()
+    return frozenset(owners[m] for m in metrics if m in owners)
+
+
+def _persons(user_ids: Iterable[str], known: dict[str, bool]) -> frozenset[str]:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    for user_id in user_ids:
+        if user_id not in known:
+            row = users_repo().get_by_id(user_id)
+            known[user_id] = bool(row) and is_person(row) and row.get("active", True) is not False
+    return frozenset(u for u in user_ids if known[u])
+
+
+def _with_owners(found: Sequence[OpenItem], definitions: Sequence[Definition]) -> list[OpenItem]:
+    known: dict[str, bool] = {}
+    return [
+        replace(
+            item,
+            owner_ids=metric_owner_ids(item.terms, definitions),
+            sides=tuple((label, _persons(people, known)) for label, people in item.sides),
+        )
+        for item in found
+    ]
+
+
+def _found(
+    visible: Sequence[Mapping[str, Any]],
+    proposals: Sequence[Mapping[str, Any]],
+    definitions: Sequence[Definition],
+    *,
+    unconfirmed: bool,
+) -> list[OpenItem]:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_items_repo
 
-    user_id = str(user["id"])
-    audience = audience_for(dict(user))
-    visible = [i for i in select_items(audience) if _organisation_wide(i)]
     items_by_id = {str(i["id"]): i for i in visible}
-    definitions = load_definitions(user)
     support = memory_items_repo().support_counts(list(items_by_id), reader=MemoryReader.organisation())
     teachers = memory_items_repo().teachers(list(items_by_id), reader=MemoryReader.organisation())
-    proposals = [p for p in _open_memory_proposals() if _reaches_proposal(p, user_id, audience.domain_ids)]
-    conflict_proposals = [
-        p
-        for p in proposals
-        if (p.get("payload") or {}).get("conflict_item_ids") or p.get("action") == "resolve_conflict"
-    ]
-    found = _conflicts(conflict_proposals, items_by_id, definitions, teachers)
+    found = _conflicts([p for p in proposals if _is_conflict_proposal(p)], items_by_id, definitions, teachers)
     disputed = {i for item in found for i in item.item_ids}
     calm = [i for i in visible if str(i["id"]) not in disputed]
     found += _clash_items(calm, definitions, support, teachers)
     clashed = {i for item in found for i in item.item_ids}
-    found += _unconfirmed_items([i for i in calm if str(i["id"]) not in clashed], definitions, teachers)
+    if unconfirmed:
+        found += _unconfirmed_items([i for i in calm if str(i["id"]) not in clashed], definitions, teachers)
     held = _held_for_definitions(proposals, definitions)
     found += held
-    if approval_policy() != "auto":
+    if unconfirmed and approval_policy() != "auto":
         held_ids = {i.proposal_id for i in held}
         found += _waiting_reviews([p for p in proposals if str(p["id"]) not in held_ids], definitions)
+    return found
+
+
+def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = (), parties_only: bool = True) -> list[OpenItem]:
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.corporate_memory.question_screen import load_people
+
+    user_id = str(user["id"])
+    audience = audience_for(dict(user))
+    visible = [i for i in select_items(audience) if _organisation_wide(i)]
+    definitions = load_definitions(user)
     done = set(settled_keys)
     people = load_people()
+    if autopilot():
+        proposals = [p for p in _open_memory_proposals() if _company_proposal(p)]
+        found = _with_owners(_found(visible, proposals, definitions, unconfirmed=False), definitions)
+        return [
+            item
+            for item in found
+            if item.key not in done and (user_id in item.parties or not parties_only) and _screened(item, people)
+        ]
+    proposals = [p for p in _open_memory_proposals() if _reaches_proposal(p, user_id, audience.domain_ids)]
+    found = _found(visible, proposals, definitions, unconfirmed=True)
     return [
         item for item in found if item.key not in done and user_id not in item.author_ids and _screened(item, people)
     ]
+
+
+def conflict_for_proposal(proposal_id: str) -> OpenItem | None:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+
+    reader = MemoryReader.organisation()
+    proposal = improvement_proposals_repo().get(proposal_id, reader=reader)
+    if proposal is None or not _company_proposal(proposal) or not _is_conflict_proposal(proposal):
+        return None
+    payload = proposal.get("payload") or {}
+    targets = [str(i) for i in payload.get("conflict_item_ids") or [] if i]
+    if proposal.get("target_id"):
+        targets.append(str(proposal["target_id"]))
+    items = memory_items_repo()
+    rows = [items.get(i, reader=reader) for i in dict.fromkeys(targets)]
+    visible = [dict(r) for r in rows if r and r.get("status") == "active" and _organisation_wide(r)]
+    definitions = load_definitions(None)
+    teachers = items.teachers([str(i["id"]) for i in visible], reader=reader)
+    found = _conflicts([dict(proposal)], {str(i["id"]): i for i in visible}, definitions, teachers)
+    return _with_owners(found, definitions)[0] if found else None
 
 
 def match(

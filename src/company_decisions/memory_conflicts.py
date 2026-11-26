@@ -60,6 +60,12 @@ def _context(count: int) -> str:
     )
 
 
+def autopilot() -> bool:
+    from src.company_decisions.open_items import autopilot as on
+
+    return on()
+
+
 def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     from src.corporate_memory.conflict_owner import (
         contradicted_item_ids,
@@ -88,7 +94,7 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
         "question_key": question_key_for(proposal["id"]),
         "context": _context(len(items)),
         "readings": _readings(proposal, items),
-        "domain_id": request_domain(domain_sets),
+        "domain_id": None if autopilot() else request_domain(domain_sets),
         "origin": ORIGIN_MEMORY_CONFLICT,
         "origin_ref": proposal["id"],
         "requested_by": None,
@@ -142,6 +148,10 @@ def file_for_proposal(proposal_id: str) -> dict[str, Any] | None:
             filed, created, _voted = requests.file_open_within(conn, row)
         if created:
             request_notify.routed(filed, owners_for(filed["domain_id"]).user_ids, None)
+            if autopilot():
+                from src.brain_pages.sync import request_sync
+
+                request_sync()
         return filed
     except Exception:
         logger.exception("decision request for memory conflict %s could not be filed", proposal_id)

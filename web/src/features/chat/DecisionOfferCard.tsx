@@ -31,6 +31,8 @@ export const DECISION_OFFER_COPY = {
     'You decide questions like this, so your answer becomes the company answer for everyone.',
   goesToDeciders:
     'Your answer goes to the people who decide this. Agnes tells you what they decide.',
+  countsAsVote:
+    "Your answer counts as a vote. It is settled when both sides pick the same version, or when an admin or the metric's owner decides.",
   curatorAnswer: 'You look after this knowledge, so your answer counts.',
   approvesProposal:
     'You look after this knowledge, so your answer approves or rejects what a colleague taught Agnes.',
@@ -53,6 +55,7 @@ export const DECISION_OFFER_COPY = {
   answered:
     'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
   answeredFact: 'Thanks. Your answer went to the people who look after this knowledge.',
+  answeredVote: 'Thanks. It is settled once the other side picks the same version.',
   disagreed:
     'Thanks. This was settled differently before, so Agnes asks the people who decide it to look again.',
   notSureDone: 'Thanks. Agnes leaves this one for someone else.',
@@ -107,7 +110,10 @@ const settledText = (
       if (!fact) return DECISION_OFFER_COPY.settled
       return reading === 'no' ? DECISION_OFFER_COPY.retired : DECISION_OFFER_COPY.confirmed
     case 'answered':
-      return fact ? DECISION_OFFER_COPY.answeredFact : DECISION_OFFER_COPY.answered
+      if (fact) return DECISION_OFFER_COPY.answeredFact
+      return offer.settles_by_agreement
+        ? DECISION_OFFER_COPY.answeredVote
+        : DECISION_OFFER_COPY.answered
     case 'disagreed':
       return DECISION_OFFER_COPY.disagreed
     case 'not_sure':
@@ -131,10 +137,12 @@ const failureCode = (error: unknown): string =>
     : ''
 
 const footnote = (offer: DecisionOffer) => {
-  if (offer.kind !== 'not_confirmed')
-    return offer.binding
-      ? DECISION_OFFER_COPY.appliesToEveryone
+  if (offer.kind !== 'not_confirmed') {
+    if (offer.binding) return DECISION_OFFER_COPY.appliesToEveryone
+    return offer.settles_by_agreement
+      ? DECISION_OFFER_COPY.countsAsVote
       : DECISION_OFFER_COPY.goesToDeciders
+  }
   if (!offer.binding) return DECISION_OFFER_COPY.goesToCurators
   return offer.waits_for_review
     ? DECISION_OFFER_COPY.approvesProposal

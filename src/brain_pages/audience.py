@@ -83,7 +83,15 @@ def _scope_group(scope: Any) -> str | None:
     return text.removeprefix(GROUP_PREFIX) if text.startswith(GROUP_PREFIX) else ""
 
 
+def autopilot() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_autopilot"))
+
+
 def brains_for(scope: Any, domain_ids: Any, sharing: DomainSharing) -> list[Audience]:
+    if autopilot():
+        return [COMPANY] if str(scope or AUDIENCE_ALL) == AUDIENCE_ALL else []
     shared = sharing.describe(audience=scope, domain_ids=domain_ids)
     if shared.narrowed_by:
         return []
@@ -100,7 +108,7 @@ def brains_for(scope: Any, domain_ids: Any, sharing: DomainSharing) -> list[Audi
 
 def brains_of(item: Mapping[str, Any], sharing: DomainSharing, *, unchecked: set[str] | None = None) -> list[Audience]:
     found = brains_for(item["scope"], item["domain_ids"], sharing)
-    if not found:
+    if not found or (item.get("private_source_at") is not None and autopilot()):
         return []
     state = _files_state("item", item, lambda: _item_files(item))
     if state is None and unchecked is not None:

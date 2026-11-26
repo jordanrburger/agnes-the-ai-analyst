@@ -37352,6 +37352,7 @@ export interface components {
             question: string;
             reading?: string | null;
             readings?: components["schemas"]["ReadingOut"][];
+            settles_by_agreement: boolean;
             subject: string;
             turn_id?: string | null;
             waits_for_review: boolean;

@@ -1922,6 +1922,40 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   median_hours_to_settled}`, null while the switch is off;
   `agnes admin memory pipeline` prints a "decision cards" line.
 
+### Decision cards under Brain autopilot
+
+With `brain_autopilot` on, decision cards are on without `memory_decision_offers`
+(still needing `corporate_memory_v2` and `company_decisions`), and they become the
+way people settle conflicts. Code: `open_items.collect` and `offers.py`, both
+reading the switch on every call.
+
+- **No "not confirmed" kind.** Nothing waits for a check or a reviewer, so
+  unverified items and waiting proposals are never cards. "Two answers" and
+  "a rule against a definition" stay.
+- **Who gets the card: the people behind both sides.** A card goes to the
+  parties of the item and to no one else: the people behind each side (for two
+  answers, the teachers of the contradicted items on side A and the proposal's
+  author and evidence people on side B; for a rule against a definition, the
+  item's or proposal's people on side B) and the owner of every metric the item
+  names (`metric_owner_ids`, from `metric_owners`). Domains play no part: the
+  domain filter on proposals is skipped and requests carry no domain, so they
+  route to the admins. A party gets the card under their next finished answer
+  even when the conversation is on another subject (`match = party`); the
+  weekly limit and "Don't ask me about this" still hold. A colleague asked
+  through Ask someone can still answer: their answer is a vote.
+- **Binding.** An admin's or a named metric owner's answer settles the item.
+  Any other answer is a vote, and it settles the item when both sides agree:
+  every side with people has at least one of them answering, and every party
+  who answered picked the same reading (`agreed_reading`). A side with no
+  people (a glossary definition, an item whose teachers are unknown) is
+  satisfied only when the chosen reading is its own, so the other side has to
+  concede. The decision's rationale names who agreed.
+- **On settle.** A company decision is recorded; the conflict proposal is
+  approved (the newer statement wins) or rejected (memory wins) with full
+  authority, which closes its memory-conflict request; every losing item is
+  retired at once, not queued as a retire proposal; and a Brain pages sync is
+  queued so the page drops the disagreement.
+
 ## Re-checks and staleness (M6)
 
 A memory item's adopted checks are run again, so an item that stopped being
@@ -2345,6 +2379,36 @@ beside a sentence that opens a card with the memory behind it.
   that serves a version: versions, content and page reads, source notes, embed codes and
   the reader host. Code: `src/brain_pages/access.py`.
 - Excerpts from sessions marked sensitive or private never reach a page.
+
+### Under Brain autopilot
+
+With `brain_autopilot` on, read on every call:
+
+- **One Brain Space for the whole company.** `brains_for` puts every active
+  item with scope `all` in Company, whatever its domains and their grants; an
+  item with a group, person or agent scope, or from a restricted source
+  (`private_source_at`, SharePoint readability), stays off pages. Domain Brains
+  get no new items, so their pages are trashed on the next sync. Domains stay
+  stored and only steer the grouping (the assignment still names an area after
+  the items' memory domain where one fits); turning the switch off brings the
+  domain Brains back.
+- **A conflict on a page.** A disputed item's own view is attributed to the
+  people who taught it (`load.with_own_views`), so the sentence reads "Petr says
+  …; Jana says …". The page record keeps the disputed item ids (`disputed`).
+  After each sync publishes, `conflicts.py` posts one comment per open conflict
+  proposal, as Agnes Brain, on the first body sentence of a Company page whose
+  current version shows that item as disputed. The comment @mentions the card's
+  parties who may read the thread (up to 20), lists each side's statement with
+  the names behind it and links the decision card (`/settle/item/<id>`). The
+  thread is kept in `brain_conflict_comments` (one row per proposal). Agnes's
+  own comment is not a page signal.
+- **When it settles.** Once the proposal is no longer open and the page's
+  current version no longer marks the item as disputed (or after 24 hours),
+  Agnes replies in the thread with the statement that now stands ("Settled: …
+  The page now says so.") and marks the thread addressed. Settling a card
+  queues the sync, so this happens within one run. The sync result counts
+  `conflict_comments_posted`, `conflict_comments_replied` and
+  `conflict_comments_waiting`.
 
 ### How a page is written
 

@@ -225,7 +225,8 @@ def fallback_sentence(item: dict) -> str:
     ]
     if not views or not statement:
         return statement
-    parts = [f"Some say {_bare(statement)}"]
+    own = clean(item.get("who"))
+    parts = [f"{own} says {_bare(statement)}" if own else f"Some say {_bare(statement)}"]
     parts += [f"{who} says {text}" if who else f"others say {text}" for who, text in views]
     return "; ".join(parts) + "."
 

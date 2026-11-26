@@ -16,6 +16,7 @@ from src.models.brain_pages import (
     BrainAuditRun,
     BrainCommentLink,
     BrainCommentLinkItem,
+    BrainConflictComment,
     BrainPageAudit,
     BrainPageState,
     BrainRestructure,
@@ -29,6 +30,7 @@ _restructures = cast(sa.Table, BrainRestructure.__table__)
 _links = cast(sa.Table, BrainCommentLink.__table__)
 _states = cast(sa.Table, BrainPageState.__table__)
 _link_items = cast(sa.Table, BrainCommentLinkItem.__table__)
+_conflict_comments = cast(sa.Table, BrainConflictComment.__table__)
 _audit_runs = cast(sa.Table, BrainAuditRun.__table__)
 _page_audits = cast(sa.Table, BrainPageAudit.__table__)
 _artifacts = cast(sa.Table, Artifact.__table__)
@@ -595,9 +597,43 @@ class BrainPagesPgRepository:
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).rowcount or 0)
 
+    def conflict_comment(self, proposal_id: str) -> dict[str, Any] | None:
+        query = sa.select(_conflict_comments).where(_conflict_comments.c.proposal_id == proposal_id)
+        with self._engine.connect() as conn:
+            row = conn.execute(query).mappings().first()
+        return dict(row) if row else None
+
+    def open_conflict_comments(self) -> list[dict[str, Any]]:
+        query = (
+            sa.select(_conflict_comments)
+            .where(_conflict_comments.c.state == "open")
+            .order_by(_conflict_comments.c.created_at, _conflict_comments.c.proposal_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(query).mappings().all()]
+
+    def add_conflict_comment(self, *, proposal_id: str, thread_id: str, artifact_id: str, item_id: str) -> bool:
+        stmt = (
+            pg_insert(_conflict_comments)
+            .values(proposal_id=proposal_id, thread_id=thread_id, artifact_id=artifact_id, item_id=item_id)
+            .on_conflict_do_nothing(index_elements=["proposal_id"])
+        )
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def mark_conflict_comment_replied(self, proposal_id: str) -> None:
+        stmt = (
+            sa.update(_conflict_comments)
+            .where(_conflict_comments.c.proposal_id == proposal_id)
+            .values(state="replied", replied_at=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
     def forget_all(self) -> dict[str, int]:
         tables = [
             _page_audits,
+            _conflict_comments,
             _link_items,
             _links,
             _states,

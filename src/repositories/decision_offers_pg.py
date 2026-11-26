@@ -109,6 +109,16 @@ class DecisionOffersPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def answered_for_item(self, item_key: str) -> list[dict[str, Any]]:
+        t = self._table
+        stmt = (
+            sa.select(t.c.user_id, t.c.reading)
+            .where(t.c.item_key == item_key, t.c.outcome == "answered")
+            .order_by(t.c.outcome_at)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_asks(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
         stmt = (
