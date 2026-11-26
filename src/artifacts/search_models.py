@@ -396,8 +396,7 @@ class EmbeddingsConfig:
 
     @property
     def fingerprint(self) -> str:
-        where = normalized_url(self.url) if self.url else BUILTIN
-        return "|".join((self.model, str(self.dimensions), where, self.revision))
+        return "|".join((self.model, str(self.dimensions), self.revision))
 
 
 def normalized_url(url: str) -> str:

@@ -53,7 +53,7 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
     ...(from ? { from } : {}),
     ...(q ? { q } : {}),
     ...(source ? { source } : {}),
-    ...(add !== undefined ? { add } : {}),
+    add,
   }
 }
 
@@ -72,6 +72,7 @@ function AdminDataSourcesRoute() {
   const overview = useQuery({
     queryKey: ['admin-data-sources'],
     queryFn: client.overview,
+    refetchOnMount: 'always',
     refetchInterval: (q) =>
       q.state.data?.sources.some((s) => s.file_source?.crawl_status === 'running') ? 15000 : false,
   })
@@ -202,6 +203,7 @@ function AdminDataSourcesRoute() {
           uploadsShared={overview.data?.admin_uploads_shared ?? false}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
+          sharePoint={overview.data?.sharepoint_available === true}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}
           claudeEnterprise={claudeEnterprise}
           onGoogleDrive={() => setSearch({ add: undefined, drive: 'new' })}

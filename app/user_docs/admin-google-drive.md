@@ -6,9 +6,10 @@ order: 57
 audience: admin
 ---
 
-This page takes an admin from nothing to a Collection that mirrors the Google
-Docs in one Google Drive folder, so people and agents can search them like any
-other document in {{ brand }}.
+Use a service account to sync the Google Docs in one Google Drive folder into
+a Collection. Collection permissions decide who can read and search the synced
+documents in {{ brand }}. For a connection that checks what each reader can open
+in Google Drive, see [Making files available](/documentation/files-and-access).
 
 ## What is synced
 
@@ -33,10 +34,11 @@ other document in {{ brand }}.
 2. **Share the folder.** In Google Drive, share the folder with the service
    account's `client_email` (an address ending in `iam.gserviceaccount.com`) as
    a **Viewer**. A Shared Drive folder works the same way.
-3. **Add the connection.** In **Admin > Sources**, choose **Add source**, then
-   **Google Drive**. The server needs the Postgres app-state backend; without it the
-   option is not offered, and adding the connection from the command line
-   answers with a message naming what is missing.
+3. **Add the connection.** On [Data sources](/admin/data-sources), choose
+   **Add source**, select **Google Drive** and continue. If **Connection method**
+   appears, choose **Use a service account**. The service-account connection
+   requires the Postgres app-state backend. If that backend is unavailable, the
+   command line reports what is missing.
 
    - **Connect:** name the connection, paste the folder's link from the browser
      address bar (or its id), choose whether sub-folders are read, and paste the

@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0660_ontology_draft_questions"
-down_revision = "0659_sharepoint_reader_binding"
+revision = "0661_ontology_draft_questions"
+down_revision = "0660_search_fp_no_endpoint"
 branch_labels = None
 depends_on = None
 

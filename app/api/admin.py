@@ -7539,7 +7539,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
                     ),
                 },
                 "model": {
@@ -27140,6 +27140,7 @@ class DataSourcesOverview(BaseModel):
     admin_uploads_shared: bool = False
     available_document_source_types: list[str] = Field(default_factory=list)
     google_drive_available: bool = False
+    sharepoint_available: bool = False
     sources: list[DataSourceCard]
 
 
@@ -27304,6 +27305,7 @@ def get_data_sources_overview(
         admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         available_document_source_types=available_document_source_types() if postgres else [],
         google_drive_available=postgres and google_drive_dependencies()[0],
+        sharepoint_available=bool(switch_value("sharepoint")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

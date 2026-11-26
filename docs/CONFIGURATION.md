@@ -516,7 +516,7 @@ arrays and each app process ranks them in memory, up to
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
-| Vector length of an endpoint (the built-in model always has 384); changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Vector length of an endpoint (the built-in model always has 384); changing it, the model or the revision re-indexes every artifact; changing only the endpoint address, or moving between an endpoint and the built-in model that has the same model name, vector length and revision, keeps the stored vectors | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
 | Re-ranking model built into the image, on the CPU, used when the address and model below are empty (`none` or `minilm-multilingual`; about 0.75 s for 10 passages of 400 characters on 4 cores, so raise `search.deadline_ms` above 3000); an endpoint is faster and more accurate | `search.reranker.builtin_model` | `none` |
