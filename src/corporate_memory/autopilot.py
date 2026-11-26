@@ -24,6 +24,7 @@ REJECTED = "rejected"
 SWEEP_LIMIT = 20
 MAX_SWEEP_LIMIT = 200
 JUDGE_TIMEOUT_SECONDS = 60.0
+TRIMMED_NOTE = "Kept only what the person said."
 
 
 def autopilot_on() -> bool:
@@ -78,6 +79,7 @@ class Settled:
     reason: str = ""
     item_id: str | None = None
     seconds: float = 0.0
+    trimmed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -86,6 +88,7 @@ class Settled:
             "reason": self.reason,
             "item_id": self.item_id,
             "seconds": round(self.seconds, 2),
+            "trimmed": self.trimmed,
         }
 
 
@@ -181,16 +184,24 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     payload = proposal.get("payload") or {}
     query = f"{payload.get('title') or proposal.get('subject')}. {payload.get('statement') or ''}"
     neighbours = [c for c in judging.nearest(query) if c.id != proposal.get("target_id")]
+    target = _target(proposal)
+    terms = defined_terms_named(payload.get("entities") or [], judging.terms())
     verdict = judge(
         judging.model(),
         proposal,
-        target=_target(proposal),
+        target=target,
         neighbours=neighbours,
-        defined_terms=defined_terms_named(payload.get("entities") or [], judging.terms()),
+        defined_terms=terms,
         timeout_s=JUDGE_TIMEOUT_SECONDS,
     )
     if verdict is None:
         return done("error", "the model gave no usable answer; the next sweep retries")
+    statement = str(payload.get("statement") or "")
+    edits = None
+    if verdict.beyond_words:
+        retried = _judge_trimmed(judging, proposal, target, neighbours, terms)
+        if retried is not None:
+            verdict, edits = retried
     try:
         result = decide(
             proposal_id,
@@ -198,18 +209,45 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
             actor_id=AUTOPILOT_ACTOR,
             note=verdict.reason,
             policy_decision="auto",
-            expected_statement=str(payload.get("statement") or "") if verdict.approve else None,
+            edits=edits,
+            expected_statement=statement if verdict.approve else None,
         )
     except ReviewError as exc:
         logger.info("brain autopilot: proposal %s not settled: %s", proposal_id, exc.code)
         return done("skipped", exc.code)
     item = result.get("item") or {}
     settled = done(APPROVED if verdict.approve else REJECTED, verdict.reason, item.get("id"))
+    settled.trimmed = edits is not None
     _audit(settled, proposal)
     logger.info(
         "brain autopilot: proposal %s %s in %.1fs: %s", proposal_id, settled.outcome, settled.seconds, verdict.reason
     )
     return settled
+
+
+def _judge_trimmed(
+    judging: Judging, proposal: dict[str, Any], target: dict[str, Any] | None, neighbours: list, terms: list[str]
+) -> tuple[Any, dict[str, str] | None] | None:
+    from src.corporate_memory.ai_judge import Verdict, judge, trim
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    payload = proposal.get("payload") or {}
+    trimmed = trim(judging.model(), proposal, target=target, timeout_s=JUDGE_TIMEOUT_SECONDS)
+    if not trimmed or normalise_statement(trimmed) == normalise_statement(str(payload.get("statement") or "")):
+        return None
+    second = judge(
+        judging.model(),
+        {**proposal, "payload": {**payload, "statement": trimmed}},
+        target=target,
+        neighbours=neighbours,
+        defined_terms=terms,
+        timeout_s=JUDGE_TIMEOUT_SECONDS,
+    )
+    if second is None:
+        return None
+    if not second.approve:
+        return second, None
+    return Verdict(True, f"{TRIMMED_NOTE} {second.reason}".strip()), {"statement": trimmed}
 
 
 def settle_quietly(proposal_id: str, judging: Judging | None = None) -> Settled | None:
@@ -230,11 +268,52 @@ def open_memory_proposal_ids() -> list[str]:
     ]
 
 
+def rejudge_rejected(*, limit: int = SWEEP_LIMIT, extractor=None) -> dict[str, Any]:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
+
+    if not autopilot_on():
+        return {"status": "skipped", "reason": "brain_autopilot off"}
+    proposals = improvement_proposals_repo()
+    ids = proposals.rejected_by(AUTOPILOT_ACTOR, target_kind=TARGET_KIND_MEMORY, reader=MemoryReader.organisation())
+    judging = Judging(extractor=extractor)
+    for proposal_id in ids[:limit]:
+        if proposals.reopen_rejected(proposal_id, decided_by=AUTOPILOT_ACTOR):
+            _audit_reopened(proposal_id)
+            settle_quietly(proposal_id, judging)
+    return _summary(judging, opened=len(ids), remaining=max(0, len(ids) - limit))
+
+
+def _audit_reopened(proposal_id: str) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={"decision": "reopen", "decided_as": "autopilot"},
+        result="success",
+        client_kind="system",
+    )
+
+
+def _summary(judging: Judging, *, opened: int, remaining: int) -> dict[str, Any]:
+    counts = {APPROVED: 0, REJECTED: 0, "held": 0, "skipped": 0, "error": 0}
+    for result in judging.results:
+        counts[result.outcome] = counts.get(result.outcome, 0) + 1
+    return {
+        "status": "ok",
+        "open": opened,
+        "remaining": remaining,
+        **counts,
+        "results": [r.to_dict() for r in judging.results],
+    }
+
+
 def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=None) -> dict[str, Any]:
     if not autopilot_on():
         return {"status": "skipped", "reason": "brain_autopilot off"}
     judging = Judging(extractor=extractor)
-    counts = {APPROVED: 0, REJECTED: 0, "held": 0, "skipped": 0, "error": 0}
     judged = 0
     remaining = 0
     ids = open_memory_proposal_ids()
@@ -243,17 +322,9 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
             remaining = len(ids) - position
             break
         result = settle_quietly(proposal_id, judging)
-        outcome = result.outcome if result is not None else "error"
-        counts[outcome] = counts.get(outcome, 0) + 1
-        if outcome in (APPROVED, REJECTED, "error"):
+        if result is None or result.outcome in (APPROVED, REJECTED, "error"):
             judged += 1
-    return {
-        "status": "ok",
-        "open": len(ids),
-        "remaining": remaining,
-        **counts,
-        "results": [r.to_dict() for r in judging.results],
-    }
+    return _summary(judging, opened=len(ids), remaining=remaining)
 
 
 def improve_at_once(source: str, thread_id: str, status: Any) -> bool:

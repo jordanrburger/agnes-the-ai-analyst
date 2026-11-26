@@ -13329,10 +13329,12 @@ model call each: an approved one is stored with `decided_by`
 `agnes-autopilot` (shown as Agnes), a rejected one closes as `rejected` with the
 reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
-conflict also gets its decision request). The answer counts `approved`,
+conflict also gets its decision request). With `"rejected": true` it instead
+reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
 `rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
-(`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`). CLI:
+(`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
+Agnes stored a statement shortened to the person's own words). CLI:
 `agnes admin memory autopilot run`, which repeats the call until nothing is
 left. Audited as `memory.autopilot_run`.
 

@@ -1496,6 +1496,43 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def rejected_by(self, decided_by: str, *, target_kind: str, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.status == STATUS_REJECTED,
+                proposals.c.decided_by == decided_by,
+                proposals.c.target_kind == target_kind,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [str(row.id) for row in conn.execute(stmt)]
+
+    def reopen_rejected(self, proposal_id: str, *, decided_by: str) -> bool:
+        proposals = self._proposals
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(proposals)
+                .where(
+                    proposals.c.id == proposal_id,
+                    proposals.c.status == STATUS_REJECTED,
+                    proposals.c.decided_by == decided_by,
+                )
+                .values(
+                    status=STATUS_DRAFTED,
+                    decided_by=None,
+                    decision_note=None,
+                    policy_decision=None,
+                    decided_at=None,
+                    updated_at=sa.func.now(),
+                )
+            )
+        return result.rowcount > 0
+
     def requeue_with_payload(
         self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
     ) -> None:

@@ -43286,9 +43286,11 @@ export interface components {
             proposal_id: string;
             reason: string;
             seconds: number;
+            trimmed: boolean;
         };
         MemoryAutopilotRunIn: {
             limit: number;
+            rejected: boolean;
         };
         MemoryAutopilotRunOut: {
             approved: number;

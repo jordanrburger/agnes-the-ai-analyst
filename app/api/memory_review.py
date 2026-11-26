@@ -23,6 +23,7 @@ from app.services.memory_queue_counts import invalidate_counts
 from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, AUTOPILOT_NAME, autopilot_on
 from src.corporate_memory.autopilot import MAX_SWEEP_LIMIT as AUTOPILOT_MAX_SWEEP_LIMIT
 from src.corporate_memory.autopilot import SWEEP_LIMIT as AUTOPILOT_SWEEP_LIMIT
+from src.corporate_memory.autopilot import rejudge_rejected as autopilot_rejudge
 from src.corporate_memory.autopilot import sweep as autopilot_sweep
 from src.audit_helpers import log_safe
 from src.corporate_memory.check_drafting import gives_answer_away
@@ -967,6 +968,7 @@ class MemoryAutopilotRunIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     limit: int = Field(AUTOPILOT_SWEEP_LIMIT, ge=1, le=AUTOPILOT_MAX_SWEEP_LIMIT)
+    rejected: bool = False
 
 
 class MemoryAutopilotResultOut(BaseModel):
@@ -975,6 +977,7 @@ class MemoryAutopilotResultOut(BaseModel):
     reason: str
     item_id: str | None
     seconds: float
+    trimmed: bool = False
 
 
 class MemoryAutopilotRunOut(BaseModel):
@@ -2750,15 +2753,19 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
     (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
     """
     if not autopilot_on():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
-    swept = autopilot_sweep(limit=body.limit)
+    swept = autopilot_rejudge(limit=body.limit) if body.rejected else autopilot_sweep(limit=body.limit)
     log_safe(
         user_id=_admin.get("id"),
         action="memory.autopilot_run",
         resource="improvement_proposal:*",
-        params={key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+        params={
+            "rejudged": body.rejected,
+            **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+        },
         result="success",
     )
     return MemoryAutopilotRunOut(**{key: value for key, value in swept.items() if key != "status"})

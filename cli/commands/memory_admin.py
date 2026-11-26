@@ -51,6 +51,7 @@ memory_admin_app.add_typer(autopilot_app, name="autopilot", rich_help_panel=_SEC
 
 _AUTOPILOT_BATCH = 20
 _AUTOPILOT_TIMEOUT_SECONDS = 600.0
+_AUTOPILOT_REJUDGE_LIMIT = 200
 
 
 def _plain_excerpt(value: object) -> str:
@@ -1301,6 +1302,7 @@ def memory_use_judge_result(
 @autopilot_app.command("run")
 def autopilot_run(
     limit: int = typer.Option(0, "--limit", help="Judge at most this many proposals; 0 judges every open one"),
+    rejected: bool = typer.Option(False, "--rejected", help="Judge again the proposals Agnes rejected"),
     as_json: bool = typer.Option(False, "--json", help="Print the raw results"),
 ):
     """Let Agnes judge the open memory proposals now.
@@ -1313,7 +1315,13 @@ def autopilot_run(
     left = limit
     while True:
         batch = min(_AUTOPILOT_BATCH, left) if limit else _AUTOPILOT_BATCH
-        resp = api_post("/api/memory/autopilot/runs", json={"limit": batch}, timeout=_AUTOPILOT_TIMEOUT_SECONDS)
+        if rejected:
+            batch = limit or _AUTOPILOT_REJUDGE_LIMIT
+        resp = api_post(
+            "/api/memory/autopilot/runs",
+            json={"limit": batch, "rejected": rejected},
+            timeout=_AUTOPILOT_TIMEOUT_SECONDS,
+        )
         if resp.status_code == 404:
             typer.echo("Failed to run the autopilot: brain_autopilot is off on this instance.", err=True)
             raise typer.Exit(1)
@@ -1328,14 +1336,17 @@ def autopilot_run(
         judged = int(run["approved"]) + int(run["rejected"]) + int(run["error"])
         if limit:
             left -= judged
-        if not run["remaining"] or not judged or (limit and left <= 0):
+        if rejected or not run["remaining"] or not judged or (limit and left <= 0):
             break
     if as_json:
         _echo_json({**totals, "remaining": run["remaining"], "results": results})
         return
     for row in results:
         if row["outcome"] in ("approved", "rejected", "error"):
-            typer.echo(f"{row['proposal_id']}: {row['outcome']} ({row['seconds']}s) {_plain_excerpt(row['reason'])}")
+            trimmed = ", trimmed" if row.get("trimmed") else ""
+            typer.echo(
+                f"{row['proposal_id']}: {row['outcome']}{trimmed} ({row['seconds']}s) {_plain_excerpt(row['reason'])}"
+            )
     typer.echo(
         f"approved {totals['approved']}, rejected {totals['rejected']}, held for people {totals['held']}, "
         f"errors {totals['error']}, not reached {run['remaining']}"

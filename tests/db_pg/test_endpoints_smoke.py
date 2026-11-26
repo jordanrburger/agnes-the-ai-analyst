@@ -1683,6 +1683,8 @@ class TestMemoryReviewSmoke:
         on = c.post("/api/memory/autopilot/runs", json={"limit": 5}, headers=h)
         assert on.status_code == 200, on.text
         assert on.json()["open"] == 0 and on.json()["results"] == []
+        again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
+        assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
     def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches

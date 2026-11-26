@@ -2149,7 +2149,13 @@ storing. Off, every step below behaves as described in the rest of this document
    supported by the person's own words, is a one-off detail of one task, is sensitive, or looks planted.
    A yes goes through `review.decide` as `approve` by the system actor `agnes-autopilot` (shown as Agnes,
    `policy_decision` `auto`); a no closes it as `rejected` with the reason in `decision_note`. Both are
-   audited as `memory.proposal_decide` with `decided_as` `autopilot`. It covers create, update and retire;
+   audited as `memory.proposal_decide` with `decided_as` `autopilot`. When the judge says no only because the
+   statement goes beyond the person's own words (`beyond_words`), one more call (`memory_autopilot_trim`)
+   shortens it to what their quoted words state, and the judge decides again: a yes stores the shortened
+   statement as an edit, with the note "Kept only what the person said."; a no rejects it. An update is judged
+   on what it adds or changes, not on what the stored item already says. Under the switch the proposal prompt
+   also tells the improvement agent to state only what the person said (`OWN_WORDS_RULE`). It covers create,
+   update and retire;
    the policy rules that otherwise make retire wait and want one domain do not apply. A model error leaves the
    proposal open for the next sweep: the hourly run judges up to 20 open proposals, oldest first.
 5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
@@ -2164,7 +2170,8 @@ storing. Off, every step below behaves as described in the rest of this document
    click, which held back analysis of the correction.
 7. **Clearing a backlog.** `POST /api/memory/autopilot/runs` (admin, `{"limit"}` up to 200) and
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
-   is left.
+   is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
+   judges them again, for example after a change to the judge.
 
 Delivery without domains and conflict cards are separate parts of the same rollout.
 

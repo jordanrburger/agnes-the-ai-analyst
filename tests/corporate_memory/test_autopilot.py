@@ -86,3 +86,12 @@ def test_an_organization_note_needs_no_card_only_under_autopilot(monkeypatch):
     assert not approval_policy.autopilot_remember("artifact_create", org)
     monkeypatch.setattr(autopilot, "autopilot_on", lambda: False)
     assert not approval_policy.autopilot_remember("remember", org)
+
+
+def test_a_no_beyond_the_persons_words_is_flagged_and_trimmed():
+    from src.corporate_memory.ai_judge import parse_verdict, trim
+
+    assert parse_verdict({"approve": False, "reason": "adds a grain", "beyond_words": True}).beyond_words
+    assert not parse_verdict({"approve": True, "reason": "ok", "beyond_words": True}).beyond_words
+    assert trim(Fake({"statement": "ARR excludes one-off fees."}), PROPOSAL) == "ARR excludes one-off fees."
+    assert trim(Fake({"statement": ""}), PROPOSAL) is None

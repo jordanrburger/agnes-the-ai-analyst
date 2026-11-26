@@ -56,6 +56,8 @@ SUPERSEDED_DEFAULT_POLICY_SHA256 = frozenset(
 
 DEFINED_TERM_RULE = """- The signal names an agreed definition. The statement records one team's rule or a suggested change, not a new definition of the figure, so say whose rule it is. Send it to the domain shared with that team, never to the domain shared with everyone, and leave the list empty when no listed domain fits."""
 
+OWN_WORDS_RULE = """For a signal where the user taught or corrected something, the statement says only what the user said or confirmed in their own words: never add a table grain, a join, a formula, a cause, a consequence, advice or any other inference they did not state, even when it seems to follow. When in doubt, leave it out; a shorter true statement is better than a fuller guessed one."""
+
 DEFINED_TERM_RULE_WITHOUT_DOMAINS = """- The signal names an agreed definition. The statement records one team's rule or a suggested change, not a new definition of the figure, so say whose rule it is."""
 
 _CONTRACT_HEAD = """action: one of create, update, retire, resolve_conflict, attach, no_change.
@@ -110,7 +112,8 @@ DECISION_SCHEMA_WITHOUT_DOMAINS: dict = {
 
 def system_prompt(policy: str | None = None, *, with_domains: bool = True) -> str:
     if not with_domains:
-        return f"{TRUST_PREAMBLE_WITHOUT_DOMAINS}\n\n{policy_without_domains(policy)}\n\n{OUTPUT_CONTRACT_WITHOUT_DOMAINS}"
+        body = f"{policy_without_domains(policy)}\n{OWN_WORDS_RULE}"
+        return f"{TRUST_PREAMBLE_WITHOUT_DOMAINS}\n\n{body}\n\n{OUTPUT_CONTRACT_WITHOUT_DOMAINS}"
     body = (policy or "").strip() or DEFAULT_POLICY
     return f"{TRUST_PREAMBLE}\n\n{body}\n\n{OUTPUT_CONTRACT}"
 

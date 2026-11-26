@@ -99884,6 +99884,11 @@
           "seconds": {
             "title": "Seconds",
             "type": "number"
+          },
+          "trimmed": {
+            "default": false,
+            "title": "Trimmed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -99905,6 +99910,11 @@
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
+          },
+          "rejected": {
+            "default": false,
+            "title": "Rejected",
+            "type": "boolean"
           }
         },
         "title": "MemoryAutopilotRunIn",
@@ -287634,7 +287644,7 @@
     },
     "/api/memory/autopilot/runs": {
       "post": {
-        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.",
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
         "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
         "parameters": [
           {
