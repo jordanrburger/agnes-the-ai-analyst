@@ -16440,11 +16440,13 @@ def frame_spend_usd(frame: dict) -> float:
     return _to_micro_usd(usd) / 1_000_000
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+def daily_spend_usd(repo: ChatRepository, sender: str, *, strict: bool = False) -> float:
     key = ChatManager._daily_spend_key(sender)
     try:
         micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
     except CoordinationUnavailable:
+        if strict:
+            raise
         logger.warning(
             "daily spend cap check: coordination backend unavailable; treating %s as 0 spent today",
             sender,

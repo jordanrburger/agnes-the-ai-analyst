@@ -4,10 +4,11 @@ import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.auth.dependencies import require_human_credential
 from app.auth.super_admin import guard_protected_account
 from src.audit_helpers import log_safe
 from src.repositories import daily_budget_topups_repo, users_repo
@@ -42,10 +43,24 @@ class UserDailyBudget(BaseModel):
 class UserDailyBudgetTopupRequest(BaseModel):
     amount_usd: float = Field(gt=0, le=MAX_TOPUP_USD, description="Extra US dollars for the rest of today (UTC).")
     reason: str | None = Field(default=None, max_length=MAX_REASON_CHARS)
+    day: date | None = Field(
+        default=None,
+        description="The UTC day the caller looked at; a different day than today answers 409 day_changed.",
+    )
 
 
-def _today() -> date:
-    return datetime.now(UTC).date()
+def _today(expected: date | None = None) -> date:
+    today = datetime.now(UTC).date()
+    if expected is not None and expected != today:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "day_changed",
+                "message": f"The UTC day changed to {today.isoformat()} while this was open. "
+                "Reload to see today's budget, then try again.",
+            },
+        )
+    return today
 
 
 def _target(user_id: str) -> dict[str, Any]:
@@ -69,7 +84,7 @@ def _spent_today(request: Request, email: str) -> float | None:
     from app.chat.manager import daily_spend_usd
 
     try:
-        return round(daily_spend_usd(repo, email), 4)
+        return round(daily_spend_usd(repo, email, strict=True), 4)
     except Exception:
         logger.warning("daily budget: spend read failed for %s", email, exc_info=True)
         return None
@@ -116,11 +131,17 @@ def get_daily_budget(user_id: str, request: Request, user: dict = Depends(requir
 
 @router.put("/users/{user_id}/daily-budget", response_model=UserDailyBudget)
 def set_daily_budget_topup(
-    user_id: str, body: UserDailyBudgetTopupRequest, request: Request, user: dict = Depends(require_admin)
+    user_id: str,
+    body: UserDailyBudgetTopupRequest,
+    request: Request,
+    user: dict = Depends(require_admin),
+    _human: dict = Depends(require_human_credential),
 ) -> UserDailyBudget:
     """Give one person extra AI budget for the rest of today (UTC). The amount replaces any top-up already
     given today and ends at midnight UTC; it applies to their next message without a restart.
-    `409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise."""
+    `409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise; `409 day_changed`
+    when `day` is not today (UTC). Only a person may do it: a scheduler, service account or sandbox credential
+    is refused."""
     target = _target(user_id)
     guard_protected_account(user_id, user)
     if _base_cap(request, str(target.get("email") or "")) <= 0:
@@ -131,7 +152,7 @@ def set_daily_budget_topup(
                 "message": "This instance sets no daily AI budget per person, so there is nothing to raise.",
             },
         )
-    day = _today()
+    day = _today(body.day)
     reason = (body.reason or "").strip() or None
     daily_budget_topups_repo().set(
         user_id, day, float(body.amount_usd), reason=reason, granted_by_user_id=user.get("id")
@@ -146,12 +167,18 @@ def set_daily_budget_topup(
 
 
 @router.delete("/users/{user_id}/daily-budget", status_code=204)
-def remove_daily_budget_topup(user_id: str, user: dict = Depends(require_admin)) -> Response:
+def remove_daily_budget_topup(
+    user_id: str,
+    day: date | None = Query(default=None, description="The UTC day the caller looked at."),
+    user: dict = Depends(require_admin),
+    _human: dict = Depends(require_human_credential),
+) -> Response:
     """Remove the top-up given to one person for today (UTC); their daily AI budget is the instance's again.
-    Answers 204 whether or not a top-up existed."""
+    Answers 204 whether or not a top-up existed; `409 day_changed` when `day` is not today (UTC). Only a person
+    may do it: a scheduler, service account or sandbox credential is refused."""
     _target(user_id)
     guard_protected_account(user_id, user)
-    day = _today()
+    day = _today(day)
     removed = daily_budget_topups_repo().delete(user_id, day)
     log_safe(
         user_id=user.get("id"),

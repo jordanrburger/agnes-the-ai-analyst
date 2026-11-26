@@ -2946,6 +2946,9 @@ class TestAdminDailyBudgetSmoke:
         assert daily_topup_usd(email) == 30
         asyncio.run(enforce_sender_limits(chat_repo, config, email, "chat-x"))
 
+        stale = client.delete(path, params={"day": "2000-01-01"}, headers=_admin_headers(seeded_app_both))
+        assert stale.status_code == 409 and stale.json()["detail"]["code"] == "day_changed", stale.text
+
         cleared = client.delete(path, headers=_admin_headers(seeded_app_both))
         assert cleared.status_code == 204, cleared.text
         assert client.get(path, headers=_admin_headers(seeded_app_both)).json()["topup"] is None

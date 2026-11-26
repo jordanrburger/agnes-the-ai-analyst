@@ -4,10 +4,11 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { describe, expect, it } from 'vitest'
-import { relatedViewsSection } from './sections'
+import { describe, expect, it, vi } from 'vitest'
+import { BudgetBody, budgetActions, relatedViewsSection } from './sections'
+import type { DailyBudget } from './types'
 
 function renderInRouter(body: ReactNode) {
   const rootRoute = createRootRoute({ component: () => <>{body}</> })
@@ -26,5 +27,31 @@ describe('relatedViewsSection', () => {
     )
     expect(screen.getByRole('link', { name: 'Access' }).getAttribute('href')).toBe('/admin/access')
     expect(screen.getByRole('link', { name: 'Tokens' }).getAttribute('href')).toBe('/admin/tokens')
+  })
+})
+
+describe('BudgetBody', () => {
+  it("offers extra budget once, from the note, when today's budget is spent", async () => {
+    const data: DailyBudget = {
+      user_id: 'u1',
+      day: '2026-11-26',
+      resets_at: '2026-11-27T00:00:00Z',
+      daily_cap_usd: 20,
+      topup_usd: 0,
+      effective_cap_usd: 20,
+      spent_today_usd: 21.5,
+      topup: null,
+    }
+    const onEdit = vi.fn()
+    const props = {
+      budget: { data, isPending: false, isError: false },
+      busy: false,
+      onEdit,
+    }
+    renderInRouter(<BudgetBody {...props} />)
+    expect(await screen.findByText("They have used today's AI budget")).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add extra budget' }))
+    expect(onEdit).toHaveBeenCalledOnce()
+    expect(budgetActions(props)).toBeUndefined()
   })
 })

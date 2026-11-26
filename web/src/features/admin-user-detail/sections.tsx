@@ -744,7 +744,7 @@ function limitReached(budget: DailyBudget): boolean {
   )
 }
 
-function BudgetBody({ budget, onEdit }: BudgetProps) {
+export function BudgetBody({ budget, onEdit }: BudgetProps) {
   if (budget.isPending) return <StateView state="loading" message="Loading today's AI budget" />
   if (budget.isError || !budget.data)
     return <StateView state="failed" message="Could not load today's AI budget." />
@@ -794,7 +794,7 @@ function BudgetBody({ budget, onEdit }: BudgetProps) {
   )
 }
 
-function budgetActions({ budget, busy, onEdit }: BudgetProps): ReactNode {
+export function budgetActions({ budget, busy, onEdit }: BudgetProps): ReactNode {
   const data = budget.data
   if (!data?.daily_cap_usd || limitReached(data)) return undefined
   return (

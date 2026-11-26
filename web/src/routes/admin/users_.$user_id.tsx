@@ -212,16 +212,17 @@ function AdminUserDetailRoute() {
 
   const setTopup = useMutation({
     mutationFn: ({ amount, reason }: { amount: number; reason: string | null }) =>
-      client.setTopup(user_id, amount, reason),
+      client.setTopup(user_id, budget.data?.day, amount, reason),
     onSuccess: (next) => {
       toast(`${name} has ${formatUsd(next.effective_cap_usd)} for today`, 'success')
       setToppingUp(false)
       queryClient.setQueryData([...key, 'daily-budget'], next)
     },
+    onError: () => queryClient.invalidateQueries({ queryKey: [...key, 'daily-budget'] }),
   })
 
   const clearTopup = useMutation({
-    mutationFn: () => client.clearTopup(user_id),
+    mutationFn: () => client.clearTopup(user_id, budget.data?.day),
     onSuccess: () => {
       toast(
         `Extra budget removed; ${name} has ${formatUsd(budget.data?.daily_cap_usd ?? 0)} for today`,
@@ -230,7 +231,11 @@ function AdminUserDetailRoute() {
       setConfirm(null)
       return queryClient.invalidateQueries({ queryKey: [...key, 'daily-budget'] })
     },
-    onError: failed,
+    onError: (e: Error) => {
+      setConfirm(null)
+      failed(e)
+      return queryClient.invalidateQueries({ queryKey: [...key, 'daily-budget'] })
+    },
   })
 
   const confirmBusy =

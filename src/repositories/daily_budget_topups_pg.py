@@ -48,30 +48,33 @@ class DailyBudgetTopupsPgRepository:
     ) -> dict[str, Any]:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """INSERT INTO daily_budget_topups
-                         (id, user_id, day, amount_usd, reason, granted_by_user_id, created_at, updated_at)
-                       VALUES (:id, :u, :d, :a, :r, :g, :now, :now)
-                       ON CONFLICT (user_id, day) DO UPDATE SET
-                         amount_usd = EXCLUDED.amount_usd,
-                         reason = EXCLUDED.reason,
-                         granted_by_user_id = EXCLUDED.granted_by_user_id,
-                         updated_at = EXCLUDED.updated_at"""
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "u": user_id,
-                    "d": day,
-                    "a": amount_usd,
-                    "r": reason,
-                    "g": granted_by_user_id,
-                    "now": now,
-                },
+            stored = (
+                conn.execute(
+                    sa.text(
+                        f"""INSERT INTO daily_budget_topups AS t
+                             (id, user_id, day, amount_usd, reason, granted_by_user_id, created_at, updated_at)
+                           VALUES (:id, :u, :d, :a, :r, :g, :now, :now)
+                           ON CONFLICT (user_id, day) DO UPDATE SET
+                             amount_usd = EXCLUDED.amount_usd,
+                             reason = EXCLUDED.reason,
+                             granted_by_user_id = EXCLUDED.granted_by_user_id,
+                             updated_at = EXCLUDED.updated_at
+                           RETURNING {_COLUMNS}"""
+                    ),
+                    {
+                        "id": str(uuid.uuid4()),
+                        "u": user_id,
+                        "d": day,
+                        "a": amount_usd,
+                        "r": reason,
+                        "g": granted_by_user_id,
+                        "now": now,
+                    },
+                )
+                .mappings()
+                .one()
             )
-        stored = self.get(user_id, day)
-        assert stored is not None
-        return stored
+        return _row(stored)
 
     def delete(self, user_id: str, day: date) -> bool:
         with self._engine.begin() as conn:

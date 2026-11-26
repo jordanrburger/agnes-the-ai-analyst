@@ -74,15 +74,24 @@ export function adminUserDetailApi(api: ApiClient) {
       ),
     dailyBudget: (user_id: string): Promise<DailyBudget> =>
       unwrap(api.GET('/api/admin/users/{user_id}/daily-budget', path(user_id))),
-    setTopup: (user_id: string, amount_usd: number, reason: string | null): Promise<DailyBudget> =>
+    setTopup: (
+      user_id: string,
+      day: string | undefined,
+      amount_usd: number,
+      reason: string | null,
+    ): Promise<DailyBudget> =>
       unwrap(
         api.PUT('/api/admin/users/{user_id}/daily-budget', {
           ...path(user_id),
-          body: { amount_usd, reason },
+          body: { amount_usd, reason, day },
         }),
       ),
-    clearTopup: (user_id: string): Promise<unknown> =>
-      unwrap(api.DELETE('/api/admin/users/{user_id}/daily-budget', path(user_id))),
+    clearTopup: (user_id: string, day: string | undefined): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/admin/users/{user_id}/daily-budget', {
+          params: { path: { user_id }, query: { day } },
+        }),
+      ),
     activity: (user_id: string, offset: number): Promise<UserActivity> =>
       unwrap(
         api.GET('/api/admin/users/{user_id}/activity', {

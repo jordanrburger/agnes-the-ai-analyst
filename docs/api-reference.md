@@ -1604,7 +1604,7 @@ intentionally not exposed through MCP.
 
 ### `/api/admin/users` — User management
 
-With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` and changing `…/daily-budget` need a super admin when the target is a protected account. `…/daily-budget` reads one person's daily AI budget for today (UTC) and sets or removes an admin's top-up for today (`PUT {amount_usd, reason}`, `DELETE`); the top-up ends at midnight UTC and applies without a restart, `409 daily_budget_off` when the instance sets no daily budget. CLI: `agnes admin user daily-budget`; no MCP tool.
+With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` and changing `…/daily-budget` need a super admin when the target is a protected account. `…/daily-budget` reads one person's daily AI budget for today (UTC) and sets or removes an admin's top-up for today (`PUT {amount_usd, reason}`, `DELETE`); the top-up ends at midnight UTC and applies without a restart, `409 daily_budget_off` when the instance sets no daily budget, `409 day_changed` when the optional `day` (body for `PUT`, query for `DELETE`) is not today. Changes need a person's own credential: a scheduler, service account or sandbox credential is refused. CLI: `agnes admin user daily-budget`; no MCP tool.
 
 - /api/admin/users/{user_id}/activity
 - /api/admin/users/{user_id}/daily-budget

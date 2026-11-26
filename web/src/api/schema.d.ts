@@ -53912,6 +53912,7 @@ export interface components {
         };
         UserDailyBudgetTopupRequest: {
             amount_usd: number;
+            day?: string | null;
             reason?: string | null;
         };
         UserLookup: {
@@ -85301,7 +85302,9 @@ export interface operations {
     };
     remove_daily_budget_topup_api_admin_users__user_id__daily_budget_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                day?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

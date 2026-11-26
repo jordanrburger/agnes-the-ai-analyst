@@ -52,7 +52,7 @@ def _money(value: float | None) -> str:
 
 def _print(ref: str, data: dict, as_json: bool) -> None:
     if as_json:
-        typer.echo(json.dumps(data, indent=2))
+        typer.echo(json.dumps({**data, "origin": "server"}, indent=2))
         return
     if not data["daily_cap_usd"]:
         typer.echo(
@@ -73,6 +73,7 @@ def _print(ref: str, data: dict, as_json: bool) -> None:
         typer.echo(f"  The extra budget ends at {data['resets_at']}.")
     else:
         typer.echo(f"  Daily budget {_money(data['daily_cap_usd'])}, no extra budget today.")
+    typer.echo("source: server")
 
 
 @admin_daily_budget_app.command("show")
@@ -82,7 +83,9 @@ def show(
 ):
     """Show one person's AI budget for today and what they have spent.
 
-    Agent runs they start count toward the same budget.
+    Agent runs they start count toward the same budget. Budgets and spend live
+    only on the server and are never pulled to this computer, so this always
+    reads the server.
     """
     resp = api_get(_path(user))
     if resp.status_code != 200:

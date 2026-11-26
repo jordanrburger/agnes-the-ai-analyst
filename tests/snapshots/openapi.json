@@ -173602,6 +173602,19 @@
             "title": "Amount Usd",
             "type": "number"
           },
+          "day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The UTC day the caller looked at; a different day than today answers 409 day_changed.",
+            "title": "Day"
+          },
           "reason": {
             "anyOf": [
               {
@@ -233604,7 +233617,7 @@
     },
     "/api/admin/users/{user_id}/daily-budget": {
       "delete": {
-        "description": "Remove the top-up given to one person for today (UTC); their daily AI budget is the instance's again.\nAnswers 204 whether or not a top-up existed.",
+        "description": "Remove the top-up given to one person for today (UTC); their daily AI budget is the instance's again.\nAnswers 204 whether or not a top-up existed; `409 day_changed` when `day` is not today (UTC). Only a person\nmay do it: a scheduler, service account or sandbox credential is refused.",
         "operationId": "remove_daily_budget_topup_api_admin_users__user_id__daily_budget_delete",
         "parameters": [
           {
@@ -233614,6 +233627,25 @@
             "schema": {
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The UTC day the caller looked at.",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The UTC day the caller looked at.",
+              "title": "Day"
             }
           },
           {
@@ -233723,7 +233755,7 @@
         ]
       },
       "put": {
-        "description": "Give one person extra AI budget for the rest of today (UTC). The amount replaces any top-up already\ngiven today and ends at midnight UTC; it applies to their next message without a restart.\n`409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise.",
+        "description": "Give one person extra AI budget for the rest of today (UTC). The amount replaces any top-up already\ngiven today and ends at midnight UTC; it applies to their next message without a restart.\n`409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise; `409 day_changed`\nwhen `day` is not today (UTC). Only a person may do it: a scheduler, service account or sandbox credential\nis refused.",
         "operationId": "set_daily_budget_topup_api_admin_users__user_id__daily_budget_put",
         "parameters": [
           {

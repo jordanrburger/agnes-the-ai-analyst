@@ -5,12 +5,16 @@ import type { DailyBudget } from './types'
 
 export const MAX_TOPUP_USD = 10000
 
+const PLAIN_AMOUNT = /^\d+(?:[.,]\d{1,2})?$/
+
 export function parseAmount(text: string): number | null {
-  const value = Number(text.trim().replace(',', '.'))
-  return Number.isFinite(value) && value > 0 && value <= MAX_TOPUP_USD ? value : null
+  const trimmed = text.trim()
+  if (!PLAIN_AMOUNT.test(trimmed)) return null
+  const value = Number(trimmed.replace(',', '.'))
+  return value > 0 && value <= MAX_TOPUP_USD ? value : null
 }
 
-const AMOUNT_HINT = `Enter an amount above 0 and at most ${formatUsd(MAX_TOPUP_USD, 0)}.`
+const AMOUNT_HINT = `Enter an amount above 0 and at most ${formatUsd(MAX_TOPUP_USD, 0)}, in digits without thousands separators, such as 1500 or 12.50.`
 
 export function TopupDialog({
   name,
