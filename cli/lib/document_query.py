@@ -230,10 +230,17 @@ def compact_collection_listing(result: dict, *, compact_base: bool = True, opera
     if calculation_rows:
         page = mark_knowledge_json(page)
     if budget > 0 and wire_size(page) > budget:
-        raise MCPOutputTooLarge(
-            "This page of Approved Calculations exceeds the tool output budget. "
-            "Use collection_get to read calculations for one Collection."
-        )
+        del page["truncated"], page["truncated_note"]
+        rows = page["items"]
+        rows.sort(key=lambda item: item["id"])
+        while wire_size(page) > budget:
+            if len(rows) <= 1:
+                raise MCPOutputTooLarge(
+                    "This page of Approved Calculations exceeds the tool output budget. "
+                    "Use collection_get to read calculations for one Collection."
+                )
+            rows.pop()
+            page["document_calculations_next_after"] = rows[-1]["id"]
     return page
 
 

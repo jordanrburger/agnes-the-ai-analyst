@@ -522,6 +522,58 @@ def test_reviewed_manifest_bounds_named_calculation_publication(tmp_path, count,
         )
 
 
+@pytest.mark.parametrize("server_cursor", [None, "second"])
+def test_mcp_calculation_discovery_resumes_complete_collections_after_budget_split(
+    tmp_path, monkeypatch, server_cursor
+):
+    from cli.lib.document_query import compact_collection_listing
+    from src.mcp_tooling import wire_size
+
+    calculation = {
+        "title": "L" * 80,
+        "selection": "S" * 80,
+        "query": {"operation": "list", "table": "records", "key": "key", "field": "name", "where_field": "name"},
+    }
+    definitions = {f"records_{i}_" + "a" * 54: calculation for i in range(8)}
+    rows = []
+    for collection_id in ("second", "first"):
+        manifest = _load_manifest(
+            tmp_path,
+            collection_id=collection_id,
+            tables={"records": {"columns": ["key", "name"]}},
+            documents={"a" * 64: {"records": []}},
+            calculations=definitions,
+        )
+        rows.append(
+            {
+                "id": collection_id,
+                "name": collection_id.title(),
+                "document_calculations": reviewed_calculations(manifest),
+            }
+        )
+    payload = {"items": rows, "document_calculations_next_after": server_cursor}
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "12000")
+    first = compact_collection_listing(payload, operation="list")
+    assert first["document_calculations_next_after"] == "first"
+    (first_row,) = first["items"]
+    assert first_row["id"] == "first" and wire_size(first) <= 12000
+    remaining = [row for row in rows if row["id"] > first["document_calculations_next_after"]]
+    resumed = compact_collection_listing({**payload, "items": remaining}, operation="list")
+    assert resumed["document_calculations_next_after"] == server_cursor
+    (resumed_row,) = resumed["items"]
+    assert resumed_row["id"] == "second" and wire_size(resumed) <= 12000
+    for row in (first_row, resumed_row):
+        entries = row["document_calculations"]
+        assert set(entries) == set(definitions)
+        assert all(
+            entry["calculation_id"] == name and entry["selection_required"] is True for name, entry in entries.items()
+        )
+    assert compact_collection_listing(payload, operation="join") == {
+        "items": [],
+        "document_calculations_next_after": server_cursor,
+    }
+
+
 def test_reviewed_calculation_checks_only_the_participating_member_contract(tmp_path):
     source = '1.0 North Prague 17 CZK\nC1 ["red","blue"]\nblue red Label'
     revision = hashlib.sha256(source.encode()).hexdigest()
