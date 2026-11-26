@@ -846,6 +846,19 @@ def test_switch_off_does_nothing(world, monkeypatch):
         assert conn.execute(sa.text("select count(*) from artifacts")).scalar() == 0
 
 
+@pytest.mark.parametrize("off", ["artifacts", "knowledge_spaces"])
+def test_brain_pages_are_off_while_artifacts_cannot_publish(world, monkeypatch, off):
+    from app.artifacts import access
+    from src.brain_pages import sync as brain_sync
+
+    if off == "artifacts":
+        monkeypatch.setattr(access, "artifacts_enabled", lambda: False)
+    else:
+        _switches(monkeypatch, artifact_knowledge_spaces=False)
+    assert brain_sync.enabled() is False
+    assert _sync(world.extractor) == {"skipped": "artifacts_disabled"}
+
+
 def test_overlapping_run_is_skipped(world):
     import sqlalchemy as sa
 

@@ -204,12 +204,15 @@ def test_form_thread_ignored(setup):
     assert repo.links == {}
 
 
-@pytest.mark.parametrize("off", [None, "brain_pages", "artifact_space_reader", "artifact_viewer"])
+@pytest.mark.parametrize(
+    "off", [None, "brain_pages", "artifact_space_reader", "artifact_viewer", "artifact_knowledge_spaces"]
+)
 def test_brain_pages_need_the_page_reader_and_viewer_switches(monkeypatch, off):
     from src.brain_pages import sync
 
-    names = {"brain_pages", "artifact_space_reader", "artifact_viewer"}
+    names = {"brain_pages", "artifact_space_reader", "artifact_viewer", "artifact_knowledge_spaces"}
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr("app.artifacts.access.artifacts_enabled", lambda: True)
     monkeypatch.setattr("app.switches.switch_value", lambda name: name in names and name != off)
     assert sync.enabled() is (off is None)

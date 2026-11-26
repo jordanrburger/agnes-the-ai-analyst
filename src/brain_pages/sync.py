@@ -50,13 +50,17 @@ __all__ = [
 ]
 
 
-def enabled() -> bool:
+def _configured() -> bool:
     from app.instance_config import get_memory_config
     from app.switches import switch_value
     from src.repositories import use_pg
 
     switches = all(switch_value(name) for name in REQUIRED_SWITCHES)
     return bool(use_pg() and get_memory_config() is not None and switches)
+
+
+def enabled() -> bool:
+    return _configured() and _artifacts_ready()
 
 
 def request_sync() -> None:
@@ -236,7 +240,7 @@ def _run(
     before: Callable[[Any], dict | None] | None = None,
     wait: bool = False,
 ) -> dict:
-    if not enabled():
+    if not _configured():
         return {"skipped": "disabled"}
     if not _artifacts_ready():
         return {"skipped": "artifacts_disabled"}
@@ -281,7 +285,7 @@ def reset() -> dict:
     from src.brain_pages.publish import Publisher
     from src.repositories import artifacts_repo, brain_pages_repo
 
-    if not enabled():
+    if not _configured():
         return {"skipped": "disabled"}
     if not _artifacts_ready():
         return {"skipped": "artifacts_disabled"}
