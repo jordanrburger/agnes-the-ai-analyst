@@ -50,7 +50,7 @@ export function markOf(line: DigestLine): WeekMark {
   return line.run.report_kind === 'findings' ? 'report' : 'done'
 }
 
-const runTime = (line: DigestLine) => line.run.started_at ?? line.run.finished_at
+const runTime = (line: DigestLine) => line.run.finished_at ?? line.run.started_at
 
 export const lastWeekStart = (now: Date) => {
   const start = weekStart(now)

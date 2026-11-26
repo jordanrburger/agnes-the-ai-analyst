@@ -38,6 +38,7 @@ export interface AgentDayRow {
   title: string
   sub: string
   action: DayAction
+  adminFix?: boolean
 }
 
 type Fix = NonNullable<NonNullable<ScheduleRow['attention_summary']>['fix']>
@@ -115,6 +116,7 @@ function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRo
     agent,
     title: agent.name,
     sub: own.length > 1 ? severalSchedules(own) : message?.trim() || agentStatusLabel(agent),
+    adminFix: own.some((s) => s.attention_summary?.fix?.kind === 'admin'),
     action: reconnect
       ? { label: 'Reconnect', href: reconnect.href }
       : {

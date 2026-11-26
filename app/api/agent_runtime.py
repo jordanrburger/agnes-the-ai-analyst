@@ -2836,7 +2836,14 @@ async def list_recent_agent_runs(
     )
     rows = await _enrich_runs(rows)
     links = await _conversation_links(user, rows)
-    return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
+    shown = await _chats_shown(user, rows)
+    return {
+        "since": moment.isoformat(),
+        "data": [
+            _serialize_run(r, links) if _chat_text_shown(r, shown) else _withhold_chat_text(_serialize_run(r, links))
+            for r in rows
+        ],
+    }
 
 
 class AttentionAcknowledgeRequest(BaseModel):

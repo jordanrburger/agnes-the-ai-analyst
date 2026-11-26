@@ -817,7 +817,16 @@ export function HomeColumn({
       results: agentResults(summary.schedules),
       chats: chats.data,
     })
-  if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
+  const ownArtifacts = useQuery({
+    queryKey: RECENT_ARTIFACTS_KEY,
+    queryFn: client.recentArtifacts,
+    enabled: noData && !isAdmin,
+  })
+  const hasWork =
+    [dayGroups(summary, layout)[0], tasksGroup(summary)].some(
+      (group) => group?.state === 'ready' && group.items.length > 0,
+    ) || recentArtifacts(ownArtifacts.data ?? []).length > 0
+  if (noData && !isAdmin && !hasWork) return <NoDataYet askHref={askHref} />
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
   const blocks: Partial<Record<HomeSection, ReactNode>> = {
     numbers: on('numbers') ? (

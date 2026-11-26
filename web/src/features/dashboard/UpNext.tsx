@@ -28,7 +28,7 @@ import { lastShape, useRememberShape } from './lastShape'
 import { buildDigest, type DigestLine } from './digest'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
-import { WEEK_RUNS_KEY, lastWeekStart, weekDots, weekStart, type WeekDot } from './week'
+import { WEEK_RUNS_KEY, lastWeekStart, weekDots, weekLanes, weekStart, type WeekDot } from './week'
 import { WeekOfWork } from './WeekOfWork'
 
 export const NEEDS_SHOWN = 5
@@ -114,8 +114,7 @@ export function workspaceArea(item: DayItem): WorkspaceArea {
 }
 
 export const forWorkspace = (item: DayItem, isAdmin: boolean) =>
-  isWorkspaceItem(item) ||
-  (isAdmin && item.kind === 'agent' && !item.agent.mine && ADMIN_FIXES.has(item.action.label))
+  isWorkspaceItem(item) || (isAdmin && item.kind === 'agent' && !item.agent.mine && !!item.adminFix)
 
 const isFinding = (item: DayItem) =>
   item.kind === 'inbox' && item.item.kind === 'monitoring_finding'
@@ -160,10 +159,8 @@ function dueNow(item: DayItem, now: Date) {
 
 const ready = (group: DayGroup | undefined) => (group?.state === 'ready' ? group.items : [])
 
-export const ADMIN_FIXES: ReadonlySet<string> = new Set(['Allow tool', 'Raise budget'])
-
 export const adminOnly = (item: DayItem, isAdmin: boolean) =>
-  !isAdmin && item.kind === 'agent' && ADMIN_FIXES.has(item.action.label)
+  !isAdmin && item.kind === 'agent' && !!item.adminFix
 
 export function triage({
   needs,
@@ -673,11 +670,16 @@ function useWeekWork(
         }),
       ),
     retry: false,
-    refetchInterval: WEEK_REFRESH_MS,
+    refetchInterval: (current) =>
+      current.state.error instanceof ApiError && [404, 501].includes(current.state.error.status)
+        ? false
+        : WEEK_REFRESH_MS,
   })
   if (query.isPending) return undefined
   if (query.isError)
-    return query.error instanceof ApiError && query.error.status === 404 ? null : WEEK_FAILED
+    return query.error instanceof ApiError && [404, 501].includes(query.error.status)
+      ? null
+      : WEEK_FAILED
   const lines = buildDigest(query.data.data, agents, schedules, true, true).lines
   const thisWeek = weekDots(lines, schedules, now)
   const quiet = !thisWeek.some((dot) => dot.mark !== 'next')
@@ -772,7 +774,8 @@ export function Triage({
   const weekFailed = !!weekQuery && 'failed' in weekQuery
   const inDone = new Set(
     doneShown && week
-      ? week.dots
+      ? weekLanes(week.dots, agents, schedules)
+          .flatMap((lane) => lane.dots)
           .filter((dot) => dot.mark === 'needs' || dot.mark === 'running')
           .map((dot) => dot.agentId)
       : [],

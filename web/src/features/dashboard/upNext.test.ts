@@ -49,7 +49,7 @@ function task(id: string, status = 'in_progress'): DayItem {
 function agent(
   id: string,
   label: string,
-  flags: { stuck?: boolean; failed?: boolean; mine?: boolean } = {},
+  flags: { stuck?: boolean; failed?: boolean; mine?: boolean; adminFix?: boolean } = {},
 ): DayItem {
   return {
     kind: 'agent',
@@ -57,6 +57,7 @@ function agent(
     at: '2026-11-16T08:00:00Z',
     title: id,
     action: { label, href: '/agents' },
+    adminFix: flags.adminFix,
     agent: { id, stuck: !!flags.stuck, failed: !!flags.failed, mine: flags.mine ?? true },
   } as unknown as DayItem
 }
@@ -129,12 +130,13 @@ describe('Home triage', () => {
   it('gives an admin someone else’s agent fix in the workspace and keeps their own agent with them', () => {
     const tiers = triage({
       needs: group('agent', [
-        agent('theirs', 'Allow tool', { mine: false }),
+        agent('theirs', 'See why', { mine: false, adminFix: true }),
+        agent('other', 'Allow tool', { mine: false }),
         agent('own', 'Raise budget'),
       ]),
       now,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['own'])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['other', 'own'])
     expect(tiers.workspace.map((item) => item.id)).toEqual(['theirs'])
   })
 
@@ -143,7 +145,7 @@ describe('Home triage', () => {
     expect(workspaceArea(inbox('b', 'connection_access_request'))).toBe('access')
     expect(workspaceArea(inbox('c', 'admin_queue', 'agent_share_requests'))).toBe('access')
     expect(workspaceArea(inbox('d', 'admin_queue', 'store_submissions'))).toBe('content')
-    expect(workspaceArea(agent('e', 'Allow tool', { mine: false }))).toBe('agents')
+    expect(workspaceArea(agent('e', 'See why', { mine: false, adminFix: true }))).toBe('agents')
   })
 })
 
@@ -184,9 +186,9 @@ describe('What waits on you', () => {
   })
 
   it('asks an admin only for fixes a member cannot make', () => {
-    expect(adminOnly(agent('a', 'Allow tool'), false)).toBe(true)
-    expect(adminOnly(agent('a', 'Allow tool'), true)).toBe(false)
-    expect(adminOnly(agent('a', 'Reconnect'), false)).toBe(false)
+    expect(adminOnly(agent('a', 'See why', { adminFix: true }), false)).toBe(true)
+    expect(adminOnly(agent('a', 'See why', { adminFix: true }), true)).toBe(false)
+    expect(adminOnly(agent('a', 'Allow tool'), false)).toBe(false)
   })
 })
 
