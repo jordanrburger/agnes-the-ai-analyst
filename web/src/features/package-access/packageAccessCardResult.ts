@@ -1,5 +1,8 @@
+import type { JsonValue } from '../../api/chatFrames'
 import { SERVERS, bareName } from '../chat/artifactResult'
+import { isBashLookup } from '../chat/dataLookup'
 import type { ToolPart } from '../chat/model'
+import { plainToolName } from '../chat/stepLabels'
 import { unwrapped } from '../chat/toolText'
 import type { PackageAccessCard } from './api'
 
@@ -54,8 +57,34 @@ export interface QueryAccessOffer {
   tables: string[]
 }
 
+const RESTRICTED_LINE = /^\[restricted\] (\[.*\])\s*$/m
+
+const bashRestrictedEntries = (part: ToolPart, result: JsonValue): Record<string, unknown>[] => {
+  if (!isBashLookup(part)) return []
+  const out = unwrapped(result)
+  const printed =
+    typeof out === 'string'
+      ? out
+      : isRecord(out)
+        ? [out.stdout, out.stderr].filter((s): s is string => typeof s === 'string').join('\n')
+        : ''
+  const line = RESTRICTED_LINE.exec(printed)?.[1]
+  if (!line) return []
+  try {
+    const parsed: unknown = JSON.parse(line)
+    return Array.isArray(parsed)
+      ? parsed
+          .filter(isRecord)
+          .map((entry) => ({ ...entry, request_access_packages: entry.packages }))
+      : []
+  } catch {
+    return []
+  }
+}
+
 const restrictedEntries = (part: ToolPart): Record<string, unknown>[] => {
   if (part.state !== 'output-available' || part.result === undefined) return []
+  if (plainToolName(part.tool) === 'Bash') return bashRestrictedEntries(part, part.result)
   if (!SERVERS.some((prefix) => part.tool.startsWith(prefix))) return []
   if (bareName(part.tool) !== 'query') return []
   const out = unwrapped(part.result)

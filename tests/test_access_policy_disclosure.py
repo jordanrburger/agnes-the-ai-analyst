@@ -72,6 +72,28 @@ class TestRowScopePayload:
         assert "restricts 'orders' for you" in payload["note"]
         assert "/catalog/p/sales" in payload["note"]
 
+    def test_no_access_table_carries_no_filtered_rows_disclosure(self):
+        def entry(table, state):
+            return {
+                "table": table,
+                "restricted_by": "policy",
+                "state": state,
+                "card": "none",
+                "request_access_packages": [],
+            }
+
+        blocked = row_scope_payload(["orders"], restricted=[entry("orders", "no_access")])["note"]
+        filtered = row_scope_payload(["orders"])["note"]
+        assert "slice" in filtered
+        assert "are filtered by an access policy" not in blocked
+        assert "not the whole table" not in blocked
+
+        mixed = row_scope_payload(
+            ["orders", "budgets"], restricted=[entry("orders", "no_access"), entry("budgets", "partial")]
+        )["note"]
+        assert "rows in 'budgets' are filtered by an access policy" in mixed
+        assert "'orders'" not in mixed.split("restricts")[0]
+
     def test_note_names_each_table_by_the_card_the_client_shows(self):
         def entry(table, card, urls):
             return {
@@ -189,6 +211,40 @@ class TestRestrictedMarkerSwitch:
         monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: False)
         monkeypatch.setattr(restricted_tables, "table_restriction", lambda *a: pytest.fail("must not resolve"))
         assert restricted_tables.policy_restricted_tables(["orders"], {"id": "u1"}) == []
+
+
+class TestRestrictedLine:
+    def test_line_carries_only_what_the_web_card_needs(self):
+        import json
+
+        from cli.query_hints import RESTRICTED_PREFIX, restricted_line
+
+        row_scope = {
+            "policied_tables": ["orders"],
+            "note": "n",
+            "restricted_tables": [
+                {
+                    "table": "orders",
+                    "restricted_by": "policy",
+                    "state": "no_access",
+                    "card": "request",
+                    "reason": "secret reason",
+                    "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "https://x/p/sales"}],
+                }
+            ],
+        }
+        line = restricted_line(row_scope)
+        assert line.startswith(RESTRICTED_PREFIX)
+        assert json.loads(line[len(RESTRICTED_PREFIX) :]) == [
+            {
+                "table": "orders",
+                "state": "no_access",
+                "card": "request",
+                "packages": [{"slug": "sales", "name": "Sales"}],
+            }
+        ]
+        assert restricted_line({"policied_tables": ["orders"], "note": "n"}) is None
+        assert restricted_line(None) is None
 
 
 class TestRowScopeNoteHelper:
@@ -449,6 +505,37 @@ class TestV2SampleRowScope:
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["admin_token"]))
         assert r.status_code == 200, r.text
         assert r.json().get("row_scope") is None
+
+
+class TestV2SampleNoAccess:
+    def test_no_access_table_returns_the_restriction_instead_of_rows(self, policied_orders, monkeypatch):
+        from app.services import restricted_tables
+
+        monkeypatch.setattr(
+            restricted_tables,
+            "table_restriction",
+            lambda *a: {"state": "no_access", "hidden_columns": [], "reason": "r"},
+        )
+        c = policied_orders["client"]
+        r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["rows"] == []
+        assert [e["state"] for e in body["row_scope"]["restricted_tables"]] == ["no_access"]
+        assert "are filtered by an access policy" not in body["row_scope"]["note"]
+
+    def test_partial_table_still_returns_its_rows(self, policied_orders, monkeypatch):
+        from app.services import restricted_tables
+
+        monkeypatch.setattr(
+            restricted_tables,
+            "table_restriction",
+            lambda *a: {"state": "partial", "hidden_columns": ["email"], "reason": "r"},
+        )
+        c = policied_orders["client"]
+        r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+        assert r.status_code == 200, r.text
+        assert r.json()["rows"]
 
 
 # ── /api/v2/scan (Arrow -- header, no JSON body to carry the field) ────────

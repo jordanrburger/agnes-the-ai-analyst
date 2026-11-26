@@ -200,6 +200,22 @@ describe('spreadsheet exports', () => {
     expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
   })
 
+  it('reads the [restricted] line of a Bash agnes query: no figure, and the package offered', () => {
+    const line =
+      '[restricted] [{"table":"orders","state":"no_access","card":"request","packages":[{"slug":"finance","name":"Finance"}]}]'
+    const bash = (command: string, result: string) =>
+      lookup(result, { tool: 'Bash', args: { command } })
+    const zero = bash('agnes query "SELECT COUNT(*) AS n FROM orders"', `n\n-\n0\n${line}`)
+    expect(queryAccessOffersOf(zero)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
+    expect(queryAccessOffersOf(bash('cat notes.txt', line))).toEqual([])
+    expect(queryAccessOffersOf(bash('agnes query "SELECT 1"', '1'))).toEqual([])
+    expect(queryAccessOffersOf(bash('agnes query "SELECT 1"', '[restricted] [not json]'))).toEqual(
+      [],
+    )
+  })
+
   it('offers one card per package with the union of restricted tables not covered by an explicit card', () => {
     const scope = (table: string) => ({
       restricted_tables: [

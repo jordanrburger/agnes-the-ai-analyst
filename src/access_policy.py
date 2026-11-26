@@ -1295,18 +1295,27 @@ def row_scope_payload(
     ids = list(dict.fromkeys(policied_table_ids or []))
     if not ids:
         return None
-    names = ", ".join(f"'{i}'" for i in ids)
-    payload: dict = {
-        "policied_tables": ids,
-        "note": f"rows in {names} are filtered by an access policy — this is your slice, not the whole table",
-    }
+    no_access = {r["table"] for r in restricted or [] if r.get("state") == "no_access"}
+    filtered = [i for i in ids if i not in no_access]
+    sentences: list[str] = []
+    if filtered:
+        names = ", ".join(f"'{i}'" for i in filtered)
+        sentences.append(f"rows in {names} are filtered by an access policy — this is your slice, not the whole table")
+    payload: dict = {"policied_tables": ids, "note": ". ".join(sentences)}
     if restricted:
         payload["restricted_tables"] = restricted
         hidden = ", ".join(f"'{r['table']}'" for r in restricted)
-        payload["note"] += (
-            f". An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
+        sentences.append(
+            f"An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
             "Do not state any count or figure from this result, not even qualified, and never answer no data"
         )
+        if no_access:
+            blocked = ", ".join(f"'{t}'" for t in sorted(no_access))
+            sentences.append(
+                f'They have no access to {blocked}: do not mention zero, a count, "slice", "subset" or '
+                '"your rows" for it'
+            )
+        payload["note"] = ". ".join(sentences)
         by_card: dict[str, list[dict]] = {"request": [], "link": [], "none": []}
         for r in restricted:
             by_card.setdefault(r.get("card") or ("request" if r.get("request_access_packages") else "none"), []).append(
@@ -1321,20 +1330,20 @@ def row_scope_payload(
             urls = dict.fromkeys(p["url"] for r in shown for p in r["request_access_packages"][:1])
             if by_card["request"]:
                 payload["note"] += (
-                    f". In a web chat the `query` tool shows a Request access card by itself for "
+                    f". In a web chat the `query` tool and `agnes query` in Bash show a Request access card by itself for "
                     f"{_names(by_card['request'])}"
                 )
             if by_card["link"]:
                 payload["note"] += (
-                    f". In a web chat the `query` tool shows a card with the package page link by itself for "
+                    f". In a web chat the `query` tool and `agnes query` in Bash show a card with the package page link by itself for "
                     f"{_names(by_card['link'])} (access requests are not set up here, so the card has no Request access "
                     "button: never tell them they can request access, never suggest requesting access as a next "
                     "step, and tell them to ask the people who manage the data)"
                 )
             payload["note"] += (
                 ": say in one sentence that it is shown, do not call package_access_offer and do not repeat its link. "
-                "If you ran this through `agnes query` in Bash, call package_access_offer in a web chat; elsewhere "
-                f"give the package page link: {', '.join(urls)}"
+                "Outside a web chat, give the package page link: "
+                f"{', '.join(urls)}"
             )
         if by_card["none"]:
             payload["note"] += (
