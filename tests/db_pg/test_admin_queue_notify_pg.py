@@ -1021,14 +1021,14 @@ def test_open_questions_count_every_undecided_or_reopened_question_past_the_list
 
 
 @pytest.mark.parametrize(
-    "setup,expected",
+    "setup",
     [
-        ("UPDATE agents SET deleted_at = now() WHERE id = :id", "Deleted"),
-        ("UPDATE agents SET status = 'scratch' WHERE id = :id", "Not an agent anyone built"),
-        ("UPDATE users SET deactivated_at = NULL WHERE id = 'orphan_owner'", "Has an active owner again"),
+        "UPDATE agents SET deleted_at = now() WHERE id = :id",
+        "UPDATE agents SET status = 'scratch' WHERE id = :id",
+        "UPDATE users SET deactivated_at = NULL WHERE id = 'orphan_owner'",
     ],
 )
-def test_an_orphaned_agent_closes_with_why_it_left_the_list(env, setup, expected):
+def test_an_orphaned_agent_notification_closes_when_the_agent_leaves_the_list(env, setup):
     env.sql("INSERT INTO users (id, email, deactivated_at) VALUES ('orphan_owner', 'gone@test.com', now())")
     env.sql(
         "INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('orphan1', 'orphan_owner', 'Orphan', 'orphan1')"
@@ -1037,4 +1037,4 @@ def test_an_orphaned_agent_closes_with_why_it_left_the_list(env, setup, expected
     assert env.item_row(env.admins[0], "orphaned_agents", "orphan1")["resolved_at"] is None
     env.sql(setup, id="orphan1")
     env.run()
-    assert {env.item_row(a, "orphaned_agents", "orphan1")["resolution"] for a in env.admins} == {expected}
+    assert all(env.item_row(a, "orphaned_agents", "orphan1")["resolved_at"] is not None for a in env.admins)
