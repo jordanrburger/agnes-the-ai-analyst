@@ -85,7 +85,7 @@ class QualityItem(_Model):
 
 class QualityComponent(_Model):
     label: Short
-    share: float | None = Field(default=None, json_schema_extra={"minimum": 0, "maximum": 100})
+    share: float | None = None
     value: float | None = None
     max: float | None = Field(default=None, gt=0)
     note: Short | None = None
