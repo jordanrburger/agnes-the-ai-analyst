@@ -79,6 +79,12 @@ class TestServerConfigRestartRequiredHonesty:
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
+        refused = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"email": {"from_address": "line1@example.com\r\nBcc: x@example.com"}}},
+            headers=_auth(token),
+        )
+        assert refused.status_code == 422, refused.text
         resp = c.post(
             "/api/admin/server-config",
             json={"sections": {"email": {"from_address": "agnes@example.com"}}},

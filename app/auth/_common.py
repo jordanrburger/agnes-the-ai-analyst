@@ -8,6 +8,14 @@ import logging
 import os
 from dataclasses import dataclass
 
+MAX_SENDER_ADDRESS_CHARS = 254
+
+
+def valid_sender_address(value: object) -> bool:
+    from src.workflows.mail_send import valid_address
+
+    return isinstance(value, str) and len(value) <= MAX_SENDER_ADDRESS_CHARS and valid_address(value)
+
 
 def smtp_from_address() -> str:
     """Sender address for outgoing auth mail (magic link, reset, setup).
@@ -39,7 +47,11 @@ def smtp_from_address() -> str:
         configured = None
     # The template's own placeholder is not a configured sender.
     if configured and configured != "noreply@example.com":
-        return str(configured)
+        if valid_sender_address(configured):
+            return str(configured)
+        logging.getLogger(__name__).warning(
+            "email.from_address is not one e-mail address; sending as noreply@example.com until it is corrected"
+        )
     return "noreply@example.com"
 
 

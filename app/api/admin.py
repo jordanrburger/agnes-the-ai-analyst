@@ -2697,6 +2697,25 @@ def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
     return sorted(hidden)
 
 
+def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("email")
+    if not isinstance(section, dict):
+        return
+    address = section.get("from_address")
+    if address in (None, ""):
+        return
+    from app.auth._common import MAX_SENDER_ADDRESS_CHARS, valid_sender_address
+
+    if not valid_sender_address(address):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "email.from_address must be one e-mail address such as agnes@example.com, without spaces or "
+                f"line breaks and at most {MAX_SENDER_ADDRESS_CHARS} characters"
+            ),
+        )
+
+
 def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
     patch = sections.get("corporate_memory_v2")
     if not isinstance(patch, dict):
@@ -16355,6 +16374,7 @@ def update_server_config(
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
     _validate_access_requests_section(request.sections)
+    _validate_email_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
