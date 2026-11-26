@@ -1174,6 +1174,22 @@ class CopilotBridge:
         self.terminal = True
         self.settle()
 
+    async def settle_parked(self, session: Any) -> bool:
+        if not self.parked or self.cause != "awaiting_approval" or session is None or not self.maintenance_pending():
+            return False
+        try:
+            async with asyncio.timeout(_MAINTENANCE_CLEANUP_SECONDS):
+                result = await session.rpc.history.cancel_background_compaction()
+            if getattr(result, "cancelled", None) is True:
+                self.diagnostics["maintenance_cancellations"] = min(
+                    100_000, int(self.diagnostics["maintenance_cancellations"]) + 1
+                )
+        except Exception:
+            logging.getLogger(__name__).warning("Copilot compaction of a parked turn was not cancelled", exc_info=True)
+        self.retired = True
+        self.diagnostics["executor_retired"] = 1
+        return True
+
     def resume_parked_call(self, request_id: str) -> dict | None:
         entry = self.parked.get(request_id)
         if entry is None:
@@ -3002,6 +3018,7 @@ async def copilot_agent_loop(
                 stopped = asyncio.create_task(stop_signal.stop_requested.wait())
                 interrupted = asyncio.create_task(bridge.maintenance_interrupted.wait())
                 shutdown_requested = False
+                released_early = False
                 try:
                     bridge.mark_turn_phase("sdk_send_begin")
                     if resume is None:
@@ -3010,6 +3027,10 @@ async def copilot_agent_loop(
                         await bridge.resume_approval(session, resume)
                     bridge.mark_turn_phase("sdk_send_returned")
                     while not bridge.finished.is_set() and not bridge.retired:
+                        if not released_early and bridge.terminal and bridge.parked and pending:
+                            released_early = True
+                            if await bridge.settle_parked(session):
+                                break
                         if bridge.terminal and (
                             shutdown_requested
                             or bridge.maintenance_interrupted.is_set()
@@ -3018,7 +3039,8 @@ async def copilot_agent_loop(
                                 and time.monotonic() >= bridge.maintenance_deadline
                             )
                         ):
-                            await bridge.settle_session(session)
+                            if not await bridge.settle_parked(session):
+                                await bridge.settle_session(session)
                             break
                         event = next_frame()
                         waiters = {event, completed, stopped}
