@@ -1167,8 +1167,9 @@ ai:
 #   blocked_quota_per_day: 50
 #
 #   # Per-user cap on new LLM reviews started by the Library pre-submit
-#   # dry-run, per hour. A dry-run that reuses a verdict from the last
-#   # 15 minutes does not count. Set to 0 to disable. Default 30.
+#   # dry-run in any hour; half is available at once, the rest refills
+#   # evenly. A dry-run that reuses a verdict from the last 15 minutes
+#   # does not count. Set to 0 to disable. Default 30.
 #   dryrun_reviews_per_hour: 30
 #
 #   # How many days to keep blocked bundle bytes on disk before the

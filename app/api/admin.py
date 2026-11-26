@@ -14582,11 +14582,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 30,
             "hint": (
                 "Per-user cap on new LLM reviews started by the Library "
-                "pre-submit dry-run, per hour. A dry-run of a bundle "
-                "reviewed in the last 15 minutes reuses that verdict and "
-                "does not count. Over the cap the dry-run answers 429 and "
-                "the real upload still gets its own review. 0 disables "
-                "the cap. Default 30."
+                "pre-submit dry-run in any hour, counted separately for "
+                "the security review and the skill craft review. Half is "
+                "available at once, the rest refills evenly. A dry-run of "
+                "a bundle reviewed in the last 15 minutes reuses that "
+                "verdict and does not count. Over the cap the security "
+                "pre-check answers 429 and the upload gets the regular "
+                "review. 0 disables the cap. Default 30."
             ),
         },
         "blocked_bundle_ttl_days": {

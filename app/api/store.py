@@ -2638,6 +2638,7 @@ def _lint_skill_standalone(
     *,
     plugin_dir: Path | None = None,
     exclude_id: str | None = None,
+    dryrun_user: dict | None = None,
 ) -> dict:
     """Lint one skill, building its own duplicate-recall corpus + craft caller.
 
@@ -2667,7 +2668,15 @@ def _lint_skill_standalone(
         exclude_id=exclude_id,
     )
     craft = default_craft_caller()
+    if dryrun_user is not None:
+        from src.store_guardrails import dryrun_review
+
+        craft = dryrun_review.craft_caller(craft, user_id=_dryrun_user_id(dryrun_user))
     return lint_skill(entity, skill_md, plugin_dir=plugin_dir, candidates=candidates, craft=craft)
+
+
+def _dryrun_user_id(user: dict) -> str:
+    return str(user.get("id") or user.get("email") or "")
 
 
 def _run_publish_lint(entity_id: str) -> None:
@@ -2728,7 +2737,7 @@ def _dryrun_review(
             description=description,
             api_key=default_api_key_loader(),
             model=default_model_loader(),
-            user_id=str(user.get("id") or user.get("email") or ""),
+            user_id=_dryrun_user_id(user),
         )
     except dryrun_review.DryRunReviewLimited as limited:
         raise HTTPException(
@@ -2861,6 +2870,7 @@ def dryrun_entity(
                     lint_entity,
                     skill_text,
                     plugin_dir=plugin_dir,
+                    dryrun_user=user,
                 )
 
         return DryRunResponse(
@@ -3010,6 +3020,7 @@ async def create_entity_from_markdown(
                     lint_entity,
                     text,
                     plugin_dir=plugin_dir,
+                    dryrun_user=user,
                 )
             # Optional LLM pre-check: runs when the caller sets include_llm=True
             # (the builder's "Save to Library" gate). Mirrors dryrun_entity's

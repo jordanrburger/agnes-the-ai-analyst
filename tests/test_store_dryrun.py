@@ -519,7 +519,7 @@ class TestDryRunReviewCost:
 
     def test_new_reviews_over_the_hourly_cap_are_refused(self, web_client, monkeypatch):
         _enable_guardrails(monkeypatch)
-        monkeypatch.setattr("app.instance_config.get_guardrails_dryrun_reviews_per_hour", lambda: 2)
+        monkeypatch.setattr("app.instance_config.get_guardrails_dryrun_reviews_per_hour", lambda: 4)
         _, cookies = _create_user(web_client, "frank@x.com")
 
         with patch("src.store_guardrails.llm_review.review_bundle", return_value=_GATED_VERDICT) as mock_review:
