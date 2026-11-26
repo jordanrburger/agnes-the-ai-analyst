@@ -87,12 +87,16 @@ body:has(.view-as-banner) .viewer-page {
   background: var(--ds-surface);
 }
 
+.viewer-page__lead ~ .viewer-page__panel {
+  max-width: calc(100% - 560px);
+}
+
 .viewer-page__lead {
   position: relative;
   display: flex;
   flex: 0 1 var(--viewer-lead-width, 280px);
   flex-direction: column;
-  min-width: 0;
+  min-width: 200px;
   min-height: 0;
   padding: var(--space-3) var(--space-3) 0;
   border-right: 1px solid var(--ds-border);
