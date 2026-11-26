@@ -2638,6 +2638,7 @@ def _lint_skill_standalone(
     *,
     plugin_dir: Path | None = None,
     exclude_id: str | None = None,
+    dryrun_user: dict | None = None,
 ) -> dict:
     """Lint one skill, building its own duplicate-recall corpus + craft caller.
 
@@ -2667,7 +2668,15 @@ def _lint_skill_standalone(
         exclude_id=exclude_id,
     )
     craft = default_craft_caller()
+    if dryrun_user is not None:
+        from src.store_guardrails import dryrun_review
+
+        craft = dryrun_review.craft_caller(craft, user_id=_dryrun_user_id(dryrun_user))
     return lint_skill(entity, skill_md, plugin_dir=plugin_dir, candidates=candidates, craft=craft)
+
+
+def _dryrun_user_id(user: dict) -> str:
+    return str(user.get("id") or user.get("email") or "")
 
 
 def _run_publish_lint(entity_id: str) -> None:
@@ -2708,6 +2717,38 @@ def _run_publish_lint(entity_id: str) -> None:
 # ---------------------------------------------------------------------------
 # Pre-submit dry-run — POST /api/store/entities/dryrun
 # ---------------------------------------------------------------------------
+
+
+def _dryrun_review(
+    plugin_dir: Path,
+    *,
+    type_: str,
+    name: str,
+    description: str | None,
+    user: dict,
+) -> dict:
+    from src.store_guardrails import dryrun_review
+
+    try:
+        return dryrun_review.review(
+            plugin_dir,
+            type_=type_,
+            name=name,
+            description=description,
+            api_key=default_api_key_loader(),
+            model=default_model_loader(),
+            user_id=_dryrun_user_id(user),
+        )
+    except dryrun_review.DryRunReviewLimited as limited:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "dryrun_review_rate_limited",
+                "message": "Too many automated reviews started before upload in the last hour. Try again later, or upload now.",
+                "retry_after_seconds": limited.retry_after_s,
+            },
+            headers={"Retry-After": str(limited.retry_after_s)},
+        ) from None
 
 
 @router.post("/entities/dryrun", response_model=DryRunResponse)
@@ -2789,14 +2830,12 @@ def dryrun_entity(
         elif get_guardrails_enabled() and get_guardrails_llm_provider_ready():
             from src.store_guardrails import llm_review
 
-            verdict = llm_review.review_bundle(
+            verdict = _dryrun_review(
                 plugin_dir,
                 type_=type,
                 name=published_name,
-                version="",
                 description=description,
-                api_key=default_api_key_loader(),
-                model=default_model_loader(),
+                user=user,
             )
             safe = llm_review.is_safe(verdict)
         else:
@@ -2831,6 +2870,7 @@ def dryrun_entity(
                     lint_entity,
                     skill_text,
                     plugin_dir=plugin_dir,
+                    dryrun_user=user,
                 )
 
         return DryRunResponse(
@@ -2980,6 +3020,7 @@ async def create_entity_from_markdown(
                     lint_entity,
                     text,
                     plugin_dir=plugin_dir,
+                    dryrun_user=user,
                 )
             # Optional LLM pre-check: runs when the caller sets include_llm=True
             # (the builder's "Save to Library" gate). Mirrors dryrun_entity's
@@ -2995,14 +3036,12 @@ async def create_entity_from_markdown(
                     from src.store_guardrails import llm_review
 
                     llm_verdict = await run_in_threadpool(
-                        llm_review.review_bundle,
+                        _dryrun_review,
                         plugin_dir,
                         type_=body.type,
                         name=name,
-                        version="",
                         description=body.description,
-                        api_key=default_api_key_loader(),
-                        model=default_model_loader(),
+                        user=user,
                     )
                     llm_safe = llm_review.is_safe(llm_verdict)
             # Mint a content-bound token for safe verdicts so the real submit

@@ -3175,6 +3175,14 @@ def get_guardrails_blocked_quota_per_day() -> int:
         return 50
 
 
+def get_guardrails_dryrun_reviews_per_hour() -> int:
+    val = get_value("guardrails", "dryrun_reviews_per_hour", default=30)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 30
+
+
 def get_guardrails_blocked_bundle_ttl_days() -> int:
     """How many days to keep a blocked bundle's bytes on disk.
 

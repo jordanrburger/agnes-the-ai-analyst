@@ -202,11 +202,11 @@ export class Budget {
   }
 }
 
-export const EDIT_OLD_MAX = 300
-export const EDIT_NEW_MAX = 2000
+export const EDIT_OLD_MAX = 4000
+export const EDIT_NEW_MAX = 4000
 const EDIT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const EDIT_CONTEXT_MAX = 200
-const BEGIN_EXACT_MAX = 200
+const BEGIN_EXACT_MAX = 2000
 
 export interface PubEdit {
   id: string
@@ -224,7 +224,7 @@ export interface PubEditBegin {
   suffix: string
   edge: 'start' | 'end'
   key?: string
-  format?: 'bold' | 'italic'
+  format?: 'bold' | 'italic' | 'select'
 }
 
 function countOf(value: unknown): number | null {
@@ -288,7 +288,10 @@ export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
     typeof msg.key === 'string' && [...msg.key].length === 1 && !hasControl(msg.key)
       ? msg.key
       : undefined
-  const format = msg.format === 'bold' || msg.format === 'italic' ? msg.format : undefined
+  const format =
+    msg.format === 'bold' || msg.format === 'italic' || msg.format === 'select'
+      ? msg.format
+      : undefined
   return {
     exact,
     prefix: contextOf(msg.prefix, 'end'),

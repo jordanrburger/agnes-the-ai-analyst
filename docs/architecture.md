@@ -654,7 +654,7 @@ tables and columns are Alembic revisions on Postgres only — see
 | `sync_history` | Historical sync runs with duration and error |
 | `user_sync_settings` | Per-user dataset enable/disable preferences |
 | `table_registry` | Registered tables: source_type, bucket, source_table, query_mode, sync_schedule |
-| `table_profiles` | JSON data profiles (stats, nulls, cardinality) per table |
+| `table_profiles` | JSON data profiles (stats, nulls, cardinality), one per registered table, keyed by `table_registry.id` and deleted with it |
 | `chat_sessions` | Cloud-chat sessions (v68): per-user transcript sessions (surface, slack ids, title, message_count); dual-backend (DuckDB + Postgres via `src/models/chat.py`) |
 | `chat_messages` | Cloud-chat messages (v68): role, content, tool_calls, token/model accounting, FK → `chat_sessions` |
 | `user_workdirs` | Cloud-chat per-user workspace markers (v68): last init, marketplace/template SHA, agnes version at init |
@@ -1965,8 +1965,11 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.
 - Surfaces: REST, `agnes app agent-info | agent-access | views | actions | ui`, and the MCP tools
-  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
-  `data_app_ui_command`. Every read and call is audited without rows, parameters or answers. The Ask
+  `data_app_agent_info`, `data_app_agent_access_set`, `data_app_agent_access_sync`,
+  `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
+  `data_app_ui_command`. Turning access on and syncing take a person: the web UI, their token, or
+  their own chat or MCP connector (`require_person_or_their_agent_surface`), never an agent with
+  its own narrowed scope; in a chat the set call always shows an approval card. Every read and call is audited without rows, parameters or answers. The Ask
   panel's chat profile (`data-app-ask`) may call actions and UI targets too, behind the usual approval card.
 
 An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
@@ -2099,7 +2102,7 @@ sets one.
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
 read live by the reaper and the wake path; `stop_paused_after_s` (nullable,
-Postgres-only, revision `0664`; null means `data_apps.stop_paused_after_s`,
+Postgres-only, revision `0667`; null means `data_apps.stop_paused_after_s`,
 default 14400) is read live by the reaper's last stage, which removes the
 container of a `pause`-mode app asleep longer than that, measured from the
 row's `updated_at` when it went to sleep, so a paused app does not hold its

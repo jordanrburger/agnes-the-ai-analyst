@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import {
+  CommentComposer,
   CommentsBody,
   useComments,
   type CommentsContext,
@@ -121,6 +122,34 @@ export function useEditorComments({
   return { ctx, state }
 }
 
-export function EditorComments({ ctx, state }: { ctx: CommentsContext; state: CommentsState }) {
-  return <CommentsBody ctx={ctx} state={state} />
+export function EditorComments({
+  ctx,
+  state,
+  version,
+  page = null,
+}: {
+  ctx: CommentsContext
+  state: CommentsState
+  version?: number | null
+  page?: { id: string; title: string; version?: number | null } | null
+}) {
+  return (
+    <CommentsBody
+      ctx={ctx}
+      state={state}
+      composer={
+        version == null ? undefined : (
+          <CommentComposer
+            state={state}
+            head={version}
+            showing={version}
+            trashed={false}
+            page={page}
+            artifactId={ctx.id}
+            imagesEnabled={ctx.imagesEnabled}
+          />
+        )
+      }
+    />
+  )
 }

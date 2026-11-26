@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -699,6 +700,58 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
 
 
+def _proposed_tone(world, session, tone):
+    proposed = _chat(world, session, "post", PATH, json={"patch": {"tone": tone}})
+    assert proposed.status_code == 201 and proposed.json()["status"] == "pending", proposed.text
+    return proposed.json()["id"]
+
+
+def _withdraw(world, session, change_id):
+    return _chat(world, session, "post", f"{PATH}/{change_id}/withdraw")
+
+
+def test_withdraw_takes_back_only_a_pending_card_from_the_same_live_chat(settings_world):
+    world = settings_world
+    _at_level(world, "ask")
+    session = _live_turn(world)
+    change_id = _proposed_tone(world, session, "formal")
+    off = _withdraw(world, session, change_id)
+    assert off.status_code == 404 and off.json()["detail"]["code"] == "settings_card_outcomes_disabled"
+    world.flags["settings_card_outcomes"] = True
+    other = _withdraw(world, _live_turn(world), change_id)
+    assert other.status_code == 403 and other.json()["detail"]["code"] == "change_from_another_chat"
+    unattended = _withdraw(world, _scheduled(world), change_id)
+    assert unattended.status_code == 403 and unattended.json()["detail"]["code"] == "human_turn_required"
+    done = _withdraw(world, session, change_id)
+    assert done.status_code == 200 and done.json()["status"] == "withdrawn", done.text
+    assert _agent(world)["tone"] != "formal"
+    again = _withdraw(world, session, change_id)
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "change_not_pending"
+    late = world.client.post(f"{PATH}/{change_id}/confirm", headers=_auth(world.owner))
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "change_not_pending"
+
+
+def test_an_applied_card_points_to_undo_and_the_next_turn_hears_each_outcome(settings_world):
+    from app.api.agent_settings_outcomes import outcomes_turn
+
+    world = settings_world
+    _at_level(world, "ask")
+    world.flags["settings_card_outcomes"] = True
+    session = _live_turn(world)
+    applied = _proposed_tone(world, session, "formal")
+    declined = _proposed_tone(world, session, "friendly")
+    waiting = _proposed_tone(world, session, "playful")
+    assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
+    assert world.client.post(f"{PATH}/{declined}/decline", headers=_auth(world.owner)).status_code == 200
+    refused = _withdraw(world, session, applied)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "change_applied_use_undo"
+    told, note = outcomes_turn(session.id, {})
+    assert told == {applied: "applied", declined: "declined"}
+    assert waiting not in note and "applied: the person applied it" in note
+    assert outcomes_turn(session.id, told) == ({}, "")
+    assert outcomes_turn(_live_turn(world).id, {}) == ({}, "")
+
+
 @pytest.mark.parametrize(
     ("own_zone", "named", "expected_zone"),
     [
@@ -758,3 +811,49 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
     assert change["status"] == "applied", change
     [row] = agent_schedules_repo().list_for_agent(world.agent_id)
     assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")
+
+
+def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(settings_world, tmp_path):
+    import asyncio
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, DeliveryOutcome
+    from app.chat.persistence import ChatRepository
+    from app.coordination.factory import reset_coordination_for_tests
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _make_workdir_mgr, _stdin_user_texts
+
+    world = settings_world
+    _at_level(world, "ask")
+    world.flags["settings_card_outcomes"] = True
+    session = _live_turn(world)
+    applied = _proposed_tone(world, session, "formal")
+    assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
+    reset_coordination_for_tests()
+    repo = ChatRepository(None)
+    manager = ChatManager(
+        provider=SimpleNamespace(provides_own_credentials=False),
+        workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    async def _run():
+        live = _attach_fake_live_with_fake_handle(manager, session.id, OWNER, FakeWS())
+        resumed = await manager._resume_parked_approval(live, "req-1", "allow", by_person=True)
+        told_after_resume = dict(live.settings_card_outcomes_told)
+        await manager._deliver_local_user_message(live, "what changed?")
+        await manager._deliver_local_user_message(live, "thanks")
+        return resumed, told_after_resume, dict(live.settings_card_outcomes_told), _stdin_user_texts(live.handle)
+
+    try:
+        resumed, told_after_resume, told, texts = asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert resumed.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+    assert told_after_resume == {}
+    assert texts[0] == ""
+    assert f"Change {applied} " in texts[1] and ": applied: " in texts[1]
+    assert texts[1].endswith("\nwhat changed?")
+    assert told == {applied: "applied"}
+    assert texts[2] == "thanks"

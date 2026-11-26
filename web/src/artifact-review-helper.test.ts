@@ -490,7 +490,7 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent)).toEqual(['Druhý.'])
   })
 
-  it('opens the comment of the passage clicked when both languages carry comments', () => {
+  it('opens the comment of the passage clicked when both languages carry comments', async () => {
     showOnly('cs')
     const opened: string[] = []
     loadWithAnchors(BILINGUAL, [
@@ -505,6 +505,7 @@ describe('artifact review helper bilingual documents', () => {
       'mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="on-en"][data-pub-twin]',
     )!
     inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise((done) => window.setTimeout(done, 0))
     expect(opened).toEqual(['on-cs'])
   })
 
@@ -554,7 +555,7 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('Alfa jedna.Beta dva.')
   })
 
-  it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', () => {
+  it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', async () => {
     showOnly('cs')
     const opened: string[] = []
     loadWithAnchors(
@@ -573,6 +574,7 @@ describe('artifact review helper bilingual documents', () => {
       'p[lang="cs"] mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="cross"]',
     )!
     inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise((done) => window.setTimeout(done, 0))
     expect(opened).toEqual(['on-cs'])
   })
 

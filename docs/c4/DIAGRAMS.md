@@ -1969,6 +1969,7 @@ flowchart LR
   e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifactsReader -->|"Similar sections: Nearby at section level under the reader's list filters…"| e_apiArtifacts
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
   e_appleAssociatedDomains -->|"Fetches the app association file, no sign-in [HTTPS]"| e_apiArtifactsReader
@@ -2140,7 +2141,7 @@ flowchart LR
   e_apiMarketplaceServer -->|"Marketplace clones and the bare-repo cache [File]"| e_stateDisk
   e_apiMarketplaceServer -->|"resource_grants for plugins and Store entities; audit rows [SQL]"| e_appState
   e_apiStore -->|"Validates content-system payloads [in-process]"| e_apiContentSystems
-  e_apiStore -->|"Review-in-flight marker [in-process or Redis]"| e_coordination
+  e_apiStore -->|"Review-in-flight marker; reused dry-run verdicts and the per-user dry-run…"| e_coordination
   e_apiStore -->|"Submissions, verdicts and Store entities [SQL]"| e_appState
   e_apiStore -->|"LLM security review and craft review [in-process]"| e_wkLlmClient
   e_apiStore -->|"Purges blocked bundles; caches cover-image variants [File]"| e_stateDisk

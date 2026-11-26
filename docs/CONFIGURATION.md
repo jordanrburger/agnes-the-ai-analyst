@@ -460,6 +460,7 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Pipeline enabled (operator intent) | `guardrails.enabled` | `true` | `get_guardrails_enabled()` |
 | LLM review model tier | `guardrails.review_model` | `haiku` | `get_guardrails_review_model()` |
 | Per-submitter blocked-row quota / day | `guardrails.blocked_quota_per_day` | `50` | `get_guardrails_blocked_quota_per_day()` |
+| Dry-run LLM reviews per user / hour | `guardrails.dryrun_reviews_per_hour` | `30` | `get_guardrails_dryrun_reviews_per_hour()` |
 | Blocked-bundle byte TTL (days) | `guardrails.blocked_bundle_ttl_days` | `30` | `get_guardrails_blocked_bundle_ttl_days()` |
 | Stuck-review reaper grace (seconds) | `guardrails.stuck_review_grace_seconds` | `1800` | `get_guardrails_stuck_review_grace_seconds()` |
 | Min description chars | `guardrails.min_description_chars` | `60` | `get_guardrails_min_description_chars()` |
@@ -478,6 +479,7 @@ lexical+vector ranking this bounds.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Max chunks ranked per `GET /api/collections/search` (or the `/api/knowledge/search` chunk leg) request | `collections.search_max_chunks` | `25000` | `get_collections_search_max_chunks()` |
+| Words the second, any-word pass of a Collections search may use, longest first (Postgres only; each word adds one scan to that pass). The default, 8, uses the first eight different words of the question; a lower number, at least 1, keeps the longest of its first 64 different words; common filler words are left out in both cases. Applies to every search that uses the Collections index, including the documents gathered for monitored indicators. Editable in `/admin/server-config` | `collections.search_any_term_max_terms` | `8` | `_any_term_cap()` in `src/repositories/corpus_chunks_pg.py` |
 | Minimum content-word score for a passage | `knowledge.retrieval.min_lexical` | `0.3` | `_float_setting("min_lexical")` in `src/ingest/retrieval.py` |
 | Minimum cosine for a passage | `knowledge.retrieval.min_cosine` | `0.5` for `bge-m3`, `0.58` for `bge-small` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
 
@@ -1480,6 +1482,10 @@ scanner that opens the link does not use it up.
 email:
   from_address: "noreply@acme.com"   # the only key read from YAML
 ```
+
+The value must be one e-mail address: no display name, spaces or line breaks, ASCII only, at most
+254 characters (64 before the `@`), with a host name after the `@` made of letters, digits and hyphens. Settings refuses anything else on save, and a stored value that does not pass is
+not used: mail goes out as `noreply@example.com` and the server log says so.
 
 Used for magic link authentication. The relay itself is env-only —
 `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS`; there

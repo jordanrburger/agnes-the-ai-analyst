@@ -7,6 +7,7 @@ import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
 import { PageTitledContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
@@ -363,6 +364,7 @@ export const ChatPage = ({
   onClearAgent,
   onNewChat,
 }: ChatPageProps) => {
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const client = useMemo(() => chatApi(api), [api])
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
@@ -1028,6 +1030,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       if (attachments.count > 0) {
@@ -1281,6 +1284,19 @@ export const ChatPage = ({
     textareaRef,
   })
 
+  const afterAppSaved = (deliver: () => void) => {
+    const pane = appPaneRef.current
+    if (!pane?.hasUnsaved()) {
+      deliver()
+      return
+    }
+    void pane.flush().then((saved) => {
+      if (saved) toast.success('Saved your edits to the draft before sending')
+      else toast.warning("Couldn't save your edits to the draft before sending")
+      deliver()
+    })
+  }
+
   const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
     dismissTourIfShowing()
@@ -1303,18 +1319,7 @@ export const ChatPage = ({
         session.localReply(greetingFor(brand))
       }
     }
-    const sendToAgent = () => {
-      const pane = appPaneRef.current
-      if (!pane?.hasUnsaved()) {
-        deliverToAgent()
-        return
-      }
-      void pane.flush().then((saved) => {
-        if (saved) toast.success('Saved your edits to the draft before sending')
-        else toast.warning("Couldn't save your edits to the draft before sending")
-        deliverToAgent()
-      })
-    }
+    const sendToAgent = () => afterAppSaved(deliverToAgent)
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
       return
@@ -1670,6 +1675,8 @@ export const ChatPage = ({
               dock={dock}
               open={sidePane.isOpen('artifact')}
               onHide={discuss.hideDock}
+              api={api}
+              nearbyOn={nearbyEnabled}
             />
             {chatId && lookNext && !panelInParent && (
               <ConversationFilesPanel

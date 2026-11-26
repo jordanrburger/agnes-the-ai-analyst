@@ -24,6 +24,7 @@ from typing import Any
 
 __all__ = [
     "BLOCK_TAGS",
+    "LEAF_TAGS",
     "block_texts",
     "changed_keys",
     "changed_words",
@@ -36,6 +37,7 @@ __all__ = [
 BLOCK_TAGS = frozenset(
     {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "td", "th", "pre", "blockquote", "figcaption", "dt", "dd"}
 )
+LEAF_TAGS = frozenset({"div", "section", "article", "aside", "header", "footer"})
 #: Elements whose content is never text a reader sees.
 _SKIP_TAGS = frozenset({"script", "style", "template"})
 #: Upper bound on blocks per document -- keeps SequenceMatcher cheap.
@@ -70,27 +72,32 @@ class _BlockCollector(HTMLParser):
         self.blocks: list[str] = []
         self._stack: list[list[str]] = []  # one text buffer per open block
         self._tags: list[str] = []  # tag name per open block
+        self._nested: list[bool] = []
+        self._inner: list[list[str]] = []
         self._skip_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _SKIP_TAGS:
             self._skip_depth += 1
-        elif tag in BLOCK_TAGS and not self._skip_depth:
+        elif (tag in BLOCK_TAGS or tag in LEAF_TAGS) and not self._skip_depth:
+            self._nested = [True] * len(self._nested)
             self._stack.append([])
             self._tags.append(tag)
+            self._nested.append(False)
+            self._inner.append([])
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _SKIP_TAGS:
             if self._skip_depth:
                 self._skip_depth -= 1
             return
-        if tag not in BLOCK_TAGS or self._skip_depth or tag not in self._tags:
+        if (tag not in BLOCK_TAGS and tag not in LEAF_TAGS) or self._skip_depth or tag not in self._tags:
             return
         # Close every block opened after the matching start tag (implicitly
         # closed <p>/<li> in sloppy HTML), innermost first.
         while self._tags:
             open_tag = self._tags.pop()
-            self._finish(self._stack.pop())
+            self._finish(open_tag, self._stack.pop(), self._nested.pop(), self._inner.pop())
             if open_tag == tag:
                 break
 
@@ -100,16 +107,22 @@ class _BlockCollector(HTMLParser):
         for buf in self._stack:
             buf.append(data)
 
-    def _finish(self, buf: list[str]) -> None:
+    def _finish(self, tag: str, buf: list[str], nested: bool, inner: list[str]) -> None:
+        if tag in LEAF_TAGS and nested:
+            return
         text = normalize("".join(buf))
-        if text:
-            self.blocks.append(text)
+        if not text:
+            return
+        if self._inner:
+            self._inner[-1].append(text)
+        if inner == [text]:
+            return
+        self.blocks.append(text)
 
     def close(self) -> None:
         super().close()
         while self._stack:
-            self._tags.pop()
-            self._finish(self._stack.pop())
+            self._finish(self._tags.pop(), self._stack.pop(), self._nested.pop(), self._inner.pop())
 
 
 def block_texts(html: str) -> list[str]:

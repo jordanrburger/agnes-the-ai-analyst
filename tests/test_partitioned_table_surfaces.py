@@ -350,7 +350,10 @@ class TestProfileRefreshSurface:
             conn.close()
 
     def test_profiles_a_partitioned_table(self, db, tmp_path, monkeypatch):
+        from src.repositories import table_registry_repo
+
         _write_partitions(tmp_path / "extracts" / "keboola" / "data", "kbc_sales")
+        table_registry_repo().register(id="kbc_sales", name="kbc_sales", source_type="keboola")
 
         out = self._refresh(db, monkeypatch, "kbc_sales")
 

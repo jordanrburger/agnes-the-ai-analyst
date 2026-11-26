@@ -771,6 +771,7 @@ above do not cover.
 | Answer | Meaning |
 |---|---|
 | `404 trigger_not_found` | unknown id, disabled trigger, deleted agent, or the feature is off |
+| `403 agent_owner_deactivated` | the agent owner's account is deactivated; the delivery is recorded as `owner_deactivated` and starts no run |
 | `413 payload_too_large` | body over 1 MiB |
 | `401 bad_signature` / `401 stale_timestamp` | the delivery did not authenticate; audited as `agent_trigger.rejected` |
 | `429 rate_limited` | the trigger accepted `rate_limit_per_hour` deliveries in the last hour (default 60) |

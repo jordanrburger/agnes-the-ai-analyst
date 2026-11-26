@@ -130,13 +130,28 @@
   position: sticky;
   bottom: 0;
   z-index: 2;
-  height: 0;
+  height: 72px;
+  pointer-events: none;
+}
+
+.agnes-change-pill > .change-pill {
+  pointer-events: auto;
+}
+
+@media (max-width: 639px) {
+  .agnes-change-pill {
+    height: 184px;
+  }
 }
 
 .agnes-change-pill > .change-pill {
   position: absolute;
   bottom: 12px;
   left: 12px;
+}
+
+.change-pill > [role='status'] {
+  white-space: nowrap;
 }
 
 .change-pill {

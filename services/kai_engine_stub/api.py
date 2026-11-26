@@ -349,6 +349,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f1",
                             "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "path": "00_Customers/Private Equity/Acme/Sales/Acme_Technology_Diligence_SOW_v6_signed.docx",
                             "source_url": "https://example.com/files/acme-sow-v6",
                             "text": "The scope covers technology due diligence of the target's IT organization, infrastructure and security posture.",
                             "confidence": "high",
@@ -357,6 +358,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f1",
                             "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "path": "00_Customers/Private Equity/Acme/Sales/Acme_Technology_Diligence_SOW_v6_signed.docx",
                             "source_url": "https://example.com/files/acme-sow-v6",
                             "text": "Fees are fixed for the two-week engagement.",
                             "confidence": "high",
@@ -365,6 +367,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f2",
                             "filename": "Northwind_ITDD_Proposal_v3.docx",
+                            "path": "00_Customers/Northwind/Proposals/Northwind_ITDD_Proposal_v3.docx",
                             "source_url": "https://example.com/files/northwind-itdd-v3",
                             "text": "A two-week IT due diligence with management interviews and a red-flag report.",
                             "confidence": "high",
@@ -373,6 +376,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f3",
                             "filename": "Globex_SOW_Sell-side_Tech_Assessment.pdf",
+                            "path": "00_Customers/Globex/Final/Globex_SOW_Sell-side_Tech_Assessment.pdf",
                             "source_url": "https://example.com/files/globex-sow",
                             "text": "Sell-side technology assessment, 65-slide deliverable in seven sections.",
                             "confidence": "high",
@@ -381,6 +385,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f4",
                             "filename": "Initech_Diligence_Kickoff.pptx",
+                            "path": "00_Customers/Initech/Delivery/Initech_Diligence_Kickoff.pptx",
                             "source_url": "https://example.com/files/initech-kickoff",
                             "text": "Diligence workplan, week 1 interviews, data room requests.",
                             "confidence": "high",
@@ -389,6 +394,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f5",
                             "filename": "Umbrella_ITDD_SOW_v2.docx",
+                            "path": "00_Customers/Umbrella/Sales/Umbrella_ITDD_SOW_v2.docx",
                             "source_url": "https://example.com/files/umbrella-sow-v2",
                             "text": "Fees for the IT due diligence are fixed at the rate card below.",
                             "confidence": "high",
@@ -397,6 +403,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f6",
                             "filename": "Hooli_Tech_DD_SOW.docx",
+                            "path": "00_Customers/Hooli/Sales/Hooli_Tech_DD_SOW.docx",
                             "source_url": "https://example.com/files/hooli-sow",
                             "text": "Technology due diligence for a carve-out.",
                             "confidence": "high",
@@ -405,6 +412,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f7",
                             "filename": "Stark_DD_rates_2025.xlsx",
+                            "path": "03 Sales/Pricing/Stark_DD_rates_2025.xlsx",
                             "source_url": None,
                             "text": "Diligence rate card by role.",
                             "confidence": "low",
@@ -412,6 +420,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         },
                     ],
                     "retrieval": "hybrid",
+                    "searched_in": {"count": 2, "names": ["00_Customers", "03 Sales"], "path_prefix": None},
                 }
             ),
         ),
@@ -419,6 +428,64 @@ SCENARIOS: dict[str, list[dict]] = {
             "\n\nI found **6 statements of work and proposals** for technology due diligence. "
             "The newest signed one is Acme v6."
         ),
+        {"type": "finish"},
+    ],
+    "searchfailed": [
+        _text("I'll check the CRM and your documents. "),
+        _tool_call("call_crm", "mcp__agnes__crm_search_opportunities", {"query": "Mercury"}),
+        _tool_output("call_crm", _mcp_envelope({"items": [], "total": 0})),
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW", "path_prefix": "Deals/"}),
+        _tool_error(
+            "call_docs",
+            "503 Service Unavailable — Search unavailable. (search_unavailable) hint: Search is "
+            "temporarily unavailable — retry shortly, or narrow with collection_id or a more specific query.",
+        ),
+        _text("\n\nDocument search timed out, so I couldn't check the Deals folder."),
+        {"type": "finish"},
+    ],
+    "searchpartial": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "diligence"}),
+        _tool_error(
+            "call_docs",
+            "422 Unprocessable Entity — Search query too broad. (search_query_too_broad) reason: capped_no_match",
+        ),
+        _text("The search hit its limit before it found a match."),
+        {"type": "finish"},
+    ],
+    "searchnomatch": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW"}),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [],
+                    "retrieval": "hybrid",
+                    "searched_collections": 3,
+                    "searched_in": {"count": 3, "names": ["00_Customers", "03 Sales", "Finance"], "path_prefix": None},
+                    "hint": "Searched 3.",
+                }
+            ),
+        ),
+        _text("No document you can open matches **Mercury SOW**. Try other words, like *MHD*."),
+        {"type": "finish"},
+    ],
+    "searchsyncing": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW"}),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [],
+                    "retrieval": "hybrid",
+                    "searched_collections": 2,
+                    "still_indexing": 1,
+                    "still_indexing_names": ["Deals 2026"],
+                    "searched_in": {"count": 2, "names": ["00_Customers", "Deals 2026"], "path_prefix": None},
+                    "hint": "1 of the searched collection(s) is still on its first sync.",
+                }
+            ),
+        ),
+        _text("Nothing matched yet. One collection is still being indexed for the first time."),
         {"type": "finish"},
     ],
     # The turn shape from #1504: text, a tool, more text, another tool, a

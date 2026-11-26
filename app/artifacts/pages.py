@@ -1132,6 +1132,7 @@ def reader_menu_script_tag(
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
     sharing_url: str | None = None,
+    nearby_url: str | None = None,
     edit_url: str | None = None,
     edit_label: str | None = None,
     brand: str | None = None,
@@ -1144,6 +1145,7 @@ def reader_menu_script_tag(
     open_comments: int | None = None,
     xlsx: bool = False,
     share_url: str | None = None,
+    similar_token: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1212,6 +1214,11 @@ def reader_menu_script_tag(
     entry point from themselves. Omitted entirely when there is nothing to
     offer.
 
+    ``nearby_url`` is the main-origin artifact-detail link with the Nearby
+    artifacts section open, which the Read group's "Nearby artifacts" row
+    opens (hideable as ``nearby``), passed only when ``_menu_tail`` decided
+    this reader can open that page and its Nearby list. Omitted when None.
+
     ``brand`` is the instance's short brand (``get_instance_brand_short``),
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
@@ -1251,6 +1258,8 @@ def reader_menu_script_tag(
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
     if sharing_url:
         attrs += f' data-sharing="{html.escape(sharing_url, quote=True)}"'
+    if nearby_url:
+        attrs += f' data-nearby="{html.escape(nearby_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
         if edit_label:
@@ -1278,6 +1287,8 @@ def reader_menu_script_tag(
     if open_comments is not None:
         count = str(int(open_comments))
         attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
+    if similar_token:
+        attrs += f' data-similar-token="{html.escape(similar_token, quote=True)}"'
     return attrs + "></script>"
 
 
@@ -1394,7 +1405,14 @@ def present_script_tag(share_id: str, *, presentation: str = "available", entry:
     )
 
 
-def review_helper_script_tag(origin: str, *, page_id: str | None = None) -> str:
+def review_helper_script_tag(
+    origin: str,
+    *,
+    page_id: str | None = None,
+    similar_token: str | None = None,
+    share_id: str | None = None,
+    version: int | None = None,
+) -> str:
     """The passage-comment helper for the artifact viewer's frame (``view`` mode).
 
     The same ``review-helper.js`` the review page's frame carries, bound to the
@@ -1403,8 +1421,16 @@ def review_helper_script_tag(origin: str, *, page_id: str | None = None) -> str:
     and the server re-checks every quote before a thread is created.
     """
     page = _html_attr("data-page", page_id) if page_id else ""
+    similar = ""
+    if similar_token and share_id and version is not None and not page_id:
+        similar = (
+            _html_attr("data-similar-token", similar_token)
+            + _html_attr("data-share", share_id)
+            + _html_attr("data-version", str(int(version)))
+        )
     return (
-        f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"{page}></script>'
+        f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"'
+        f"{page}{similar}></script>"
     )
 
 

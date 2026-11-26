@@ -22,7 +22,9 @@ Rows backed by their own feature switch (``comment`` ↔ ``comments_open``,
 ``present`` ↔ ``presentation``, ``chat`` ↔ ``chat_enabled``) are shown only
 when BOTH allow it: this list decides placement, the feature switch decides
 availability, and neither ever flips the other. ``xlsx`` is shown only on a
-Sheet version, whatever the switch: a document never offers it.
+Sheet version, whatever the switch: a document never offers it. ``nearby``
+is shown only to a signed-in reader with a grant, on the document's Home,
+while ``better_search`` is on.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ READER_MENU_ITEMS: tuple[str, ...] = (
     "versions",
     "markdown",
     "xlsx",
+    "nearby",
     "chat",
     "copy_for_ai",
     "about",
