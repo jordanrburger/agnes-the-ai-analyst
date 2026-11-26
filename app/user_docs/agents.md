@@ -1110,7 +1110,8 @@ is checked and stored. See [API documentation](/documentation/api) for the schem
 another system) can call an agent with
 `POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.
 `agnes agent token <slug> --name <label>` issues an agent token that can act
-only as that agent. Tokens can be issued only for an agent whose scope is
+only as that agent. The label is plain text of at most 200 characters: line
+breaks, tabs and invisible formatting characters are refused. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).

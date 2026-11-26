@@ -807,7 +807,7 @@ Platform-wide settings live here, including the data source connection configura
 | `POST` | `/api/admin/server-config` | **Partial-patch** (preferred) — only the sections you send are changed |
 | `GET` | `/api/admin/server-config/overlay` | Raw, editable-section-only instance.yaml overlay (unresolved, secrets stripped) — the `agnes admin config export`/`apply` round-trip projection |
 | `GET` | `/api/admin/server-config/overview` | Home view of the redesigned page: items needing attention, one status per area, setup progress, restart state and settings still waiting for a restart (all from real checks and the audit log) |
-| `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated" |
+| `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated"; a refused request (any 4xx or 5xx) is not a change and is left out |
 | `GET` | `/api/admin/server-config/connection-tests` | Latest recorded test result of each connection card on the redesigned page (`ok`, plain result, when, by whom), read from the audit log |
 | `POST` | `/api/admin/server-config/connection-tests` | Record a connection test the page just ran (`connection`, `ok`, plain `text`); audited as `connection.test`, never a key |
 | `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag (secrets never returned) |
@@ -1349,7 +1349,8 @@ its own group grants and its own independently-revocable PATs, never an
 interactive session and never Admin-group-eligible.
 
 - `POST /api/admin/service-accounts` — create (`name`, `slug`); the row gets
-  a synthetic `<slug>@service.local` address. With `service_accounts_v2` on
+  a synthetic `<slug>@service.local` address. `name` is at most 120 characters
+  (the display name limit) of plain text, otherwise `422`; a blank name is `400`. With `service_accounts_v2` on
   it also takes `purpose` (at most 500 characters), `owner_group_id` (default
   the Admin group; Everyone is `422 owner_group_invalid`, an unknown
   id `404 group_not_found`) and `create_group` (default true: a `svc:<slug>`
@@ -2855,6 +2856,13 @@ the driver or catalog query fails — never an empty listing, which would read a
 Admin-only CRUD for named data-source connections. Enables multiple Keboola projects
 per Agnes instance. Each connection stores a `stack_url` and a vault-backed token.
 Tables in `table_registry` can be pinned to a specific connection via `connection_id`.
+A connection's `name`, on `POST` and on a `PUT` rename, is at most 200 characters of
+plain text (no line break, tab, control or invisible formatting character), otherwise
+`422` with a string `detail`; a blank name is `400`. Surrounding spaces are stripped.
+Names stored before this rule are listed as they are, and a `PUT` that sends a
+connection's stored name back unchanged, or differing only in surrounding
+spaces, keeps it, even when it breaks this rule or is longer than four times
+the limit.
 `GET …/{connection_id}/tables` lists the project's buckets with nested tables (admin-UI
 discovery helper for the /admin/data-sources add-project wizard, #755).
 
@@ -10353,7 +10361,10 @@ The page takes it as `elevate`.
 `POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
 code for a 90-day personal access token and returns `{"token", "email",
 "expires_at", "token_id"}`. `token_id` is the token's id, so a client can
-revoke its own token with `DELETE /auth/tokens/{token_id}`.
+revoke its own token with `DELETE /auth/tokens/{token_id}`. `name` names the
+token: it is made plain text (control and invisible formatting characters
+dropped or turned into spaces), clipped to 80 characters, and `Agnes CLI` when
+nothing is left, so an odd hostname never fails the sign-in.
 
 ### `POST /auth/tokens` — personal access token
 
@@ -10367,7 +10378,12 @@ scope, `telemetry` included, is `400`. `name` is at most 200 characters after
 surrounding spaces are stripped and plain text: a line break, tab, other control
 character or invisible formatting character (bidi overrides and isolates such as
 U+202E and U+2066 among them), anywhere in the name, is `422` with a string
-`detail` and mints nothing. Names stored before
+`detail` and mints nothing. A submitted value more than four times the limit
+long, surrounding spaces included, is refused with the same `422` before it is
+read further; the same holds for every other name that follows this rule (agent
+tokens, service accounts, source connections) and for display names (four
+times 120), except that a source connection `PUT` keeps a stored name sent back
+unchanged (see Source connections). Names stored before
 this rule are still listed as they are. CLI: `agnes auth token create`. A
 personal access token whose stored scope is anything else (minted before this
 route was restricted), or a person's `telemetry` token that has an expiry, is
@@ -11832,7 +11848,7 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 
 - /api/me
 - /api/me/connections
-- /api/me/display-name
+- /api/me/display-name — `PATCH` sets the caller's display name: at most 120 characters of plain text (no line break, tab, control or invisible formatting character), otherwise `422`; `PATCH /api/users/{user_id}` holds an admin's `name` change, service accounts included, to the same rule.
 - /api/me/effective-access
 - /api/me/elevation
 - /api/me/external-identity
@@ -14280,7 +14296,7 @@ When an agent grant for a named group takes effect (an approved share request, a
 - /api/v1/agents/{agent_id}/panel
 - /api/v1/agents/{agent_id}/reach
 - /api/v1/agents/{agent_id}/scope
-- /api/v1/agents/{agent_id}/tokens
+- /api/v1/agents/{agent_id}/tokens — `POST` mints an agent PAT; `name` follows the rule of `POST /auth/tokens` (at most 200 characters of plain text, otherwise `422`; blank `400`), with `detail.code` `invalid_name`.
 
 ### `/api/v1/agent-builder/page-context` — what the agent builder page offers
 

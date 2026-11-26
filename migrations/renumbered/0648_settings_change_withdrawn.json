@@ -13,7 +13,8 @@
     "0658_user_agent_listings",
     "0659_mcp_oauth_rejected_at",
     "0660_query_input_fingerprints",
-    "0661_agent_task_outside_origin"
+    "0661_agent_task_outside_origin",
+    "0662_artifact_vectors"
   ],
-  "stamp": "0662_settings_change_withdrawn"
+  "stamp": "0663_settings_change_withdrawn"
 }

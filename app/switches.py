@@ -1211,27 +1211,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="agents_inbox_next",
-        purpose="rollout",
-        introduced="2026-10-22",
-        issue=5324,
-        default_on_since="2026-11-25",
-        config_keys=("features", "agents_inbox_next_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
-            "(j, k, a, Enter, Esc), one-click fixes on a failed run card, and run reading "
-            "on Agents: a resizable agent panel with Expand, long reports folded in the chat, run "
-            "rows that open in place and tables that fade at a cut edge. Off: Inbox and Agents work "
-            "as before."
-        ),
-    ),
-    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -6326,27 +6305,6 @@ SWITCHES: tuple[Switch, ...] = (
             "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
             "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
             "areas as before and the three fields are null. Read on every request."
-        ),
-    ),
-    Switch(
-        name="claude_enterprise_analytics",
-        purpose="rollout",
-        issue=7288,
-        introduced="2026-11-12",
-        config_keys=("features", "claude_enterprise_analytics"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
-            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
-            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
-            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
-            "created and its tables cannot be registered, the connection key test says the feature is off, and "
-            "Add source does not offer it. Read on every request."
         ),
     ),
     Switch(

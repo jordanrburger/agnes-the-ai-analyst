@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0662_settings_change_withdrawn"
-down_revision = "0661_agent_task_outside_origin"
+revision = "0663_settings_change_withdrawn"
+down_revision = "0662_artifact_vectors"
 branch_labels = None
 depends_on = None
 

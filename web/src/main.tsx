@@ -7,6 +7,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
 import { refreshAgentOnWrite } from './features/agents-list/agentQueries'
+import { prepareOpenedAgent } from './features/agents-list/activityQuery'
 import { watchIdentity } from './api/identityChange'
 import { watchNewVersion } from './api/newVersion'
 import { reloadWhenServerIsBack } from './api/reloadWhenBack'
@@ -43,6 +44,7 @@ if (bootstrap.version)
     }),
   )
 const queryClient = createQueryClient()
+prepareOpenedAgent(queryClient, api, bootstrap.user.can_chat === true, bootstrap.user.id)
 reloadQueriesWhenServerIsBack(queryClient)
 api.use(refreshAgentOnWrite(queryClient))
 watchIdentity(queryClient)
