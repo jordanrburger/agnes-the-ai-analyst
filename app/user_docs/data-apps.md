@@ -383,9 +383,8 @@ the page, when you can use chat. Type a question about what the app shows and
 send it. The answer is written in a panel under the app, which stays visible above it,
 and you can keep asking in the bar at the foot of the panel. The panel has a
 row of tabs for your conversations about this app, each named after its
-question, a button for a new one and a close button. It shows your 20 newest;
-when there are more, the row says so and links to **All chats**, where the
-older ones are. Your conversations are saved with your account, so they are
+question, a button for a new one and a close button. It shows your 20 newest
+and says so when there are more; a link you saved to an older one still opens it. Your conversations are saved with your account, so they are
 there on another device too. Hover a tab,
 or open it, for an **Archive** button; the confirmation names the conversation
 and offers **Undo** for ten seconds, which brings you back into it. The address

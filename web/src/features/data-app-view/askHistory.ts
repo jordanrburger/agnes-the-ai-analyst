@@ -13,7 +13,8 @@ interface SavedRow {
   agent_id?: string | null
 }
 
-const CONTEXT_PREFIX = /^About the [a-z]+ “(.*?)”(?: \([^)]*\)?|…|$)\s*/
+const CONTEXT_PREFIX =
+  /^About the [a-z]+ “(.*?)”(?: \((?:[a-z_]+ id: [^)]*\)|[a-z_]*(?: i(?:d(?::[^)…]*)?)?)?(?:…|$))|…|$)\s*/
 const CUT_CONTEXT = /^About the [a-z]+ “([^”]*)$/
 
 function titleOf(text: string | null | undefined): string {

@@ -73,4 +73,22 @@ describe('askChatList', () => {
       'Question about Monthly financials and cash…',
     ])
   })
+
+  it('keeps a parenthesis that belongs to the question', () => {
+    const list = askChatList(
+      [
+        { id: 'p1', title: 'About the app “Revenue” (Q4 cash flow?)' },
+        {
+          id: 'p2',
+          title: 'About the app “Revenue” (data_app id: rev) What about Q4 (cash flow)?',
+        },
+      ],
+      [],
+      new Set(),
+    )
+    expect(list.map((chat) => chat.title)).toEqual([
+      'About the app “Revenue” (Q4 cash flow?)',
+      'What about Q4 (cash flow)?',
+    ])
+  })
 })

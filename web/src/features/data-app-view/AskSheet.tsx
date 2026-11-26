@@ -1,9 +1,8 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { Archive, Plus, X } from 'lucide-react'
-import { AppLink } from '../../patterns/AppLink'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
-import type { AskChat } from './askHistory'
+import { ASK_TABS, type AskChat } from './askHistory'
 import type { ChatApi } from '../chat/api'
 import type { ChatSession } from '../chat/useChatSession'
 import { useState, type ReactNode } from 'react'
@@ -98,7 +97,7 @@ export function AskSheet({
           ))}
           {hasOlder && (
             <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
-              Older conversations are in <AppLink href="/chats">All chats</AppLink>
+              Only your {ASK_TABS} newest conversations are shown here.
             </span>
           )}
           {historyFailed && (
