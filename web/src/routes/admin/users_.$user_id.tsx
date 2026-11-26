@@ -28,6 +28,7 @@ import {
 import type { Membership, UserToken } from '../../features/admin-user-detail/types'
 import { LibraryPreviewBody, libraryPreviewMeta } from '../../features/admin-user-detail/library'
 import { humanError } from '../../api/errorMessages'
+import { ApiError } from '../../api/errors'
 import { serviceAccountApi } from '../../features/admin-service-account/api'
 import { BoundAppsWarning, useBoundApps } from '../../features/admin-service-account/dialogs'
 
@@ -219,7 +220,13 @@ function AdminUserDetailRoute() {
       setToppingUp(false)
       queryClient.setQueryData([...key, 'daily-budget'], next)
     },
-    onError: () => queryClient.invalidateQueries({ queryKey: [...key, 'daily-budget'] }),
+    onError: (e: Error) => {
+      if (dayChanged(e)) {
+        setToppingUp(false)
+        failed(e)
+      }
+      return queryClient.invalidateQueries({ queryKey: [...key, 'daily-budget'] })
+    },
   })
 
   const clearTopup = useMutation({
@@ -476,6 +483,12 @@ function AdminUserDetailRoute() {
       />
     </DetailPage>
   )
+}
+
+function dayChanged(error: Error): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409) return false
+  const detail = error.detail as { code?: unknown } | undefined
+  return error.code === 'day_changed' || detail?.code === 'day_changed'
 }
 
 function withLibrary(sections: DetailSection[], library: DetailSection): DetailSection[] {
