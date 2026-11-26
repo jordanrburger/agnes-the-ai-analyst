@@ -921,7 +921,7 @@ def test_install_failure_increments_failure_counter(monkeypatch, tmp_path):
         patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
         patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
     ):
-        mock_run.return_value = MagicMock(returncode=42)  # install fails
+        mock_run.return_value = MagicMock(returncode=42, stdout="", stderr="")
         result = runner.invoke(app, ["self-upgrade", "--quiet"])
         assert result.exit_code == 1
     assert us.consecutive_failures() == 1
@@ -1145,6 +1145,7 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     monkeypatch.setattr(su, "_wheel_cache_dir", lambda: tmp_path / "wheels")
     monkeypatch.setattr(su, "_config_dir", lambda: tmp_path / "cfg")
     monkeypatch.setattr(su, "_cached_wheel_for", lambda meta: None)
+    monkeypatch.setattr("cli.commands._win_deferred_update.own_start_time", lambda: 133000000000000000)
 
     def fake_dl(url, dest, *, quiet):
         p = Path(dest) / "agnes.whl"
@@ -1168,7 +1169,7 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     assert ok is True
     argv = captured["argv"]
     assert argv[0] == r"C:\base\python.exe"
-    assert argv[2] == str(os.getpid())
+    assert argv[2] == f"{os.getpid()}:133000000000000000"
     assert argv[4] == "0.72.2"  # expected version
     assert argv[6] == ""
     from cli.profile import install_state_dir

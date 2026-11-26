@@ -26,7 +26,7 @@ class _TurnStamped(_Stamped):
 
 
 ApprovalDecision = Literal["allow", "allow_session", "deny"]
-ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended", "superseded"]
 QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
 ToolPartState = Literal["input-available", "output-available", "output-error"]
 
@@ -310,7 +310,9 @@ class ApprovalRequestFrame(_TurnStamped):
     command: str
     command_cut: bool | None = None
     reason: str
-    timeout_seconds: int
+    timeout_seconds: int | None = None
+    durable: bool | None = None
+    parked: bool | None = None
     plan: str | None = None
     tool_use_id: str | None = None
     attended: bool | None = None
@@ -361,6 +363,12 @@ class QuestionAnswerRefusedFrame(_Frame):
     reason: str
 
 
+class ApprovalDecisionRefusedFrame(_Frame):
+    type: Literal["approval_decision_refused"]
+    request_id: str
+    reason: str
+
+
 class TurnStateFrame(_Stamped):
     """A durable turn's lifecycle moved: its outcome, execution state, completion evidence or stop."""
 
@@ -403,6 +411,43 @@ class ContextClearedFrame(_Stamped):
     client_msg_id: str | None = None
 
 
+class AdminChangeRequestFrame(_TurnStamped):
+    """An admin change from this chat waits for the person's decision on a server-rendered card."""
+
+    type: Literal["admin_change_request"]
+    request_id: str
+    digest: str | None = None
+    expires_at: str | None = None
+    preview: dict[str, JsonValue] | None = None
+
+
+class AdminChangeResolvedFrame(_TurnStamped):
+    type: Literal["admin_change_resolved"]
+    request_id: str
+    state: str
+    result_status: int | None = None
+    state_reason: str | None = None
+
+
+class AdminChangeDoneFrame(_TurnStamped):
+    """A change made at once under the person's admin rights, shown as one compact row."""
+
+    type: Literal["admin_change_done"]
+    request_id: str
+    summary: str | None = None
+    category: str | None = None
+    status: int | None = None
+    failed: bool = False
+
+
+class OutsideContentFrame(_Stamped):
+    """Whether this conversation has read content from outside Agnes that the person has not cleared."""
+
+    type: Literal["outside_content"]
+    tainted: bool
+    sources: list[dict[str, JsonValue]] = Field(default_factory=list)
+
+
 ServerFrame = Annotated[
     ReadyFrame
     | AdmissionReadyFrame
@@ -431,10 +476,15 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
+    | ApprovalDecisionRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame,
+    | ContextClearedFrame
+    | AdminChangeRequestFrame
+    | AdminChangeResolvedFrame
+    | AdminChangeDoneFrame
+    | OutsideContentFrame,
     Field(discriminator="type"),
 ]
 
@@ -514,6 +564,7 @@ class SessionStatusFrame(_Frame):
     state: Literal["idle", "running", "awaiting_approval", "awaiting_answer"]
     outcome: Literal["completed", "error", "budget", "cancelled"] | None = None
     turn_id: str | None = None
+    parked: bool | None = None
     at: str
 
 

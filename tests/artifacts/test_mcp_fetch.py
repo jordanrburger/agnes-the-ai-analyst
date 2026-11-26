@@ -6,6 +6,7 @@ import math
 import threading
 import time
 from datetime import date, datetime
+from decimal import Decimal
 
 import pytest
 
@@ -1169,3 +1170,138 @@ def test_progress_reports_pages_and_the_total_implied_count_without_breaking_the
         ("issues", 3, 3, "running"),
         ("issues", 3, 3, "done"),
     ]
+
+
+MONEY = [{"name": "amount", "path": "amount", "type": "DECIMAL(18,2)"}]
+
+
+def test_a_decimal_column_keeps_amounts_exact_on_every_run():
+    answer = {"items": [{"amount": "0.10"}] * 8 + [{"amount": 0.1}, {"amount": " 0.1000 "}]}
+    first, second = (_run([_fetch(columns=MONEY)], Upstream(_ok(answer))).fetches["issues"] for _ in range(2))
+    assert first.columns == (("amount", "DECIMAL(18,2)"),)
+    assert [str(row[0]) for row in first.rows] == ["0.10"] * 10
+    assert sum(row[0] for row in first.rows) == Decimal("1.00")
+    assert first.rows == second.rows
+    whole = _run([_fetch(columns=MONEY)], Upstream(_ok({"items": [{"amount": "1234.50"}, {"amount": 7}]})))
+    assert whole.fetches["issues"].rows == ((Decimal("1234.50"),), (Decimal("7.00"),))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1.234",
+        "12345678901234567.00",
+        "1e3",
+        "twelve",
+        True,
+        [1],
+        math.inf,
+        0.125,
+        1234567890123456.78,
+        12345678901234.56,
+    ],
+)
+def test_a_value_that_is_not_an_exact_decimal_of_the_declared_shape_is_a_type_error(value):
+    result = _run([_fetch(columns=MONEY)], Upstream(_ok({"items": [{"amount": value}]}))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_type_error")
+
+
+@pytest.mark.parametrize(
+    "column_type", ["DECIMAL(0,0)", "DECIMAL(39,2)", "DECIMAL(5,6)", "DECIMAL(18, 2)", "DECIMAL(18,02)", "DECIMAL"]
+)
+def test_a_malformed_decimal_type_is_refused_where_a_spec_is_saved_and_where_it_runs(column_type):
+    from src.artifacts.queries import _column_error
+
+    column = {"name": "amount", "path": "amount", "type": column_type}
+    assert "DECIMAL(p,s)" in (_column_error(column) or "")
+    result = _run([_fetch(columns=[column])], Upstream()).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_spec_invalid")
+
+
+def test_a_json_number_of_at_most_fifteen_significant_digits_is_kept_and_a_longer_amount_passes_as_text():
+    values = [9999999999999.99, 990691.91, 1e15, "1234567890123456.78"]
+    result = _run([_fetch(columns=MONEY)], Upstream(_ok({"items": [{"amount": v} for v in values]}))).fetches["issues"]
+    assert [str(row[0]) for row in result.rows] == [
+        "9999999999999.99",
+        "990691.91",
+        "1000000000000000.00",
+        "1234567890123456.78",
+    ]
+
+
+def _throttled(retry_after):
+    return PassthroughOutcome("throttled", "upstream_rate_limited", "slow down", retry_after=retry_after)
+
+
+def test_a_throttled_page_is_called_again_after_its_wait_only_when_the_run_honours_it(monkeypatch):
+    import src.artifacts.mcp_fetch as mcp_fetch
+
+    answer = _ok({"items": [{"id": 1}]})
+    spent: list[str] = []
+    waits: list[float] = []
+    sleep = asyncio.sleep
+
+    async def record(delay, *args, **kwargs):
+        waits.append(delay)
+        await sleep(0)
+
+    monkeypatch.setattr(mcp_fetch.asyncio, "sleep", record)
+
+    def budget(key, cap):
+        spent.append(key)
+        return True
+
+    upstream = Upstream(_throttled(2.5), _throttled(0), answer)
+    result = _run([_fetch()], upstream, budget=budget, honour_retry_after=True).fetches["issues"]
+    assert (result.kind, result.rows, len(upstream.calls), len(spent)) == ("ok", ((1, None),), 3, 3)
+    assert [wait for wait in waits if wait] == [2.5, mcp_fetch.MIN_RETRY_WAIT_S]
+
+    upstream = Upstream(_throttled(0.01), answer)
+    result = _run([_fetch()], upstream).fetches["issues"]
+    assert (result.kind, result.reason, result.retry_after, len(upstream.calls)) == (
+        "throttled",
+        "upstream_rate_limited",
+        0.01,
+        1,
+    )
+
+
+@pytest.mark.parametrize("retry_after", [None, 5.0, 60.0])
+def test_a_throttled_page_fails_at_once_when_no_wait_fits_before_the_deadline(retry_after, monkeypatch):
+    import src.artifacts.mcp_fetch as mcp_fetch
+
+    waits: list[float] = []
+    sleep = asyncio.sleep
+
+    async def record(delay, *args, **kwargs):
+        waits.append(delay)
+        await sleep(0)
+
+    monkeypatch.setattr(mcp_fetch.asyncio, "sleep", record)
+    upstream = Upstream(_throttled(retry_after), _ok({"items": [{"id": 1}]}))
+    result = _run([_fetch()], upstream, deadline_s=5.0, honour_retry_after=True).fetches["issues"]
+    assert (result.kind, result.reason, len(upstream.calls)) == ("throttled", "upstream_rate_limited", 1)
+    assert not [wait for wait in waits if wait]
+
+
+def test_a_throttled_page_is_admitted_again_before_it_is_repeated(monkeypatch):
+    import src.artifacts.mcp_fetch as mcp_fetch
+
+    monkeypatch.setattr(mcp_fetch, "MIN_RETRY_WAIT_S", 0.01)
+    upstream = Upstream(_throttled(0.01), _ok({"items": [{"id": 1}]}))
+
+    def admit(fetch):
+        if upstream.calls:
+            raise mcp_fetch.AdmissionRefused("forbidden", "tool_not_read_only", "no longer read only")
+
+    result = _run([_fetch()], upstream, deadline_s=5.0, honour_retry_after=True, admit=admit).fetches["issues"]
+    assert (result.kind, result.reason, len(upstream.calls)) == ("forbidden", "tool_not_read_only", 1)
+
+
+def test_a_result_names_the_declared_columns_whose_path_was_in_any_row():
+    rows = [{"id": 1, "user": None}, {"id": 2}]
+    result = _run([_fetch()], Upstream(_ok({"items": rows}))).fetches["issues"]
+    assert (result.rows, result.present_columns) == (((1, None), (2, None)), {"id"})
+    rows.append({"id": 3, "user": {"login": None}})
+    result = _run([_fetch()], Upstream(_ok({"items": rows}))).fetches["issues"]
+    assert (result.rows[2], result.present_columns) == ((3, None), {"id", "login"})

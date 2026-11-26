@@ -7,7 +7,7 @@ cosine similarity, fuse the two, and return the top-k with citations.
 Brute-force keeps the door open for an indexed strategy (DuckDB
 ``vss``/HNSW) later behind this same ``search`` interface.
 
-RBAC is carried by the ``ReadScope`` the caller passes: collections and the
+RBAC is carried by the ``RetrievalScope`` the caller passes: collections and the
 SharePoint rule are applied inside every candidate query. A scope reaching no
 collection → empty result (fail-closed) — never "search all".
 
@@ -77,7 +77,6 @@ DB fetch order, not relevance. Fixed by:
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -93,12 +92,11 @@ from src.ingest.embeddings import (
     embedding_capability,
 )
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+from src.search.words import words as _tokenize
 from src.source_links import source_urls_for_files
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
-
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+    from src.search.scope import RetrievalScope
 
 #: Default cap on the number of candidate chunks a single search loads,
 #: overridable via ``knowledge.retrieval.max_candidate_chunks`` (see
@@ -144,15 +142,6 @@ def _float_setting(key: str, default: float) -> float:
         return n if 0.0 <= n <= 1.0 else default
     except Exception:
         return default
-
-
-def relevance_floor_enabled() -> bool:
-    try:
-        from app.switches import switch_value
-
-        return bool(switch_value("knowledge_search_relevance_floor"))
-    except Exception:
-        return False
 
 
 class SearchResults(list):
@@ -246,7 +235,7 @@ class SearchQueryTooBroad(Exception):
         super().__init__(f"{detail} on {corpus} (cap {cap}) — narrow the query or the collection")
 
 
-def _chunk_count_or_none(chunks_repo: Any, scope: ReadScope) -> int | None:
+def _chunk_count_or_none(chunks_repo: Any, scope: RetrievalScope) -> int | None:
     try:
         return int(chunks_repo.count_for_corpora(scope))
     except sa.exc.OperationalError as exc:
@@ -304,10 +293,6 @@ def retrieval_mode(*, builtin: bool = False) -> str:
     an expensive model init on requests where no ranking ran.
     """
     return "hybrid" if (builtin_capability() if builtin else embedding_capability()) else "lexical_only"
-
-
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall((text or "").lower())
 
 
 _TOKEN_MEMO: ContextVar[dict[str, tuple[list[str], frozenset[str]]] | None] = ContextVar("_TOKEN_MEMO", default=None)
@@ -445,7 +430,7 @@ def rank_chunks(
     *,
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
-    relevance_floor: bool | None = None,
+    relevance_floor: bool = True,
     builtin_vectors: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
@@ -494,7 +479,7 @@ def rank_chunks(
     # Keep only candidates with a real signal (raw, not normalized — the
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
-    if relevance_floor_enabled() if relevance_floor is None else relevance_floor:
+    if relevance_floor:
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
@@ -807,13 +792,13 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
     return {chunks[i].get("id") for i in ranked[:limit]}
 
 
-def reaches_collections(scope: ReadScope) -> bool:
+def reaches_collections(scope: RetrievalScope) -> bool:
     readable = scope.accessible_collection_ids
     return readable is None or bool(readable)
 
 
 def _search_with_meta(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
@@ -1065,7 +1050,7 @@ def _search_with_meta(
 
 
 def search_with_meta(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
@@ -1079,7 +1064,7 @@ def search_with_meta(
 
 
 def search(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,

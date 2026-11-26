@@ -141,6 +141,26 @@ class TestCliAuthExchange:
         assert payload["email"] == "admin@test.com"
         assert payload.get("scope") == "cli-login"
 
+    def test_odd_hostname_name_is_stored_as_bounded_plain_text(self, seeded_app):
+        from src.repositories import access_token_repo
+
+        client = seeded_app["client"]
+        verifier, challenge = new_pkce()
+        code = _confirm_and_get_code(client, seeded_app["admin_token"], challenge)
+        odd = "Agnes CLI (lap\u202etop\n" + "z" * 100 + ")"
+
+        r = client.post("/cli/auth/exchange", json={"code": code, "name": odd, "code_verifier": verifier})
+
+        assert r.status_code == 200, r.text
+        assert access_token_repo().get_by_id(r.json()["token_id"])["name"] == "Agnes CLI (laptop " + "z" * 62
+
+        verifier, challenge = new_pkce()
+        code = _confirm_and_get_code(client, seeded_app["admin_token"], challenge)
+        blank = client.post(
+            "/cli/auth/exchange", json={"code": code, "name": "\u200d\t\u202e", "code_verifier": verifier}
+        )
+        assert access_token_repo().get_by_id(blank.json()["token_id"])["name"] == "Agnes CLI"
+
     def test_code_is_single_use(self, seeded_app):
         client = seeded_app["client"]
         verifier, challenge = new_pkce()

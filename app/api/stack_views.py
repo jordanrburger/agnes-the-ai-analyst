@@ -29,8 +29,10 @@ from app.auth.elevation import admin_reach
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.package_overview import named_package_tables
+from app.services import package_access_requests as access_requests
+from app.services.restricted_tables import access_requests_enabled, passthrough_table_ids, table_access
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
-from src.data_package_quality import QualityReport, report_summary, stored_report
+from src.data_package_quality import QualityReport, report_summary, reports_shown, shown_report
 from src.rbac import get_accessible_ids
 from src.request_memo import request_memo_scope
 from src.repositories import (
@@ -136,7 +138,7 @@ def package_detail_payload(pkg_id: str) -> dict | None:
         "color": pkg.get("color"),
         "tables": tables,
         "related_tools": related_tools,
-        "quality": report_summary(stored_report(pkg_id)),
+        "quality": report_summary(shown_report(pkg_id)),
     }
 
 
@@ -184,6 +186,28 @@ async def view_data_package(
     return payload
 
 
+class DataPackageTableAccess(BaseModel):
+    state: Literal["no_access", "partial", "passthrough"]
+    reason: str
+    hidden_columns: list[str] = []
+
+
+class DataPackageTableRequest(BaseModel):
+    id: str
+    status: Literal["pending", "opened", "declined"]
+    destination: Literal["url", "webhook"]
+    requested_at: str | None = None
+    decided_at: str | None = None
+    receiver_request_id: str | None = None
+    status_url: str | None = None
+    decision_note: str | None = None
+    form_url: str | None = None
+
+
+class DataPackageRequestAccess(BaseModel):
+    destination: Literal["url", "webhook"]
+
+
 class DataPackageDetailTable(BaseModel):
     id: str
     name: str
@@ -200,6 +224,8 @@ class DataPackageDetailTable(BaseModel):
     history: str | None = None
     gotchas: list[TableGotcha] = []
     sample_questions: list[str] = []
+    access: DataPackageTableAccess | None = None
+    access_request: DataPackageTableRequest | None = None
 
 
 class DataPackageDefinition(BaseModel):
@@ -233,6 +259,8 @@ class DataPackageDetail(BaseModel):
     badges: list[str]
     definitions: list[DataPackageDefinition] = []
     quality_report: QualityReport | None = None
+    quality_reports_shown: bool = False
+    request_access: DataPackageRequestAccess | None = None
 
 
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
@@ -241,9 +269,15 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
     table_rows = named_package_tables(pkg["id"])
     table_repo = table_registry_repo()
     sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
+    full_rows = {tr["id"]: table_repo.get(tr["id"]) or {} for tr in table_rows}
+    show_access = access_requests_enabled()
+    passthrough_ids = passthrough_table_ids(r for r in full_rows.values() if r.get("id")) if show_access else set()
     tables = []
+    access_by_table: dict = {}
     for tr in table_rows:
-        full = table_repo.get(tr["id"]) or {}
+        full = full_rows[tr["id"]]
+        access = table_access(tr["id"], user, passthrough_ids) if show_access else None
+        access_by_table[tr["id"]] = access
         st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
         size = st.get("file_size_bytes") or 0
         last_sync = st.get("last_sync")
@@ -264,8 +298,19 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
                 "history": full.get("history"),
                 "gotchas": normalize_gotchas(full.get("gotchas")),
                 "sample_questions": full.get("sample_questions") or [],
+                "access": access,
+                "access_request": None,
             }
         )
+    mode = access_requests.destination() if show_access else access_requests.OFF
+    if mode != access_requests.OFF and isinstance(user, dict) and user.get("id"):
+        states = access_requests.reader_request_states(pkg, user, access_by_table)
+        for table in tables:
+            row = states.get(table["id"])
+            if row is not None:
+                table["access_request"] = access_requests.public_request(
+                    row, access_requests.form_url(row, pkg, str(user.get("email") or ""))
+                )
 
     badges: list[str] = []
     created_at = pkg.get("created_at")
@@ -308,7 +353,9 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "total_size_bytes": total_size,
         "badges": badges,
         "definitions": definitions,
-        "quality_report": stored_report(pkg["id"]),
+        "quality_report": shown_report(pkg["id"]),
+        "quality_reports_shown": reports_shown(),
+        "request_access": {"destination": mode} if mode != access_requests.OFF else None,
     }
 
 

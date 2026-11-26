@@ -22,13 +22,23 @@ Databricks; these tests keep it closed here from the first commit.
 
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timedelta, timezone
+
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec as ec_keys
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from connectors.sharepoint.settings import (
     SHAREPOINT_CERT_PRIVATE_KEY_ENV,
     SharePointSettingsError,
     resolve_sharepoint_settings,
+    server_certificate_envs,
 )
+from src.orchestrator_security import get_allowed_config_secret_envs
 
 PEM_FROM_ENV = "-----BEGIN PRIVATE KEY-----\nfrom-env\n-----END PRIVATE KEY-----"
 PEM_FROM_VAULT = "-----BEGIN PRIVATE KEY-----\nfrom-vault\n-----END PRIVATE KEY-----"
@@ -336,3 +346,84 @@ class TestClientSecretAuth:
         with pytest.raises(SharePointSettingsError) as excinfo:
             resolve_sharepoint_settings(_row(auth_method="managed_identity"))
         assert "auth_method" in str(excinfo.value)
+
+
+def _bundle(encrypted: bool = False, ec: bool = False, days: int = 1) -> tuple[str, str]:
+    key = ec_keys.generate_private_key(ec_keys.SECP256R1()) if ec else rsa.generate_private_key(65537, 2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sp-test")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(min(now, now + timedelta(days=days - 2)))
+        .not_valid_after(now + timedelta(days=days))
+        .sign(key, hashes.SHA256())
+    )
+    encryption = serialization.BestAvailableEncryption(b"pw") if encrypted else serialization.NoEncryption()
+    key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption).decode()
+    return cert.public_bytes(serialization.Encoding.PEM).decode() + key_pem, key_pem
+
+
+@pytest.fixture(scope="module")
+def bundles():
+    combined, key_only = _bundle()
+    encrypted, _ = _bundle(encrypted=True)
+    ec_bundle, _ = _bundle(ec=True)
+    expired, _ = _bundle(days=-1)
+    _, other_key = _bundle()
+    mismatched = combined.split("-----BEGIN PRIVATE KEY-----")[0] + other_key
+    return {
+        "combined": combined,
+        "key_only": key_only,
+        "encrypted": encrypted,
+        "ec": ec_bundle,
+        "mismatched": mismatched,
+        "expired": expired,
+        "trailing_garbage": combined + "-----BEGIN JUNK-----\n!!!\n-----END JUNK-----\n",
+    }
+
+
+@pytest.fixture
+def clean_secret_envs(monkeypatch):
+    monkeypatch.delenv("AGNES_CONFIG_SECRET_ENVS", raising=False)
+    monkeypatch.delenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", raising=False)
+    for name in get_allowed_config_secret_envs():
+        monkeypatch.delenv(name, raising=False)
+
+
+_DETECTION_CASES = [
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "empty", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined_b64", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "key_only", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "encrypted", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "ec", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "mismatched", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "expired", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "trailing_garbage", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+    ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
+    ("UNLISTED_SHAREPOINT_CERT", "combined", []),
+]
+
+
+def test_server_certificate_is_offered_only_when_the_environment_holds_one(clean_secret_envs, monkeypatch, bundles):
+    values = {
+        "empty": "",
+        "combined_b64": base64.b64encode(bundles["combined"].encode()).decode(),
+        **bundles,
+    }
+    for env_name, kind, expected in _DETECTION_CASES:
+        with monkeypatch.context() as case:
+            case.setenv(env_name, values[kind])
+            assert server_certificate_envs() == expected, (env_name, kind)
+
+
+def test_custom_allowlisted_names_count_and_the_default_comes_first(clean_secret_envs, monkeypatch, bundles):
+    monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", f"AAA_SP_CERT,{SHAREPOINT_CERT_PRIVATE_KEY_ENV},corp_sp_cert")
+    monkeypatch.setenv("AAA_SP_CERT", bundles["combined"])
+    monkeypatch.setenv("corp_sp_cert", bundles["combined"])
+    monkeypatch.setenv(SHAREPOINT_CERT_PRIVATE_KEY_ENV, bundles["combined"])
+    assert server_certificate_envs() == [SHAREPOINT_CERT_PRIVATE_KEY_ENV, "AAA_SP_CERT"]

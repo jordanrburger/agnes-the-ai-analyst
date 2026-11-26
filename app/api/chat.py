@@ -114,7 +114,13 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
+from app.chat.profiles import (
+    ARTIFACT_COMPANION_SLUG,
+    ARTIFACT_DISCUSS_SLUG,
+    DATA_APP_ASK_SLUG,
+    WORKFLOW_DESIGNER_SLUG,
+    get_profile,
+)
 from app.chat.provider import SandboxCapacityError
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
@@ -181,6 +187,10 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # the exception text, per the security playbook's "no internals to the
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
+_CONVERSATION_LIMIT_UNDELIVERED_MESSAGE = (
+    "Your message was saved but not sent: you already have as many conversations running as you can at once. "
+    "Once one of them finishes, or you stop it, ask again."
+)
 
 
 def chat_is_available(app: Any) -> bool:
@@ -457,6 +467,18 @@ def _default_agent_id(owner_user_id: str) -> str:
         return agents_repo().get_or_create_default(owner_user_id)["id"]
 
 
+def _routed_ask_agent(context: dict[str, Any], user: dict[str, Any]) -> str | None:
+    from app.api.data_apps import _get_row_or_404
+    from app.chat.ask_agent_router import route_ask_agent
+    from app.chat.profile_context import _DataAppAskContext
+
+    ctx = _DataAppAskContext(**context)
+    if not ctx.question:
+        return None
+    row = _get_row_or_404(ctx.data_app_slug, user=user)
+    return route_ask_agent(user, row, ctx.question)
+
+
 def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     """Which agent this session runs as — a named one, else the default.
 
@@ -615,6 +637,14 @@ async def create_session(
             status_code=400,
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
+    if body.profile == DATA_APP_ASK_SLUG:
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled():
+            raise HTTPException(
+                status_code=404,
+                detail={"kind": "data_app_ask_disabled", "hint": "agent_data_app_access is off"},
+            )
     if body.profile == ARTIFACT_COMPANION_SLUG:
         raise HTTPException(
             status_code=410,
@@ -672,7 +702,9 @@ async def create_session(
             )
         action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
         agent_slug = str(action_run["agent_id"])
-    agent_id = _resolve_agent_id(agent_slug, user)
+    if body.profile == DATA_APP_ASK_SLUG and not agent_slug and body.profile_context:
+        agent_slug = await asyncio.to_thread(_routed_ask_agent, body.profile_context, user)
+    agent_id = await asyncio.to_thread(_resolve_agent_id, agent_slug, user)
     wanted = body.model.strip() if body.model else ""
     chosen = (
         await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
@@ -803,6 +835,19 @@ def _earlier_web_conversations(repo: Any, user: dict, agent_id: str) -> list[Any
         return []
     listed = [s for s in repo.list_agent_sessions(user["email"], agent_id) if not is_agent_thread(s)]
     return [s for s in _plain_web_conversations(listed) if s.message_count and not s.archived]
+
+
+def _app_ask_conversations(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    asked = [
+        s
+        for s in repo.list_agent_sessions(user["email"], agent_id)
+        if s.profile == DATA_APP_ASK_SLUG and s.message_count and not s.archived and s.surface == Surface.WEB
+    ]
+    for s in asked:
+        app_slug = getattr(s, "profile_subject_id", None)
+        if app_slug:
+            s.title = f"{s.title or 'Question'} · asked in {app_slug}"
+    return asked
 
 
 def _live_conversation(rows: list[Any]) -> Any | None:
@@ -980,7 +1025,8 @@ async def list_agent_conversations(
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
     earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
-    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier], live_id)}
+    asked = await asyncio.to_thread(_app_ask_conversations, repo, user, str(agent["id"]))
+    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier, *asked], live_id)}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:
@@ -2344,6 +2390,35 @@ def set_session_model(
         )
     repo.set_model(chat_id, model)
     return {"id": chat_id, "model": model}
+
+
+class FollowUpSuggestion(BaseModel):
+    suggestion: str | None = None
+
+
+@router.get("/sessions/{chat_id}/follow-up", response_model=FollowUpSuggestion)
+def get_follow_up_suggestion(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """One short follow-up question for the last answer of the caller's own conversation, or ``null``."""
+    from app.chat.ask_follow_up import suggest_follow_up_cached
+
+    _reject_restricted_principal(user, "ask for a follow-up suggestion")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    if getattr(s, "profile", None) != DATA_APP_ASK_SLUG or not get_agent_data_app_access_enabled():
+        return {"suggestion": None}
+    tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
+    last = next((m for m in tail if m.role == "assistant" and (m.content or "").strip()), None)
+    if last is None:
+        return {"suggestion": None}
+    return {"suggestion": suggest_follow_up_cached(chat_id, str(last.id), last.content, user.get("id"))}
 
 
 @router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
@@ -4408,6 +4483,7 @@ async def _answer_delivery_failed(
     persisted: bool = False,
     client_msg_id: str | None = None,
     message_id: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """TEAG-126 ("submitted prompts silently disappear"): a ``user_msg``
     that raised something other than the cases ``reader_loop`` already
@@ -4424,15 +4500,22 @@ async def _answer_delivery_failed(
     The traceback goes to the server log; the client gets fixed copy
     only — never the exception text, per the security playbook's "no
     internals to the client" rule."""
-    logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+    if reason == "concurrency_cap":
+        logger.warning(
+            "user_msg for chat %s saved but not delivered: the sender's conversation limit was reached", chat_id
+        )
+        message = _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
+    else:
+        logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+        message = DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE
     frame: dict[str, Any] = {
         "type": "error",
-        "kind": "delivery_failed",
+        "kind": reason or "delivery_failed",
         # ``persisted`` tells the client whether the row exists: only a
         # submit that never got that far goes back into the composer for a
         # retry (a retry of a persisted one would land a second row).
         "persisted": persisted,
-        "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+        "message": message,
     }
     if client_msg_id:
         frame["client_msg_id"] = client_msg_id
@@ -4934,7 +5017,12 @@ async def _deliver_user_msg(
             if outcome is not None:
                 outcome["persisted"] = True
             await _answer_delivery_failed(
-                ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
+                ws,
+                chat_id,
+                persisted=True,
+                client_msg_id=exc.client_msg_id,
+                message_id=exc.message_id,
+                reason=exc.reason,
             )
             return
         except CompanionRefused as refused:
@@ -5539,7 +5627,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(
+                            delivery = await mgr.deliver_approval_decision(
                                 chat_id_v,
                                 rid,
                                 dec,
@@ -5549,6 +5637,16 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                                 change=_approval_change(frame),
                                 answered_from=answered_from,
                             )
+                            if delivery.reason == "concurrency_cap":
+                                await _send_answer_frame(
+                                    ws,
+                                    chat_id_v,
+                                    {
+                                        "type": "approval_decision_refused",
+                                        "request_id": rid,
+                                        "reason": "concurrency_cap",
+                                    },
+                                )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":
@@ -5598,8 +5696,14 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
         await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
 
+    from src.computers import config as computers_config
+
     computer_stop = asyncio.Event()
-    computer_heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
+    computer_heartbeat = (
+        asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
+        if await asyncio.to_thread(computers_config.enabled)
+        else None
+    )
     try:
         if admission_advertised:
             await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
@@ -5638,5 +5742,6 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
         computer_stop.set()
-        await computer_heartbeat
+        if computer_heartbeat is not None:
+            await computer_heartbeat
         await mgr.detach_sink(chat_id_v, gate)

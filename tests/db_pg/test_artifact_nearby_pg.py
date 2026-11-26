@@ -1070,6 +1070,7 @@ def test_nearby_text_from_authors_is_fenced_for_agents_and_cleaned_for_the_termi
     monkeypatch.setattr(artifact_mod, "api_get", fake_get)
     output = CliRunner().invoke(app, ["artifact", "nearby", "art_1"]).output
     assert "UNTRUSTED" in output and "\x1b" not in output and "\x07" not in output
+    assert "UNTRUSTED_ARTIFACT_CONTENT" not in output
 
 
 def test_nearby_over_the_vector_index_skips_the_sources_own_sections_before_the_limit(
@@ -1140,3 +1141,114 @@ def test_template_detection_over_the_vector_index_flags_the_same_sections(state_
     omega = {(a, f"{t} > Done") for a, t in [(source, "Field guide"), (pure, "Checklist")]}
     omega |= {(a, f"Component {n} > Done") for a, n in zip(copies, "ABC", strict=True)}
     assert flagged == omega
+
+
+def test_similar_sections_compare_the_quoted_section_under_the_readers_own_access(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from app.artifacts.similar import SimilarReader, results
+    from src.artifacts import nearby_passage
+    from src.repositories import artifacts_repo, users_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _other_user(state_backend)
+    source = _create(c, me, "Field guide", f"One|alpha{FILLER}", f"Two|omega{FILLER}", instance_audience="everyone")
+    secret = _create(c, me, "Private notes", f"First|alpha{FILLER}", f"Second|alpha too{FILLER}")
+    shared = _create(
+        c, me, "Open notes", f"Here|beta{FILLER}", f"There|beta more{FILLER}", instance_audience="everyone"
+    )
+    _indexed(source, secret, shared)
+    memory_index()
+    pub = artifacts_repo().get(source)
+    head = int(pub["head_version"])
+    quote = "alpha The field notes run long enough"
+
+    loads: list[str] = []
+    repo_type = type(artifacts_repo())
+    real_source = repo_type.nearby_source
+    monkeypatch.setattr(
+        repo_type, "nearby_source", lambda self, *a, **k: loads.append(a[0]) or real_source(self, *a, **k)
+    )
+    mine = results(SimilarReader(pub, users_repo().get_by_id("analyst1")), quote, head)
+    assert loads == [source]
+    assert mine["status"] == nearby_passage.OK and mine["reason"] is None
+    assert mine["source"] == {"heading": "Field guide > One", "spans": False}
+    assert [row["title"] for row in mine["data"]] == ["Private notes", "Open notes"]
+    shares = {artifacts_repo().get(i)["share_id"]: i for i in (secret, shared)}
+    assert [shares[row["url"].removeprefix("/p/")] for row in mine["data"]] == [secret, shared]
+    assert [row["heading"].split(" > ")[0] for row in mine["data"]] == ["Private notes", "Open notes"]
+
+    theirs = results(SimilarReader(pub, users_repo().get_by_id("other1")), quote, head)
+    assert [row["title"] for row in theirs["data"]] == ["Open notes"]
+    assert "Private notes" not in str(theirs)
+    admin = {**users_repo().get_by_id("other1"), "is_admin": True}
+    as_admin = results(SimilarReader(pub, admin), quote, head)
+    assert [row["title"] for row in as_admin["data"]] == ["Open notes"]
+
+    older = results(SimilarReader(pub, users_repo().get_by_id("other1")), quote, head + 1)
+    assert older["status"] == nearby_passage.OTHER_VERSION and older["data"] == []
+    both = results(SimilarReader(pub, users_repo().get_by_id("other1")), FILLER.strip(), head)
+    assert both["status"] == nearby_passage.AMBIGUOUS and both["data"] == []
+
+
+def _passage_rows(markdown: str) -> list[dict]:
+    from src.artifacts.search_sections import split_sections
+
+    return [
+        {"page_id": s.page_id, "ordinal": s.ordinal, "heading_path": s.heading_path, "text": s.text}
+        for s in split_sections("Plan", markdown=markdown)
+    ]
+
+
+PASSAGE_MARKDOWN = (
+    "Intro text about the **launch** plan for the spring.\n\n"
+    "## Risks\n\nSuppliers may slip. See the [budget](https://x.example/b) for costs we cannot move. "
+    + " ".join(f"Risk item {i} is tracked weekly." for i in range(150))
+    + " The last risk is about weather delays.\n\n"
+    "## Costs\n\nHardware dominates the budget this year. Suppliers may slip.\n\n"
+    "## Notes\n\nHardware dominates the budget this year. Suppliers may slip.\n"
+)
+
+
+def test_a_quote_names_the_indexed_section_where_it_starts():
+    from src.artifacts.nearby_passage import locate_section
+
+    rows = _passage_rows(PASSAGE_MARKDOWN)
+    assert [r["heading_path"] for r in rows].count("Risks") == 2
+    cases = {
+        "Intro text about the launch plan": ("", False),
+        "See the budget for costs we cannot move.": ("Risks", False),
+        "Risk item 149 is tracked weekly. The last risk is about weather delays.": ("Risks", False),
+        "The last risk is about weather delays. Costs Hardware dominates": ("Risks", True),
+    }
+    for quote, expected in cases.items():
+        found = locate_section(rows, "Plan", quote)
+        assert (found.heading, found.spans) == expected, quote
+    grouped = _passage_rows(
+        "# Group\n\nOne.\n\n## First\n\nAlpha body text.\n\n# Group\n\nTwo.\n\n## Second\n\nBeta.\n"
+    )
+    across = locate_section(grouped, "Plan", "Alpha body text. Group Two.")
+    assert (across.heading, across.spans) == ("Group > First", True)
+
+
+def test_a_quote_is_refused_unless_it_names_one_section_exactly():
+    from src.artifacts import nearby_passage
+    from src.artifacts.nearby_passage import PassageRefused, locate_section
+
+    rows = _passage_rows(PASSAGE_MARKDOWN)
+    grouped = _passage_rows(
+        "# Group\n\nOne.\n\n## First\n\nAlpha body text.\n\n# Group\n\nTwo.\n\n## Second\n\nBeta.\n"
+    )
+    adjacent = _passage_rows("## Risks\n\nFirst risk text here.\n\n## Risks\n\nSecond risk text alone.\n")
+    cases = (
+        (rows, "Intro text about the launch plan for the autumn", nearby_passage.NOT_FOUND),
+        (grouped, "Alpha body text. Two.", nearby_passage.NOT_FOUND),
+        (rows, "Hardware dominates the budget this year.", nearby_passage.AMBIGUOUS),
+        (adjacent, "Second risk text alone", nearby_passage.DUPLICATE_HEADING),
+        (rows, "May", nearby_passage.TOO_SHORT),
+    )
+    for section_rows, quote, status in cases:
+        with pytest.raises(PassageRefused) as refused:
+            locate_section(section_rows, "Plan", quote)
+        assert refused.value.status == status, quote

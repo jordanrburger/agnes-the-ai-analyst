@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -285,6 +286,7 @@ def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeyp
     from app.api import agent_self_settings
 
     world = settings_world
+    _at_level(world, "everything")
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("schedule store down")
@@ -531,21 +533,27 @@ def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, mo
 SCHEDULE = {"name": "Morning", "schedule_local": "daily 09:00", "prompt": "Check invoices.", "enabled": True}
 
 
-def _at_level(world, level: str):
+def _at_level(world, level: str, limit: str = "everything"):
     from src.repositories import user_preferences_repo
 
     world.flags["approval_levels"] = True
-    world.flags["settings_follow_approval_level"] = True
+    world.flags["approval_level_limit"] = limit
     user_preferences_repo().set_approval_level("owner1", level)
 
 
 @pytest.mark.parametrize(
-    ("level", "tone", "schedule"),
-    [("ask", "pending", "pending"), ("except_critical", "applied", "pending"), ("everything", "applied", "applied")],
+    ("level", "limit", "tone", "schedule"),
+    [
+        ("ask", "everything", "pending", "pending"),
+        ("except_critical", "everything", "applied", "pending"),
+        ("everything", "everything", "applied", "applied"),
+        ("everything", "except_critical", "applied", "pending"),
+        ("everything", "ask", "pending", "pending"),
+    ],
 )
-def test_a_change_in_the_owners_turn_follows_their_approval_level(settings_world, level, tone, schedule):
+def test_a_change_in_the_owners_turn_follows_their_approval_level(settings_world, level, limit, tone, schedule):
     world = settings_world
-    _at_level(world, level)
+    _at_level(world, level, limit)
     toned = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
     routine = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
     assert (toned["status"], routine["status"]) == (tone, schedule)
@@ -564,7 +572,12 @@ def test_some_changes_always_wait_for_the_owner_even_at_everything(settings_worl
         body = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
         assert body.get("status") == "pending", (patch, body)
         assert body["reason"], patch
+        if "my_approval_level" in patch:
+            raised = body
     assert _agent(world)["deleted_at"] is None
+    world.flags["approval_level_limit"] = "except_critical"
+    held = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner))
+    assert held.status_code == 400 and held.json()["detail"]["code"] == "approval_level_above_instance_limit"
 
 
 def test_the_always_ask_list_covers_sharing_with_everyone_and_removing_every_limit():
@@ -615,14 +628,11 @@ def test_an_instant_share_from_chat_needs_the_persons_own_agent(settings_world):
 
     world = settings_world
     world.flags["chat_artifact_sharing"] = True
-    world.flags["settings_follow_approval_level"] = True
     tool, args = "mcp__agnes__artifact_share", {"artifact_id": "a1", "users": ["pavel@example.com"]}
     own = _live_turn(world)
     shared = _live_turn(world, email=GRANTEE, user_id="grantee1")
     assert share_request.grant(tool, args, OWNER, own.id, world.agent_id) == share_request.GRANT_KEY
     assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) is None
-    world.flags["settings_follow_approval_level"] = False
-    assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) == share_request.GRANT_KEY
 
 
 def test_a_confirmed_own_setup_change_keeps_the_version_my_settings_undo_restores(settings_world):
@@ -655,16 +665,11 @@ def test_own_setup_keeps_the_check_line_and_a_routine_delete_follows_the_level(s
     assert [row["name"] for row in agent_schedules_repo().list_for_agent(world.agent_id)] == ["Morning"]
 
 
-@pytest.mark.parametrize("follow_level", [True, False])
-def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_world, follow_level):
-    from datetime import UTC, datetime
-
-    from src.agent_tasks.when import schedule_to_utc, zone_of
+def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_world):
     from src.repositories import agent_schedules_repo
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = follow_level
     repo = agent_schedules_repo()
     repo.create(id="s-night", agent_id=world.agent_id, name="Nightly", schedule="daily 03:00", prompt="Sweep.")
     repo.create(
@@ -689,56 +694,104 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
         change = world.client.post(f"{PATH}/{change['id']}/confirm", headers=_auth(world.owner)).json()
     assert change["status"] == "applied", change
     stored = {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)}
-    morning = schedule_to_utc("daily 08:00", zone_of("Europe/Prague"), datetime.now(UTC))
-    assert stored == {**held, "Morning": (morning, None)}
+    assert stored == {**held, "Morning": ("daily 08:00", "Europe/Prague")}
     undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
     assert undone.status_code == 200, undone.text
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
 
 
 def test_the_monthly_default_falls_back_to_the_2nd_only_where_the_schedule_is_stored_in_utc(settings_world):
-    from app.chat.browser_zone import remember_browser_zone
-    from src.repositories import agent_schedules_repo
+    from src.repositories import agent_schedules_repo, personal_agent_settings_repo
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = True
 
-    def monthly(cron: str, patch_zone: str | None, session=None):
-        routine = {"name": "Monthly", "schedule_local": cron, "prompt": "Report.", "enabled": True}
+    def monthly(name: str, cron: str, patch_zone: str | None):
+        routine = {"name": name, "schedule_local": cron, "prompt": "Report.", "enabled": True}
         patch = {"schedules": [routine]}
         if patch_zone:
             patch["timezone"] = patch_zone
-        return _chat(world, session or _live_turn(world), "post", PATH, json={"patch": patch})
+        return _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
 
-    world.flags["chat_schedule_browser_timezone"] = False
-    refused = monthly("cron 0 9 1 * *", "Pacific/Auckland")
-    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "invalid_schedule", refused.text
-    stored = monthly("cron 0 9 2 * *", "Pacific/Auckland")
-    assert stored.status_code in (200, 201) and stored.json()["status"] == "applied", stored.text
-    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
-    assert row["timezone"] is None and row["schedule"].split()[3] == "1"
+    def stored(name: str) -> tuple[str, str | None]:
+        rows = {r["name"]: r for r in agent_schedules_repo().list_for_agent(world.agent_id)}
+        return rows[name]["schedule"], rows[name]["timezone"]
 
-    world.flags["chat_schedule_browser_timezone"] = True
-    session = _live_turn(world)
-    remember_browser_zone(session.id, OWNER, "Pacific/Auckland")
-    kept = monthly("cron 0 9 1 * *", None, session)
+    kept = monthly("Monthly local", "cron 0 9 1 * *", "Pacific/Auckland")
     assert kept.status_code in (200, 201) and kept.json()["status"] == "applied", kept.text
-    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
-    assert (row["schedule"], row["timezone"]) == ("cron 0 9 1 * *", "Pacific/Auckland")
+    assert stored("Monthly local") == ("cron 0 9 1 * *", "Pacific/Auckland")
+
+    personal_agent_settings_repo().update("owner1", timezone="Pacific/Auckland")
+    refused = monthly("Monthly", "cron 0 9 1 * *", None)
+    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "invalid_schedule", refused.text
+    second = monthly("Monthly", "cron 0 9 2 * *", None)
+    assert second.status_code in (200, 201) and second.json()["status"] == "applied", second.text
+    schedule, zone = stored("Monthly")
+    assert zone is None and schedule.split()[3] == "1"
+
+
+def _proposed_tone(world, session, tone):
+    proposed = _chat(world, session, "post", PATH, json={"patch": {"tone": tone}})
+    assert proposed.status_code == 201 and proposed.json()["status"] == "pending", proposed.text
+    return proposed.json()["id"]
+
+
+def _withdraw(world, session, change_id):
+    return _chat(world, session, "post", f"{PATH}/{change_id}/withdraw")
+
+
+def test_withdraw_takes_back_only_a_pending_card_from_the_same_live_chat(settings_world):
+    world = settings_world
+    _at_level(world, "ask")
+    session = _live_turn(world)
+    change_id = _proposed_tone(world, session, "formal")
+    off = _withdraw(world, session, change_id)
+    assert off.status_code == 404 and off.json()["detail"]["code"] == "settings_card_outcomes_disabled"
+    world.flags["settings_card_outcomes"] = True
+    other = _withdraw(world, _live_turn(world), change_id)
+    assert other.status_code == 403 and other.json()["detail"]["code"] == "change_from_another_chat"
+    unattended = _withdraw(world, _scheduled(world), change_id)
+    assert unattended.status_code == 403 and unattended.json()["detail"]["code"] == "human_turn_required"
+    done = _withdraw(world, session, change_id)
+    assert done.status_code == 200 and done.json()["status"] == "withdrawn", done.text
+    assert _agent(world)["tone"] != "formal"
+    again = _withdraw(world, session, change_id)
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "change_not_pending"
+    late = world.client.post(f"{PATH}/{change_id}/confirm", headers=_auth(world.owner))
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "change_not_pending"
+
+
+def test_an_applied_card_points_to_undo_and_the_next_turn_hears_each_outcome(settings_world):
+    from app.api.agent_settings_outcomes import outcomes_turn
+
+    world = settings_world
+    _at_level(world, "ask")
+    world.flags["settings_card_outcomes"] = True
+    session = _live_turn(world)
+    applied = _proposed_tone(world, session, "formal")
+    declined = _proposed_tone(world, session, "friendly")
+    waiting = _proposed_tone(world, session, "playful")
+    assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
+    assert world.client.post(f"{PATH}/{declined}/decline", headers=_auth(world.owner)).status_code == 200
+    refused = _withdraw(world, session, applied)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "change_applied_use_undo"
+    told, note = outcomes_turn(session.id, {})
+    assert told == {applied: "applied", declined: "declined"}
+    assert waiting not in note and "applied: the person applied it" in note
+    assert outcomes_turn(session.id, told) == ({}, "")
+    assert outcomes_turn(_live_turn(world).id, {}) == ({}, "")
 
 
 @pytest.mark.parametrize(
-    ("switch_on", "own_zone", "named", "expected_zone"),
+    ("own_zone", "named", "expected_zone"),
     [
-        (True, None, None, "Europe/Prague"),
-        (True, "America/New_York", None, None),
-        (True, None, "America/New_York", "America/New_York"),
-        (False, None, None, None),
+        (None, None, "Europe/Prague"),
+        ("America/New_York", None, None),
+        (None, "America/New_York", "America/New_York"),
     ],
 )
 def test_a_schedule_set_from_the_web_chat_reads_the_browser_zone_only_without_one_of_the_persons_own(
-    settings_world, switch_on, own_zone, named, expected_zone
+    settings_world, own_zone, named, expected_zone
 ):
     from datetime import UTC, datetime
 
@@ -748,8 +801,6 @@ def test_a_schedule_set_from_the_web_chat_reads_the_browser_zone_only_without_on
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = True
-    world.flags["chat_schedule_browser_timezone"] = switch_on
     if own_zone:
         personal_agent_settings_repo().update("owner1", timezone=own_zone)
     session = _live_turn(world)
@@ -779,8 +830,6 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = True
-    world.flags["chat_schedule_browser_timezone"] = True
     session = _live_turn(world)
     remember_browser_zone(session.id, OWNER, "Europe/Prague")
     first = {"schedules": [{"name": "Weekly", "schedule_local": "cron 0 9 * * 1", "prompt": "Report."}]}
@@ -792,3 +841,49 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
     assert change["status"] == "applied", change
     [row] = agent_schedules_repo().list_for_agent(world.agent_id)
     assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")
+
+
+def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(settings_world, tmp_path):
+    import asyncio
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, DeliveryOutcome
+    from app.chat.persistence import ChatRepository
+    from app.coordination.factory import reset_coordination_for_tests
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _make_workdir_mgr, _stdin_user_texts
+
+    world = settings_world
+    _at_level(world, "ask")
+    world.flags["settings_card_outcomes"] = True
+    session = _live_turn(world)
+    applied = _proposed_tone(world, session, "formal")
+    assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
+    reset_coordination_for_tests()
+    repo = ChatRepository(None)
+    manager = ChatManager(
+        provider=SimpleNamespace(provides_own_credentials=False),
+        workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    async def _run():
+        live = _attach_fake_live_with_fake_handle(manager, session.id, OWNER, FakeWS())
+        resumed = await manager._resume_parked_approval(live, "req-1", "allow", by_person=True)
+        told_after_resume = dict(live.settings_card_outcomes_told)
+        await manager._deliver_local_user_message(live, "what changed?")
+        await manager._deliver_local_user_message(live, "thanks")
+        return resumed, told_after_resume, dict(live.settings_card_outcomes_told), _stdin_user_texts(live.handle)
+
+    try:
+        resumed, told_after_resume, told, texts = asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert resumed.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+    assert told_after_resume == {}
+    assert texts[0] == ""
+    assert f"Change {applied} " in texts[1] and ": applied: " in texts[1]
+    assert texts[1].endswith("\nwhat changed?")
+    assert told == {applied: "applied"}
+    assert texts[2] == "thanks"

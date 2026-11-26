@@ -541,6 +541,27 @@ def _seed_facet_graph(pg_engine) -> None:
                 "FROM node_aliases a JOIN claims c ON c.fact_id = a.fact_id"
             )
         )
+        ontology = {
+            "version": "0.1.0",
+            "semantic_model": [
+                {
+                    "name": "facets",
+                    "datasets": [
+                        {"name": name, "source": f"ontology_node_type:{name}", "fields": []} for name in FACET_TYPES
+                    ],
+                }
+            ],
+        }
+        conn.execute(
+            sa.text(
+                "INSERT INTO semantic_models (id, slug, name, document, document_json, spec_version, content_hash) "
+                "VALUES ('sm_facets', 'facets', 'facets', '', CAST(:doc AS JSONB), '1', 'h')"
+            ),
+            {"doc": json.dumps(ontology)},
+        )
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    clear_identity_cache()
 
 
 def _facet_option_counts(rows: list[dict]) -> dict:

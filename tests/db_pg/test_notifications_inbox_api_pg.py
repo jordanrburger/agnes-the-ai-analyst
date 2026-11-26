@@ -353,7 +353,9 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "count": 3,
         "needs_you": 2,
         "needs_you_new": 2,
+        "needs_you_badge": 2,
         "updates_unread": 1,
+        "agents_need_you": 0,
     }
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
     counts = c.get(f"{_BASE}/unread-count", headers=h).json()
@@ -362,18 +364,16 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "count": 3,
         "needs_you": 2,
         "needs_you_new": 0,
+        "needs_you_badge": 0,
         "updates_unread": 1,
+        "agents_need_you": 0,
     }
 
 
 @pytest.mark.pg_only
-@pytest.mark.parametrize("switch", ["home_dashboard", "agents_inbox_next"])
-def test_home_or_the_agents_inbox_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch, switch):
-    from app import switches
+def test_the_unread_count_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch):
     from app.services import admin_dashboard
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or real(name))
     monkeypatch.setattr(admin_dashboard, "_cache_value", None)
     monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda **_: pytest.fail("poll ran the checks"))
     c, h = env["c"], env["analyst_h"]
@@ -610,3 +610,38 @@ def test_a_monitoring_item_the_caller_can_no_longer_read_shows_no_stored_text(en
     got = env["c"].get(f"{_BASE}/{listed['id']}", headers=env["analyst_h"])
     assert got.status_code == 200 and "Secret" not in got.text
     assert got.json()["title"] == "A number needs attention" and got.json()["body"] is None
+
+
+@pytest.mark.pg_only
+def test_the_badge_leaves_out_only_the_row_that_sums_up_a_queue(env):
+    import sqlalchemy as sa
+
+    from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+
+    queue = sorted(ROLLED_UP_QUEUE_KEYS)[0]
+    roll_up = {"kind": "admin_queue", "title": "T", "event_key": f"admin_queue:{queue}", "target_type": queue}
+
+    def counts() -> dict:
+        return env["c"].get(f"{_BASE}/unread-count", headers=env["admin_h"]).json()
+
+    env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
+    with env["repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO admin_queue_notification_state (queue_key, last_count) VALUES (:q, 648)"), {"q": queue}
+        )
+    _add(env, env["admin"], "artifact_access_request", "mine")
+    _add(
+        env,
+        env["admin"],
+        "admin_queue",
+        "admin_queue:agent_share_requests:r1",
+        target_type="agent_share_requests",
+        target_id="r1",
+    )
+    first = counts()
+    assert (first["needs_you"], first["needs_you_new"], first["needs_you_badge"]) == (650, 3, 2)
+
+    assert env["c"].post(f"{_BASE}/seen", headers=env["admin_h"]).status_code == 204
+    env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
+    again = counts()
+    assert (again["needs_you"], again["needs_you_new"], again["needs_you_badge"]) == (650, 1, 0)

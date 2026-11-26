@@ -22,10 +22,12 @@ the owner's call, made with the counter in front of them.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.artifacts.ids import prefixed
 
@@ -131,6 +133,23 @@ class ArtifactWebhooksPgRepository:
                 .all()
             )
         return [r for r in (_row(m) for m in rows) if r is not None]
+
+    def subscribed_on(
+        self, conn: Connection, artifact_ids: Sequence[str], event: str, happened_at: datetime
+    ) -> Sequence[dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT id, artifact_id FROM artifact_webhooks WHERE artifact_id = ANY(:ids) AND active "
+                    "AND events @> CAST(:event AS JSONB) AND created_at <= :happened_at "
+                    "ORDER BY artifact_id, created_at, id"
+                ),
+                {"ids": list(artifact_ids), "event": json.dumps([event]), "happened_at": happened_at},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in rows]
 
     def delete(self, artifact_id: str, webhook_id: str) -> bool:
         """Scoped to its artifact on purpose: a webhook id is only ever

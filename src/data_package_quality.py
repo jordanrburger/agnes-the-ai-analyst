@@ -158,6 +158,18 @@ def top_notice(report: dict[str, Any]) -> dict[str, Any] | None:
     return sorted(notices, key=lambda n: _SEVERITY_RANK.get(n.get("severity") or "info", 3))[0]
 
 
+def reports_shown() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("package_quality_report"))
+
+
+def shown_report(package_id: str) -> dict[str, Any] | None:
+    if not reports_shown():
+        return None
+    return stored_report(package_id)
+
+
 def stored_report(package_id: str) -> dict[str, Any] | None:
     from src.repositories import RequiresPostgresBackend, data_package_quality_reports_repo
 

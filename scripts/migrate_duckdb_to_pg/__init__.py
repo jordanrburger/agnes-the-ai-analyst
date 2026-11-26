@@ -73,6 +73,7 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "agent_responsibilities": ["agent_id", "position"],
+    "chat_outside_values": ["session_id", "value_hash"],
     "directory_admin_edits": ["person_id", "field"],
     "directory_scim_resources": ["source", "scim_id"],
     "directory_photos": ["person_id", "provider"],
@@ -117,8 +118,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
     "chat_card_facts": ["session_id", "request_id"],
+    "fast_path_decisions": ["source", "thread_id", "turn_index"],
     "chat_owner": ["chat_id"],
-    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal", "model_fingerprint"],
     "artifact_page_aliases": ["artifact_id", "alias"],
     "artifact_revision_link_scans": ["page_id", "revision"],
     "artifact_revision_links": ["page_id", "revision", "ordinal"],
@@ -165,6 +167,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
     "user_agent_approval_levels": ["user_id", "agent_id"],
+    "user_agent_listings": ["user_id", "agent_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
@@ -202,6 +205,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
+    "certified_query_recertification_notices": ["certification_id", "artifact_id"],
     "metric_reference_links": ["metric_id"],
     "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
@@ -346,6 +350,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_data_snapshots": ["artifact_id", "query_name"],
     "artifact_metric_usage": ["artifact_id", "query_name"],
     "artifact_certified_query_usage": ["artifact_id", "query_name"],
+    "artifact_certified_locks": ["artifact_id", "query_name"],
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
@@ -365,6 +370,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # Session-analysis clustering (0146_session_topics). Like session_facets
     # above, these are keyed on natural pairs/triples rather than "id".
     "session_facet_embeddings": ["source", "thread_id"],
+    "embedding_serving": ["key"],
+    "corpus_chunk_vectors": ["chunk_id", "model"],
+    "knowledge_repository_chunk_vectors": ["chunk_id", "model"],
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "session_failure_issues": ["cluster_key"],

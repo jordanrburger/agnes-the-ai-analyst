@@ -46,6 +46,17 @@ NARROWED_ADMIN_MESSAGE = (
     "This credential reads artifacts like any analyst, so its Admin level does not apply here. "
     "Use a browser session or a full-surface personal token."
 )
+NARROWED_ADMIN_CLI_MESSAGE = (
+    "This CLI sign-in reads artifacts like any analyst, so its Admin level does not apply here. "
+    "Run `agnes auth elevate` for one hour of full admin access, or use a browser session."
+)
+
+
+def narrowed_admin_message(user: Any) -> str:
+    if isinstance(user, dict) and user.get("token_type") == "pat":
+        return NARROWED_ADMIN_CLI_MESSAGE
+    return NARROWED_ADMIN_MESSAGE
+
 
 #: The grantable levels, and the role names accepted for them.
 GRANTABLE_LEVELS: tuple[str, ...] = ("read", "contribute", "manage")
@@ -75,12 +86,14 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
+    if isinstance(user, ChannelAnswerPrincipal):
+        return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
@@ -252,6 +265,7 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
 
     if (
         isinstance(principal, AgentPrincipal)
+        and not principal.channel_answer
         and artifact.get("created_by_agent_id")
         and str(artifact["created_by_agent_id"]) == str(principal.agent_id)
         and artifact["owner_user_id"] == human_id(principal)
@@ -344,7 +358,7 @@ def readable_artifact_ids(user: Any) -> frozenset[str] | None:
         ids, agent_id = restricted
         owner_id = human_id(user) if agent_id else None
         return frozenset(artifacts_repo().live_ids_for_principal(ids, agent_id, owner_id))
-    if admin_sees_every_artifact(user) and admin_reach(user, rolling_out=True):
+    if admin_sees_every_artifact(user) and admin_reach(user):
         return None
     uid = human_id(user)
     return frozenset(
@@ -387,7 +401,7 @@ def _insufficient_level(user: Any, required: str, message: str | None = None, hi
     if admin_level_narrowed(user):
         return HTTPException(
             status_code=403,
-            detail={"error": "insufficient_level", "required": required, "message": NARROWED_ADMIN_MESSAGE},
+            detail={"error": "insufficient_level", "required": required, "message": narrowed_admin_message(user)},
         )
     if required == "owner":
         message, hint = message or _OWNER_ONLY_MESSAGE, hint or _OWNER_ONLY_HINT

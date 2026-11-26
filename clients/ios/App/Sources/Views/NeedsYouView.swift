@@ -18,13 +18,16 @@ struct NeedsYouView: View {
       path: $path, firstRow: model.items.first?.id, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
     ) {
       List {
+        otherServers
         content(model)
       }
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.needsYouTitle)
+      .serverBanner(shown: model.phase == .loaded)
       .refreshable { await app.refreshNeedsYou() }
+      .onServerReturn(visible: app.tab == .needsYou) { Task { await app.refreshNeedsYou() } }
       .task { await app.refreshNeedsYou() }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
@@ -63,6 +66,37 @@ struct NeedsYouView: View {
   }
 
   @ViewBuilder
+  private var otherServers: some View {
+    let others = app.otherServersWithNew
+    if !others.isEmpty {
+      Section {
+        ForEach(others, id: \.account.origin) { other in
+          Button {
+            app.select(other.account.origin)
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: "server.rack")
+                .foregroundStyle(Paper.action)
+                .accessibilityHidden(true)
+              Text(PhoneText.newOnServer(other.count, host: other.account.session.displayHost))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Paper.text)
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Paper.textMuted)
+                .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+          }
+          .accessibilityHint(PhoneText.switchesServer)
+          .listRowBackground(Paper.surface)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
   private func content(_ model: NeedsYouModel) -> some View {
     switch model.phase {
     case .loading:
@@ -70,10 +104,7 @@ struct NeedsYouView: View {
         SkeletonRow().listRowBackground(Paper.surface)
       }
     case .failed(let message):
-      ListMessage(
-        title: nil, message: "\(PhoneText.loadFailed) \(message)", tone: Paper.dangerInk,
-        actionTitle: PhoneText.tryAgain
-      ) { Task { await app.refreshNeedsYou() } }
+      LoadFailure(message: message) { Task { await app.refreshNeedsYou() } }
       .listRowBackground(Color.clear)
     case .loaded:
       if model.items.isEmpty {
@@ -84,7 +115,7 @@ struct NeedsYouView: View {
           Button {
             act(on: item)
           } label: {
-            NeedsYouRowView(item: item, external: opensInSafari(item)).keepsListPlace(item.id)
+            NeedsYouRowView(item: item, external: opensInSafari(item), isNew: model.isNew(item)).keepsListPlace(item.id)
           }
           .listRowBackground(Paper.surface)
           .onAppear {
@@ -110,7 +141,7 @@ struct NeedsYouView: View {
     case .artifact(_, let url):
       opener.open(url, app: app) { route in path = [.artifact(route)] }
     case .web(let url):
-      UIApplication.shared.open(url)
+      HandOffs.shared.open(url)
     case .conversation(let sessionID, let requestID):
       let webURL = item.url.flatMap(api.resolve)
       Task { await app.openConversation(sessionID: sessionID, requestID: requestID, webURL: webURL) }
@@ -123,6 +154,7 @@ struct NeedsYouView: View {
 struct NeedsYouRowView: View {
   let item: NeedsYouItem
   let external: Bool
+  var isNew = false
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -131,6 +163,14 @@ struct NeedsYouRowView: View {
         .foregroundStyle(Paper.warnInk)
         .frame(width: 36, height: 36)
         .background(Circle().fill(Paper.warnBackground))
+        .overlay(alignment: .topTrailing) {
+          if isNew {
+            Circle()
+              .fill(Paper.action)
+              .frame(width: 10, height: 10)
+              .overlay(Circle().stroke(Paper.surface, lineWidth: 2))
+          }
+        }
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 3) {
         Text(item.title)
@@ -159,6 +199,7 @@ struct NeedsYouRowView: View {
     .padding(.vertical, 4)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
+    .accessibilityValue(isNew ? PhoneText.newItem : "")
     .accessibilityHint(external ? PhoneText.appOpensInSafari : "")
   }
 

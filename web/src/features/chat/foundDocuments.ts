@@ -1,14 +1,18 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { withoutFence } from './factsScope'
+import { MAX_STATE } from './genui/viewContext'
 import type { ToolPart } from './model'
 import { plainToolName } from './stepLabels'
 import { unwrapped } from './toolText'
 
 export interface FoundDocument {
   key: string
+  fileId: string
   name: string
   url: string | null
   snippet: string
   nameOnly: boolean
+  folder: string
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -18,11 +22,25 @@ const SNIPPET_CHARS = 180
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const text = (value: JsonValue | undefined) => (typeof value === 'string' ? value.trim() : '')
+const text = (value: JsonValue | undefined) =>
+  typeof value === 'string' ? withoutFence(value).trim() : ''
 
 const httpUrl = (value: JsonValue | undefined) => {
   const url = text(value)
   return /^https?:\/\//i.test(url) ? url : null
+}
+
+export const folderLabel = (path: string) =>
+  path
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' › ')
+
+const folderOf = (value: JsonValue | undefined, name: string) => {
+  const parts = text(value).split('/').filter(Boolean)
+  if (parts.length > 0 && parts[parts.length - 1] === name) parts.pop()
+  return folderLabel(parts.join('/'))
 }
 
 const snippetOf = (value: JsonValue | undefined) => {
@@ -44,21 +62,61 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     const name = text(hit.filename)
     if (!name) continue
     const key = text(hit.file_id) || name
-    if (seen.has(key)) continue
+    const nameOnly =
+      hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename'
+    const previous = seen.get(key)
+    if (previous && !(previous.nameOnly && !nameOnly)) continue
     seen.set(key, {
       key,
+      fileId: text(hit.file_id),
       name,
       url: httpUrl(hit.source_url),
       snippet: snippetOf(hit.text),
-      nameOnly:
-        hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename',
+      folder: folderOf(hit.path, name),
+      nameOnly,
     })
   }
   return [...seen.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
 }
+
+export const documentLinksPlain = (documents: readonly FoundDocument[]) =>
+  documents
+    .filter((document) => document.url)
+    .map((document) => `${document.name} – ${document.url}`)
+    .join('\n')
 
 export const documentLinks = (documents: readonly FoundDocument[]) =>
   documents
     .filter((document) => document.url)
     .map((document) => `- [${document.name}](${document.url})`)
     .join('\n')
+
+const SEPARATOR = ' · '
+
+const withinLimit = (labels: readonly string[]) => {
+  const all = labels.join(SEPARATOR)
+  if (all.length <= MAX_STATE) return all
+  const kept: string[] = []
+  for (const label of labels) {
+    const more = `${SEPARATOR}and ${labels.length - kept.length - 1} more not listed`
+    if ([...kept, label].join(SEPARATOR).length + more.length > MAX_STATE) break
+    kept.push(label)
+  }
+  return `${kept.join(SEPARATOR)}${SEPARATOR}and ${labels.length - kept.length} more not listed`
+}
+
+const chosenFilesList = (documents: readonly FoundDocument[]) => {
+  const placed = documents
+    .map((document) => (document.folder ? `${document.folder} › ${document.name}` : document.name))
+    .join(SEPARATOR)
+  if (placed.length <= MAX_STATE) return placed
+  return withinLimit(documents.map((document) => document.name))
+}
+
+export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
+  title:
+    documents.length === 1
+      ? (documents[0]?.name ?? 'Chosen file')
+      : `${documents.length} chosen files`,
+  state: chosenFilesList(documents),
+})

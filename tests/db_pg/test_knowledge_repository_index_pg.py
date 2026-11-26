@@ -28,7 +28,7 @@ NOT_EVEN_A_PERSON = {"channel principal"}
 INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock", "mark_captured"}
 VAULT = {
     "knowledge-base/people/sam.md": (
-        f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n"
+        f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n\nPříloha ke smlouvě o nájmu čeká na podpis.\n"
     ),
     "knowledge-base/projects/widget/widget.md": "---\ntype: project\n---\n# Widget\n\nRollout run with [[sam]].\n",
     "knowledge-base/personal/vet.md": "# Vet\n\nThe cat sees the vet on Friday.\n",
@@ -99,6 +99,14 @@ def test_the_owner_finds_a_note_by_content_and_by_backlink(vault):
     ).json()
     assert CANARY in read["text"] and read["frontmatter"]["type"] == "person"
     assert read["label"]["visibility_source"] == "frontmatter"
+
+
+def test_the_owner_finds_a_note_by_a_czech_word(vault):
+    found = _search(vault, _bearer(vault.tokens.owner), "smlouvě nájmu")
+    assert found.status_code == 200, found.text
+    hits = found.json()["results"]
+    assert [h["path"] for h in hits] == ["knowledge-base/people/sam.md"]
+    assert "smlouvě" in hits[0]["snippet"]
 
 
 def test_labels_follow_the_scout_privacy_rules(vault):
@@ -172,6 +180,20 @@ def test_the_owners_conversation_with_their_own_agent_becomes_private_on_the_fir
     assert found.status_code == 200 and found.json()["results"][0]["path"] == "knowledge-base/people/sam.md"
     after = chat_session_repo().get_session(session.id)
     assert after.private_since is not None and after.knowledge_repository_touched_at is not None
+    withheld = vault.client.get(
+        f"/api/admin/sessions/analyst1/chat-{session.id}.jsonl/transcript",
+        headers=_bearer(vault.tokens.admin_session),
+    )
+    assert withheld.status_code == 403 and withheld.json()["detail"]["code"] == "transcript_withheld"
+
+
+def test_a_conversation_made_private_without_a_repository_read_is_withheld_from_admins(vault):
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, origin="session", agent_id="helper", private=True
+    )
+    assert chat_session_repo().get_session(session.id).knowledge_repository_touched_at is None
     withheld = vault.client.get(
         f"/api/admin/sessions/analyst1/chat-{session.id}.jsonl/transcript",
         headers=_bearer(vault.tokens.admin_session),

@@ -1,14 +1,12 @@
 import { ChatProcess } from '../../patterns'
+import { computersAvailable } from '../computers/api'
 import { HandRequestStep, isHandRequestTool } from '../computers/HandRequestStep'
 import type { ToolPart } from './model'
-import { inlineAgentOutputOn } from './inlineAgentOutput'
 import { ProgressLine } from './ProgressLine'
-import { StepGroup } from './StepGroup'
 import { semanticWarnings } from './toolText'
-import { textingStyleOn } from './textingStyle'
 
 const notedParts = (parts: readonly ToolPart[]): readonly ToolPart[] =>
-  parts.at(-1)?.state === 'output-error'
+  parts.filter((part) => !isHandRequestTool(part.tool)).at(-1)?.state === 'output-error'
     ? parts
     : parts.filter((part) => semanticWarnings(part.result))
 
@@ -17,20 +15,13 @@ export const StepRun = (props: {
   live: boolean
   recovered: boolean
   failed?: boolean
+  quietDocumentErrors?: boolean
 }) => {
-  const texting = textingStyleOn()
-  const hands = props.parts.filter((part) => isHandRequestTool(part.tool))
-  const rest = props.parts.filter((part) => !isHandRequestTool(part.tool))
-  const noted = texting && !props.live ? notedParts(rest) : []
-  const group = texting ? (
-    noted.length === 0 ? null : (
-      <ProgressLine {...props} parts={noted} />
-    )
-  ) : rest.length === 0 ? null : inlineAgentOutputOn() ? (
-    <ProgressLine {...props} parts={rest} />
-  ) : (
-    <StepGroup {...props} parts={rest} />
-  )
+  const handsOn = computersAvailable()
+  const hands = handsOn ? props.parts.filter((part) => isHandRequestTool(part.tool)) : []
+  const rest = handsOn ? props.parts.filter((part) => !isHandRequestTool(part.tool)) : props.parts
+  const noted = props.live ? [] : notedParts(rest)
+  const group = noted.length === 0 ? null : <ProgressLine {...props} parts={noted} />
   if (hands.length === 0) return group ? <ChatProcess>{group}</ChatProcess> : null
   return (
     <ChatProcess>

@@ -88,7 +88,7 @@ from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
+from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, comes_back_on_wake
 from src.repositories import data_apps_repo
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -449,6 +449,9 @@ async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
     task.add_done_callback(_WAKE_TASKS.discard)
 
 
+_REDEPLOY_ON_RESUME = frozenset({(404, "absent"), (409, "not_paused")})
+
+
 async def _trigger_wake(app_row: dict) -> None:
     """Wake a sleeping app — at most one in-flight runner-mutating
     operation per app at a time, enforced by the ``dataapp:op:{slug}``
@@ -503,23 +506,55 @@ async def _trigger_wake(app_row: dict) -> None:
         raise
     if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
-        def _resume_and_release() -> None:
+        def _resume_and_release() -> bool:
+            gone = False
             try:
                 try:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
+                    if isinstance(exc, RunnerError) and (exc.status_code, exc.detail) in _REDEPLOY_ON_RESUME:
+                        fresh = repo.get(app_row["id"])
+                        gone = fresh is not None and fresh["state"] == app_row["state"]
+                        return gone
                     detail = getattr(exc, "detail", None) or str(exc)
                     app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
-                    return
+                    return False
                 repo.set_state(app_row["id"], "running")
+                return False
             finally:
-                release_op_lease(slug, holder)
+                if not gone:
+                    release_op_lease(slug, holder)
 
-        await run_in_threadpool(_resume_and_release)
-        return
+        if not await run_in_threadpool(_resume_and_release):
+            return
 
     repo.set_state(app_row["id"], "deploying", "waking")
     await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _claim_gone(app_id: str) -> dict | None:
+    repo = data_apps_repo()
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "running":
+        return None
+    repo.set_state(app_id, "deploying", "waking")
+    return fresh
+
+
+async def _restart_gone(app_row: dict) -> None:
+    slug = app_row["slug"]
+    acquired, holder = await run_in_threadpool(try_acquire_op_lease, slug)
+    if not acquired:
+        return
+    try:
+        fresh = await run_in_threadpool(_claim_gone, app_row["id"])
+    except Exception:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        raise
+    if fresh is None:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        return
+    await _spawn_wake(redeploy_current, fresh, slug, holder)
 
 
 def _renew_or_resume(row: dict) -> None:
@@ -1101,12 +1136,6 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # unreachable` to every caller, until an unrelated redeploy
             # happened to reset it.
             #
-            # So ask the runner what is actually true before latching. A
-            # container that is up but not yet listening is *starting*, and
-            # the honest answer is the same "waking" page a sleeping app
-            # gets. Only a container that is genuinely gone or stopped is an
-            # error worth remembering.
-            #
             # The "starting" verdict is TIME-BOUNDED. The runner's status
             # contract is `running | paused | stopped | absent`, so a live
             # container whose app process died or wedged without exiting
@@ -1116,9 +1145,10 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # Past the grace window a container that still is not listening
             # has stopped being "slow to boot" and become broken.
             try:
-                container = (await run_in_threadpool(_runner().status, slug)).get("container")
+                status = await run_in_threadpool(_runner().status, slug)
             except (RunnerUnavailable, RunnerError):
-                container = None  # runner itself is down — say nothing about the app
+                status = {}
+            container = status.get("container")
             if container == "paused":
                 # Paused is the pause-mode sleep state, not a fault: fall
                 # through to the sleeping branch's wake rather than recording
@@ -1129,6 +1159,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+            if comes_back_on_wake(status):
+                await _restart_gone(row)
+                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
             if container is not None:
                 detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(

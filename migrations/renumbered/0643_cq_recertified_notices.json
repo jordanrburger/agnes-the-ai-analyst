@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0643_pkg_quality_reports",
+    "0644_computer_held_profile",
+    "0645_session_facets_brain_use",
+    "0646_artifact_data_approvals"
+  ],
+  "stamp": "0647_cq_recertified_notices"
+}

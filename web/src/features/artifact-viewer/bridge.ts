@@ -202,11 +202,11 @@ export class Budget {
   }
 }
 
-export const EDIT_OLD_MAX = 300
-export const EDIT_NEW_MAX = 2000
+export const EDIT_OLD_MAX = 4000
+export const EDIT_NEW_MAX = 4000
 const EDIT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const EDIT_CONTEXT_MAX = 200
-const BEGIN_EXACT_MAX = 200
+const BEGIN_EXACT_MAX = 2000
 
 export interface PubEdit {
   id: string
@@ -224,7 +224,7 @@ export interface PubEditBegin {
   suffix: string
   edge: 'start' | 'end'
   key?: string
-  format?: 'bold' | 'italic'
+  format?: 'bold' | 'italic' | 'select'
 }
 
 function countOf(value: unknown): number | null {
@@ -288,7 +288,10 @@ export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
     typeof msg.key === 'string' && [...msg.key].length === 1 && !hasControl(msg.key)
       ? msg.key
       : undefined
-  const format = msg.format === 'bold' || msg.format === 'italic' ? msg.format : undefined
+  const format =
+    msg.format === 'bold' || msg.format === 'italic' || msg.format === 'select'
+      ? msg.format
+      : undefined
   return {
     exact,
     prefix: contextOf(msg.prefix, 'end'),
@@ -368,15 +371,24 @@ const WORD_TAIL = /(?:[\p{L}\p{N}\p{M}]+['\u2019])*[\p{L}\p{N}\p{M}]+$/u
 const WORD_HEAD = /^[\p{L}\p{N}\p{M}]+(?:['\u2019][\p{L}\p{N}\p{M}]+)*/u
 const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u
 
-export function wholeWords(passage: FramePassage): FramePassage {
+interface WordReach {
+  before: number
+  after: number
+}
+
+function reachOf(value: unknown): number {
+  return typeof value === 'number' && value >= 0 ? Math.floor(value) : PASSAGE_MAX
+}
+
+export function wholeWords(passage: FramePassage, reach: WordReach): FramePassage {
   let { exact, prefix, suffix } = passage
   if (WORD_CHAR.test(exact.charAt(0))) {
-    const tail = WORD_TAIL.exec(prefix)?.[0] ?? ''
+    const tail = WORD_TAIL.exec(prefix.slice(Math.max(0, prefix.length - reach.before)))?.[0] ?? ''
     exact = tail + exact
     prefix = prefix.slice(0, prefix.length - tail.length)
   }
   if (WORD_CHAR.test(exact.charAt(exact.length - 1))) {
-    const head = WORD_HEAD.exec(suffix)?.[0] ?? ''
+    const head = WORD_HEAD.exec(suffix.slice(0, reach.after))?.[0] ?? ''
     exact += head
     suffix = suffix.slice(head.length)
   }
@@ -390,12 +402,15 @@ export function framePassage(msg: FrameMessage): FramePassage | null {
   if (!exact || exact.length > PASSAGE_MAX) return null
   const prefix = typeof msg.prefix === 'string' ? msg.prefix : ''
   const suffix = typeof msg.suffix === 'string' ? msg.suffix : ''
-  const snapped = wholeWords({
-    exact,
-    prefix: lead ? `${prefix}${raw.slice(0, lead)}` : prefix,
-    suffix:
-      raw.length - lead - exact.length ? `${raw.slice(lead + exact.length)}${suffix}` : suffix,
-  })
+  const trail = raw.length - lead - exact.length
+  const snapped = wholeWords(
+    {
+      exact,
+      prefix: lead ? `${prefix}${raw.slice(0, lead)}` : prefix,
+      suffix: trail ? `${raw.slice(lead + exact.length)}${suffix}` : suffix,
+    },
+    { before: reachOf(msg.before) + lead, after: reachOf(msg.after) + trail },
+  )
   if (snapped.exact.length > PASSAGE_MAX) return null
   return {
     exact: snapped.exact,

@@ -132,6 +132,46 @@ async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
 }
 
+describe('what changed after the document opened with the page', () => {
+  afterEach(() => {
+    cleanup()
+    delete window.__agnesArtifactFrame
+  })
+
+  it('counts from the visit before this one, and from the server otherwise', async () => {
+    document.cookie = 'agnes_ident=me'
+    const now = { version: 2, at: new Date().toISOString() }
+    const viewer = { level: 'read', is_admin: false, may_start_chat: true, last_read: now }
+    window.__agnesArtifactFrame = {
+      artifact: ID,
+      identity: 'me',
+      version: 2,
+      lang: null,
+      src: 'https://artifacts.example.com/p/a1/v/2/embed?c=k',
+      ticket: 't',
+      hash: '',
+      contents: false,
+      last_read: { version: 1, at: new Date(Date.now() - 86_400_000).toISOString() },
+      started: true,
+      at: Date.now(),
+      state: 'gone',
+      iframe: null,
+      loaded: false,
+      snapshot: { bridge: null, ready: false, fallback: false, hint: null },
+      place: () => undefined,
+      stop: () => undefined,
+      dispose: () => undefined,
+    }
+    mount('read', { viewer })
+    expect(await screen.findByRole('button', { name: 'Highlight changes' })).toBeInTheDocument()
+    cleanup()
+    window.localStorage.clear()
+    mount('read', { viewer })
+    await readingFrame()
+    expect(screen.queryByRole('button', { name: 'Highlight changes' })).toBeNull()
+  })
+})
+
 describe('artifact viewer', () => {
   it('gives the owner Share and every link and lifecycle action in ⋯', async () => {
     const user = userEvent.setup()
@@ -328,7 +368,6 @@ describe('artifact viewer', () => {
       {},
       {
         plugins_destination: false,
-        agents_inbox_next: false,
         artifact_recently_opened: true,
       },
     )
@@ -354,7 +393,6 @@ describe('artifact viewer', () => {
       {},
       {
         plugins_destination: false,
-        agents_inbox_next: false,
         artifact_recently_opened: true,
       },
     )
@@ -876,6 +914,7 @@ describe('artifact viewer parity with the reader', () => {
       has_fetches: false,
       refreshed_at: '2026-11-13T10:00:00Z',
       refusals: [],
+      missing_columns: [],
       ...over,
     }
   }
@@ -907,6 +946,23 @@ describe('artifact viewer parity with the reader', () => {
     fromFrame(window, { type: 'pub-data-disconnected' })
     expect(screen.queryByText('Numbers verified by Finance')).not.toBeInTheDocument()
     expect(screen.queryByText('Live data disconnected.')).not.toBeInTheDocument()
+  })
+
+  it('names input columns missing in every row, unless the data is held', async () => {
+    const missing_columns = [
+      { query: 'mrr', column: 'sales.<b>amount' },
+      { query: 'churn', column: 'crm.amount' },
+    ]
+    let over: Record<string, unknown> = { missing_columns }
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
+    expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
+    over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
+    cleanup()
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
+    expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
   })
 
   it('shows a held version with Contact and Support, and the readers note only when returned', async () => {

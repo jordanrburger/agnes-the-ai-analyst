@@ -107,6 +107,33 @@ class Switch:
     runtime_view: str | None = None
 
 
+def _chat_admin_policy_switches() -> tuple["Switch", ...]:
+    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
+    from src.chat_admin_policy import CATEGORIES as CHAT_ADMIN_CATEGORIES
+
+    return tuple(
+        Switch(
+            name=f"chat_admin_policy_{category}",
+            purpose="config",
+            config_keys=("chat_admin_policy", category),
+            env_var="",
+            kind="select",
+            options=POLICIES,
+            default=default,
+            effect="live",
+            category="product",
+            editable=True,
+            description=(
+                f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
+                "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
+                "deny refuses it. A tainted conversation or an outside value turns allow into ask. Needs "
+                "chat_admin_writes on. Read on every request."
+            ),
+        )
+        for category, default in CHAT_ADMIN_CATEGORIES.items()
+    )
+
+
 SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="studio",
@@ -361,11 +388,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
-            "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
-            '"Ran a command". On the Agents page the side panel opens closed, has no Runs tab, and run details '
-            "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
-            "Runs tab work as before."
+            "Agent work stays in the main chat: on the Agents page the side panel opens closed, has no Runs tab, "
+            "and run details show in the chat; run history stays on the agent's schedules and in admin. Off: the "
+            "Runs tab works as before."
         ),
     ),
     Switch(
@@ -500,46 +525,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="texting_style",
-        purpose="rollout",
-        issue=7993,
-        introduced="2026-11-22",
-        config_keys=("features", "texting_style"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents talk like a colleague texting. The workspace prompt and every agent's instructions gain a "
-            '"How to talk" section: a short line before the work, a short update when something worth saying '
-            "turns up, a plain-words description on every step, and a short answer with a view under it when a "
-            "number or chart helps. In the web chat every message is a bubble that arrives whole, one pulsing "
-            "line in the agent's words says what it is doing while it works, and finished steps are not listed. "
-            "Off: one flat message per turn and the existing step display."
-        ),
-    ),
-    Switch(
-        name="short_answers",
-        purpose="rollout",
-        issue=6725,
-        introduced="2026-11-06",
-        config_keys=("features", "short_answers"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'The shipped workspace prompt gains a "How to answer" section: the default chat agent leads with the '
-            "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
-            "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
-            "Off: neither is added."
-        ),
-    ),
-    Switch(
         name="agent_chat_setup",
         purpose="rollout",
         issue=6753,
@@ -595,6 +580,24 @@ SWITCHES: tuple[Switch, ...] = (
             "stays refused by the wallet. An agent owner's tool pre-approvals also skip the card in the owner's "
             "live chats. On an agent shared with you, your own level counts. Off: every card asks as before and "
             "pre-approvals apply only to unattended runs."
+        ),
+    ),
+    Switch(
+        name="approval_level_limit",
+        purpose="config",
+        config_keys=("features", "approval_level_limit"),
+        env_var="",
+        kind="select",
+        options=("ask", "except_critical", "everything"),
+        default="except_critical",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The highest approval level a person may choose for their agents on this instance: ask (every "
+            "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
+            "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
+            "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
         ),
     ),
     Switch(
@@ -659,52 +662,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="chat_schedule_browser_timezone",
-        purpose="rollout",
-        issue=8035,
-        introduced="2026-11-23",
-        config_keys=("features", "chat_schedule_browser_timezone"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A schedule an agent sets or proposes from the web chat for a person with no time zone of their own "
-            "uses the time zone of the browser they are chatting from, for that change only; it is never saved "
-            "to their profile. A schedule set in a time zone other than the person's own keeps that zone, so the "
-            "card and the schedule say, for example, Mondays at 09:00 Europe/Prague. Off: such a schedule uses "
-            "the instance default time zone and is stored in UTC, as before."
-        ),
-    ),
-    Switch(
-        name="settings_follow_approval_level",
-        purpose="rollout",
-        issue=7614,
-        introduced="2026-11-16",
-        config_keys=("features", "settings_follow_approval_level"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent's changes to its own settings and schedules from the person's live chat follow the "
-            "person's approval level for that agent: always ask makes every change a card; everything except "
-            "critical applies it at once with Undo and puts critical ones on a card; everything applies it at "
-            "once with Undo, schedules too. Adding or changing a schedule and changing an existing check-before "
-            "line are critical. Deleting the agent, raising its own autonomy (a looser approval level, more "
-            "unattended tools), sharing it with everyone and removing every allowed-action limit always ask. A "
-            "settings change that touches schedules is confirmed or undone only in the browser. Sharing an "
-            "artifact from chat skips the card only in a chat with the person's own agent or the default chat. "
-            "Without approval levels on, everyone counts as everything except critical. Needs agent_chat_setup, "
-            "whose cards carry the proposals. Off: settings changes "
-            "in the owner's live chat apply at once unless they widen the agent's reach, as before."
-        ),
-    ),
-    Switch(
         name="quick_choices",
         purpose="rollout",
         issue=6795,
@@ -752,11 +709,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="approval_ask_again",
+        name="settings_card_outcomes",
         purpose="rollout",
-        issue=6968,
-        introduced="2026-11-09",
-        config_keys=("features", "approval_ask_again"),
+        issue=8056,
+        introduced="2026-11-23",
+        config_keys=("features", "settings_card_outcomes"),
         env_var="",
         kind="bool",
         default=False,
@@ -764,12 +721,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "An approval card nobody answered in time stays in the web chat as timed out, says what was not "
-            "done and offers Try again, which sends a message asking the agent to request it again (a fresh "
-            "card; nothing runs without it). It is rebuilt from history after a reload. The agent ends such a "
-            "web turn without writing anything, keeps one short sentence on Slack and Teams, and retries only "
-            'when the person asks. Off: the card shows only "Expired" and is gone after a reload, '
-            "and the agent explains the timeout itself."
+            "An agent learns what happened to the settings cards it proposed in a chat: at the start of the next "
+            "turn there it is told which were applied, declined, undone, failed or expired, wherever they were "
+            "decided, so it stops calling an applied change pending. In the owner's live turn it can withdraw a "
+            "card it proposed by mistake in the same chat (agent_settings_withdraw, which never applies "
+            "anything); the card then shows Withdrawn. It says a pending change waits for the person's OK on "
+            "the card and never that it is saved or set up. Off: no outcome note, no withdraw, wording as before."
         ),
     ),
     Switch(
@@ -894,6 +851,20 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_owner_pause",
+        purpose="config",
+        config_keys=("features", "data_app_owner_pause"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether an app owner may choose pause as a hosted app's sleep mode. A paused app keeps its memory while asleep. Off: only an admin sets pause, and an app already in pause mode keeps it. Read on every change of an app's sleep mode."
+        ),
+    ),
+    Switch(
         name="native_table_definition_push",
         purpose="rollout",
         issue=6089,
@@ -953,27 +924,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="store_review_gates",
-        purpose="rollout",
-        issue=5854,
-        introduced="2026-10-28",
-        config_keys=("features", "store_review_gates"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "The Store's AI review reads up to 256 KB of a bundle (64 KB per file) instead of 50 KB (8 KB per "
-            "file) and is told content it was not shown never raises the risk; a bundle it could not read in full "
-            "waits for an admin instead of being approved or read as a security block; a security block from the "
-            "first model needs a second review on the next tier to stand; an unchanged resubmission reuses the "
-            "earlier verdict; a description that follows an earlier review's rewrite passes; and the submitter "
-            "sees which gate blocked (security, size, content quality). Off: the previous single 50 KB review."
-        ),
-    ),
-    Switch(
         name="issue_triage",
         purpose="config",
         config_keys=("features", "issue_triage"),
@@ -1000,28 +950,6 @@ SWITCHES: tuple[Switch, ...] = (
             "sent to the support tracker as before, a report already assigned keeps its responder, only admins "
             "work other people's reports, and the rubric routes answer 404. A setting, not a rollout: an "
             "instance may run without triage. Live, read on every call."
-        ),
-    ),
-    Switch(
-        name="knowledge_search_relevance_floor",
-        purpose="rollout",
-        issue=5272,
-        introduced="2026-10-22",
-        config_keys=("features", "knowledge_search_relevance_floor"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Knowledge and collection search return only results that match the query: a "
-            "document chunk needs a content-word match of at least knowledge.retrieval.min_lexical "
-            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.5 for bge-m3, 0.58 for bge-small), "
-            "question words such as what, is, the do not count as a match for chunks, tables, "
-            "metrics and plugins, and the combined search shows each hit's own score instead of "
-            "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
-            "source reads 0.0 and the strongest 1.0."
         ),
     ),
     Switch(
@@ -1067,25 +995,6 @@ SWITCHES: tuple[Switch, ...] = (
             "matching skill before acting; agnes marketplace skill read prints the same text. Off: the "
             "single-skill read answers 404, the tool is not listed and the server instructions do not "
             "mention it; the skills tool is unchanged."
-        ),
-    ),
-    Switch(
-        name="mcp_passthrough_cap",
-        purpose="rollout",
-        issue=4458,
-        introduced="2026-10-21",
-        config_keys=("features", "mcp_passthrough_cap"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A tool result from a registered MCP source larger than mcp.passthrough_max_chars "
-            "is shortened, with a note saying so, before it reaches the chat model: a list "
-            "keeps whole items with a count, anything else is cut as text. Off: results "
-            "reach the model exactly as the source returned them."
         ),
     ),
     Switch(
@@ -1326,49 +1235,6 @@ SWITCHES: tuple[Switch, ...] = (
             "`decider_names` and `decider_ids` fields), Inbox notices in plain words that say area instead of "
             "domain, centred side-menu pages, and map legends where Shift+Enter, a double-click or press and "
             "hold shows only one type."
-        ),
-    ),
-    Switch(
-        name="agents_inbox_next",
-        purpose="rollout",
-        introduced="2026-10-22",
-        issue=5324,
-        config_keys=("features", "agents_inbox_next_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
-            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
-            "(GET /api/v1/agent-runs/recent), one-click fixes on a failed run card, and run reading "
-            "on Agents: a resizable agent panel with Expand, long reports folded in the chat, run "
-            "rows that open in place and tables that fade at a cut edge. Off: Inbox and Agents work "
-            "as before and the recent-runs endpoint answers 404."
-        ),
-    ),
-    Switch(
-        name="data_app_query_cost",
-        purpose="rollout",
-        introduced="2026-10-23",
-        issue=4999,
-        config_keys=("features", "data_app_query_cost"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Query cost per hosted data app: every query an app sends is stamped with the app's "
-            "slug on its audit row and as a `data_app` job label on BigQuery, and the app's "
-            "page shows a Query cost section (queries, data scanned and billed, split by person), "
-            "also readable with `agnes app query-cost` and the `data_app_query_cost` MCP tool. "
-            "Off: audit rows and warehouse jobs are exactly as before, the section is not on the "
-            "page and the route, command and tool say tracking is off. Rows written while it was "
-            "off carry no slug and never appear in the report."
         ),
     ),
     Switch(
@@ -1743,6 +1609,54 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_admin_reads",
+        purpose="rollout",
+        issue=7803,
+        introduced="2026-11-19",
+        config_keys=("features", "chat_admin_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin reads in an admin's own web chat: a GET or HEAD request the chat makes with its own "
+            "credential (the agnes CLI in the sandbox and the agent-foundation tools alike) runs with the "
+            "admin rights of the one person behind the conversation, as their own agnes login would, so "
+            "whoami and server_info report the chat as admin and the admin read tools are listed. Changes "
+            "that need admin rights are still refused from a chat, because the approval card is not "
+            "enforced on the server. Co-sessions, channel threads, agent conversations other than the "
+            "person's own unrestricted agent, delegated and workflow conversations, and Slack or Teams "
+            "conversations keep acting without admin rights. Needs chat_broker_admin_reads on. Off: as "
+            "before, the chat reads and writes without admin rights except the read-only admin routes "
+            "chat_broker_admin_reads replays. Read on every request."
+        ),
+    ),
+    Switch(
+        name="chat_admin_writes",
+        purpose="rollout",
+        issue=7818,
+        introduced="2026-11-19",
+        config_keys=("features", "chat_admin_writes"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin writes in an admin's own web chat: a write the chat makes with its own credential falls "
+            "into a category whose policy (chat_admin_policy_*) is allow, ask or deny. Allow runs it at once "
+            "and shows it, ask holds it for a card the person decides in their browser, deny refuses it. A "
+            "fixed core stays closed whatever the policy: break-glass and transcript access, durable "
+            "credentials, person-only actions and the settings of this feature. A conversation that read "
+            "untrusted content turns allow into ask. Needs chat_admin_reads and chat_broker_admin_reads on, "
+            "and cannot be turned on while data_apps.allow_same_origin is on. Off: a chat's admin writes are "
+            "refused as before. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis",
         purpose="config",
         config_keys=("session_analysis", "enabled"),
@@ -1775,6 +1689,30 @@ SWITCHES: tuple[Switch, ...] = (
             "normal one they read up to the rated part; a restrict or erase one only a super admin reads. An erase "
             "one is erased after it ends and a hold. Needs `session_analysis` on and the Postgres backend. Off: "
             "everything reads as before; stored ratings stay and an erase already due still runs."
+        ),
+    ),
+    Switch(
+        name="brain_use_metric",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-23",
+        config_keys=("session_analysis", "brain_use", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain definitions used and accepted. On: session analysis records which Brain definitions each "
+            "conversation received (metrics and glossary entries the agent looked up, organisation memory items it "
+            "found, was cited or was given and that the conversation mentions), and the same facet call answers, "
+            "for each, whether it applied, whether the answer used it and whether the conversation showed a problem "
+            "with it. Admin › Session analysis shows the share of conversations with an applying definition where "
+            "one was used without a problem, the task succeeded and the user did not react negatively. Adds input "
+            "tokens to the facet call only for conversations with a definition; no extra call. Needs "
+            "`session_analysis` on and the Postgres backend. Off: the facet call is unchanged and no conversation "
+            "is judged; stored judgments stay."
         ),
     ),
     Switch(
@@ -2006,8 +1944,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
-            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
-            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "exactly one group that not everyone belongs to; in several, it reaches the one of them granted its memory "
+            "domain when exactly one is and everyone behind it is in that group, and otherwise waits for a person while "
+            "Review offers each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
@@ -2017,11 +1956,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_group_checks",
+        name="brain_fast_path",
         purpose="rollout",
-        issue=7596,
-        introduced="2026-11-16",
-        config_keys=("features", "memory_group_checks"),
+        issue=8166,
+        introduced="2026-11-24",
+        config_keys=("features", "brain_fast_path"),
         env_var="",
         kind="bool",
         default=False,
@@ -2029,58 +1968,15 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Memory checks run for a proposal or an applied item shared with one group, whichever group switches "
-            "are on: the check reads what that group's members receive (items for everyone plus that group's), "
-            "and nothing from other groups or anyone's personal notes. A group that was deleted or has no active "
-            "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
-            "proposal waits for a person (`group_unavailable`). Off: a group item is checked while its group exists, "
-            "as before. Read on every check and recheck."
-        ),
-    ),
-    Switch(
-        name="memory_keep_quoted_evidence",
-        purpose="rollout",
-        issue=7601,
-        introduced="2026-11-16",
-        config_keys=("features", "memory_keep_quoted_evidence"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "When a conversation is re-read and the new read does not find a lesson again, its proposal evidence "
-            "stays live if the evidence's quote is still in the conversation word for word (ignoring spacing and "
-            "case), and nothing is retired, reverted or rechecked on that basis; the audit log records "
-            "`memory.evidence_kept`. Evidence whose words are gone is withdrawn as before. Loop health counts "
-            "evidence kept and withdrawn by re-reads. Off: evidence a re-read does not find again is withdrawn. "
-            "Needs `corporate_memory_v2` on. Read on each capture."
-        ),
-    ),
-    Switch(
-        name="memory_reconcile_earlier_captures",
-        purpose="rollout",
-        issue=7853,
-        introduced="2026-11-19",
-        config_keys=("features", "memory_reconcile_earlier_captures"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "When a conversation that kept going is captured again with a later end, its earlier capture's proposal "
-            "evidence is reconciled like a re-read of the same end, except that it is re-pointed only to a new signal "
-            "with the same wording (never by subject alone, so a correction reaches the agent): moved to the new end, "
-            "kept while `memory_keep_quoted_evidence` is on and its quote is still in the conversation, otherwise "
-            "withdrawn, with `memory.evidence_superseded` in the audit log. Withdrawn evidence is never restored: a row "
-            "from an earlier end whose new wording a withdrawn row of the same proposal holds is withdrawn too. "
-            "When the agent attaches signal evidence from that conversation to the same proposal, "
-            "evidence from it kept by its quote is withdrawn with the same audit action, so one conversation leaves "
-            "one row. Off: evidence from an earlier capture stays as it was. Needs `corporate_memory_v2` on. Read on "
-            "each capture and each time evidence is attached."
+            "The Brain fast path. After each web chat turn, and when new Claude Code or Codex telemetry arrives, a "
+            "small classifier on the server scores each new message of the person: did they just correct Agnes or "
+            "teach a fact? It uses the built-in embedding model and makes no model call. A conversation with a "
+            "message above the cutoff for `corporate_memory_v2.fast_path_catch_target` is analysed at once, "
+            "without the quiet period, then its memory signals are proposed and checked at once. Session analysis "
+            "still decides whether there is a fact, and approval rules are unchanged. Every score is kept in "
+            "`fast_path_decisions` and reported in memory loop health. Needs `session_analysis` and "
+            "`corporate_memory_v2` on and a Postgres-backed instance. Off: nothing is scored or queued. Read on "
+            "every turn."
         ),
     ),
     Switch(
@@ -2144,53 +2040,6 @@ SWITCHES: tuple[Switch, ...] = (
             "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
             "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
             "for a person, as before."
-        ),
-    ),
-    Switch(
-        name="memory_check_fair_scoring",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-10",
-        config_keys=("corporate_memory_v2", "check_fair_scoring"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Makes a memory check's verdict mean what it says. Checks are drafted with a rule against questions "
-            "that state their own answer, and a check whose question holds most of its answer is flagged. A "
-            "neighbouring item's check fails a proposal only when it got worse by at least the margin and last "
-            "passed cleanly with its own item; one that did not is left out and its item re-checked, and a "
-            "proposal verified that way waits for the re-check to pass before automatic approval applies it. The "
-            "proposal's own checks still fail on any drop. A waiting proposal whose only evidence was withdrawn "
-            "says so and is never approved automatically; under `approval_policy: auto` it closes after 7 days "
-            "without live evidence. Needs `corporate_memory_v2` on. Off: checks are drafted, scored and shown "
-            "as before."
-        ),
-    ),
-    Switch(
-        name="memory_keep_unchanged_capture",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-16",
-        config_keys=("corporate_memory_v2", "keep_unchanged_capture"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "When session analysis reads a chat conversation again at the same signals prompt and the same point, "
-            "for example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
-            "are: proposal evidence and what the improvement loop already used do not change. Uploaded and "
-            "telemetry sessions, whose content can change without their end moving, are captured again as "
-            "before. Personal notes are "
-            "still proposed from the re-read, and capture on request still replaces the lessons. Needs "
-            "`corporate_memory_v2` on. Off: the re-read replaces the lessons, proposal evidence keeps the old "
-            "wording and lessons already used come back unused, as before."
         ),
     ),
     Switch(
@@ -2294,6 +2143,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_gap_merge_complete_linkage",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-20",
+        config_keys=("corporate_memory_v2", "gap_merge_complete_linkage"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Suggests merging source gaps only when every gap in the group is worded like every other one, so a "
+            "chain of look-alike pairs no longer joins unrelated gaps into one large group. The same "
+            "groups decide the domain a gap with none is given from its look-alikes. Takes effect only while "
+            "`memory_curator_routing` is on. Open questions keep their merge suggestions as before. Postgres-only. "
+            "Makes no LLM calls and writes nothing. Off: source gaps join any chain of look-alike pairs, as before."
+        ),
+    ),
+    Switch(
         name="memory_question_offers",
         purpose="rollout",
         issue=3258,
@@ -2340,49 +2209,6 @@ SWITCHES: tuple[Switch, ...] = (
             "company-wide knowledge approved in a period, as Markdown for release notes. Needs `corporate_memory_v2` on. Postgres-only. Draft makes one LLM "
             "call, priced per person, 20 an hour at most; nothing else does. Off: the panel and notifications "
             "behave as before."
-        ),
-    ),
-    Switch(
-        name="memory_impact_honest_numbers",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-10",
-        config_keys=("corporate_memory_v2", "impact_honest_numbers"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Honest numbers on Improvement → Health & impact. Items that reached a conversation counts the items "
-            "behind the conversations an item reached, so the two agree. Success rates show only from 10 "
-            "conversations on each side; below that the rows show counts. A Theme, Category or Topic whose "
-            "conversations an item reached succeed at least 15 points less often than the ones it didn't is "
-            "flagged, with its open Topic Findings and the items that reached it. Approvals and rejections are "
-            "split into those a reviewer made and those made automatically. Needs `corporate_memory_v2` on. "
-            "Off: the page shows the numbers as before. Read on every page load."
-        ),
-    ),
-    Switch(
-        name="memory_impact_interactive_only",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-11-16",
-        config_keys=("corporate_memory_v2", "impact_interactive_only"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Health & impact and Conversation Taxonomy node impact count only conversations a person started that "
-            "ran at least one turn, on both sides of the comparison of conversations an item reached with those "
-            "it didn't. Scheduled, delegated, workflow and API runs and notification feeds are left out: they reach "
-            "different items, or none, and succeed at different rates for reasons that have nothing to do with "
-            "memory. Needs `corporate_memory_v2` on. Off: every conversation is counted, as before. Read on every "
-            "page load."
         ),
     ),
     Switch(
@@ -2520,80 +2346,6 @@ SWITCHES: tuple[Switch, ...] = (
             "backend is absent. Enable the profile and set AGNES_DATA_APPS_ENABLED together."
         ),
         description="Hosted user web apps (data apps). New feature — off by default.",
-    ),
-    Switch(
-        name="data_app_discuss_chat",
-        purpose="rollout",
-        issue=5669,
-        introduced="2026-10-26",
-        config_keys=("features", "data_app_discuss_chat_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
-            "the matching data-app-discuss chat profile). Off by default: new agent "
-            "behavior on an existing managed surface, staged before every instance gets it."
-        ),
-    ),
-    Switch(
-        name="data_app_labels",
-        purpose="rollout",
-        issue=6053,
-        introduced="2026-10-30",
-        config_keys=("features", "data_app_labels_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
-            "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
-            "staged before every instance gets it."
-        ),
-    ),
-    Switch(
-        name="data_app_trash",
-        purpose="rollout",
-        issue=6609,
-        introduced="2026-11-06",
-        config_keys=("features", "data_app_trash_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Move to trash for apps: an owner or admin can move an app to trash instead of deleting it, "
-            "restore it, or delete it permanently, over the web, REST, the CLI and MCP. A trashed app is "
-            "stopped, keeps its code and its slug stays reserved. Needs a Postgres-backed instance. "
-            "Off by default: staged before every instance gets it."
-        ),
-    ),
-    Switch(
-        name="data_app_owner_alerts",
-        purpose="rollout",
-        issue=6610,
-        introduced="2026-11-05",
-        config_keys=("features", "data_app_owner_alerts_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Owner alerts for hosted apps: the owner of an app is told when a deploy succeeds or "
-            "fails and when the app errors, on the Agnes bell, their own Telegram chat, Slack "
-            "channels and signed webhooks. Needs a Postgres-backed instance. Off by default: "
-            "staged before every instance gets it."
-        ),
     ),
     Switch(
         name="unsaved_changes_guard",
@@ -3466,91 +3218,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="extraction_facts_table_parts",
-        purpose="rollout",
-        introduced="2026-11-06",
-        issue=6756,
-        config_keys=("extraction", "facts", "table_parts_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fact extraction reads a long table in parts. A markdown table with more rows than "
-            "extraction.facts.table_part_rows, or more characters of rows than "
-            "extraction.facts.table_part_chars, is cut into table parts, each with the table's header "
-            "row, and each table part is its own model call. The facts are merged under the one document, "
-            "and the document counts as done only when every part succeeded. Off: one call per "
-            "document, as before, so a long price list can lose most of its rows to the output limit."
-        ),
-    ),
-    Switch(
-        name="extraction_facts_ledger_rows",
-        purpose="rollout",
-        introduced="2026-11-18",
-        issue=2049,
-        config_keys=("extraction", "facts", "ledger_rows_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fact extraction keeps its per-document ledger in one database row per document instead of "
-            "one JSON value of tens of megabytes per connection, so a checkpoint writes only the "
-            "documents that changed and stops leaving a dead copy of the whole ledger behind each time. "
-            "A connection moves to rows the first time it is read or written while this is on, in one "
-            "step inside the database, and stays on rows afterwards even if this is turned off. "
-            "Postgres only; an instance on the file backend is unchanged. Off: connections that have not "
-            "moved keep the single JSON value."
-        ),
-    ),
-    Switch(
-        name="extraction_facts_empty_reply_guard",
-        purpose="rollout",
-        introduced="2026-11-13",
-        issue=7445,
-        config_keys=("extraction", "facts", "empty_reply_guard_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fact extraction treats a reply with no facts on a long document as a failure, not a result. "
-            "A document of at least extraction.facts.empty_reply_min_chars characters whose reply names "
-            "nothing beyond the document keeps its existing facts, its reply is not cached, and it is read "
-            "once more in sections cut at paragraph and line boundaries, each starting with the document's "
-            "opening text. Still empty: its ledger status is empty_reply and it is read again only once its "
-            "content, the model or the prompt changes. Off: such a reply replaces the document's facts with none."
-        ),
-    ),
-    Switch(
-        name="extraction_facts_canonical_id_prefix",
-        purpose="rollout",
-        introduced="2026-11-18",
-        issue=7756,
-        config_keys=("extraction", "facts", "canonical_id_prefix_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fact extraction keeps a node whose id prefix spells its ontology type with other separators or "
-            "case, such as product-category:rain-shell for a product_category node. The id is rewritten to "
-            "the type's spelling before the off-ontology check, the reply's relationships to it follow, and "
-            "the run report counts them as facts_ids_canonicalised. A node whose type is not in the ontology, "
-            "or whose prefix is another word, is still dropped. Off: such a node and its relationships are "
-            "dropped as off-ontology."
-        ),
-    ),
-    Switch(
         name="extraction_facts_table_relationships",
         purpose="rollout",
         introduced="2026-11-12",
@@ -3612,7 +3279,7 @@ SWITCHES: tuple[Switch, ...] = (
             "is checked the same way, with its first call unchanged. At most "
             "extraction.facts.table_reask_max_per_document re-asks per document and "
             "extraction.facts.table_reask_max_per_run per pass; the run report counts table_parts_reasked and "
-            "table_reasks_capped. Needs extraction_facts_table_parts. Off: only a part whose rows yield no fact "
+            "table_reasks_capped. Off: only a part whose rows yield no fact "
             "is asked again."
         ),
     ),
@@ -4234,26 +3901,6 @@ SWITCHES: tuple[Switch, ...] = (
             "nothing is deleted. The composer's slash menu offers `/clear`. "
             "Off: `/clear` is sent to the agent as ordinary text, as before. Dividers already in a "
             "conversation keep applying. Read on every message."
-        ),
-    ),
-    Switch(
-        name="channel_answer_scratch_filter",
-        purpose="rollout",
-        issue=5757,
-        introduced="2026-11-06",
-        config_keys=("features", "channel_answer_scratch_filter_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Team channel answers without the agent's lead-in note: a single line of at most 120 characters "
-            'that starts like an announcement of what the agent is about to do ("Let me check", "I\'ll look '
-            'at the data") and is written right before a tool call is left out of the answer posted to the '
-            "channel; an answer that would be empty without it is posted unchanged. Off: the whole answer is "
-            "posted, as before. Read on every tool call."
         ),
     ),
     Switch(
@@ -4954,7 +4601,27 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
             "Also ranks by meaning over heading sections, with the embedding model under search.embeddings or, when none is set, "
-            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
+            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts and the reader's Similar sections for a selected passage."
+        ),
+    ),
+    Switch(
+        name="bge_m3_default",
+        purpose="rollout",
+        issue=8212,
+        introduced="2026-11-24",
+        config_keys=("features", "bge_m3_default"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "bge-m3 (many languages, 1024 numbers per text) as the model built into the image for an instance that "
+            "does not set search.embeddings.builtin_model. Off: such an instance keeps bge-small, so an upgrade "
+            "embeds no stored text again. On: the instance moves to bge-m3 and embeds its stored texts again in the "
+            "background, paced by search.embeddings.background_cpu_percent. A value set in "
+            "search.embeddings.builtin_model always wins over this switch."
         ),
     ),
     Switch(
@@ -5077,12 +4744,39 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
-            "browser (the reader page or the artifact page), visible only to that person through "
+            "browser (the reader page or the artifact page) or in an iPhone app version that counts them, "
+            "visible only to that person through "
             "`GET /api/me/recent-artifacts`, `agnes artifact recent`, the `artifact_recent` assistant tool and "
             "the Recently opened tab of the Artifacts list. "
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
             "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
             "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_offline_copies",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_offline_copies"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved copies in the iPhone app: a signed-in person may save an artifact with its Pages on their "
+            "iPhone and read it without a connection for up to 14 days after the last check with the server, and the "
+            "app keeps what they opened on the web (their Recently opened list, where `artifact_recently_opened` is on) "
+            "or on that phone by itself for 14 days after the last opening, at most 1 GB "
+            "per server and person, unless they turn that off in the app. A copy carries the comments of its Pages, "
+            "read only, and the app posts a comment the person sent without a connection once it is open and online. "
+            "`GET /api/artifacts/{id}` tells the app with `offline_copies`. Off: the app offers no saving, and a "
+            "phone that has copies from this server deletes them at its next check, which needs a connection; "
+            "until then a phone without a connection can still open them within their 14 days. A comment waiting on a "
+            "phone is then not posted by itself. Turning it on again brings back no copy the "
+            "person saved. Live, read per request."
         ),
     ),
     Switch(
@@ -5250,7 +4944,8 @@ SWITCHES: tuple[Switch, ...] = (
             "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
             "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
             "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
-            "person stops the live data for everyone. Live, read per call. Postgres only."
+            "person stops the live data for everyone. An admin can allow one such person the data of one artifact, in "
+            "that person's browser only, and revoke it on Data approvals. Live, read per call. Postgres only."
         ),
     ),
     Switch(
@@ -5398,7 +5093,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
             "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
-            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "Transcript access, Audit log access and Full data access rights, and changes server configuration "
+            "and system secrets; "
             "an admin without those rights no longer reads other people's transcripts or the audit trail of "
             "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
             "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
@@ -5598,78 +5294,6 @@ SWITCHES: tuple[Switch, ...] = (
             "plugins into its skill folder (`~/agent-data/workflows/`), refreshes them on every run and removes the ones "
             "it wrote that the person no longer has. Any other Bot's skill folder is left alone. Off: no tile and "
             "nothing is written there."
-        ),
-    ),
-    Switch(
-        name="telemetry_honours_content_export",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-11-05",
-        config_keys=("features", "telemetry_honours_content_export"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Make `session_content_export: false` reach live session telemetry: a session started in a workspace "
-            "with that policy is marked private as it starts, so the server erases its content and keeps its usage, "
-            "and a group's telemetry requirement is still met. Sessions in other folders are unaffected, and content "
-            "sent in the seconds before the mark is erased by it, not prevented. Off: the policy governs `agnes push` "
-            "only, as before. Advertised to the CLI as the `telemetry-honours-content-export` token of the "
-            "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
-        ),
-    ),
-    Switch(
-        name="admin_pause_covers_reads",
-        purpose="rollout",
-        issue=5288,
-        introduced="2026-10-26",
-        config_keys=("features", "admin_pause_covers_reads"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Pausing admin mode also pauses the admin bypass of table access policies: an admin whose "
-            "elevation is paused (the `agnes_elevation` cookie, or the `paused` instance default for a "
-            "browser session) is filtered by every policy like an analyst, the same way a `surface='stack'` "
-            "token already is, on `/api/query` and its dry run, `/api/v2/sample`, `/api/v2/scan`, "
-            "`/api/v2/schema`, snapshots, the catalog preview and `GET /api/me/effective-access`; the "
-            "same person also loses the full-surface admin reading of the usage tables, hidden data "
-            "packages and other people's collections for that request, sees only the tables and "
-            "marketplace plugins their groups reach, and holds decision rights only through their groups "
-            "(every read path asks the one `admin_reach` decision). Bearer requests without a cookie "
-            "and background jobs stay elevated. Admin pages, curation, the pause toggle and the admin "
-            "policy preview endpoints do not follow the pause. Off: every path follows Admin "
-            "membership and the credential surface alone. Read on every request."
-        ),
-    ),
-    Switch(
-        name="access_policy_remote_surfaces",
-        purpose="rollout",
-        issue=5288,
-        introduced="2026-10-26",
-        config_keys=("features", "access_policy_remote_surfaces"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Access policies on the quick-preview surfaces of a live (`query_mode='remote'`) table: the catalog's "
-            "Preview data (`GET /api/v2/sample/{table}`) and `agnes snapshot create <table> --select/--where` "
-            "(`POST /api/v2/scan`) read a policied BigQuery or Databricks table through the same policied "
-            "execution `POST /api/query` and `--from-query` use (the policy transpiled and bound as query "
-            "parameters, cost labels, quota, `row_scope`); a policied Snowflake or Keboola table previews "
-            "through its server view with the policy applied; and `POST /api/v2/scan/estimate` prices a "
-            "`from_query` statement instead of the whole table. Off: a non-admin's preview or snapshot of a "
-            "policied live table is refused (`500 policy_error`, or `400 policy_unsupported_on_scan_engine` on "
-            "Databricks) and the estimate ignores `from_query`, as before. Live, read on every request."
         ),
     ),
     Switch(
@@ -6300,26 +5924,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="graph_type_first_edges",
-        purpose="rollout",
-        issue=6500,
-        introduced="2026-11-05",
-        config_keys=("graph", "type_first_edges"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "While `sharepoint_read_model` is `document`, a graph read of one relationship type that names no node "
-            "starts from that type's own edges and checks endpoints only on edges the caller can see. It returns "
-            "exactly what it did before. It keeps a read under the time limit when the caller can see only a few "
-            "edges of a large type, but makes a read of a large type the caller mostly can see a few seconds "
-            "slower. Off: the read runs as before. Collection mode is unaffected. Read on every graph read."
-        ),
-    ),
-    Switch(
         name="graph_exact_answers",
         purpose="rollout",
         issue=6500,
@@ -6674,31 +6278,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_check_recovery",
-        purpose="rollout",
-        issue=7102,
-        introduced="2026-11-10",
-        config_keys=("features", "memory_check_recovery"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Memory checks recover proposals that would otherwise wait for ever. A proposal whose checks ran out "
-            "of the daily check budget is queued again once today's budget has room for it, the one that waited "
-            "longest first and only as many as the remaining budget covers; its budget-stopped runs no longer "
-            "count toward the re-run limit, and after running out on 7 separate UTC days it goes to a person "
-            "instead. An open proposal with no checks and nothing queued is queued once more, then goes to a "
-            "person. An update whose statement is the same as the item's current one is not proposed; the one a "
-            "failing re-check files says the item's check stopped passing, names the check and links to the item. "
-            "Loop health counts what is still open the "
-            "same way Review does and shows what waits on a person and what is stuck, with the oldest age. Off: "
-            "as before. Postgres only. Live, read on every check run and request."
-        ),
-    ),
-    Switch(
         name="data_app_jobs",
         purpose="rollout",
         issue=7140,
@@ -6757,27 +6336,6 @@ SWITCHES: tuple[Switch, ...] = (
             "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
             "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
             "areas as before and the three fields are null. Read on every request."
-        ),
-    ),
-    Switch(
-        name="claude_enterprise_analytics",
-        purpose="rollout",
-        issue=7288,
-        introduced="2026-11-12",
-        config_keys=("features", "claude_enterprise_analytics"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
-            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
-            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
-            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
-            "created and its tables cannot be registered, the connection key test says the feature is off, and "
-            "Add source does not offer it. Read on every request."
         ),
     ),
     Switch(
@@ -6951,7 +6509,7 @@ SWITCHES: tuple[Switch, ...] = (
             "those the budget stopped, capped at the budget; with no such evaluation it falls back to the "
             "planned attempts times the typical attempt cost. More waiting proposals fit in a day's budget; "
             "the budget itself still stops spending, and an evaluation that runs out halfway waits again. "
-            "Needs memory_check_recovery on. Off: as before. Postgres only. Read on every check run."
+            "Off: as before. Postgres only. Read on every check run."
         ),
     ),
     Switch(
@@ -6996,6 +6554,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="package_access_requests",
+        purpose="rollout",
+        issue=8088,
+        introduced="2026-11-24",
+        config_keys=("features", "package_access_requests"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table of a data package that an access policy gives the reader no rows of shows as locked (No "
+            "access) with a reason, a table whose column values are masked for the reader names the hidden "
+            "columns, a table read with the reader's own source permissions shows a neutral notice, and the "
+            "tables section counts the restricted ones. A query that touches such a table, or a source that "
+            "refuses the reader's own permission, carries a restricted marker in its response and the agent "
+            "guidance says the table is restricted instead of answering no data. Off: none of this shows and "
+            "the query response has no marker, as before. Read on every call."
+        ),
+    ),
+    Switch(
         name="computer_site_link",
         purpose="rollout",
         issue=7801,
@@ -7015,6 +6595,27 @@ SWITCHES: tuple[Switch, ...] = (
             "page ignores the filled-in site. Read when a conversation starts and on every page load."
         ),
     ),
+    Switch(
+        name="package_quality_report",
+        purpose="rollout",
+        issue=8087,
+        introduced="2026-11-24",
+        config_keys=("features", "package_quality_report"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data package pages and the Library show the quality report an operator's own tool sent for the "
+            "package: a score badge with a summary on hover, the full report in a popover on click, and a "
+            "score beside each table. A package without a report shows Not scored yet. Reports can be sent "
+            "while the switch is off, so they are in place before it is turned on. Off: no report is shown "
+            "or returned to readers. Read on every request."
+        ),
+    ),
+    *_chat_admin_policy_switches(),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

@@ -110,6 +110,17 @@ export function PeopleRows({
                     </span>
                   )}
                 </span>
+                {line?.action && (
+                  <Button
+                    type="button"
+                    variant="invisible"
+                    size="small"
+                    aria-label={line.action.description}
+                    onClick={line.action.onClick}
+                  >
+                    {line.action.label}
+                  </Button>
+                )}
                 <span className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
                   {!ended && !person.endsAt && (
                     <Button

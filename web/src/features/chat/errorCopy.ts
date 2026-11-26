@@ -27,6 +27,9 @@ const say = (brand: string) => ({
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
+  conversationCapUndelivered:
+    `${brand} didn't get this message: you already have as many conversations running as you can at once. ` +
+    'Once one of them finishes, or you stop it, ask again.',
   monthlyBudget:
     'This agent has used up its monthly token budget, so it cannot answer until the next month. ' +
     "The agent's owner can raise the monthly token cap in the agent's boundaries settings.",
@@ -35,6 +38,7 @@ const say = (brand: string) => ({
   upstreamRateLimit:
     'The AI model is busy right now. Nothing is wrong on your side, so try again in a moment.',
   modelBusy: MODEL_BUSY_COPY,
+  modelUnreachable: `The AI model didn't respond, so ${brand} couldn't answer. Nothing is wrong on your side. Try again in a minute.`,
   instanceUnavailable:
     'This workspace is restarting or temporarily unavailable — try again in a minute.',
   runBudget:
@@ -65,6 +69,8 @@ const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
   session_awaiting_import:
     'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
+  computers_disabled:
+    'Computers are turned off on this instance, so this conversation, which ran on a computer, cannot continue. Its history stays readable; start a new conversation to keep working.',
 }
 
 export const readOnlyCopy = (kind: string | null | undefined): string =>
@@ -90,6 +96,7 @@ export interface ErrorCopyOptions {
   retryAfterSeconds?: number | null
 }
 
+const MODEL_SILENT = /failed to get response from the ai model|native model http/i
 const TRANSIENT =
   /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|context_clear_refused|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
 const ACTIONABLE =
@@ -105,14 +112,14 @@ export const canResumeError = (kind: string, resumable: boolean | null | undefin
 export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
   if (/human_input_timeout|turn_paused|^server_restarting$/i.test(kind)) return 'info'
   const text = `${kind} ${raw}`
-  if (TRANSIENT.test(text)) return 'warn'
+  if (TRANSIENT.test(text) || MODEL_SILENT.test(text)) return 'warn'
   if (FAULT.test(text)) return 'error'
   if (ACTIONABLE.test(text)) return 'warn'
   return 'error'
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
@@ -180,7 +187,8 @@ export const chatErrorCopy = (
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return `${brand} needs a chat engine to answer, and none is configured on this instance yet. An admin sets that up — your message was not lost.`
   }
-  if (/concurrency_cap/i.test(both)) return words.conversationCap
+  if (/concurrency_cap/i.test(both))
+    return opts.persisted ? words.conversationCapUndelivered : words.conversationCap
   if (/max_session_tokens/i.test(both)) {
     return (
       "This conversation has reached its token budget, so it can't take another turn. " +
@@ -195,6 +203,9 @@ export const chatErrorCopy = (
   if (/budget_exhausted/i.test(both) || /budget/i.test(k)) return words.monthlyBudget
   if (/(^|\D)(429|529)(\D|$)|rate.?limit|resource_exhausted|quota|overloaded/i.test(both)) {
     return words.modelBusy
+  }
+  if (MODEL_SILENT.test(both)) {
+    return words.modelUnreachable
   }
   if (/runner_not_ready|did not become ready/i.test(both)) {
     return (

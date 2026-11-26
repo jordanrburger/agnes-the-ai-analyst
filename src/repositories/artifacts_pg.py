@@ -36,6 +36,7 @@ from src.artifacts import ids, link_words, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
+from src.repositories import artifact_data_approvals_pg as data_approvals
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
@@ -2735,6 +2736,7 @@ class ArtifactsPgRepository:
             return self.get(artifact_id)  # type: ignore[return-value]
         statement, params = _settings_update(fields)
         with self._engine.begin() as conn:
+            data_approvals.lapse_for_settings_in(conn, artifact_id, fields)
             conn.execute(statement, {**params, "__id": artifact_id})
             if "status" in fields:
                 self.sync_metric_usage(conn, artifact_id)
@@ -2752,6 +2754,7 @@ class ArtifactsPgRepository:
         if not fields:
             return
         statement, params = _settings_update(fields)
+        data_approvals.lapse_for_settings_in(conn, artifact_id, fields)
         conn.execute(statement, {**params, "__id": artifact_id})
         if "status" in fields:
             self.sync_metric_usage(conn, artifact_id)
@@ -2892,6 +2895,7 @@ class ArtifactsPgRepository:
         with self._engine.begin() as conn:
             if guard is not None:
                 guard(conn)
+            data_approvals.lapse_for_data_settings_in(conn, artifact_id, fields)
             conn.execute(
                 sa.text(
                     f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1{data_bump}, "
@@ -3620,7 +3624,39 @@ class ArtifactsPgRepository:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
-    def recompute_head(self, conn: Connection, artifact_id: str) -> int | None:
+    def has_data_approvals(self, artifact_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return data_approvals.has_approved_in(conn, artifact_id)
+
+    def recompute_head(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        previous_head: int | None = -1,
+        previous_hash: str | None = None,
+        head_tables: dict[int, Any] | None = None,
+    ) -> int | None:
+        if previous_head == -1:
+            previous_head = conn.execute(
+                sa.text("SELECT head_version FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+            ).scalar()
+        head = self._recompute_head(conn, artifact_id)
+        if head is not None and head != previous_head and data_approvals.has_approved_in(conn, artifact_id):
+            from src.artifacts.data_approvals import UNKNOWN, lapse_for_head_in, version_tables
+
+            version = self.get_version_in(conn, artifact_id, head) or {}
+            prepared = head_tables or {}
+            tables = prepared[head] if head in prepared else version_tables(artifact_id, version)
+            if tables is UNKNOWN:
+                if previous_hash is None and previous_head is not None:
+                    previous_hash = (self.get_version_in(conn, artifact_id, previous_head) or {}).get("queries_hash")
+                if previous_hash is None or previous_hash != version.get("queries_hash"):
+                    tables = None
+            lapse_for_head_in(conn, artifact_id, tables)
+        return head
+
+    def _recompute_head(self, conn: Connection, artifact_id: str) -> int | None:
         """Re-seat ``head_version`` after a publish, delete or pin change.
 
         A pin wins while the version it names is still live; otherwise the
@@ -4225,6 +4261,7 @@ class ArtifactsPgRepository:
 
         Ownership transfer uses it: the new owner's grant is superseded by
         ownership and must not outlive a later transfer away from them."""
+        data_approvals.lapse_in(conn, artifact_id, data_approvals.ACCESS_REMOVED, user_ids=[user_id])
         return (
             conn.execute(
                 sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid RETURNING 1"),
@@ -4306,6 +4343,10 @@ class ArtifactsPgRepository:
                     {"pid": artifact_id, "uid": user_id},
                 )
 
+        if removed:
+            data_approvals.lapse_in(
+                conn, artifact_id, data_approvals.ACCESS_REMOVED, user_ids=[user_id for user_id, _level in removed]
+            )
         return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------

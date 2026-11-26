@@ -654,7 +654,7 @@ tables and columns are Alembic revisions on Postgres only — see
 | `sync_history` | Historical sync runs with duration and error |
 | `user_sync_settings` | Per-user dataset enable/disable preferences |
 | `table_registry` | Registered tables: source_type, bucket, source_table, query_mode, sync_schedule |
-| `table_profiles` | JSON data profiles (stats, nulls, cardinality) per table |
+| `table_profiles` | JSON data profiles (stats, nulls, cardinality), one per registered table, keyed by `table_registry.id` and deleted with it |
 | `chat_sessions` | Cloud-chat sessions (v68): per-user transcript sessions (surface, slack ids, title, message_count); dual-backend (DuckDB + Postgres via `src/models/chat.py`) |
 | `chat_messages` | Cloud-chat messages (v68): role, content, tool_calls, token/model accounting, FK → `chat_sessions` |
 | `user_workdirs` | Cloud-chat per-user workspace markers (v68): last init, marketplace/template SHA, agnes version at init |
@@ -918,7 +918,8 @@ answering cards and the first-answer rule work with the switch off.
    A failed agent-name lookup only turns the alert title into `Agnes`; the
    body keeps the conversation title. Answer alerts (`answer`) and the Computer take-over
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
-   recipient's `needs_you_new`, read at send time through the same count as
+   recipient's `needs_you_badge` (open Needs you rows that are new since the
+   person last looked, without the roll-up rows of admin queues), read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes
    out without a badge. Every alert also sets `aps.mutable-content: 1` and
    carries the same count at the top level as `agnes_badge`, with
@@ -1017,7 +1018,9 @@ answering cards and the first-answer rule work with the switch off.
    `summarized = false`. The minute job arms one `inbox_summary` alert (a count, no
    notification id, one collapse id per phone) for a phone with such rows that are
    still open and unexpired; sending it marks the rows it counted in the same
-   transaction. Needs-you deliveries expire after 24 hours
+   transaction. The roll-up row of an admin queue (`src/inbox_roll_up.py`) is backlog news: its push is an update (passive,
+   silent, not sent at `alert_level` `needs_you`), and one that came back is not
+   pushed while the ledger holds a delivery of it younger than 24 hours. Needs-you deliveries expire after 24 hours
    and updates after 4, never later than the row's own deadline.
    Only phones that registered the `structured_v1` capability get these, and `alert_level` `needs_you` leaves out
    updates and finished answers.
@@ -1216,7 +1219,7 @@ with the switch off, or `sharepoint.read_model: document` with
 none can be written. With it on, document mode reads them through the same arm:
 `fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
 branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
-take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+take the type-first plan, which ticket 13 of the company-graph
 map timed.
 
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
@@ -1385,6 +1388,21 @@ app-repo contract as Keboola's existing Data Apps product. Full design:
   request (holding page while it starts) rather than 404ing; an idle-reaper
   scheduler job puts unused apps back to sleep after
   `data_apps.default_idle_timeout_s`.
+- **Recovery after host loss or restart.** The runner's Docker state lives on the boot
+  disk, so a rebuilt or replaced host has no app containers, while the
+  registry still says `running`. A container the runner reports `absent` is
+  not a fault: the ingress proxy redeploys it on the next request (holding
+  page), the idle-reaper's reconcile scan puts such a row to `sleeping`
+  (`CONTAINER_GONE_DETAIL`, reported as `gone`), and the same scan moves a row
+  left in `error` with detail `container absent…` back to `sleeping`. A
+  pause-mode wake whose `resume` answers 404 `absent` or 409 `not_paused`
+  redeploys instead. A container a host or daemon restart shut down is
+  `stopped` with `stopped_cleanly` (Docker `exited`, exit code 0 or 143, no
+  OOM kill) and is treated like `absent`, including a row left in `error` with detail
+  `container stopped…` or, for a pause-mode app, Docker's `pause` (`is not
+  running`) or `unpause` (`is not paused`) refusal. Any other `stopped` container (a crash loop, an OOM
+  kill, or a runner that does not report `stopped_cleanly`) still becomes
+  `error` after two sweeps and needs a redeploy.
 
 Apps reach Agnes data the same way the CLI/MCP surfaces do — as an API
 client, via an owner-scoped token injected as `AGNES_TOKEN` — never through a
@@ -1930,9 +1948,29 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   and repeated in the assertion's `hdr` claim so the app can verify them. An agent can set none
   of them. Only an app that runs in a container Agnes runs is reachable this way; an app behind
   another platform's proxy needs that proxy to accept a verified person from Agnes first.
-- Surfaces: REST, `agnes app agent-info | agent-access | views | actions`, and the MCP tools
-  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
-  Every read and call is audited without rows, parameters or answers.
+- **UI commands** drive the person's open view (`POST /api/data-apps/{slug}/ui-commands`): the
+  app declares named UI targets under `ui` in `views.json`, the agent sends a target name and typed
+  parameters, and the command goes into an in-memory queue per process, keyed by (person, app slug)
+  in `src/data_apps/ui_commands.py` (no table, no Redis: the product runs as one process, so a
+  restart drops pending commands, which expire after 60 seconds anyway; a queue holds at most 20).
+  The viewer page long-polls `GET /api/data-apps/{slug}/ui-commands?wait=25` for its own person only
+  and reports `POST .../ui-commands/{id}/result`. The agent's call waits up to about 15 seconds and
+  answers `done`, `failed`, `declined`, `timeout` or, when no viewer polled in the last 40 seconds,
+  `no_viewer` with the page's `open_url`.
+- Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
+  `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
+  `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
+  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
+  destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
+  human step.
+- Surfaces: REST, `agnes app agent-info | agent-access | views | actions | ui`, and the MCP tools
+  `data_app_agent_info`, `data_app_agent_access_set`, `data_app_agent_access_sync`,
+  `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
+  `data_app_ui_command`. Turning access on and syncing take a person: the web UI, their token, or
+  their own chat or MCP connector (`require_person_or_their_agent_surface`), never an agent with
+  its own narrowed scope; in a chat the set call always shows an approval card. Every read and call is audited without rows, parameters or answers. The Ask
+  panel's chat profile (`data-app-ask`) may call actions and UI targets too, behind the usual approval card.
 
 An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
 Ask bar answers a question from a chat that reads the app through these views, and a person
@@ -2028,7 +2066,7 @@ insert) in the same transaction as the insert, and removed with the app.
 
 ### Owner alerts
 
-Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+On a Postgres-backed instance with data apps on, the owner of a hosted app (and only the owner) is told about
 production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
 result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
 `alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the

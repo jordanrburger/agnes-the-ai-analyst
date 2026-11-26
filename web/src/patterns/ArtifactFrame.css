@@ -14,6 +14,15 @@
   border-radius: 0;
 }
 
+.artifact-frame__slot {
+  position: absolute;
+  inset: 0;
+}
+
+.artifact-frame__slot:empty {
+  display: none;
+}
+
 .artifact-frame__doc {
   position: absolute;
   inset: 0;
@@ -27,6 +36,11 @@
 
 .artifact-frame__doc[data-shown] {
   opacity: 1;
+}
+
+.artifact-frame__doc[data-leaving],
+.artifact-frame__doc:not([data-shown]) {
+  pointer-events: none;
 }
 
 .artifact-frame__cover {

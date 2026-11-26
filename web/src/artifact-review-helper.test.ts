@@ -153,6 +153,39 @@ function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]
   return send
 }
 
+describe('artifact review helper word reach', () => {
+  it('stops at a paragraph edge and continues through inline markup', () => {
+    document.body.innerHTML =
+      '<div>Sonnet 5</div><p id="p"><b id="b">Vzn</b>ikne tvrzení</p><p>Za rohem</p>'
+    const range = document.createRange()
+    range.setStart(document.querySelector('#b')!.firstChild!, 0)
+    range.setEnd(document.querySelector('#b')!.firstChild!, 3)
+    const sent: { type: string; before?: number; after?: number }[] = []
+    vi.spyOn(window, 'postMessage').mockImplementation((message: unknown) => {
+      sent.push(message as { type: string })
+    })
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => range,
+      toString: () => 'Vzn',
+    } as unknown as Selection)
+    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: () => void) => {
+      fn()
+      return 0
+    }) as unknown as typeof window.setTimeout)
+    const script = document.createElement('script')
+    script.setAttribute('data-origin', 'https://reader.example')
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+    track(document)
+    track(window)
+    new Function(HELPER)()
+    document.dispatchEvent(new Event('mouseup'))
+    const picked = sent.find((m) => m.type === 'pub-select')!
+    expect([picked.before, picked.after]).toEqual([0, 'ikne tvrzení'.length])
+  })
+})
+
 describe('artifact review helper highlights', () => {
   it('keeps a highlight inside a flex item in the same flex item as its sentence', () => {
     const original = 'Every system connected: ERP, CRM and banks'
@@ -167,6 +200,29 @@ describe('artifact review helper highlights', () => {
 
     send([])
     expect(item.innerHTML).toBe(original)
+  })
+
+  it('highlights text of an SVG drawing with SVG elements and restores it when cleared', () => {
+    const drawing =
+      '<svg><title>Slack DM map, Slack DM</title><text id="s" x="1">Chat, Slack DM, <tspan>agents</tspan></text>' +
+      '<foreignObject><div id="f">Boxed label</div></foreignObject></svg>'
+    const send = loadWithAnchors(`<div id="d">${drawing}</div>`, [
+      { tid: 't1', exact: 'Slack DM, agents' },
+      { tid: 't2', exact: 'Boxed' },
+      { tid: 't3', exact: 'DM map' },
+      { tid: 't4', exact: 'Slack DM' },
+    ])
+    const marks = [...document.querySelectorAll('#s [data-pub-tid="t1"]')]
+    expect(marks.map((m) => m.textContent).join('')).toBe('Slack DM, agents')
+    for (const mark of marks) expect(mark).toBeInstanceOf(SVGElement)
+    expect(document.querySelector('#f mark[data-pub-tid="t2"]')!.textContent).toBe('Boxed')
+    expect(document.querySelectorAll('[data-pub-tid="t3"]')).toHaveLength(0)
+    expect(document.querySelector('#s [data-pub-tid="t4"]')!.textContent).toBe('Slack DM')
+    expect(document.querySelectorAll('#s mark')).toHaveLength(0)
+
+    send([])
+    expect(document.querySelectorAll('[data-pub-tid]')).toHaveLength(0)
+    expect(document.querySelector('#s')!.textContent).toBe('Chat, Slack DM, agents')
   })
 
   it('places a highlight in ordinary flow directly in its paragraph', () => {
@@ -434,7 +490,7 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent)).toEqual(['Druhý.'])
   })
 
-  it('opens the comment of the passage clicked when both languages carry comments', () => {
+  it('opens the comment of the passage clicked when both languages carry comments', async () => {
     showOnly('cs')
     const opened: string[] = []
     loadWithAnchors(BILINGUAL, [
@@ -449,6 +505,7 @@ describe('artifact review helper bilingual documents', () => {
       'mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="on-en"][data-pub-twin]',
     )!
     inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise((done) => window.setTimeout(done, 0))
     expect(opened).toEqual(['on-cs'])
   })
 
@@ -498,7 +555,7 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('Alfa jedna.Beta dva.')
   })
 
-  it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', () => {
+  it('keeps a Czech comment clickable where an English selection crossed its hidden paragraph', async () => {
     showOnly('cs')
     const opened: string[] = []
     loadWithAnchors(
@@ -517,6 +574,7 @@ describe('artifact review helper bilingual documents', () => {
       'p[lang="cs"] mark[data-pub-tid="on-cs"]:not([data-pub-twin]) mark[data-pub-tid="cross"]',
     )!
     inner.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise((done) => window.setTimeout(done, 0))
     expect(opened).toEqual(['on-cs'])
   })
 

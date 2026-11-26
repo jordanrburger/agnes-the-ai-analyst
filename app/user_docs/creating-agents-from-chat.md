@@ -68,6 +68,16 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
+Where your admin turned it on, the agent also learns what happened to the cards
+it proposed in a chat: on your next message there it knows which you applied,
+declined or let expire, wherever you decided them, so it no longer calls an
+applied change waiting. While a card waits it says only that it waits for your
+OK, never that the change is saved. When it proposed a card by mistake, it
+withdraws the card itself instead of asking you to decline it: the card turns
+grey and says **Withdrawn**, and nothing changes. It can withdraw only a card it
+proposed in the same chat, while you are chatting with it; a change you already
+applied is taken back with **Undo** instead.
+
 When the agent adds or changes one of its schedules, the time zone it names
 applies only to that schedule: every schedule it does not change keeps its own
 time and time zone.
@@ -118,6 +128,12 @@ you are already signed in, the card offers "Use in" the agent instead. If an adm
 limited the service to other groups, "Ask an admin for access" sends your request to
 the admins' Inbox; you get a notice when they decide, and can connect it then. A
 service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
+
+A chat works without your admin rights, so an admin needs a service shared with
+them like everyone else. For an admin the card says so and offers "Give me access",
+which shares the service with you at once. When nobody could be let in yet, the
+card links to the service in MCP sources, where you check its Member Access and
+tools. If you paused Admin mode, the card offers the ordinary request instead.
 
 You don't have to wait for the agent to offer it. On an agent you own, choose
 **+ → Connection** in the chat box, or **Add** on the **Works with** card in the

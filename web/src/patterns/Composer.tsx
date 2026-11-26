@@ -29,6 +29,7 @@ export interface ComposerMenuItem {
   hint?: string
   icon?: ReactNode
   accept?: string
+  startsGroup?: boolean
   onSelect: () => void
 }
 
@@ -44,6 +45,7 @@ export interface ComposerProps {
   addLabel?: string
   tools?: ReactNode
   actions?: ReactNode
+  trailing?: ReactNode
   above?: ReactNode
   lead?: ReactNode
   onFiles?: (files: File[]) => void
@@ -147,6 +149,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     addLabel = 'Add to this message',
     tools,
     actions,
+    trailing,
     above,
     lead,
     onFiles,
@@ -246,23 +249,32 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="start" side="top" className="composer__menu">
-                {addMenu.map((item) => (
-                  <DropdownMenu.Item key={item.id} onSelect={item.onSelect}>
-                    <span className="composer__menu-item">
-                      {item.icon ? (
-                        <span className="composer__menu-icon" aria-hidden>
-                          {item.icon}
-                        </span>
-                      ) : null}
-                      <span className="composer__menu-text">
-                        <span className="composer__menu-label">{item.label}</span>
-                        {item.hint ? (
-                          <span className="composer__menu-hint">{item.hint}</span>
+                {addMenu.map((item, index) => [
+                  item.startsGroup && index > 0 ? (
+                    <DropdownMenu.Separator key={`${item.id}-separator`} />
+                  ) : null,
+                  item.hint ? (
+                    <DropdownMenu.Item key={item.id} onSelect={item.onSelect}>
+                      <span className="composer__menu-item">
+                        {item.icon ? (
+                          <span className="composer__menu-icon" aria-hidden>
+                            {item.icon}
+                          </span>
                         ) : null}
+                        <span className="composer__menu-text">
+                          <span className="composer__menu-label">{item.label}</span>
+                          {item.hint ? (
+                            <span className="composer__menu-hint">{item.hint}</span>
+                          ) : null}
+                        </span>
                       </span>
-                    </span>
-                  </DropdownMenu.Item>
-                ))}
+                    </DropdownMenu.Item>
+                  ) : (
+                    <DropdownMenu.Item key={item.id} icon={item.icon} onSelect={item.onSelect}>
+                      {item.label}
+                    </DropdownMenu.Item>
+                  ),
+                ])}
               </DropdownMenu.Content>
             </DropdownMenu>
           ) : lead ? (
@@ -306,6 +318,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <ArrowUp aria-hidden size={18} />
             </button>
           )}
+          {trailing}
         </form>
         {footer ? <div className="composer__footer">{footer}</div> : null}
       </AiBeam>

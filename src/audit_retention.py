@@ -125,12 +125,14 @@ def _prune_chat_feedback(days: int, repo: Optional[Any] = None) -> int:
 
 def _prune_llm_calls(days: int, repo: Optional[Any] = None) -> int:
     if repo is None:
-        from src.repositories import RequiresPostgresBackend, llm_calls_repo
+        from src.repositories import RequiresPostgresBackend, chat_cap_refusals_repo, llm_calls_repo
 
         try:
             repo = llm_calls_repo()
+            refusals = chat_cap_refusals_repo().prune_older_than(days)
         except RequiresPostgresBackend:
             return 0  # the ledger is Postgres-only; nothing to prune on DuckDB
+        return repo.prune_older_than(days) + refusals
     return repo.prune_older_than(days)
 
 

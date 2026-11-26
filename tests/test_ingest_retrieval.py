@@ -465,6 +465,17 @@ def test_search_with_meta_over_cap_is_truncated_and_prefiltered(e2e_env, monkeyp
     assert all("kubernetes" in r["text"] for r in meta["results"])
 
 
+def test_search_finds_a_cyrillic_word_on_the_bounded_path(e2e_env, monkeypatch):
+    from src.ingest import retrieval
+
+    monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 2)
+    rows = ["Где продают лучший квас", "Холодный квас летом", "Домашний квас по рецепту", "Совсем другая тема"]
+    cid = _seed("rs-word-ru", [{"ordinal": i, "text": t} for i, t in enumerate(rows)])
+    meta = retrieval.search_with_meta(collection_scope([cid]), "квас")
+    assert meta["results"]
+    assert all("квас" in r["text"] for r in meta["results"])
+
+
 def test_search_with_meta_cap_is_min_of_both_config_keys(e2e_env, monkeypatch):
     """The P0 SQL-side candidate cap (``knowledge.retrieval.
     max_candidate_chunks``) is applied first; #2151's
@@ -781,7 +792,7 @@ def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
 
     monkeypatch.setattr(retrieval, "_tokenize", _counting)
 
-    meta = retrieval.search_with_meta(collection_scope([cid]), "network latency budget")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "network routing packet loss")
 
     assert meta["results"]
     assert {t: calls[t] for t in texts} == {t: 1 for t in texts}
@@ -821,7 +832,7 @@ def test_the_default_cosine_floor_follows_the_embedding_model(monkeypatch, model
     assert bool(top) is kept
 
 
-def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatch):
+def test_relevance_floor_drops_weak_chunks():
     from src.ingest import retrieval
 
     q_vec = [1.0] + [0.0] * 383
@@ -832,11 +843,6 @@ def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatc
     ]
     query = "what is the sourdough starter"
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: False)
-    off, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert {ch["id"] for _s, ch in off} == {"match", "weak"}
-
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
     assert [ch["id"] for _s, ch in on] == ["match"]
 

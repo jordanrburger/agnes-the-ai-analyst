@@ -1,10 +1,12 @@
 import { CollapsibleList, pluralize, Timestamp } from '../../patterns'
 import type { DataFetch, DataQuery } from './api'
+import { VersionLock, VersionLockBadge, type SaveVersionLock } from './VersionLock'
 
 export interface DataQueriesProps {
   mode: string
   queries: DataQuery[]
   fetches?: DataFetch[]
+  saveLock?: SaveVersionLock
 }
 
 const rowsText = (query: DataQuery) =>
@@ -56,7 +58,7 @@ function DataFetches({ fetches }: { fetches: DataFetch[] }) {
   )
 }
 
-export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
+export function DataQueries({ mode, queries, fetches = [], saveLock }: DataQueriesProps) {
   if (mode === 'none')
     return (
       <p className="tw:m-0 tw:text-muted-foreground">
@@ -78,6 +80,7 @@ export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
               {query.description && (
                 <span className="tw:text-muted-foreground">{query.description}</span>
               )}
+              <VersionLockBadge query={query} />
               {rowsText(query) && <span>{rowsText(query)}</span>}
               <span className="tw:text-muted-foreground">
                 {query.refreshed_at ? <Timestamp value={query.refreshed_at} /> : 'never'}
@@ -99,6 +102,8 @@ export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
             <pre className="tw:m-0 tw:overflow-x-auto tw:text-xs tw:whitespace-pre-wrap">
               {query.sql}
             </pre>
+          ) : query.certified_query && saveLock ? (
+            <VersionLock query={query} save={saveLock} />
           ) : undefined,
         }))}
       />

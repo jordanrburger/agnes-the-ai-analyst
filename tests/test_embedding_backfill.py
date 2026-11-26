@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
+import pytest
+
 from src.ingest import embedding_backfill
 
 
@@ -47,3 +51,49 @@ def test_the_backfill_skips_when_nothing_can_embed(monkeypatch):
 
     assert (result["status"], result["embedded"]) == ("skipped", 0)
     assert "no embedding endpoint" in result["reason"]
+
+
+@pytest.mark.parametrize(("on_cpu", "batch", "rests"), [(True, 8, True), (False, 64, False)])
+def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_env, monkeypatch, on_cpu, batch, rests):
+    from src.repositories import jobs_repo
+
+    sizes: list[int] = []
+
+    def _embed(texts):
+        sizes.append(len(texts))
+        return [[0.1] * 384 for _ in texts]
+
+    ticks = iter(range(0, 1000, 10))
+
+    class _Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, tzinfo=UTC)
+
+    monkeypatch.setattr(embedding_backfill, "datetime", _Fixed)
+    monkeypatch.setattr("src.ingest.embeddings.encode_threads", lambda: 1)
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    monkeypatch.setattr(embedding_backfill, "embeds_on_cpu", lambda: on_cpu)
+    monkeypatch.setattr(embedding_backfill, "embed_texts", _embed)
+    _seed_unembedded_chunks(200)
+
+    result = embedding_backfill.backfill_missing_embeddings(time_budget_seconds=25, clock=lambda: next(ticks))
+
+    assert sizes == [batch, batch]
+    assert result["rest_seconds"] == (120.0 if rests else 0.0)
+    assert embedding_backfill.continue_backfill(result) is True
+    (job,) = jobs_repo().list(kind="corpus-chunks-embed", limit=10)
+    if rests:
+        assert job["run_after"].replace(tzinfo=None) == datetime(2026, 1, 1, 0, 2, 0)
+
+
+@pytest.mark.parametrize(
+    ("threads", "percent", "rest"), [(1, 25, 120.0), (2, 25, 280.0), (1, 100, 0.0), (4, 100, 120.0)]
+)
+def test_the_rest_follows_cpu_seconds_not_wall_time(monkeypatch, threads, percent, rest):
+    import src.ingest.embeddings as embeddings
+
+    monkeypatch.setattr(embeddings, "encode_threads", lambda: threads)
+    monkeypatch.setattr(embeddings, "background_cpu_percent", lambda: percent)
+
+    assert embeddings.background_rest_seconds(40.0) == rest

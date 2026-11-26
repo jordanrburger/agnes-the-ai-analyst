@@ -207,7 +207,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         assert [(c["name"], c["kind"]) for c in issues] == [("Jira", "expired")], (
             "a working connection and a never-connected one are not warnings for an agent on 'all'"
         )
-        assert issues[0]["href"] == "/library?view=connections&sel=mcp_source%3Asrc_jira"
+        assert issues[0]["href"] == "/settings/connections?source=src_jira"
 
     def test_an_agent_on_selected_connections_reports_only_its_own(self, web_client, admin_cookie):
         from app.services.agent_activity import owner_schedules
@@ -825,3 +825,20 @@ class TestTheCardCountsAddUpToTheBadge:
         out = svc.attention_by_agent("u1")
         assert out == {"a1": 2, "a2": 1}, "schedules, not runs: seven failures of s1 are one"
         assert sum(out.values()) == 3
+
+
+def test_auth_failed_run_with_an_expired_connection_carries_the_sign_in_code():
+    from app.services.agent_activity import _with_sign_in_code
+
+    summary = {
+        "last_status": "failed",
+        "last_error_code": None,
+        "last_message": "gmail: your sign-in for this source was rejected (HTTP 401).",
+    }
+    expired = [{"id": "gmail", "kind": "expired"}]
+    assert _with_sign_in_code(summary, expired)["last_error_code"] == "mcp_auth_failed"
+    assert _with_sign_in_code(summary, [])["last_error_code"] is None
+    asking = {**summary, "last_status": "needs_input"}
+    assert _with_sign_in_code(asking, expired)["last_error_code"] is None
+    other = {"last_status": "failed", "last_error_code": None, "last_message": "The model was busy."}
+    assert _with_sign_in_code(other, expired)["last_error_code"] is None

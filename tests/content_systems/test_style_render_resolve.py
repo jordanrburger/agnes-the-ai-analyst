@@ -66,4 +66,4 @@ def test_list_available_filters_by_content_kind_before_slicing(monkeypatch):
     assert structures
     assert all(item["content_kind"] == "structure" for item in structures)
     everything = resolve.list_available("u", limit=200)
-    assert len(everything) == len(structures) + 1 + 6
+    assert len(everything) == len(structures) + 1 + 7

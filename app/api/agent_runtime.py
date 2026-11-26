@@ -53,7 +53,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
@@ -2073,7 +2073,9 @@ async def list_agent_runs(
     rows = await _enrich_runs(rows[:page_size])
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
-    touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
+    touched = await asyncio.to_thread(
+        session_audience.withheld_from_admins_ids, [str(r["session_id"]) for r in rows if r.get("session_id")]
+    )
     by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
@@ -2140,7 +2142,7 @@ async def get_agent_run(
         principal,
         {},
         sees_all=_caller_sees_all_runs(principal, conn),
-        touched=session_audience.repository_touched(row.get("session_id")),
+        touched=await asyncio.to_thread(session_audience.withheld_from_admins, row.get("session_id")),
         by_agent_pat=agent_id_from_request(request) is not None,
     ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
@@ -2303,9 +2305,9 @@ async def get_agent_run_transcript(
     provenance = run_provenance(run, principal.agent)
     basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
-    touched_by_pat = (
-        agent_id_from_request(request) is not None
-        and getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+    touched_by_pat = agent_id_from_request(request) is not None and (
+        getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+        or getattr(provenance.session, "private_since", None) is not None
     )
     if basis is None or touched_by_pat or session_audience.hidden_under_view_as(provenance.session, user):
         log_safe(
@@ -2379,6 +2381,15 @@ _RUN_TRANSCRIPT_RESTRICTED = (
 )
 
 
+def _owned_run_for_acknowledgement(principal: AgentRuntimePrincipal, run_id: str) -> dict:
+    row = _load_own_run(principal.agent, run_id)
+    if principal.agent.get("owner_user_id") != principal.user["id"]:
+        if row.get("triggered_by_user_id") != principal.user["id"]:
+            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
+    return row
+
+
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
 async def acknowledge_agent_run(
     slug: str,
@@ -2401,26 +2412,51 @@ async def acknowledge_agent_run(
     notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
     anyone else's run is a `404 run_not_found`.
     """
-    row = _load_own_run(principal.agent, run_id)
-    if principal.agent.get("owner_user_id") != principal.user["id"]:
-        if row.get("triggered_by_user_id") != principal.user["id"]:
-            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
-        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
-    repo = agent_runs_repo()
-    if row.get("status") in ACTIVE_STATUSES:
-        repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
-    else:
-        repo.acknowledge(row["id"], principal.user["id"])
-    if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
-        resolve_if_settled(
-            row.get("trigger_ref"),
-            principal.user["id"],
-            f"Dismissed by {person_name(principal.user)}",
-            by_user_id=str(principal.user["id"]),
-        )
-    acknowledged = _load_own_run(principal.agent, run_id)
+
+    def dismiss() -> dict:
+        row = _owned_run_for_acknowledgement(principal, run_id)
+        repo = agent_runs_repo()
+        if row.get("status") in ACTIVE_STATUSES:
+            repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
+        else:
+            repo.acknowledge(row["id"], principal.user["id"])
+        if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
+            resolve_if_settled(
+                row.get("trigger_ref"),
+                principal.user["id"],
+                f"Dismissed by {person_name(principal.user)}",
+                by_user_id=str(principal.user["id"]),
+            )
+        return _load_own_run(principal.agent, run_id)
+
+    acknowledged = await asyncio.to_thread(dismiss)
     acknowledged = (await _enrich_runs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
+
+
+@router.delete("/agents/{slug}/runs/{run_id}/acknowledge", status_code=204)
+async def unacknowledge_agent_run(
+    slug: str,
+    run_id: str,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> Response:
+    """Take back a Dismiss: the run asks its owner again.
+
+    Undoes only what `POST .../acknowledge` did: a finished schedule run the
+    caller themselves dismissed. Anything else (a run nobody dismissed, one
+    dismissed by someone else, a chat turn) is left as it is, so the call is
+    idempotent and can never reopen a notice the owner did not close. The
+    run's `status` is untouched.
+
+    Owner only, with the same rules as the acknowledge it undoes.
+    """
+
+    def reopen() -> None:
+        row = _owned_run_for_acknowledgement(principal, run_id)
+        agent_runs_repo().unacknowledge(row["id"], principal.user["id"])
+
+    await asyncio.to_thread(reopen)
+    return Response(status_code=204)
 
 
 class ScheduleRunOut(BaseModel):
@@ -2544,11 +2580,13 @@ async def list_owner_schedules(
     # Same posture as the page (`_connection_statuses_or_none`): a broken
     # connections read costs the warning, never the list.
     try:
-        connections: list[dict] | None = connection_statuses(user)
+        connections: list[dict] | None = await asyncio.to_thread(connection_statuses, user)
     except Exception:
         logger.exception("agent-schedules: reading per-user connections failed")
         connections = None
-    result = owner_schedules(user["id"], connections=connections, with_last_success=include_last_success)
+    result = await asyncio.to_thread(
+        owner_schedules, user["id"], connections=connections, with_last_success=include_last_success
+    )
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run
@@ -2759,49 +2797,6 @@ async def list_agent_run_attention(
     rows = await _enrich_runs(rows)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
-
-
-RECENT_RUNS_MAX_DAYS = 7
-
-
-class AgentRunRecentOut(BaseModel):
-    """Body of `GET /api/v1/agent-runs/recent` — the caller's agent runs since a moment."""
-
-    since: str
-    data: list[AgentRunOut]
-
-
-@router.get("/agent-runs/recent", response_model=AgentRunRecentOut)
-async def list_recent_agent_runs(
-    since: datetime = Query(..., description="Start of the window, e.g. the caller's local midnight."),
-    limit: int = Query(default=MAX_RUN_LIMIT, ge=1, le=MAX_RUN_LIMIT),
-    user: dict = Depends(get_current_user),
-) -> dict:
-    """What your own agents did since a moment — the Agents page's "Today" digest.
-
-    Every run of an agent you own that started or finished at or after
-    `since`, newest first, whatever started it except a chat turn (a person
-    typing at the agent is not work the agent did on its own). Scoped to
-    `owner_user_id`, like `GET /agent-runs/attention`: an agent shared with
-    you reports to its owner. `since` without a timezone is read as UTC and
-    is clamped to the last seven days. A person only: an agent's or a
-    sandbox's credential gets `403 session_required`.
-    """
-    from app.instance_config import get_agents_inbox_next_enabled
-
-    if not get_agents_inbox_next_enabled():
-        raise HTTPException(status_code=404, detail="Not found")
-    if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "session_required"})
-    now = datetime.now(UTC)
-    moment = since if since.tzinfo else since.replace(tzinfo=UTC)
-    moment = min(max(moment, now - timedelta(days=RECENT_RUNS_MAX_DAYS)), now)
-    rows = await asyncio.to_thread(
-        lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
-    )
-    rows = await _enrich_runs(rows)
-    links = await _conversation_links(user, rows)
-    return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):

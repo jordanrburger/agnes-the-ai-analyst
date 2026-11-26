@@ -38,7 +38,9 @@ no group is invisible to analysts.
 
 Open [Data sources](/admin/data-sources) and choose **+ Add source**. A
 guided flow walks you through four steps: connect, choose tables, bundle
-and share. You can stop after any step and come back later.
+and share. You can stop after any step and come back later. A connection's
+name is plain text of at most 200 characters: line breaks, tabs and
+invisible formatting characters are refused.
 
 If the button is disabled, the page shows a **Vault key not configured**
 notice. Source credentials are stored encrypted, so whoever runs the server
@@ -53,7 +55,7 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
-| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Only offered once **Claude Enterprise usage sync** is switched on in [Instance settings](/admin/server-config). Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -105,7 +107,15 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables.
+  and nothing is copied. This suits very large tables. On Tables a live
+  table reads "Live" in the Sync column, with no sync time, row count or
+  size, because nothing is stored. If its last sync failed or was skipped,
+  that status shows in place of "Live". A live Keboola table
+  is read in full before each query runs, so one with more than the **Largest
+  Live Keboola table that can be queried** setting (800,000 rows by default,
+  `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a
+  pointer to materialized registration; register such a table as
+  materialized with a date window instead.
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
@@ -231,9 +241,14 @@ one is refused) and shows it; it never computes or changes a score. Every
 label and sentence comes from your tool and is shown as plain text, links only
 when they start with `https://`, and table entries count only for tables that
 are in the package. `agnes admin data-package quality-report-delete <package>`
-removes a report. The document's fields are listed in the
-[API reference](/documentation/api). Reports are stored in Postgres, so an
-instance on the DuckDB app-state backend answers these calls with 501.
+removes a report. Readers see reports only while **Quality reports on data
+packages** is on in [Instance settings](/admin/server-config) (off by
+default): you can send reports first, check what was stored with
+`GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
+setting on when you are ready. The document's fields are listed in the
+[API reference](/documentation/api). Reports are stored in Postgres, so on an
+instance on the DuckDB app-state backend sending or removing a report answers
+501 and package details carry no report.
 
 ### Recipes
 
@@ -666,6 +681,10 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+The settings history lists changes that were saved. A request that was refused,
+for example one from a signed-in person who is not an admin, changed nothing and is not
+listed there; it stays in the [Audit log](/admin/activity) with its status.
+
 Use **Search settings** on the overview or inside an area to find settings by
 label, key prefix or related words. Search keeps letters and numbers from any
 script; a query with no matching setting shows **Nothing found**. Clear the
@@ -685,6 +704,8 @@ or script value, need an explicit danger confirmation. API clients must send
 the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
+
+**Collections search word limit.** *Words of the any-word Collections pass* sets how many words of a long question the second, any-word pass of a Collections search uses when the all-words pass finds too little. It is 8 by default, which uses the first eight different words of the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest of the first 64 different words instead, which makes a long question cheaper to run on a very large corpus but ignores its shorter words in that pass. Common filler words are left out in both cases. It applies to every search that uses the Collections index, including the documents gathered for monitored indicators, takes effect on the next search and works on Postgres only.
 
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
@@ -1233,8 +1254,8 @@ allow.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
-creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
-or use a full-surface personal access token.
+creates isn't one, so these commands answer `403` with it. Run `agnes auth elevate`
+first, or use a full-surface personal access token.
 
 1. Build a list to review on the server (technical):
    `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
@@ -1588,7 +1609,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   changes a user's setup. It is also where to look for what failed today.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
-  access](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)).
+  access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
   Queries on internal tables record the session and agent identifiers, the
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still
@@ -1665,6 +1686,16 @@ is off nothing is measured. It needs a Postgres-backed instance.
   only where Artifact handover would show it, everything else is "Hidden
   artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+- [Data approvals](/admin/artifact-data-approvals): shown where **Live data
+  decided per person** is on. Everyone an admin allowed to see the live data of
+  one artifact although its service account may not serve them: the person, the
+  artifact, the service account and its tables, who allowed it and until when.
+  An approval that no longer holds says why, also one that a newer approval
+  replaced. A title shows only where you can open the artifact. Search by person or
+  filter by state. **Revoke…** takes one away; the
+  person keeps the document. Allow data in the artifact's Share dialog. The same
+  list: `agnes admin artifacts data-approvals` and the
+  `admin_artifacts_data_approvals` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1710,7 +1741,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   every open gap can be dismissed, given a domain (**Set domain…**, or
   **Confirm suggested domains** for the selected gaps) or merged
   with the look-alike gaps it is marked **similar** to; a merge keeps one gap
-  with the people and conversations of all of them. The **Answers** column
+  with the people and conversations of all of them. With **Merge only source
+  gaps that are all alike** on, a group of similar gaps holds only gaps that
+  are each worded like every other one in it, so two unrelated gaps are never
+  marked similar because each looks like a third. The **Answers** column
   names the open questions the gap would answer. From the CLI: `agnes admin
   memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
   `confirm-domains <id>…` (also under `questions`),
@@ -1739,8 +1773,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
-  and an "Is it helping" section under one 7, 14 or 30 day window. With **Honest numbers on Health & impact**
-  on under Corporate memory in [Instance settings](/admin/server-config), "Is it helping" counts the items
+  and an "Is it helping" section under one 7, 14 or 30 day window. "Is it helping" counts the items
   behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
   success rates only when both sides have at least 10 conversations, and counts otherwise. Where
   conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
@@ -1748,7 +1781,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
   only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
-  With **Compare only conversations people started** on, both sides count only conversations a person
+  Both sides count only conversations a person
   started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
   out, because they reach different items, or none, and succeed at different rates for reasons unrelated
   to memory. The note under "Is it helping" says so.
@@ -1777,7 +1810,12 @@ is off nothing is measured. It needs a Postgres-backed instance.
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. A failed conversation in
+  recorded error behind them. With the `brain_use_metric` switch on, the
+  Overview tab also shows **Brain definitions**: of the conversations where a
+  metric, glossary entry or organisation memory item from the Brain applied,
+  the share where the answer used it without a problem, the task succeeded and
+  the person did not react negatively (**Used and accepted**), split by kind.
+  Only conversations analysed while the switch is on count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how

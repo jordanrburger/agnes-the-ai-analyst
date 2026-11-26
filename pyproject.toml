@@ -467,6 +467,7 @@ select = ["F", "B006", "B017", "B023"]
 [tool.ruff.lint.per-file-ignores]
 "tests/artifacts/test_summaries_service.py" = ["F811"]
 "tests/db_pg/test_artifact_page_review_pg.py" = ["F811"]
+"tests/db_pg/test_chat_admin_change_middleware_pg.py" = ["F811"]
 "tests/db_pg/test_graph_edges_pg.py" = ["F811"]
 "tests/db_pg/test_graph_merge_api_pg.py" = ["F811"]
 "tests/db_pg/test_graph_file_summary_pg.py" = ["F811"]
@@ -543,4 +544,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "1b07a73ae4eb46640cccf24c90a7cdac622ce8d378352c24a0f352e9b7abb506"
+released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"

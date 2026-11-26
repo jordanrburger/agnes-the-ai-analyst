@@ -60,6 +60,8 @@ _REASONS: dict[str, str] = {
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
+    "artifact_data_approval": "An admin allowed you the numbers of an artifact",
+    "artifact_data_approval_revoked": "You own this artifact",
     "artifact_public_link_admin_off": "You own this artifact",
     "workflow_task": "A workflow step is waiting for your answer",
     "workflow_approval": "A workflow action is waiting for your approval",
@@ -81,6 +83,8 @@ _REASONS: dict[str, str] = {
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
+    "admin_change_request": "Your chat asked to make an admin change",
+    "admin_changes_made": "Your chat made admin changes",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "service_account_token_expiry": "You are an admin on this instance",
     "service_problem": "You are an admin on this instance",
@@ -108,6 +112,7 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "certified_query_recertified": "You own artifacts that use this certified query",
     "knowledge_report": "You own or decide for this Knowledge item",
     "knowledge_report_resolved": "You reported a problem with a Knowledge item",
     "semantic_sync_prune_skipped": "You are an admin on this instance",
@@ -131,6 +136,7 @@ _REASONS: dict[str, str] = {
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "admin_change_request",
         "collaborative_session_question",
         "collaborative_session_invitation",
         "artifact_access_request",
@@ -172,7 +178,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
-_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 

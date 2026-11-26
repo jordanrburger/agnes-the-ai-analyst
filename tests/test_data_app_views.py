@@ -264,6 +264,64 @@ class TestAgentAllowlist:
         assert not views_service.agent_is_allowed(row, "ag1")
 
 
+class TestAgentHandoffApproval:
+    ROW = {"id": "a1", "slug": "demo"}
+
+    def _wire(self, monkeypatch, store, reach=True):
+        from src import repositories
+
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
+        monkeypatch.setattr(
+            repositories,
+            "data_apps_repo",
+            lambda: SimpleNamespace(get_by_slug=lambda slug: dict(self.ROW) if slug == self.ROW["slug"] else None),
+        )
+        monkeypatch.setattr(views_service, "caller_can_reach_app", lambda user, row: reach)
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
+
+    def test_only_agents_on_the_list_skip_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store)
+        user = {"id": "u1"}
+        assert views_service.handoff_apps_for(user, "ag1", "ag2", "demo") == ["demo"]
+        assert views_service.handoff_apps_for(user, "ag1", "ag3", "demo") == []
+        assert views_service.handoff_apps_for(user, "ag3", "ag2", "demo") == []
+        assert views_service.handoff_apps_for(user, "ag1", "ag1", "demo") == []
+
+    def test_a_conversation_bound_to_another_app_keeps_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "other") == []
+
+    def test_a_caller_who_cannot_reach_the_app_or_agent_access_that_is_off_keeps_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store, reach=False)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "demo") == []
+        self._wire(monkeypatch, store, reach=True)
+        store["a1"]["enabled"] = False
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "demo") == []
+
+    def test_the_policy_only_covers_a_named_agent_ask(self, monkeypatch):
+        from app.chat import approval_policy
+        from src import repositories
+
+        monkeypatch.setattr(
+            repositories,
+            "agents_repo",
+            lambda: SimpleNamespace(get_runnable_by_slug=lambda uid, slug: {"id": "ag2", "slug": slug}),
+        )
+        monkeypatch.setattr(views_service, "handoff_apps_for", lambda user, src, tgt, app: ["demo"])
+        user = {"id": "u1"}
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo", "prompt": "q"}, user, "ag1", "demo") == [
+            "demo"
+        ]
+        assert approval_policy.agent_handoff_apps("agent_ask", {"prompt": "q"}, user, "ag1", "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, None, "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, None, "ag1", "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, "ag1", None) == []
+        assert approval_policy.agent_handoff_apps("data_app_delete", {"slug": "cfo"}, user, "ag1", "demo") == []
+
+
 class TestBinding:
     def _view(self):
         return parse_views_file(
@@ -696,6 +754,7 @@ class TestAgentAccessRoutes:
         h = _auth("u1", "owner@test.com")
         off = api.get("/api/data-apps/demo/agent-access", headers=h).json()
         assert off["status"] == "off" and off["enabled"] is False and off["synced_at"] is None
+        assert "data_app_agent_access_set" in off["next_step"]
         on = api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).json()
         assert on["status"] == "needs_sync"
         synced = api.post("/api/data-apps/demo/agent-access/sync", headers=h).json()
@@ -705,6 +764,7 @@ class TestAgentAccessRoutes:
             "app",
             "enabled",
             "status",
+            "next_step",
             "problems",
             "synced_at",
             "about",
@@ -713,6 +773,7 @@ class TestAgentAccessRoutes:
             "views",
             "tabs",
             "actions",
+            "ui_targets",
             "allowed_agents",
         }
 
@@ -726,6 +787,21 @@ class TestAgentAccessRoutes:
         assert every["allowed_agents"] is None
         refused = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": ["no-such-agent"]}, headers=h)
         assert refused.status_code == 422
+        from src import repositories
+
+        agents = {"finance": {"id": "ag-finance", "slug": "finance"}, "ag-finance": {"id": "ag-finance", "slug": "finance"}}
+        monkeypatch.setattr(
+            repositories,
+            "agents_repo",
+            lambda: SimpleNamespace(
+                get_runnable_by_slug=lambda uid, ref: agents.get(ref),
+                get_by_ids=lambda ids, include_managed: {i: agents[i] for i in ids if i in agents},
+            ),
+        )
+        by_slug = api.put(
+            "/api/data-apps/demo/agent-access", json={"allowed_agents": ["finance", "ag-finance"]}, headers=h
+        ).json()
+        assert by_slug["allowed_agents"] == [{"id": "ag-finance", "slug": "finance", "name": "ag-finance"}]
         assert api.put("/api/data-apps/demo/agent-access", json={}, headers=h).status_code == 422
 
     def test_a_stranger_cannot_set_the_agent_list(self, api, monkeypatch):

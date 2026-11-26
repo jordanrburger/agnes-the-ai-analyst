@@ -246,6 +246,7 @@ def _usage_value(user: Any, key: str) -> ArtifactQueryResult | None:
 
 
 def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResult | None:
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.agent_access import read_query
 
     if pin.kind == "usage":
@@ -269,6 +270,7 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
             schedule_review=False,
             http_request=request,
             compute=False,
+            reader=browser_reader(request, user),
         )
     except (ArtifactError, HTTPException):
         return None

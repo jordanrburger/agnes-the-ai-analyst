@@ -1,16 +1,26 @@
 import AgnesCore
+import Observation
 import SwiftUI
 import UIKit
 
 @MainActor
+@Observable
 final class CoverLoader {
-  let api: AgnesAPI
-  private let cache = NSCache<NSString, UIImage>()
-  private var failed: Set<String> = []
+  private(set) var round = 0
+  @ObservationIgnored private let api: AgnesAPI
+  @ObservationIgnored private let fetch: (String) async throws -> Data
+  @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
+  @ObservationIgnored private var failed: Set<String> = []
 
-  init(api: AgnesAPI) {
+  init(api: AgnesAPI, fetch: ((String) async throws -> Data)? = nil) {
     self.api = api
+    self.fetch = fetch ?? { try await api.imageData($0) }
     cache.countLimit = 200
+  }
+
+  func serverReturned() {
+    failed = []
+    round += 1
   }
 
   func cached(_ raw: String) -> UIImage? {
@@ -20,8 +30,9 @@ final class CoverLoader {
   func load(_ raw: String) async -> UIImage? {
     if let image = cached(raw) { return image }
     guard !failed.contains(raw), api.isOnInstance(raw) else { return nil }
-    guard let data = try? await api.imageData(raw), let image = UIImage(data: data) else {
-      if !Task.isCancelled { failed.insert(raw) }
+    let round = round
+    guard let data = try? await fetch(raw), let image = UIImage(data: data) else {
+      if !Task.isCancelled, round == self.round { failed.insert(raw) }
       return nil
     }
     cache.setObject(image, forKey: raw as NSString)
@@ -32,24 +43,26 @@ final class CoverLoader {
 enum ItemKind {
   case page
   case app
+  case space
 
   var symbol: String {
     switch self {
     case .page: "doc.text"
     case .app: "square.grid.2x2"
+    case .space: "rectangle.stack"
     }
   }
 
   var soft: Color {
     switch self {
-    case .page: Paper.kindPageSoft
+    case .page, .space: Paper.kindPageSoft
     case .app: Paper.kindAppSoft
     }
   }
 
   var mark: Color {
     switch self {
-    case .page: Paper.kindPageMark
+    case .page, .space: Paper.kindPageMark
     case .app: Paper.kindAppMark
     }
   }
@@ -78,6 +91,11 @@ struct KindTile: View {
   }
 }
 
+private struct CoverKey: Equatable {
+  let url: String?
+  let round: Int?
+}
+
 struct CoverTile: View {
   let loader: CoverLoader?
   let coverURL: String?
@@ -100,13 +118,15 @@ struct CoverTile: View {
         KindTile(kind: kind)
       }
     }
-    .task(id: coverURL) {
+    .task(id: CoverKey(url: coverURL, round: loader?.round)) {
       guard let coverURL, let loader else {
         image = nil
         return
       }
       image = loader.cached(coverURL)
-      if image == nil { image = await loader.load(coverURL) }
+      guard image == nil else { return }
+      let loaded = await loader.load(coverURL)
+      if !Task.isCancelled { image = loaded }
     }
   }
 }
@@ -200,12 +220,9 @@ struct AccountToolbar: ToolbarContent {
             Button {
               app.select(account.origin)
             } label: {
-              Label {
-                Text(account.session.displayHost)
-                Text(PhoneText.serverStatus(email: account.session.email, newCount: app.counts[account.origin]))
-              } icon: {
-                Image(systemName: account.origin == session.origin ? "checkmark" : "server.rack")
-              }
+              Label(
+                PhoneText.serverTitle(account.session.displayHost, newCount: app.shownCounts[account.origin]),
+                systemImage: account.origin == session.origin ? "checkmark" : "server.rack")
             }
           }
           Button {
@@ -264,7 +281,14 @@ struct SignOutConfirmation: ViewModifier {
         }
       }
       Button(PhoneText.cancel, role: .cancel) {}
+    } message: {
+      if waiting > 0 { Text(CommentText.signOutRemoves(waiting)) }
     }
+  }
+
+  private var waiting: Int {
+    guard confirming, let session = app.session else { return 0 }
+    return app.commentDrafts.scope(for: session).waiting.count
   }
 }
 

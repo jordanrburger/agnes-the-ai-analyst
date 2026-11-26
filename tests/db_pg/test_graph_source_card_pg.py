@@ -52,7 +52,7 @@ def pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head):
     return pg_engine_at_head
 
 
-def _seed_collection(collection_id: str, created_by: str = "uploader1") -> None:
+def _seed_collection(collection_id: str, created_by: str = "system") -> None:
     from src.db_pg import get_engine
 
     with get_engine().begin() as conn:

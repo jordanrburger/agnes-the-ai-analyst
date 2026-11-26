@@ -822,6 +822,47 @@ def test_a_turn_no_live_owner_holds_frees_its_concurrency_slot(repo, engine, cha
     assert repo.get_turn(chat_id, "left-behind")["exec_state"] == "delivered"
 
 
+def test_a_turn_waiting_on_the_persons_answer_frees_its_slot_unless_another_turn_waits_behind_it(
+    repo, engine, chat_id, admission_actor
+):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "asks-a-question", A, generation)
+    sessions = ChatSessionPgRepository(engine)
+    second = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    third = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    second_generation = repo.acquire_owner(second, B, LEASE)
+    waiting = (chat_id,)
+
+    def reserve(chat, chat_generation, turn_id, limit, awaiting):
+        return repo.reserve_turn(
+            chat,
+            turn_id,
+            B,
+            chat_generation,
+            "sbx-2",
+            "u@x",
+            LEASE,
+            concurrency_limit=limit,
+            awaiting_answer_chat_ids=awaiting,
+        ).status
+
+    assert reserve(second, second_generation, "while-running", 1, ()) == RESERVATION_CONCURRENCY_CAP
+    assert _admit(repo, second, "admit-while-running", concurrency_limit=1).status == "concurrency_cap"
+    assert _admit(repo, third, "admit-while-waiting", concurrency_limit=1, awaiting_answer_chat_ids=waiting).status == (
+        "accepted"
+    )
+    assert reserve(second, second_generation, "while-waiting", 2, waiting) == RESERVATION_OK
+    fourth = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    fourth_generation = repo.acquire_owner(fourth, B, LEASE)
+    assert reserve(fourth, fourth_generation, "before-follow-up", 3, waiting) == RESERVATION_OK
+    _deliver(repo, chat_id, "follow-up-held-by-the-runner", A, generation)
+    fifth = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    fifth_generation = repo.acquire_owner(fifth, B, LEASE)
+    assert reserve(fifth, fifth_generation, "after-follow-up", 4, waiting) == RESERVATION_CONCURRENCY_CAP
+    refused = _admit(repo, fifth, "admit-after-follow-up", concurrency_limit=4, awaiting_answer_chat_ids=waiting)
+    assert refused.status == "concurrency_cap"
+
+
 def test_a_turn_of_an_older_owner_generation_does_not_hold_a_slot(repo, engine, chat_id):
     generation = repo.acquire_owner(chat_id, A, LEASE)
     _deliver(repo, chat_id, "old-generation", A, generation)

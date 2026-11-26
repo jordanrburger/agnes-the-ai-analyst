@@ -4,8 +4,10 @@ import { toast } from '../../patterns/toast'
 import { profileKeys, type ApprovalLevel, type MeProfileApi, type Profile } from './api'
 import {
   APPROVAL_LEVEL_HELP,
-  APPROVAL_LEVEL_OPTIONS,
   approvalLevelOf,
+  approvalLevelOptionsWithin,
+  withLimitNote,
+  heldToLimit,
 } from './approvalLevelOptions'
 
 export function ApprovalLevelBody({
@@ -18,7 +20,8 @@ export function ApprovalLevelBody({
   form: FormSections
 }) {
   const queryClient = useQueryClient()
-  const current: ApprovalLevel = profile.approval_level ?? 'ask'
+  const limit = profile.approval_level_limit
+  const current: ApprovalLevel = heldToLimit(profile.approval_level ?? 'ask', limit)
   return form.body(
     {
       id: 'approval-level',
@@ -28,14 +31,16 @@ export function ApprovalLevelBody({
           kind: 'select',
           name: 'level',
           label: 'Agents may act without asking',
-          options: APPROVAL_LEVEL_OPTIONS,
-          help: APPROVAL_LEVEL_HELP,
+          options: approvalLevelOptionsWithin(limit),
+          help: withLimitNote(APPROVAL_LEVEL_HELP, limit),
         },
       ],
       values: { level: current },
       submitLabel: 'Save',
       onSubmit: async (values) => {
-        await api.setApprovalLevel(approvalLevelOf(values.level))
+        const level = approvalLevelOf(values.level)
+        if (level === current) return
+        await api.setApprovalLevel(level)
         await queryClient.invalidateQueries({ queryKey: profileKeys.profile })
         toast.success('Agent approvals saved')
       },

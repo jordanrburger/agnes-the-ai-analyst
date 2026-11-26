@@ -46,10 +46,9 @@ import { useFoldedGroups } from './useFoldedGroups'
 import { SplitView } from '../../patterns/SplitView'
 import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
-import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
-import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
+import { syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve, RequestNotice } from './ResolveActions'
-import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
+import { inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -192,7 +191,6 @@ export interface InboxPageProps {
   onSearch: (next: InboxSearch, replace?: boolean) => void
   onLeave: (href: string) => void
   isAdmin?: boolean
-  inboxNext?: boolean
   agentProfiles: boolean
 }
 
@@ -203,7 +201,6 @@ export function InboxPage({
   onSearch,
   onLeave,
   isAdmin = false,
-  inboxNext = false,
   agentProfiles,
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
@@ -218,7 +215,7 @@ export function InboxPage({
     api,
     isAdmin,
     { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
-    { agents: inboxNext, agentProfiles },
+    { agentProfiles },
   )
   const focusOrder = useRef<string[]>([])
   const focusNext = useCallback((id: string) => {
@@ -245,21 +242,10 @@ export function InboxPage({
   const counts = needs.counts
   const firstTab = useRef<InboxTab | null>(null)
   if (firstTab.current === null)
-    firstTab.current = inboxNext
-      ? firstInboxTab(needs.total, updates.data, updates.isError)
-      : 'needs_you'
-  const bellNow = counts.data
-  const bellAt = counts.dataUpdatedAt
-  useEffect(() => {
-    if (!inboxNext && bellNow) syncRailBadge(bellNow)
-  }, [inboxNext, bellNow, bellAt])
-  useEffect(() => {
-    if (inboxNext) return
-    holdRailBadgeRefresh(true)
-    return () => holdRailBadgeRefresh(false)
-  }, [inboxNext])
+    firstTab.current = firstInboxTab(needs.total, updates.data, updates.isError)
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
+  const bellAt = counts.dataUpdatedAt
   const refetchCounts = counts.refetch
   const refreshedAt = Math.max(needsYou.dataUpdatedAt, updates.dataUpdatedAt)
   const listStamps = useRef({ needs: 0, updates: 0 })
@@ -493,12 +479,12 @@ export function InboxPage({
   )
 
   const leadItems =
-    inboxNext && tab === 'needs_you' && types.length === 0 && needs.group.state === 'ready'
+    tab === 'needs_you' && types.length === 0 && needs.group.state === 'ready'
       ? needs.group.items
       : []
   const schedules = needs.summary.schedules
   const leadAction = (item: (typeof leadItems)[number], rowKey: string) => {
-    if (!inboxNext || item.kind !== 'agent') return undefined
+    if (item.kind !== 'agent') return undefined
     const { fix, schedules: asking } = agentFix(item.agent.id, schedules)
     return (
       <LeadResolve
@@ -516,10 +502,6 @@ export function InboxPage({
   const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
     key,
     label,
-    summary:
-      inboxNext && kind === 'agent' ? (
-        <AgentsTodayLine api={api} agents={needs.summary.agents} schedules={schedules} />
-      ) : undefined,
     rows: leadItems
       .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
       .map((item) => ({
@@ -745,7 +727,6 @@ export function InboxPage({
     order,
     lead: leadOrder,
     follow: onLeave,
-    next: inboxNext,
     openId,
     rows: rows.current,
     open,
@@ -753,22 +734,14 @@ export function InboxPage({
     paused: menu.open,
     actions,
     decide: (item, decision) => {
-      if (
-        !(inboxNext || decidedOnlyHere(item)) ||
-        tab !== 'needs_you' ||
-        inlineKind(item) !== 'access'
-      )
-        return false
+      if (tab !== 'needs_you' || inlineKind(item) !== 'access') return false
       resolve.decide(item, decision)
       return true
     },
   })
 
   const setTab = (value: string) =>
-    onSearch(
-      value === 'updates' ? { tab: 'updates' } : inboxNext ? { tab: 'needs_you' } : {},
-      false,
-    )
+    onSearch(value === 'updates' ? { tab: 'updates' } : { tab: 'needs_you' }, false)
   const selection: FacetSelection = { type: types }
   const setSelection = (next: FacetSelection) => onSearch(withTypes(search, next.type ?? []), true)
 
@@ -824,10 +797,9 @@ export function InboxPage({
           if (el) rows.current.set(id, el)
           else rows.current.delete(id)
         }}
-        next={inboxNext}
         leaving={resolve.leaving}
         rowAction={(item) =>
-          (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
+          tab === 'needs_you' && inlineKind(item) ? (
             <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : undefined
         }
@@ -841,9 +813,7 @@ export function InboxPage({
                 onCancel={() => resolve.setAnswering(null)}
               />
             </div>
-          ) : (inboxNext || decidedOnlyHere(item)) &&
-            tab === 'needs_you' &&
-            inlineKind(item) === 'access' ? (
+          ) : tab === 'needs_you' && inlineKind(item) === 'access' ? (
             <div className="tw:ml-14 tw:pr-3 tw:pb-1">
               <RequestNotice api={api} item={item} />
             </div>
@@ -866,10 +836,7 @@ export function InboxPage({
     ...leadItems.map((item) => `lead:${item.id}`),
   ])
   const resolvedListed = [...resolve.leaving].filter((id) => listedIds.has(id)).length
-  const needsYouCount = Math.max(
-    0,
-    ((inboxNext ? needs.total : undefined) ?? counts.data?.needs_you ?? 0) - resolvedListed,
-  )
+  const needsYouCount = Math.max(0, (needs.total ?? counts.data?.needs_you ?? 0) - resolvedListed)
   const bell = counts.data
   useEffect(() => {
     if (!bell || resolvedListed === 0) return
@@ -950,9 +917,7 @@ export function InboxPage({
 
   const forYou =
     agentCount +
-    (inboxNext ? visibleNeeds : needsRows).filter(
-      (item) => !isHandled(item) && item.kind !== 'admin_queue',
-    ).length
+    visibleNeeds.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
   const allClear =
     !narrow &&
     !decidingTab &&

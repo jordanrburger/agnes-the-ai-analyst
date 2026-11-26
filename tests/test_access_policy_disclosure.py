@@ -58,10 +58,135 @@ class TestRowScopePayload:
         payload = row_scope_payload(["orders", "invoices", "orders"])
         assert payload["policied_tables"] == ["orders", "invoices"]
 
+    def test_restricted_tables_are_carried_and_named_in_the_note(self):
+        restricted = [
+            {
+                "table": "orders",
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "/catalog/p/sales"}],
+            }
+        ]
+        payload = row_scope_payload(["orders"], restricted=restricted)
+        assert payload["restricted_tables"] == restricted
+        assert "restricts 'orders' for you" in payload["note"]
+        assert "/catalog/p/sales" in payload["note"]
+
+    def test_note_names_each_table_by_the_card_the_client_shows(self):
+        def entry(table, card, urls):
+            return {
+                "table": table,
+                "restricted_by": "policy",
+                "state": "no_access",
+                "card": card,
+                "request_access_packages": [{"slug": "s", "name": "S", "url": u} for u in urls],
+            }
+
+        restricted = [
+            entry("orders", "request", ["/catalog/p/sales"]),
+            entry("budgets", "link", ["/catalog/p/finance"]),
+            entry("invoices", "none", []),
+        ]
+        note = row_scope_payload(["orders", "budgets", "invoices"], restricted=restricted)["note"]
+        assert "/catalog/p/sales" in note
+        assert "/catalog/p/finance" in note
+        only_none = row_scope_payload(["invoices"], restricted=restricted[2:])["note"]
+        assert "/catalog" not in only_none
+
+    def test_restricted_entry_card_follows_packages_and_destination(self, monkeypatch):
+        from app.services import package_access_requests, restricted_tables
+
+        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: True)
+        monkeypatch.setattr(
+            restricted_tables, "table_restriction", lambda *a: {"state": "no_access", "hidden_columns": []}
+        )
+        monkeypatch.setattr(
+            restricted_tables,
+            "reader_packages_of_tables",
+            lambda user, ids, conn: {"orders": [{"slug": "sales", "name": "Sales"}]},
+        )
+        for mode, expected in (
+            ("url", {"orders": "request", "invoices": "none"}),
+            ("off", {"orders": "link", "invoices": "none"}),
+        ):
+            monkeypatch.setattr(package_access_requests, "destination", lambda mode=mode: mode)
+            got = restricted_tables.policy_restricted_tables(["orders", "invoices"], {"id": "u1"}, None)
+            assert {r["table"]: r["card"] for r in got} == expected
+
+
+class TestIdentityOnlyRowVerdict:
+    GROUP_POLICY = "SELECT * FROM orders WHERE list_contains($user_groups, 'finance')"
+
+    def test_group_policy_gives_no_rows_to_a_non_member(self):
+        from src.access_policy import identity_only_row_verdict
+
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": ["sales"]}) is False
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": []}) is False
+
+    def test_group_policy_gives_rows_to_a_member(self):
+        from src.access_policy import identity_only_row_verdict
+
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": ["finance"]}) is True
+
+    def test_policy_that_filters_by_data_is_undecidable(self):
+        from src.access_policy import identity_only_row_verdict
+
+        policy = "SELECT * FROM orders WHERE region = 'EU' AND list_contains($user_groups, 'finance')"
+        assert identity_only_row_verdict(policy, {"user_groups": []}) is None
+
 
 # ── cli.query_hints.row_scope_note / row_scope_note_from_header: the ONE
 # wording source `agnes query`, `agnes describe` and `agnes snapshot
 # create`/`refresh` all render through. ────────────────────────────────────
+
+
+class TestReaderMaskedColumns:
+    CASE_POLICY = (
+        "SELECT * EXCLUDE (email), CASE WHEN list_contains($user_groups, 'finance') THEN email "
+        "ELSE md5(email) END AS email, price * 2 AS double_price FROM orders"
+    )
+
+    def test_mask_applies_only_to_a_reader_the_case_does_not_unmask(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["sales"]}) == {"email"}
+        assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["finance"]}) == frozenset()
+
+    def test_identity_placeholders_unused_by_a_branch_are_not_bound(self):
+        from src.access_policy import identity_only_row_verdict
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = (
+            "SELECT CASE WHEN $user_email = 'a@x.io' THEN email ELSE md5(email) END AS email "
+            "FROM orders WHERE list_contains($user_groups, 'finance')"
+        )
+        params = {"user_groups": ["finance"], "user_email": "b@x.io"}
+        assert identity_only_row_verdict(policy, params) is True
+        assert reader_masked_columns(policy, params) == {"email"}
+
+    def test_built_in_partial_masks_are_reported(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = (
+            'SELECT CASE WHEN "card" IS NULL THEN NULL WHEN LENGTH("card") <= 4 THEN \'****\' '
+            'ELSE CONCAT(\'****\', SUBSTRING("card", -4)) END AS "card" FROM orders'
+        )
+        assert reader_masked_columns(policy, {}) == {"card"}
+
+    def test_condition_that_reads_data_names_nothing(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = "SELECT CASE WHEN region = 'EU' THEN email ELSE NULL END AS email FROM orders"
+        assert reader_masked_columns(policy, {"user_groups": []}) == frozenset()
+
+
+class TestRestrictedMarkerSwitch:
+    def test_marker_is_empty_while_the_switch_is_off(self, monkeypatch):
+        from app.services import restricted_tables
+
+        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: False)
+        monkeypatch.setattr(restricted_tables, "table_restriction", lambda *a: pytest.fail("must not resolve"))
+        assert restricted_tables.policy_restricted_tables(["orders"], {"id": "u1"}) == []
 
 
 class TestRowScopeNoteHelper:

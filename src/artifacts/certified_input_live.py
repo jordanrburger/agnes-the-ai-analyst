@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, fetch_live, provenance, result_records
+from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
@@ -31,6 +31,7 @@ LEASE_PREFIX = "artcert-run"
 ROWS_OF = "rows_of_run"
 ROWS_PER_LINE = 64
 ROWS_TTL_MARGIN_S = 60
+RESULT_FORMAT = 2
 LAPSED = "lapsed"
 INCOMPLETE = "incomplete"
 INTERNAL_KEYS = (
@@ -93,7 +94,7 @@ def access_binding(state: certified_entries.Current, user_id: str | None) -> str
 
 def binding(state: certified_entries.Current, user_id: str | None) -> Bound:
     access = access_binding(state, user_id)
-    return Bound(access, fetch_live._digest([access, fetch_live.today().isoformat()]))
+    return Bound(access, fetch_live._digest([RESULT_FORMAT, access, fetch_live.today().isoformat()]))
 
 
 def _current_binding(query: Any, user_id: str | None) -> Bound:
@@ -509,17 +510,23 @@ def _compute(
         lines = _rows_lines(rows)
         live.assert_result_bytes(_stored_bytes(entry, lines))
         scope = result_records.execution_scope(result.row_scope)
+        evidence = result_records.run_evidence(
+            replace(resolution, inputs_fetched_at=fetched.fetched_at),
+            provenance.pinned_through_run(before, live._read_versions(dependencies)),
+            datetime.now(UTC),
+            person_id(viewer),
+            scope,
+        )
+        missing = {
+            name: meta["missing_columns"] for name, meta in fetched.detail.items() if meta.get("missing_columns")
+        }
+        if missing:
+            evidence["missing_columns"] = missing
         entry.update(
             expires_at=run.expires_at,
             source_bases=live._result_record(bases, sql, tables=dependencies["tables"]),
             execution_scope=scope,
-            evidence=result_records.run_evidence(
-                replace(resolution, inputs_fetched_at=fetched.fetched_at),
-                provenance.pinned_through_run(before, live._read_versions(dependencies)),
-                datetime.now(UTC),
-                person_id(viewer),
-                scope,
-            ),
+            evidence=evidence,
             state=None,
             reason=None,
             stale=False,
@@ -539,6 +546,8 @@ def _compute(
     except Exception as exc:
         refused = input_refusal(getattr(exc, "detail", None))
         message = str(refused.get("message") or refused["error"]) if refused else live._error_text(exc)
-        log.warning("artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], message)
+        log.warning(
+            "artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], error_text.raw_text(exc)
+        )
         return Failure("sql", "query_failed", message, source=refused_connection(exc))
     return entry, lines

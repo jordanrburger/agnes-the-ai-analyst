@@ -244,6 +244,17 @@ export {
   type KpiTilesProps,
 } from './KpiCharts'
 export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
+export {
+  ScoreBadge,
+  ScoreBar,
+  ScoreRing,
+  type ScoreBadgeProps,
+  type ScoreBarProps,
+  type ScoreGrade,
+  type ScoreRingProps,
+  type ScoreTone,
+  type ScoreValue,
+} from './ScoreBadge'
 export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
 export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
@@ -561,12 +572,6 @@ export {
   type ComposerMenuItem,
   type ComposerProps,
 } from './Composer'
-export {
-  RunDigest,
-  type RunDigestCount,
-  type RunDigestItem,
-  type RunDigestProps,
-} from './RunDigest'
 export { InlineAnswer, ResolveRow, type InlineAnswerProps, type ResolveRowProps } from './Resolve'
 export { RESOLVE_LEAVE_MS } from './resolveTiming'
 export {
@@ -632,3 +637,4 @@ export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
 export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'
 export { KindSketch, type KindSketchProps, type SketchKind } from './KindSketch'
+export { ChoiceTextField, type ChoiceTextFieldProps } from './ChoiceTextField'

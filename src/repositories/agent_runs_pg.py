@@ -1049,6 +1049,19 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
+    def unacknowledge(self, id: str, user_id: str) -> bool:
+        """Undo this user's own Dismiss of a finished schedule run."""
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET acknowledged_at = NULL, acknowledged_by = NULL "
+                    "WHERE id = :id AND acknowledged_by = :by AND trigger_kind = 'schedule' "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NOT NULL"
+                ),
+                {"id": id, "by": user_id},
+            )
+        return bool(res.rowcount)
+
     def acknowledge_attention_for_owner(
         self, owner_user_id: str, user_id: str, *, trigger_ref: str | None = None
     ) -> int:
@@ -1809,25 +1822,6 @@ class AgentRunsPgRepository:
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "limit": max(1, min(int(limit), MAX_LIMIT))},
-                )
-                .mappings()
-                .all()
-            )
-        return [d for d in (_decode(r) for r in rows) if d is not None]
-
-    def list_recent_for_owner(
-        self, owner_user_id: str, *, since: datetime, limit: int = MAX_LIMIT
-    ) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT {_COLS} FROM agent_runs WHERE owner_user_id = :o "
-                        "AND trigger_kind <> 'chat' "
-                        "AND COALESCE(finished_at, started_at) >= :since "
-                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
-                    ),
-                    {"o": owner_user_id, "since": since, "limit": max(1, min(int(limit), MAX_LIMIT))},
                 )
                 .mappings()
                 .all()

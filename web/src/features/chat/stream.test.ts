@@ -1002,7 +1002,7 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(2)
   })
 
-  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+  it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
     'becomes read-only after %s and 4409, with no reconnect',
     async (kind) => {
       const t = await connected()

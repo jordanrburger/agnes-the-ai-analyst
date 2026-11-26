@@ -88,7 +88,17 @@ token's subject only, the same way a read-only view-as narrows them.
 - An admin's docker chat agent acts as a non-admin: `admin_*` tools answer
   `403 Admin access required`, `whoami` reports no admin, and resources reach
   it only through the admin's other groups' grants. An admin acts through the
-  web UI or the CLI outside the sandbox.
+  web UI or the CLI outside the sandbox. Since TEAG-2262 `whoami` and
+  `server_info` also report `person_is_admin`, and the refusal says the chat
+  acts without the person's admin rights. The `chat_admin_reads` rollout
+  switch lifts the closure for GET and HEAD in the person's own single-person
+  web chat only. Writes keep the closure unless the `chat_admin_writes` rollout
+  switch is on: then a write in that same chat is classified by the server into
+  a category and run, held for a card the person decides in their browser, or
+  refused, as the instance policy says. The runner's in-sandbox card stays no
+  guarantee, so the server decides
+  ([ADR 0019](0019-chat-admin-delegation.md),
+  [`RBAC.md`](../RBAC.md#admin-rights-in-a-chat)).
 - An admin can turn the surface off on a running instance with
   `chat.foundation_mcp_enabled` (default on, no restart). Off, the broker route
   answers 404 `foundation_mcp_disabled`, and sessions spawned afterwards get no

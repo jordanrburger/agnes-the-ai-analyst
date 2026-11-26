@@ -162,7 +162,6 @@ describe('the library redirect', () => {
     boot({
       switches: {
         plugins_destination: plugins,
-        agents_inbox_next: false,
         named_browse_destinations: named,
       },
     })

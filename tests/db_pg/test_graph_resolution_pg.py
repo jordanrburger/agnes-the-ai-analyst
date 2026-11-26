@@ -914,3 +914,60 @@ def test_deleting_a_document_then_sweeping_forgets_its_keep_apart(pg_env, graph,
             sa.text("SELECT (SELECT COUNT(*) FROM node_aliases) + (SELECT COUNT(*) FROM graph_keep_apart)")
         ).scalar()
     assert left == 0
+
+
+def test_rebuild_keys_replaces_stale_fragment_keys_and_keeps_a_reviewed_merge_key(pg_env, graph, tmp_path):
+    from scripts.facts_resolution_plan import main as plan_main
+
+    doc = _doc("d1", "Zürich GmbH ships.")
+    graph.ingest_batch(nodes=[_node("supplier:zürich-gmbh", doc, "Zürich GmbH ships.")])
+    natural_key = "supplier:zürich-gmbh"
+    with pg_env.begin() as conn:
+        for kind, value, rule, collections in [
+            ("name", "z-rich", "strict_name", None),
+            ("words", "gmbh-z-rich", "word_order", None),
+            ("merge", "m1", "reviewed_merge", [CORPUS_A]),
+        ]:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic, collections) "
+                    "VALUES ('supplier', :kind, :value, :nk, :rule, true, :collections)"
+                ),
+                {"kind": kind, "value": value, "nk": natural_key, "rule": rule, "collections": collections},
+            )
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic) "
+                "VALUES ('supplier', 'name', 'g-st', 'supplier:gäst-ltd', 'strict_name', true)"
+            )
+        )
+    dsn = str(pg_env.url.render_as_string(hide_password=False))
+    out = str(tmp_path / "plan.json")
+
+    def stored() -> set[tuple[str, str]]:
+        with pg_env.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT key_kind, key_value FROM node_match_keys WHERE natural_key = :nk"), {"nk": natural_key}
+            )
+            return set(rows.all())
+
+    assert plan_main(["--dsn", dsn, "--out", out, "--write-keys"]) == 0
+    assert ("name", "z-rich") in stored()
+    assert plan_main(["--dsn", dsn, "--out", out, "--rebuild-keys"]) == 0
+    assert stored() == {("name", "zurich"), ("merge", "m1")}
+    with pg_env.connect() as conn:
+        assert not conn.execute(
+            sa.text("SELECT 1 FROM node_match_keys WHERE natural_key = 'supplier:gäst-ltd'")
+        ).first()
+
+
+def test_names_that_differ_only_in_accents_join_on_a_resolving_ingest(pg_env, graph, resolving):
+    one = _doc("d1", "Dvořák Alloys Ltd ships aluminium.")
+    two = _doc("d2", "Dvorak Alloys Limited raised prices.")
+    graph.ingest_batch(nodes=[_node("supplier:dvořák-alloys-ltd", one, "Dvořák Alloys Ltd ships aluminium.")])
+    report = graph.ingest_batch(
+        nodes=[_node("supplier:dvorak-alloys-limited", two, "Dvorak Alloys Limited raised prices.")]
+    )
+    owners = _owners(pg_env)
+    assert owners["supplier:dvořák-alloys-ltd"] == owners["supplier:dvorak-alloys-limited"]
+    assert report["resolution"]["attached"] == {"strict_name": 1}

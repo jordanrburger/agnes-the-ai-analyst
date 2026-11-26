@@ -1,4 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
+import { OutsideContentBanner } from './OutsideContentBanner'
 import { markViewContextSent, pendingViewContext } from './genui/viewState'
 import { splitViewContext, withViewContext } from './genui/viewContext'
 import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
@@ -6,6 +7,7 @@ import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
 import { PageTitledContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
@@ -90,6 +92,7 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { packageAccessApi } from '../package-access/api'
 import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
@@ -142,7 +145,7 @@ import { ToolsNote } from './ToolsNote'
 import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
-import { lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -181,6 +184,7 @@ import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
 import { statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
 import { useAgentConversationHost, useHostRequest } from '../agent-conversation/host'
+import { AgentProblemsNote } from '../agent-conversation/AgentProblemsNote'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -202,6 +206,7 @@ export interface ChatPageProps {
   agentConversations: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  adminChanges?: boolean
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
@@ -223,7 +228,6 @@ export interface ChatPageProps {
   agentChatSetup?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
-  approvalAskAgain?: boolean
   questionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string, pinned?: boolean) => void
@@ -267,6 +271,7 @@ export const usePaneMainConversation = ({
   onOpen: (id: string) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
+  const queryClient = useQueryClient()
   const looking =
     agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
@@ -276,8 +281,14 @@ export const usePaneMainConversation = ({
   useEffect(() => {
     if (!looking || agentRef === null) return
     let cancelled = false
+    const railFromCache = () =>
+      queryClient.query({
+        queryKey: ['chat', 'rail'],
+        queryFn: () => client.rail(),
+        staleTime: 60_000,
+      })
     const found = conversations
-      ? findMainConversation(client, agentRef).then((sessionId) => {
+      ? findMainConversation({ ...client, rail: railFromCache }, agentRef).then((sessionId) => {
           if (sessionId) return { session_id: sessionId }
           if (
             cancelled ||
@@ -303,7 +314,7 @@ export const usePaneMainConversation = ({
     return () => {
       cancelled = true
     }
-  }, [looking, conversations, agentRef, client, profilePending, profile])
+  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient])
   return looking
 }
 
@@ -323,6 +334,7 @@ export const ChatPage = ({
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
+  adminChanges = false,
   link,
   workflow,
   proposeEdits = false,
@@ -344,7 +356,6 @@ export const ChatPage = ({
   agentChatSetup = false,
   handoffChains = false,
   quickChoices = false,
-  approvalAskAgain = false,
   questionOffers = false,
   onCreated,
   onOpen,
@@ -353,6 +364,7 @@ export const ChatPage = ({
   onClearAgent,
   onNewChat,
 }: ChatPageProps) => {
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const client = useMemo(() => chatApi(api), [api])
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
@@ -403,6 +415,7 @@ export const ChatPage = ({
   const conversationalAgentsClient = useMemo(() => conversationalAgentsApi(api), [api])
   const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const workflowRunCardClient = useMemo(() => workflowRunCardApi(api), [api])
+  const packageAccessClient = useMemo(() => packageAccessApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
   const startedHere = useRef<string | null>(null)
@@ -446,6 +459,7 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
+    railRow !== undefined ||
     (!sessions.isPending &&
       (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
@@ -499,6 +513,7 @@ export const ChatPage = ({
     agentConversations,
     conversationPrewarm: prepareConversation,
     backgroundRuns,
+    adminChanges,
     historyOnly: readOnlyReason !== undefined,
     journeys,
     onCreated: (id) => {
@@ -1015,6 +1030,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       if (attachments.count > 0) {
@@ -1246,6 +1262,7 @@ export const ChatPage = ({
   const nudge = useNotifyNudge({
     chatId,
     turnInFlight: session.state.turnInFlight,
+    answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
   const questionOffer = useQuestionOffer({
@@ -1266,6 +1283,19 @@ export const ChatPage = ({
       !landing.setupPending,
     textareaRef,
   })
+
+  const afterAppSaved = (deliver: () => void) => {
+    const pane = appPaneRef.current
+    if (!pane?.hasUnsaved()) {
+      deliver()
+      return
+    }
+    void pane.flush().then((saved) => {
+      if (saved) toast.success('Saved your edits to the draft before sending')
+      else toast.warning("Couldn't save your edits to the draft before sending")
+      deliver()
+    })
+  }
 
   const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
@@ -1289,18 +1319,7 @@ export const ChatPage = ({
         session.localReply(greetingFor(brand))
       }
     }
-    const sendToAgent = () => {
-      const pane = appPaneRef.current
-      if (!pane?.hasUnsaved()) {
-        deliverToAgent()
-        return
-      }
-      void pane.flush().then((saved) => {
-        if (saved) toast.success('Saved your edits to the draft before sending')
-        else toast.warning("Couldn't save your edits to the draft before sending")
-        deliverToAgent()
-      })
-    }
+    const sendToAgent = () => afterAppSaved(deliverToAgent)
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
       return
@@ -1479,7 +1498,7 @@ export const ChatPage = ({
       ]
     : pageMenu
   const menu =
-    contentLoading || titlePending || !chatId
+    contentLoading || titlePending
       ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
       : menuItems
 
@@ -1488,9 +1507,9 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
-    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
+    onAdminChange: session.decideAdminChange,
     onAnswer: session.answer,
     onDismiss: session.dismissQuestion,
   }
@@ -1656,6 +1675,8 @@ export const ChatPage = ({
               dock={dock}
               open={sidePane.isOpen('artifact')}
               onHide={discuss.hideDock}
+              api={api}
+              nearbyOn={nearbyEnabled}
             />
             {chatId && lookNext && !panelInParent && (
               <ConversationFilesPanel
@@ -1793,6 +1814,19 @@ export const ChatPage = ({
               memoryOff={memory.headerOff}
               menu={menu}
               titleOpensAgent={embeddedAgent !== null}
+              agentHref={
+                !agent.isDefault && !embeddedAgent && agentId
+                  ? `/agents?open=${encodeURIComponent(agentId)}`
+                  : null
+              }
+              askedIn={
+                discuss.askedInApp
+                  ? {
+                      title: dataAppTitle(discuss.askedInApp.title),
+                      href: subjectHref(discuss.askedInApp.url),
+                    }
+                  : null
+              }
               onOpenAgent={
                 openerAgent
                   ? panelInParent
@@ -1853,6 +1887,7 @@ export const ChatPage = ({
             />
           </div>
         )}
+        {panelInParent && pageAgent && !isTopic && <AgentProblemsNote api={api} admin={admin} />}
         {chatId && (
           <div
             className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"
@@ -2077,6 +2112,7 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            onAskAgainMessage={readOnly ? null : session.askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
             setupChoices={agentChatSetup}
@@ -2084,6 +2120,7 @@ export const ChatPage = ({
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}
             runCards={runCards.views}
+            runCardApi={api}
             onRunDetails={openRunFacts}
             pinToHome={pinToHome ? pinHome : undefined}
             onBadAnswer={quickChoices ? badAnswer : undefined}
@@ -2095,6 +2132,7 @@ export const ChatPage = ({
             conversationalAgents={conversationalAgentsClient}
             chatConnections={chatConnectionsClient}
             workflowRunCards={workflowRunCardClient}
+            packageAccess={packageAccessClient}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
             }
@@ -2166,8 +2204,19 @@ export const ChatPage = ({
           </div>
         )}
         <VoiceCallBar voice={voiceCall} />
-        {!showLanding && pendingDecisions.length > 0 && (
+        {!showLanding && adminChanges && session.state.outsideContent.tainted && (
           <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <OutsideContentBanner
+              state={session.state.outsideContent}
+              onClear={session.clearOutsideContent}
+            />
+          </div>
+        )}
+        {!showLanding && pendingDecisions.length > 0 && (
+          <div
+            className="chat-gutter tw:mx-auto tw:flex tw:min-h-0 tw:w-full tw:flex-col tw:px-4 tw:pb-2"
+            style={chatColumn}
+          >
             <ChatDock label="Waiting for your answer">
               {pendingDecisions.map((card) => (
                 <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />

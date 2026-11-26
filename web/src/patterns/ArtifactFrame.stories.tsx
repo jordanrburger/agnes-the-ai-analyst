@@ -28,6 +28,26 @@ export const Loading: Story = {
   args: { load: () => new Promise<string | null>(() => undefined) },
 }
 
+export const Prepared: Story = {
+  args: {
+    load: () => Promise.resolve(null),
+    prepared: {
+      adopt: (slot: HTMLElement) => {
+        const shown = slot.querySelector('iframe')
+        if (shown) return shown
+        const frame = document.createElement('iframe')
+        frame.className = 'artifact-frame__doc'
+        frame.setAttribute('data-shown', '')
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.srcdoc = doc
+        slot.append(frame)
+        return frame
+      },
+      src: () => null,
+    },
+  },
+}
+
 export const CouldNotLoad: Story = {
   args: { load: () => Promise.resolve(null) },
 }

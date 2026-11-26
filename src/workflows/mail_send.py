@@ -41,7 +41,7 @@ def valid_address(value: str) -> bool:
         return False
     try:
         address = Address(addr_spec=value)
-    except (ValueError, errors.MessageError):
+    except (ValueError, AttributeError, IndexError, errors.MessageError):
         return False
     return bool(address.username) and bool(address.domain) and address.addr_spec == value
 

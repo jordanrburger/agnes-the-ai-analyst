@@ -10,6 +10,11 @@ from app.middleware.view_as_readonly import _routed_path
 
 NUL_REFUSAL = {"detail": "Text cannot contain the NUL character (U+0000).", "error": "nul_character"}
 
+
+class NulCharacterRefused(Exception):
+    pass
+
+
 BODY_SCANNED_PATHS = frozenset(
     {
         "/auth/token",

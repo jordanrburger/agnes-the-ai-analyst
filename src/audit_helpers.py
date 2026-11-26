@@ -149,10 +149,6 @@ def client_kind_from_user(user) -> str:
 
 
 def data_app_slug_of(user) -> str | None:
-    from app.switches import switch_value
-
-    if not switch_value("data_app_query_cost"):
-        return None
     from app.auth.session_principal import DataAppViewerPrincipal
 
     if isinstance(user, DataAppViewerPrincipal):
@@ -167,6 +163,18 @@ def with_data_app_slug(params: dict, user) -> dict:
     if slug:
         params["data_app_slug"] = slug
     return params
+
+
+def _channel_mentioner(user) -> tuple | None:
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
+
+    if isinstance(user, ChannelAnswerPrincipal):
+        ids = getattr(user, "participant_user_ids", None) or []
+        emails = getattr(user, "participant_emails", None) or []
+        return (ids[0] if ids else None), (emails[0] if emails else None)
+    if isinstance(user, AgentPrincipal) and user.channel_answer and user.caller_user_id:
+        return user.caller_user_id, user.caller_email
+    return None
 
 
 def identity_for_audit(user) -> tuple:
@@ -186,6 +194,9 @@ def identity_for_audit(user) -> tuple:
     if user is None:
         return None, None
     if not isinstance(user, dict):
+        named = _channel_mentioner(user)
+        if named is not None:
+            return named
         return (
             getattr(user, "viewer_user_id", None)
             or getattr(user, "owner_user_id", None)

@@ -68,7 +68,8 @@ def answer_held_sql(issue_id: str) -> str:
 ANSWER_HELD_SQL = answer_held_sql("r.id")
 
 AUTOMATED_COMMENT_SQL = (
-    "EXISTS (SELECT 1 FROM issue_answer_holds h WHERE h.issue_id = c.issue_id AND h.answer_comment_id = c.id)"
+    "(c.automated OR EXISTS (SELECT 1 FROM issue_answer_holds h "
+    "WHERE h.issue_id = c.issue_id AND h.answer_comment_id = c.id))"
 )
 
 NOT_HELD_FROM_TRACKER_SQL = (
@@ -897,6 +898,15 @@ class IssueTriagePgRepository:
                     ),
                     {"id": issue_id, "key": key, "move_id": move_id},
                 ).rowcount
+            )
+
+    def has_duplicates(self, issue_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM issue_duplicates WHERE original_id = :id LIMIT 1"), {"id": issue_id}
+                ).first()
+                is not None
             )
 
     def key_released(self, issue_id: str, key: str) -> bool:

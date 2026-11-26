@@ -8,6 +8,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { useAfterFrame } from '../../afterFrame'
+import { rememberSessionHints } from '../../features/agents-list/sessionHints'
 import type { ApiClient } from '../../api/client'
 import { validationMessage } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
@@ -191,9 +193,10 @@ export function RailAgents({
   activeSession,
   onActiveSession,
 }: RailAgentsProps) {
-  const { api } = useRouteContext({ from: '__root__' })
+  const { api, bootstrap } = useRouteContext({ from: '__root__' })
   const queryClient = useQueryClient()
   const router = useRouter()
+  const afterFirst = useAfterFrame(1)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [closedOpen, setClosedOpen] = useState<Set<string>>(() => new Set())
   const [newTopicOpen, setNewTopicOpen] = useState<Set<string>>(() => new Set())
@@ -208,18 +211,20 @@ export function RailAgents({
 
   const agents = useQuery({
     queryKey: RAIL_AGENTS_KEY,
-    enabled,
+    enabled: enabled && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/agent-conversations')
       if (!response.ok) return [] as AgentRow[]
-      return Array.isArray(data) ? data : []
+      const rows = Array.isArray(data) ? data : []
+      if (bootstrap.user.id) rememberSessionHints(bootstrap.user.id, rows)
+      return rows
     },
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
   })
   const channels = useQuery({
     queryKey: CHANNELS_KEY,
-    enabled: enabled && channelsOn,
+    enabled: enabled && channelsOn && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/chat-channels/rail')
       return response.ok && Array.isArray(data?.data) ? data.data : ([] as ChannelGroup[])
@@ -229,7 +234,7 @@ export function RailAgents({
   })
   const agentOptions = useQuery({
     queryKey: AGENT_OPTIONS_KEY,
-    enabled: enabled && channelsOn,
+    enabled: enabled && channelsOn && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/chat-channels/agent-options')
       return new Set(response.ok && data ? data.data.map((agent) => agent.id) : [])

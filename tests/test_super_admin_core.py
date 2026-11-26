@@ -243,7 +243,7 @@ def test_guard_listed_email_with_the_mode_on(seeded_app, super_admin_on):
     assert _detail(guard_listed_email, "root@test.com", ADMIN) == "super_admin_required"
 
 
-@pytest.mark.parametrize("right", ["transcript_access", "audit_log_access"])
+@pytest.mark.parametrize("right", ["transcript_access", "audit_log_access", "full_data_access"])
 def test_right_grants_need_the_mode_and_a_super_admin(seeded_app, super_admin_on, monkeypatch, right):
     _create_user(ROOT)
     monkeypatch.setattr(super_admin, "access_settings", lambda: {"super_admins": ["root@test.com"]})
