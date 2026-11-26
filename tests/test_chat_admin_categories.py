@@ -197,16 +197,16 @@ def test_a_brain_pages_reset_is_a_delete_while_a_plain_sync_is_routine():
     assert jobs({"kind": "brain-pages-sync", "payload": {"reset": 1}}) == "jobs_routine"
 
 
-@pytest.mark.parametrize("payload", [{"reset": True}, {"reset": "yes"}, {"reset": 1}, {"reset": False}, {}])
-def test_a_brain_pages_sync_is_filed_by_what_the_job_will_run(monkeypatch, payload):
-    from src.brain_pages import sync
+@pytest.mark.parametrize(
+    ("payload", "resets"),
+    [({"reset": True}, True), ({"reset": "yes"}, False), ({"reset": 1}, False), ({"reset": False}, False), ({}, False)],
+)
+def test_a_brain_pages_sync_is_filed_by_the_reset_check_the_job_runs(payload, resets):
+    from src.brain_pages.sync import is_reset_payload
 
-    ran: list[str] = []
-    monkeypatch.setattr(sync, "reset", lambda: ran.append("reset") or {})
-    monkeypatch.setattr(sync, "sync", lambda **_kw: ran.append("sync") or {})
-    sync.run_sync_job(payload)
+    assert is_reset_payload(payload) is resets
     category = BODY_CLASSIFIERS["POST /api/jobs"]({"kind": "brain-pages-sync", "payload": payload})
-    assert category == ("deletes_and_purges" if ran == ["reset"] else "jobs_routine")
+    assert category == ("deletes_and_purges" if resets else "jobs_routine")
 
 
 @pytest.mark.parametrize("raw", [False, "off", "denied", 0, ["deny"]])
