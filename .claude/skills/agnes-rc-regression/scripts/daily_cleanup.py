@@ -35,14 +35,15 @@ def persona_objects(base: str, label: str, persona: dict, delete: bool) -> tuple
             status = client.delete(f"/api/chat/sessions/{sid}/permanent").status_code if delete else "dry run"
             log.append(f"{label} conversation {sid}: {status}")
         seen = set()
-        for params in ({"status": "trashed"}, {"view": "mine"}):
+        mine = {"view": "mine", "owner": persona["user_id"]}
+        for params in ({**mine, "status": "trashed"}, mine):
             for artifact in listed(client.get("/api/artifacts", params=params), "data", f"list {label} artifacts"):
                 if artifact["id"] in seen:
                     continue
                 seen.add(artifact["id"])
-                owner = artifact.get("owner_id") or (artifact.get("owner") or {}).get("id")
-                if owner not in (None, persona["user_id"]):
-                    log.append(f"{label} artifact {artifact['id']}: skipped, owned by someone else")
+                if artifact.get("owner_user_id") != persona["user_id"]:
+                    owner = artifact.get("owner_user_id") or "unknown"
+                    log.append(f"{label} artifact {artifact['id']}: skipped, owner {owner}")
                     continue
                 if not delete:
                     log.append(f"{label} artifact {artifact['id']} ({artifact.get('status') or 'live'}): dry run")

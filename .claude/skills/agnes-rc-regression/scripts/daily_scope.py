@@ -93,7 +93,7 @@ def build_scope(run: Path, prs: list[dict], config: dict) -> dict:
             fragment = (
                 f"{', '.join(p['fragments'])} @ {p['sha']}"
                 if p["fragments"]
-                else f"no fragment (read the PR diff: git show {p['sha']})"
+                else f"no fragment (read the PR diff: git diff {p['sha']}^1 {p['sha']})"
             )
             tag = " [DEFERRED: over cap]" if over else ""
             lines.append(

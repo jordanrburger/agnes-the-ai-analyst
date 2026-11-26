@@ -88,6 +88,11 @@ def main() -> None:
         "--persona-domain", help="Email domain of the personas; overrides persona_domain in the config."
     )
     args = parser.parse_args()
+    if args.out.exists():
+        sys.exit(
+            f"{args.out} exists from an earlier setup with this run directory: run daily_cleanup.py with it, "
+            "or start a new run directory and run id"
+        )
     config = json.loads(args.config.read_text())
     domain = args.persona_domain or config.get("persona_domain") or "example.com"
     base = os.environ["AGNES_RC_URL"].rstrip("/")
@@ -119,7 +124,7 @@ def main() -> None:
             if personas:
                 write_private(args.out, state)
                 print(f"left for daily_cleanup.py: {', '.join(personas)}", file=sys.stderr)
-            else:
+            elif created:
                 args.out.unlink(missing_ok=True)
             raise stop
     write_private(args.out, state)
