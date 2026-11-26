@@ -572,7 +572,11 @@ def test_mcp_calculation_discovery_resumes_complete_collections_after_budget_spl
     for row in (first_row, resumed_row):
         entries = row["document_calculations"]
         assert set(entries) == set(definitions)
-        assert all(set(entry) == {"title", "selection", "operation", "revision"} for entry in entries.values())
+        assert all(
+            set(entry) == {"calculation_id", "title", "selection", "operation", "revision"}
+            and entry["calculation_id"] == name
+            for name, entry in entries.items()
+        )
         assert all(entry["selection"].splitlines()[1:-1] == [calculation["selection"]] for entry in entries.values())
     assert compact_collection_listing(payload, operation="join") == {
         "items": [],

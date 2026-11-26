@@ -105,6 +105,7 @@ def _protect_calculations(calculations: dict) -> dict:
 
     return {
         name: {
+            "calculation_id": name,
             **calculation,
             "title": fence_untrusted(calculation["title"]),
             "selection": fence_untrusted(calculation["selection"]) if calculation["selection"] else None,

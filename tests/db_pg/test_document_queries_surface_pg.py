@@ -198,14 +198,16 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert [column["name"] for column in published["columns"]] == ["key", "name"]
         assert published["columns"][1]["description"].splitlines()[1] == "Display name"
         calculation = detail["document_calculations"]["named_records"]
-        assert set(calculation) == set(rest_calculation) and calculation["revision"] == revision
+        assert set(calculation) == {*rest_calculation, "calculation_id"}
+        assert calculation["calculation_id"] == "named_records" and calculation["revision"] == revision
         assert calculation["selection"].splitlines()[1:-1] == [rest_calculation["selection"]]
     remote_list = server._tool_manager.get_tool("collections_list").fn
     filtered = {"document_calculations_operation": "list"}
     (local_discovery,) = collections_list(**filtered)["items"]
     ((calculation_id, advertised),) = local_discovery["document_calculations"].items()
     prepare_remote = server._tool_manager.get_tool("collections_prepare_calculation").fn
-    selection = (calculation_id, advertised["revision"], ["sample"])
+    assert calculation_id == advertised["calculation_id"] == "named_records"
+    selection = (advertised["calculation_id"], advertised["revision"], ["sample"])
     prepared = collections_prepare_calculation(local_discovery["id"], *selection)
     assert prepared == asyncio.run(prepare_remote(local_discovery["id"], *selection))
     assert prepared["status"] == "awaiting_reader" and prepared["render"] == "private_approved_document_calculation"
@@ -225,7 +227,8 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert listing["document_calculations_next_after"] is None
         (row,) = [item for item in listing["items"] if item["id"] == collection_id]
         calculation = row["document_calculations"]["named_records"]
-        assert set(calculation) == set(rest_calculation)
+        assert set(calculation) == {*rest_calculation, "calculation_id"}
+        assert calculation["calculation_id"] == "named_records"
         assert calculation["revision"] == revision and calculation["operation"] == "list"
         assert calculation["title"].splitlines()[1:-1] == ["Listed records from all the documents"]
         assert calculation["selection"].splitlines()[1:-1] == ["Record names"]
@@ -238,7 +241,8 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert set(row) == {"id", "name", "document_calculations"}
         assert row["id"] == collection_id
         calculation = row["document_calculations"]["named_records"]
-        assert set(calculation) == set(rest_calculation)
+        assert set(calculation) == {*rest_calculation, "calculation_id"}
+        assert calculation["calculation_id"] == "named_records"
         assert calculation["revision"] == revision
         assert all("UNTRUSTED_ARTIFACT_CONTENT" in calculation[field] for field in ("title", "selection"))
         assert digest not in json.dumps(listing) and file_id not in json.dumps(listing)
@@ -658,7 +662,8 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     discovery = asyncio.run(discover(first_discovery["document_calculations_next_after"], "list"))
     (entry,) = [row for row in discovery["items"] if row["id"] == primary]
     names = entry["document_calculations"]["names"]
-    assert set(names) == set(advertised["names"]) and names["revision"] == published_revision
+    assert set(names) == {*advertised["names"], "calculation_id"}
+    assert names["calculation_id"] == select["calculation_id"] and names["revision"] == published_revision
     assert names["selection"] is None
     assert not any(value in json.dumps(discovery) for value in (member, "hidden_name", "Hidden calculation"))
     prepare = server._tool_manager.get_tool("collections_prepare_calculation").fn
