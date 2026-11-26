@@ -224,6 +224,15 @@ def _fresh(modified: float) -> bool:
     return 0 <= time.time() - modified <= STAGED_RESULT_TTL_SECONDS
 
 
+def _matching_pages(result: BatchResult, modified: float, digest: str, requested: set[int]) -> dict[int, str] | None:
+    matches = [
+        item for item in result.items if item.sha256 == digest and {page.page for page in item.pages} == requested
+    ]
+    if len(matches) == 1 and _fresh(modified):
+        return {page.page: page.markdown for page in matches[0].pages}
+    return None
+
+
 def staged_batch_pages(path: Path, pages: tuple[int, ...]) -> dict[int, str] | None:
     if sys.platform not in ("darwin", "linux") or not 0 < len(pages) <= MAX_PAGES_CEILING:
         return None
@@ -242,7 +251,7 @@ def staged_batch_pages(path: Path, pages: tuple[int, ...]) -> dict[int, str] | N
                 index = stack.enter_context(_private_directory(stage, STAGED_RESULTS_INDEX))
             except FileNotFoundError:
                 index = None
-                result, modified = _read_staged_result(stage, STAGED_RESULT_NAME)
+            legacy = _read_staged_result(stage, STAGED_RESULT_NAME) if index is None else None
             with _regular_input(None, path, MAX_STAGED_BYTES) as source:
                 before = os.fstat(source.fileno())
                 digest, total = _digest_pdf(source, MAX_STAGED_BYTES)
@@ -251,19 +260,17 @@ def staged_batch_pages(path: Path, pages: tuple[int, ...]) -> dict[int, str] | N
             if index is not None:
                 try:
                     result, modified = _read_staged_result(index, _indexed_result_name(digest, pages))
-                except FileNotFoundError:
-                    result, modified = _read_staged_result(stage, STAGED_RESULT_NAME)
-                else:
-                    if len(result.items) != 1:
-                        raise InvalidBatch("An indexed batch result must contain one document")
-        matches = [
-            item for item in result.items if item.sha256 == digest and {page.page for page in item.pages} == requested
-        ]
-        if len(matches) == 1 and _fresh(modified):
-            return {page.page: page.markdown for page in matches[0].pages}
+                    if len(result.items) == 1:
+                        matched = _matching_pages(result, modified, digest, requested)
+                        if matched is not None:
+                            return matched
+                except (OSError, ValueError, RecursionError):
+                    pass
+            if legacy is None:
+                legacy = _read_staged_result(stage, STAGED_RESULT_NAME)
+            return _matching_pages(*legacy, digest, requested)
     except (OSError, ValueError, RecursionError):
         return None
-    return None
 
 
 def _linux_offline() -> bool:

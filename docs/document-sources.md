@@ -437,11 +437,12 @@ the same ownership and permissions. Copy each file without preserving its
 old modification time. Results from different batches can coexist. Keep the
 runner's filenames and publish each original and page set only once.
 If the runner reports a write failure, retry the batch in a fresh output directory.
-The `docling-cpu` profile uses its output only for the pinned version and an
-exact match of original file digest and requested page set. Missing, expired or
-invalid results use CPU OCR. The connector still reads and verifies the current source revision
-and publishes through the same reader or SharePoint path. Retire the staged
-originals and result files when the import finishes or they expire.
+The `docling-cpu` profile uses this output only for the pinned version and an
+exact match of original file digest and requested page set. It tries the keyed
+result first, then the single `result.json` file. When both formats lack a valid,
+fresh match, the profile uses CPU OCR. The connector still reads and verifies the
+current source revision and publishes through the same reader or SharePoint path.
+Retire the staged originals and result files when the import finishes or they expire.
 
 ### CUDA runtime for the first batch
 

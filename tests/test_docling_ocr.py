@@ -462,6 +462,12 @@ def test_cpu_preparation_reuses_independent_batches_by_revision_and_pages(staged
     assert cpu_calls == []
     expired = time.time() - STAGED_RESULT_TTL_SECONDS - 5
     os.utime(blue_result, (expired, expired))
+    legacy.write_text(json.dumps(payload))
+    legacy.chmod(0o600)
+    assert converter(documents[0], "application/pdf").markdown == "Prepared blue page"
+    assert converter(documents[1], "application/pdf").markdown == "document-0000-page-0"
+    assert cpu_calls == []
+    legacy.unlink()
     assert converter(documents[0], "application/pdf").markdown == "Fresh CPU page"
     assert converter(documents[1], "application/pdf").markdown == "document-0000-page-0"
     assert cpu_calls == [(documents[0], (0,))]
