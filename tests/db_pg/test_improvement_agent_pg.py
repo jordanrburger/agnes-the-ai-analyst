@@ -1212,6 +1212,51 @@ def _guard_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_defined_term_guard" or real(name))
 
 
+def test_attaching_with_a_definition_hold_takes_one_connection(store, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.corporate_memory import improvement_agent
+    from src.db_pg import get_engine
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
+
+    signals, proposals, _ = store
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
+    statement = "Revenue excludes refunds."
+    _capture(signals, "c1", [_signal(0, statement=statement)])
+    _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
+    _guard_on(monkeypatch)
+    metric_repo().create(
+        id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
+    )
+    _capture(signals, "c2", [{**_signal(0, statement=statement, user="u2"), "entities": ["Revenue"]}])
+    pool = get_engine().pool
+    window: dict[str, int] = {}
+    attach = improvement_agent._Run._attach
+
+    def measured(self, proposal_id, signal):
+        window.update(base=pool.checkedout(), peak=pool.checkedout(), open=1)
+        try:
+            return attach(self, proposal_id, signal)
+        finally:
+            window["open"] = 0
+
+    def checkout(*_args):
+        if window.get("open"):
+            window["peak"] = max(window["peak"], pool.checkedout())
+
+    monkeypatch.setattr(improvement_agent._Run, "_attach", measured)
+    sa.event.listen(pool, "checkout", checkout)
+    try:
+        _run(Scripted())
+    finally:
+        sa.event.remove(pool, "checkout", checkout)
+    assert _lessons(proposals)[statement]["payload"]["defined_terms"] == ["Revenue"]
+    assert "base" in window and window["peak"] - window["base"] <= 1
+
+
 def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_joins(store, monkeypatch):
     from src.corporate_memory.policy import already_known, policy_decision
     from src.grant_scopes import EVERYONE

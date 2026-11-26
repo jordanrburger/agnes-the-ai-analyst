@@ -75,7 +75,7 @@ from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candi
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
 from src.corporate_memory.team_pick import pick_team
-from src.corporate_memory.evidence_attach import attach_evidence
+from src.corporate_memory.evidence_attach import add_evidence_in, announce_gave_way
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
     GAP_KNOWLEDGE,
@@ -331,11 +331,12 @@ class _Run:
             return [DEFINITIONS_UNREADABLE]
         return self._defined_terms_of(signal)
 
-    def _bring_definition_hold(self, proposal_id: str, signal: dict, *, conn: Any) -> Callable[[], None] | None:
-        hold = self._definition_hold(signal)
+    def _bring_definition_hold(
+        self, proposal_id: str, signal: dict, hold: list[str], *, conn: Any
+    ) -> Callable[[], None] | None:
         if not hold:
             return None
-        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        proposal = self.proposals.lock(proposal_id, conn=conn) or {}
         payload = proposal.get("payload") or {}
         held = payload.get(DEFINED_TERMS_KEY) or []
         combined = sorted({*held, *hold})
@@ -400,18 +401,20 @@ class _Run:
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         author = self._author_scope(signal)
+        hold = self._definition_hold(signal)
         evidence = [_evidence(signal)]
         try:
             with memory_items_repo().transaction() as conn:
                 self.proposals.lock_live_evidence(evidence, conn=conn)
                 if author.held_reason and not author.team_hint:
                     self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True, conn=conn)
-                offer = self._bring_definition_hold(proposal_id, signal, conn=conn)
-                attach_evidence(proposal_id, evidence, conn=conn)
+                offer = self._bring_definition_hold(proposal_id, signal, hold, conn=conn)
+                _added, gave_way = add_evidence_in(proposal_id, evidence, conn=conn)
         except ValueError as exc:
             if str(exc) != PROPOSAL_NOT_OPEN:
                 raise
             return False
+        announce_gave_way(proposal_id, gave_way)
         if offer is not None:
             offer()
         if author.outside_listed:
