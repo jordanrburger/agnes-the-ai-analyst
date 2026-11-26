@@ -192,7 +192,13 @@ def test_only_the_active_sources_are_asked_and_each_answers_the_two_questions_it
     assert len(emb._source_repos()) == 2
 
     monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    assert [type(source).__name__ for source in emb._source_repos()][-1] == "VectorSource"
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: False)
     monkeypatch.setattr("app.instance_config.get_session_analysis_clustering_config", lambda: {})
+    assert "VectorSource" not in [type(source).__name__ for source in emb._source_repos()]
+    assert len(emb._source_repos()) == 3
+
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
     sources = emb._source_repos()
     assert len(sources) == 4
     for source in sources:
