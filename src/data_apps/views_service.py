@@ -187,7 +187,14 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
     sha: str | None = None
     try:
         raw = _read_manifest(row)
-        if raw is None:
+        if raw is None and row.get("repo_mode") == "external":
+            problems.append(
+                {
+                    "code": "manifest_external_repo",
+                    "detail": "An app hosted from an external repository has no description Agnes can read.",
+                }
+            )
+        elif raw is None:
             problems.append(
                 {"code": "manifest_missing", "detail": f"{VIEWS_FILE} is missing from the app's deployed version."}
             )
