@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -806,14 +807,25 @@ def test_plain_sql_entries_run_while_the_certified_entries_fetch(
     plain = {"name": "amounts", "sql": "SELECT amount FROM subs", "description": None}
     pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY), plain])
     overlapped: list[bool] = []
+    released: list[bool] = []
     real = runner.run
+
+    class Gate(threading.Event):
+        def wait(self, timeout=None):
+            released.append(super().wait(timeout))
+            return released[-1]
+
+    upstream.hold = Gate()
 
     def run(sql, **kwargs):
         if kwargs.get("inputs") is None:
             overlapped.append(upstream.entered.wait(10))
+            upstream.hold.set()
         return real(sql, **kwargs)
 
     monkeypatch.setattr(runner, "run", run)
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert overlapped == [True]
+    assert released == [True]
     assert results["big"]["rows"] == [[1]]
+    assert results["amounts"]["rows"] == [[1]]
