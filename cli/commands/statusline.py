@@ -615,19 +615,28 @@ def _with_live_token_state(problems: list[dict]) -> list[dict]:
 
     A report that said "renew-soon, 1 day left" on Monday is wrong about a
     session opened on Wednesday — the token is dead and nothing syncs.
+    While the token is still inside its renewal window, the time left is
+    re-read too, so a countdown in hours or minutes does not stand still.
     The stored token decides; without one the report stands."""
     try:
         from cli.config import base_token, get_token
-        from cli.token_status import days_remaining, format_status_line
+        from cli.token_status import days_remaining, format_status_line, get_renew_days
 
         token = base_token(get_token())
         if not token:
             return problems
         left = days_remaining(token)
+        renew_days = get_renew_days()
     except Exception:
         return problems
-    if left is None or left > 0:
+    if left is None or left > renew_days:
         return problems
+    if left > 0:
+        current = format_status_line(token)
+        return [
+            {**s, "detail": current} if s.get("stage") == "token" and s.get("status") == "renew-soon" else s
+            for s in problems
+        ]
     live = {"stage": "token", "status": "expired", "detail": format_status_line(token)}
     return [live, *(s for s in problems if s.get("stage") != "token")]
 
