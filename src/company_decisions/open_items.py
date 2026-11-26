@@ -133,27 +133,11 @@ def _support_source(item: Mapping[str, Any], support: int) -> str:
     return f"Learned from {people}" + (f", {month}" if month else "")
 
 
-def memory_authors(item: Mapping[str, Any]) -> frozenset[str]:
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import improvement_proposals_repo, memory_items_repo
-
-    reader = MemoryReader.organisation()
-    people: set[str] = set()
-    proposal_ids: set[str] = set()
-    for revision in memory_items_repo().list_revisions(str(item["id"]), reader=reader):
-        if revision.get("created_by"):
-            people.add(str(revision["created_by"]))
-        if revision.get("proposal_id"):
-            proposal_ids.add(str(revision["proposal_id"]))
-    for proposal_id in sorted(proposal_ids):
-        proposal = improvement_proposals_repo().get(proposal_id, reader=reader)
-        if proposal:
-            people |= _proposal_authors(proposal)
-    return frozenset(people)
-
-
 def _clash_items(
-    items: Sequence[Mapping[str, Any]], definitions: Sequence[Definition], support: Mapping[str, int]
+    items: Sequence[Mapping[str, Any]],
+    definitions: Sequence[Definition],
+    support: Mapping[str, int],
+    teachers: Mapping[str, frozenset[str]],
 ) -> list[OpenItem]:
     out: list[OpenItem] = []
     for item in items:
@@ -178,14 +162,16 @@ def _clash_items(
                     terms=tuple(sorted(definition.variants)),
                     domain_id=(item.get("domain_ids") or [None])[0],
                     item_ids=(str(item["id"]),),
-                    author_ids=memory_authors(item),
+                    author_ids=teachers.get(str(item["id"]), frozenset()),
                 )
             )
             break
     return out
 
 
-def _unconfirmed_items(items: Sequence[Mapping[str, Any]], definitions: Sequence[Definition]) -> list[OpenItem]:
+def _unconfirmed_items(
+    items: Sequence[Mapping[str, Any]], definitions: Sequence[Definition], teachers: Mapping[str, frozenset[str]]
+) -> list[OpenItem]:
     out: list[OpenItem] = []
     for item in items:
         if item.get("verification") not in UNCONFIRMED:
@@ -206,7 +192,7 @@ def _unconfirmed_items(items: Sequence[Mapping[str, Any]], definitions: Sequence
                 terms=tuple(terms),
                 domain_id=(item.get("domain_ids") or [None])[0],
                 item_ids=(str(item["id"]),),
-                author_ids=memory_authors(item),
+                author_ids=teachers.get(str(item["id"]), frozenset()),
             )
         )
     return out
@@ -378,6 +364,7 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> lis
     items_by_id = {str(i["id"]): i for i in visible}
     definitions = load_definitions()
     support = memory_items_repo().support_counts(list(items_by_id), reader=MemoryReader.organisation())
+    teachers = memory_items_repo().teachers(list(items_by_id))
     proposals = [p for p in _open_memory_proposals() if _reaches_proposal(p, user_id, audience.domain_ids)]
     conflict_proposals = [
         p
@@ -387,9 +374,9 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> lis
     found = _conflicts(conflict_proposals, items_by_id, definitions)
     disputed = {i for item in found for i in item.item_ids}
     calm = [i for i in visible if str(i["id"]) not in disputed]
-    found += _clash_items(calm, definitions, support)
+    found += _clash_items(calm, definitions, support, teachers)
     clashed = {i for item in found for i in item.item_ids}
-    found += _unconfirmed_items([i for i in calm if str(i["id"]) not in clashed], definitions)
+    found += _unconfirmed_items([i for i in calm if str(i["id"]) not in clashed], definitions, teachers)
     held = _held_for_definitions(proposals, definitions)
     found += held
     if approval_policy() != "auto":

@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
-from src.models.improvement_proposals import ImprovementProposalEvidence
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
     MemoryItem,
@@ -543,6 +543,32 @@ class MemoryItemsPgRepository:
         )
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
+
+    def teachers(self, item_ids: Sequence[str]) -> dict[str, frozenset[str]]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        proposals = ImprovementProposal.__table__
+        evidence = ImprovementProposalEvidence.__table__
+        by_revision = sa.select(revisions.c.item_id, revisions.c.created_by.label("user_id")).where(
+            revisions.c.item_id.in_(wanted), revisions.c.created_by.is_not(None)
+        )
+        by_proposal = (
+            sa.select(revisions.c.item_id, proposals.c.created_by.label("user_id"))
+            .join(proposals, proposals.c.id == revisions.c.proposal_id)
+            .where(revisions.c.item_id.in_(wanted), proposals.c.created_by.is_not(None))
+        )
+        by_evidence = (
+            sa.select(revisions.c.item_id, evidence.c.user_id)
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(revisions.c.item_id.in_(wanted), evidence.c.user_id.is_not(None))
+        )
+        found: dict[str, set[str]] = {}
+        with self._engine.connect() as conn:
+            for item_id, user_id in conn.execute(sa.union(by_revision, by_proposal, by_evidence)):
+                found.setdefault(str(item_id), set()).add(str(user_id))
+        return {item_id: frozenset(people) for item_id, people in found.items()}
 
     def support_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))

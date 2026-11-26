@@ -181,3 +181,19 @@ def test_an_ask_reaches_the_colleague_in_their_next_conversation(lab, monkeypatc
     assert offers.answer(shown["offer_id"], user=_user("cara"), reading="B")["outcome"] == "answered"
     asker = _one(lab, "SELECT kind FROM notifications WHERE user_id = 'anna'")
     assert "decision_offer_answered" in {r["kind"] for r in asker}
+
+
+def test_an_unanswered_ask_closes_after_two_weeks(lab, monkeypatch):
+    from src.artifacts import share_notify
+    from src.company_decisions import offers
+
+    monkeypatch.setattr(share_notify, "send_user_chat", lambda user_id, text: "not_linked")
+    card = offers.offer_after_turn(_user("anna"), chat_id="c1", turn_id="t1", text="ARR for the board deck")
+    offers.ask(card["offer_id"], user=_user("anna"), target_id="cara")
+    later = datetime.now(UTC) + timedelta(days=15)
+    shown = offers.offer_after_turn(_user("cara"), chat_id="c7", turn_id="t1", text="Plan my week", now=later)
+    assert shown is None
+    asks = _one(lab, "SELECT outcome FROM decision_offers WHERE user_id = 'cara' AND asked_by = 'anna'")
+    assert [r["outcome"] for r in asks] == ["closed"]
+    told = _one(lab, "SELECT body FROM notifications WHERE user_id = 'anna' AND kind = 'decision_offer_answered'")
+    assert ["two weeks" in r["body"] for r in told] == [True]

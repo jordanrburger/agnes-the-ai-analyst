@@ -4,7 +4,7 @@ import type { DecisionOfferApi, DecisionOfferEnvelope } from './decisionOfferApi
 import type { TranscriptItem } from './model'
 import { lastAnsweredTurn } from './useQuestionOffer'
 
-const lastCleanTurn = (items: readonly TranscriptItem[]): string | null => {
+export const lastCleanTurn = (items: readonly TranscriptItem[]): string | null => {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
     if (item?.kind === 'notice' && item.notice.tone === 'error') return null
