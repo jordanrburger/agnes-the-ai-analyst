@@ -2781,6 +2781,11 @@ class TestFilePreview:
         small = preview(limit=40)
         assert small["match"]["start"] <= small["match"]["end"] <= len(small["text"])
 
+    def test_find_matches_a_passage_whose_spacing_crosses_a_search_window(self):
+        start = collections_api._LOCATE_WINDOW_CHARS - 20
+        text = "x" * start + "Renewal fee" + " " * 1660 + "applies. Renewal fee applies."
+        assert collections_api._locate(text, "renewal fee applies") == (start, start + len("Renewal fee") + 1660 + 7)
+
     def test_find_that_is_not_there_changes_nothing(self, seeded_app):
         cid = self._collection(seeded_app, "Preview Find Miss")
         fid = self._upload(seeded_app, cid, "notes.md", b"short body", "text/markdown")

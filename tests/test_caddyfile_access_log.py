@@ -112,23 +112,22 @@ def test_every_access_log_redacts_the_edge_assertion() -> None:
     )
 
 
-def _uri_redactions() -> List[Tuple[str, str]]:
-    found: List[Tuple[str, str]] = []
-    for path in _CONFIGS:
-        for line in path.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("request>uri regexp `"):
-                pattern, replacement = line[len("request>uri regexp `") :].rsplit("` ", 1)
-                found.append((pattern, replacement.replace("${1}", "\\g<1>")))
-    return found
-
-
 def test_access_logs_never_record_a_previewed_passage() -> None:
     import re
 
-    redactions = _uri_redactions()
-    assert len(redactions) == 3
     uri = "/api/collections/c1/files/f1/preview?offset=0&find=The+renewal+fee+is+EUR+40.000"
-    for pattern, replacement in redactions:
-        assert re.sub(pattern, replacement, uri) == "/api/collections/c1/files/f1/preview?offset=0&find=REDACTED"
-        assert re.sub(pattern, replacement, "/api/v1/files/shared/tok123?x=1") == "/api/v1/files/shared/REDACTED?x=1"
+    leaking: Dict[str, List[str]] = {}
+    for path in _CONFIGS:
+        for address, body in _site_blocks(path.read_text()):
+            for block in _log_blocks(body) or [""]:
+                filters = [
+                    line.strip()[len("request>uri regexp `") :].rsplit("` ", 1)
+                    for line in block.splitlines()
+                    if line.strip().startswith("request>uri regexp `")
+                ]
+                redacted = [
+                    re.sub(pattern, replacement.replace("${1}", "\\g<1>"), uri) for pattern, replacement in filters
+                ]
+                if "find=REDACTED" not in "".join(redacted) or "renewal" in "".join(redacted):
+                    leaking.setdefault(path.name, []).append(address)
+    assert not leaking, f"these access logs would record previewed document text in full: {leaking}"

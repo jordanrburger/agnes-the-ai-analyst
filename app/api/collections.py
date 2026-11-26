@@ -2826,18 +2826,22 @@ _FIND_MAX_CHARS = 400
 
 
 _LOCATE_WINDOW_CHARS = 65536
-_LOCATE_OVERLAP_CHARS = 4 * _FIND_MAX_CHARS
 
 
 def _locate(text: str, find: str | None) -> tuple[int, int] | None:
     words = re.findall(r"\S+", find or "")
     if not words:
         return None
+    first = re.compile(re.escape(words[0]), re.IGNORECASE)
     pattern = re.compile(r"\s+".join(re.escape(word) for word in words), re.IGNORECASE)
     for window in range(0, len(text), _LOCATE_WINDOW_CHARS):
-        hit = pattern.search(text, window, window + _LOCATE_WINDOW_CHARS + _LOCATE_OVERLAP_CHARS)
-        if hit:
-            return hit.start(), hit.end()
+        limit = window + _LOCATE_WINDOW_CHARS
+        for candidate in first.finditer(text, window, limit + len(words[0])):
+            if candidate.start() >= limit:
+                break
+            hit = pattern.match(text, candidate.start())
+            if hit:
+                return hit.start(), hit.end()
     return None
 
 
