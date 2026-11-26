@@ -53,7 +53,7 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
     ...(from ? { from } : {}),
     ...(q ? { q } : {}),
     ...(source ? { source } : {}),
-    ...(add !== undefined ? { add } : {}),
+    add,
   }
 }
 

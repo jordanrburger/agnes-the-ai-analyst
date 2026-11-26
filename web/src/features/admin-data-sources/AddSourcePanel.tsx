@@ -127,7 +127,7 @@ import {
 import { DocumentSourceFields, useSharePointFolders } from './DocumentSourceFields'
 
 type Family =
-  | DocumentSourceType
+  | Exclude<DocumentSourceType, 'google_drive_documents' | 'sharepoint_documents'>
   | 'keboola'
   | 'bigquery'
   | 'snowflake'
@@ -138,6 +138,42 @@ type Family =
   | 'csv'
   | 'jira'
 type Choice = Family | `project:${string}`
+type ConnectionMethod = 'native' | 'reader'
+
+const CONNECTION_METHODS = {
+  google_drive: {
+    documentKind: 'google_drive_documents',
+    items: [
+      {
+        value: 'native',
+        title: 'Use a service account',
+        description:
+          'Syncs Google Docs from one folder. People with Collection access can read them.',
+      },
+      {
+        value: 'reader',
+        title: 'Use each reader’s Google account',
+        description: 'Each reader can see the files their Google account can open.',
+      },
+    ],
+  },
+  sharepoint: {
+    documentKind: 'sharepoint_documents',
+    items: [
+      {
+        value: 'native',
+        title: 'Connect a SharePoint tenant',
+        description: 'Choose the sites, libraries or folders to sync and configure reader access.',
+      },
+      {
+        value: 'reader',
+        title: 'Use an existing SharePoint folder',
+        description:
+          'Requires a confirmed folder on an existing connection. Each reader sees only what their Microsoft account can open.',
+      },
+    ],
+  },
+} as const
 
 const FAMILIES: readonly Family[] = [
   'keboola',
@@ -153,6 +189,7 @@ const FAMILIES: readonly Family[] = [
 
 const WAIT_FOR_DOCUMENT_DESTINATIONS = 'Wait for the destination collections to load.'
 const RELOAD_DOCUMENT_DESTINATIONS = 'Reload the destination collections before saving.'
+const CHOOSE_CONNECTION_METHOD = 'Choose a connection method.'
 
 export function initialChoice(add: string | undefined): Choice {
   if (add?.startsWith('project:') && add.length > 'project:'.length) return add as Choice
@@ -407,12 +444,27 @@ export function AddSourcePanel({
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
+  const [connectionMethod, setConnectionMethod] = useState<ConnectionMethod | ''>('')
   const [documentDraft, setDocumentDraft] = useState(emptyDocumentDraft)
   const [validateDraft, setValidateDraft] = useState(false)
   const [savedDocument, setSavedDocument] = useState<string | null>(null)
   const documentKinds = fromPackageBuilder ? [] : availableDocumentSources.filter(isDocumentSource)
+  const driveReaders = documentKinds.includes(CONNECTION_METHODS.google_drive.documentKind)
+  const sharePointReaders = documentKinds.includes(CONNECTION_METHODS.sharepoint.documentKind)
+  const methodPicker =
+    choice === 'google_drive' && googleDrive && driveReaders
+      ? CONNECTION_METHODS.google_drive
+      : choice === 'sharepoint' && sharePointReaders
+        ? CONNECTION_METHODS.sharepoint
+        : undefined
   const documentKind =
-    isDocumentSource(choice) && documentKinds.includes(choice) ? choice : undefined
+    methodPicker && connectionMethod === 'reader'
+      ? methodPicker.documentKind
+      : choice === 'google_drive' && driveReaders && !googleDrive
+        ? CONNECTION_METHODS.google_drive.documentKind
+        : isDocumentSource(choice) && documentKinds.includes(choice)
+          ? choice
+          : undefined
   const destinations = useQuery({
     queryKey: ['admin-data-sources', 'document-destinations'],
     queryFn: client.documentDestinations,
@@ -476,6 +528,7 @@ export function AddSourcePanel({
     setWasOpen(open)
     if (open) {
       setChoice(initial)
+      setConnectionMethod('')
       setForm(EMPTY_KEBOOLA_FORM)
       setDocumentDraft(emptyDocumentDraft)
       setValidateDraft(false)
@@ -1163,21 +1216,19 @@ export function AddSourcePanel({
     {
       value: 'sharepoint' as Choice,
       title: 'SharePoint',
-      description: 'Files → collections, per-folder scope',
+      description: sharePointReaders
+        ? 'Files from sites, libraries or folders'
+        : CONNECTION_METHODS.sharepoint.items[0].description,
       leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
-      detail: (
-        <p>
-          SharePoint files are indexed into collections, one per site, library or folder you pick.
-          Continue to connect a tenant, choose what's in scope and share it.
-        </p>
-      ),
     },
-    ...documentKinds.map((kind) => ({
-      value: kind,
-      title: DOCUMENT_SOURCES[kind].name,
-      description: DOCUMENT_SOURCES[kind].description,
-      leading: <LogoOrMonogram name={DOCUMENT_SOURCES[kind].name} seed={kind} size={24} />,
-    })),
+    ...documentKinds
+      .filter((kind) => kind !== 'google_drive_documents' && kind !== 'sharepoint_documents')
+      .map((kind) => ({
+        value: kind,
+        title: DOCUMENT_SOURCES[kind].name,
+        description: DOCUMENT_SOURCES[kind].description,
+        leading: <LogoOrMonogram name={DOCUMENT_SOURCES[kind].name} seed={kind} size={24} />,
+      })),
     ...(claudeEnterprise
       ? [
           {
@@ -1195,19 +1246,17 @@ export function AddSourcePanel({
           },
         ]
       : []),
-    ...(googleDrive
+    ...(googleDrive || driveReaders
       ? [
           {
             value: 'google_drive' as Choice,
             title: 'Google Drive',
-            description: 'Service account sync with Collection permissions',
+            description: driveReaders
+              ? googleDrive
+                ? 'Documents from Drive into a Collection'
+                : CONNECTION_METHODS.google_drive.items[1].description
+              : 'Google Docs from one folder, with Collection permissions',
             leading: <LogoOrMonogram name="Google Drive" seed="google_drive" size={24} />,
-            detail: (
-              <p>
-                Syncs Google Docs from one folder using a service account. People and agents who can
-                read the Collection can read its synced documents.
-              </p>
-            ),
           },
         ]
       : []),
@@ -1238,6 +1287,7 @@ export function AddSourcePanel({
           value={choice}
           onChange={(next) => {
             if (next !== choice) {
+              setConnectionMethod('')
               setDocumentDraft(emptyDocumentDraft)
               setValidateDraft(false)
               setSavedDocument(null)
@@ -1575,6 +1625,25 @@ export function AddSourcePanel({
     choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
+  const methodStep: PanelStep | undefined = methodPicker
+    ? {
+        label: 'Connection method',
+        validate: () => (connectionMethod ? null : CHOOSE_CONNECTION_METHOD),
+        clearsError: (message) => message === CHOOSE_CONNECTION_METHOD && connectionMethod !== '',
+        body: (
+          <ChoiceList
+            label="Connection method"
+            items={methodPicker.items}
+            describe="always"
+            value={connectionMethod}
+            onChange={(next) => {
+              if (next !== connectionMethod) setValidateDraft(false)
+              setConnectionMethod(next)
+            }}
+          />
+        ),
+      }
+    : undefined
   const draftErrors = documentKind
     ? documentDraftErrors(
         documentKind,
@@ -1605,26 +1674,27 @@ export function AddSourcePanel({
         ),
       }
     : undefined
-  const steps: PanelStep[] = documentStep
-    ? [sourceStep, documentStep]
-    : choice === 'keboola'
-      ? [sourceStep, connectStep, tablesStep, ...packageSteps]
-      : choice === 'bigquery'
-        ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
-        : choice === 'snowflake'
-          ? [sourceStep, sfConnectStep, tablesStep, ...packageSteps]
-          : choice === 'databricks'
-            ? [sourceStep, dbxConnectStep, tablesStep, ...packageSteps]
-            : chosenProject
-              ? [
-                  {
-                    ...sourceStep,
-                    validate: () => (projectName ? null : 'Pick a project to add tables from.'),
-                  },
-                  tablesStep,
-                  ...packageSteps,
-                ]
-              : [sourceStep]
+  const steps: PanelStep[] =
+    methodStep || documentStep
+      ? [sourceStep, ...(methodStep ? [methodStep] : []), ...(documentStep ? [documentStep] : [])]
+      : choice === 'keboola'
+        ? [sourceStep, connectStep, tablesStep, ...packageSteps]
+        : choice === 'bigquery'
+          ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
+          : choice === 'snowflake'
+            ? [sourceStep, sfConnectStep, tablesStep, ...packageSteps]
+            : choice === 'databricks'
+              ? [sourceStep, dbxConnectStep, tablesStep, ...packageSteps]
+              : chosenProject
+                ? [
+                    {
+                      ...sourceStep,
+                      validate: () => (projectName ? null : 'Pick a project to add tables from.'),
+                    },
+                    tablesStep,
+                    ...packageSteps,
+                  ]
+                : [sourceStep]
 
   const finishLabel = documentKind
     ? 'Save draft'
