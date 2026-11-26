@@ -1007,6 +1007,7 @@ async def test_copilot_turn_parked_during_compaction_keeps_its_approval(tmp_path
     bridge.retired = bridge.retirement_ready = False
     bridge.begin("resume", "claude-haiku-5-5", "low")
     assert bridge.resume_parked_call("request")
+    assert bridge.resume_parked_call("request")
     assert await bridge.paired_call("remember") == "call"
 
 

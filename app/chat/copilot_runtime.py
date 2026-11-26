@@ -1203,9 +1203,7 @@ class CopilotBridge:
             self.tools[tool_id] = entry.get("tool") or "unknown"
             if entry.get("call_input"):
                 self.call_inputs[tool_id] = entry["call_input"]
-            if tool_id in self.reopened_calls:
-                self.reopened_calls.discard(tool_id)
-            else:
+            if tool_id not in self.reopened_calls:
                 self.claimed_calls.add(tool_id)
             self.resumed_calls.add(tool_id)
             self.emit(
@@ -1257,6 +1255,7 @@ class CopilotBridge:
                 self.approved_calls.discard(tool_id)
             raise
         self.parked.pop(request_id, None)
+        self.reopened_calls.discard(tool_id)
         self.save_parked()
         if not allowed:
             self.record_denial(req.tool_name, "approval_denied")
