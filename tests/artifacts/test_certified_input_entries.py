@@ -727,7 +727,7 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
 
 @pytest.mark.parametrize(
     ("paging", "upstream_calls"),
-    [({}, 1), ({"paging": {"cursor_arg": "after", "next_cursor_path": "next"}}, 2)],
+    [({}, 1), ({"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pages": 2}, 2)],
     ids=["shared", "cursor_paged_unshared"],
 )
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
