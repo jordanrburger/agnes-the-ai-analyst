@@ -18,6 +18,7 @@ from app.services.passthrough_call import (
 )
 from src.artifacts import certified_entries, certified_input_live
 from src.artifacts.errors import ArtifactError
+from src.artifacts.mcp_fetch import _default_call as real_default_call
 from src.semantic import certified_query_inputs as query_inputs
 from tests.artifacts.test_certified_entries import (  # noqa: F401
     ENTRY,
@@ -418,10 +419,10 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
     assert upstream.calls == []
 
 
-def _second_query(joined) -> None:
+def _second_query(joined, tool: str = "search_prs") -> None:
     from src.semantic import certified_query as binder
 
-    stored = query_inputs.stored(query_inputs.normalize_inputs([_input("search_prs")]))
+    stored = query_inputs.stored(query_inputs.normalize_inputs([_input(tool)]))
     specs = binder.normalize_parameters([{"name": "n", "type": "int"}])
     snapshot = binder.definition_snapshot(binder.parse_template(SQL).canonical_sql(), specs, None, stored)
     second = joined["repo"].create(
@@ -721,3 +722,38 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
     assert len(seen) == 4 and None not in seen
     assert seen[0] is seen[1] and seen[2] is seen[3] and seen[0] is not seen[2]
     assert run_dispatch.active() is None
+
+
+def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
+    svc, repos, live, joined, registry, runner, monkeypatch
+):
+    from app.services import passthrough_call
+    from connectors.mcp.client import ToolCallResult
+    from src.artifacts import mcp_fetch
+
+    _second_query(joined, tool="search_issues")
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    sent: list = []
+    charged: list = []
+    audited: list = []
+    answer = json.dumps({"items": [{"id": 900001}]})
+
+    async def call_tool_async(source, tool_name, arguments=None, **kwargs):
+        sent.append((tool_name, kwargs["caller_user_id"]))
+        return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
+
+    def gate(tool_id, arguments, ctx, *, consume_rate_limit):
+        tool = registry.tools.get(tool_id)
+        return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
+
+    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda key, *_a, **_k: charged.append(key) or True)
+    monkeypatch.setattr(passthrough_call, "_gate", gate)
+    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
+    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
+    monkeypatch.setattr(passthrough_call, "_audit_call", lambda ctx, tool_id, *_a: audited.append(tool_id))
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
+    assert sent == [("search_issues", VIEWER["id"])]
+    assert len(charged) == 2 and audited == ["t-search_issues"] * 2
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2

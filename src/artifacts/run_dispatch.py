@@ -7,6 +7,7 @@ import copy
 import json
 import threading
 from concurrent.futures import Future
+from datetime import UTC, datetime
 from typing import Any, Awaitable, Callable, Iterator
 
 Forward = Callable[..., Awaitable[Any]]
@@ -17,6 +18,17 @@ _SOURCE_REVISION = ("url", "auth_method", "scope", "enabled", "updated_at")
 _PER_CALLER = frozenset({*_KEYED, "sessions"})
 _NOT_SHARED = object()
 _ACTIVE: contextvars.ContextVar[SharedDispatch | None] = contextvars.ContextVar("artifact_run_dispatch", default=None)
+_PAUSED: contextvars.ContextVar[bool] = contextvars.ContextVar("artifact_run_dispatch_paused", default=False)
+_REUSED: contextvars.ContextVar[list[datetime] | None] = contextvars.ContextVar(
+    "artifact_run_dispatch_reused", default=None
+)
+
+
+def _answer_bytes(result: Any) -> int:
+    size = getattr(result, "response_bytes", None)
+    if isinstance(size, int) and not isinstance(size, bool):
+        return size
+    return len(str(getattr(result, "text", "") or "").encode("utf-8"))
 
 
 def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
@@ -26,13 +38,17 @@ def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
 
 
 class SharedDispatch:
-    def __init__(self, identity: Identity = _credential_identity) -> None:
+    def __init__(self, identity: Identity = _credential_identity, max_bytes: int | None = None) -> None:
         self._lock = threading.Lock()
         self._calls: dict[str, Future] = {}
         self._identity = identity
+        self._max_bytes = max_bytes
+        self._stored = 0
 
     def forwarding(self, forward: Forward) -> Forward:
         async def shared(source: dict[str, Any], tool_name: str, arguments: Any = None, **kwargs: Any) -> Any:
+            if _PAUSED.get():
+                return await forward(source, tool_name, arguments, **kwargs)
             key = await self._key(source, tool_name, arguments, kwargs)
             if key is None:
                 return await forward(source, tool_name, arguments, **kwargs)
@@ -45,10 +61,14 @@ class SharedDispatch:
                     self._calls[key] = pending
             if leads:
                 return await self._lead(key, pending, forward, source, tool_name, arguments, kwargs)
-            result = await asyncio.wrap_future(pending)
-            if result is _NOT_SHARED:
+            stored = await asyncio.wrap_future(pending)
+            if stored is _NOT_SHARED:
                 return await forward(source, tool_name, arguments, **kwargs)
-            return await asyncio.to_thread(copy.deepcopy, result)
+            answer, fetched_at = stored
+            reused = _REUSED.get()
+            if reused is not None:
+                reused.append(fetched_at)
+            return await asyncio.to_thread(copy.deepcopy, answer)
 
         return shared
 
@@ -67,8 +87,9 @@ class SharedDispatch:
         except BaseException:
             self._drop(key, pending)
             raise
+        fetched_at = datetime.now(UTC)
         try:
-            kept = _NOT_SHARED if getattr(result, "is_error", False) else await asyncio.to_thread(copy.deepcopy, result)
+            kept = await asyncio.to_thread(self._keep, result)
         except Exception:
             kept = _NOT_SHARED
         except BaseException:
@@ -77,8 +98,23 @@ class SharedDispatch:
         if kept is _NOT_SHARED:
             self._drop(key, pending)
         else:
-            pending.set_result(kept)
+            pending.set_result((kept, fetched_at))
         return result
+
+    def _keep(self, result: Any) -> Any:
+        if getattr(result, "is_error", False) or getattr(result, "too_large", False):
+            return _NOT_SHARED
+        size = _answer_bytes(result)
+        with self._lock:
+            if self._max_bytes is not None and self._stored + size > self._max_bytes:
+                return _NOT_SHARED
+            self._stored += size
+        try:
+            return copy.deepcopy(result)
+        except BaseException:
+            with self._lock:
+                self._stored -= size
+            raise
 
     def _drop(self, key: str, pending: Future) -> None:
         with self._lock:
@@ -122,9 +158,30 @@ def active() -> SharedDispatch | None:
 
 @contextlib.contextmanager
 def shared_dispatch() -> Iterator[SharedDispatch]:
-    dispatch = SharedDispatch()
+    from app.instance_config import artifacts_limits
+
+    dispatch = SharedDispatch(max_bytes=int(artifacts_limits()["max_fetch_run_bytes"]))
     token = _ACTIVE.set(dispatch)
     try:
         yield dispatch
     finally:
         _ACTIVE.reset(token)
+
+
+@contextlib.contextmanager
+def unshared() -> Iterator[None]:
+    token = _PAUSED.set(True)
+    try:
+        yield
+    finally:
+        _PAUSED.reset(token)
+
+
+@contextlib.contextmanager
+def reused() -> Iterator[list[datetime]]:
+    times: list[datetime] = []
+    token = _REUSED.set(times)
+    try:
+        yield times
+    finally:
+        _REUSED.reset(token)

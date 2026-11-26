@@ -5,7 +5,7 @@ import inspect
 import math
 import threading
 import time
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -21,6 +21,7 @@ from src.artifacts.mcp_fetch import (
     resolved_args_digest,
     run_fetches,
 )
+from src.artifacts import run_dispatch
 from src.artifacts.run_dispatch import SharedDispatch
 
 RUN_DATE = date(2026, 3, 1)
@@ -1316,7 +1317,9 @@ def _signed_in(source, user_id):
     return f"cred-{source['id']}-{user_id}"
 
 
-def _client(release: threading.Event | None = None, fail_first: bool = False, error_first: bool = False):
+def _client(
+    release: threading.Event | None = None, fail_first: bool = False, first_answer: ToolCallResult | None = None
+):
     calls: list[tuple] = []
     lock = threading.Lock()
 
@@ -1328,8 +1331,8 @@ def _client(release: threading.Event | None = None, fail_first: bool = False, er
             await asyncio.to_thread(release.wait, 5)
         if fail_first and first:
             raise ConnectionError("upstream reset")
-        if error_first and first:
-            return ToolCallResult(text="busy", data=None, is_error=True)
+        if first_answer is not None and first:
+            return first_answer
         return ToolCallResult(text="{}", data={"items": [{"id": 1}], "args": arguments}, is_error=False)
 
     return forward, calls
@@ -1348,10 +1351,12 @@ def test_an_identical_call_of_one_run_reaches_the_upstream_once():
     async def scenario():
         return [await _send(dispatch, forward, args) for args in ({"page": 1}, {"page": 1}, {"page": 2})]
 
-    first, again, other = asyncio.run(scenario())
+    with run_dispatch.reused() as reused:
+        first, again, other = asyncio.run(scenario())
     assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}]
     assert again.data == first.data and again.data is not first.data
     assert other.data["args"] == {"page": 2}
+    assert len(reused) == 1 and reused[0] <= datetime.now(UTC)
 
 
 def test_another_reader_or_another_run_never_shares_a_call():
@@ -1464,8 +1469,16 @@ def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves(
     assert [o for o in outcomes if isinstance(o, dict)] == [{"items": [{"id": 1}], "args": {"page": 1}}] * 3
 
 
-def test_an_error_answer_is_not_shared():
-    forward, calls = _client(error_first=True)
+@pytest.mark.parametrize(
+    "refused",
+    [
+        ToolCallResult(text="busy", data=None, is_error=True),
+        ToolCallResult(text="", data=None, is_error=False, too_large=True),
+    ],
+    ids=["error", "too_large"],
+)
+def test_an_error_or_oversized_answer_is_not_shared(refused):
+    forward, calls = _client(first_answer=refused)
     dispatch = SharedDispatch(_signed_in)
 
     async def scenario():
@@ -1473,4 +1486,36 @@ def test_an_error_answer_is_not_shared():
 
     failed, retried, shared = asyncio.run(scenario())
     assert len(calls) == 2
-    assert failed.is_error and not retried.is_error and shared.data == retried.data
+    assert failed is refused and not retried.is_error and shared.data == retried.data
+
+
+def test_cursor_pages_bypass_the_shared_dispatch_and_numbered_pages_do_not():
+    paused: list[bool] = []
+
+    def answer(more):
+        def reply(_arguments):
+            paused.append(run_dispatch._PAUSED.get())
+            return _ok({"items": [{"id": len(paused)}], "next": f"c{len(paused)}" if more else None, "more": more})
+
+        return reply
+
+    _run([_cursor_fetch()], Upstream(answer(True), answer(False)))
+    numbered = _fetch(
+        arguments={"q": "x", "perPage": 5}, paging={"page_arg": "page", "start": 1, "per_page_arg": "perPage"}
+    )
+    _run([numbered], Upstream(answer(False)))
+    assert paused == [True, True, False]
+
+
+def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
+    forward, calls = _client()
+    dispatch = SharedDispatch(_signed_in, max_bytes=3)
+
+    async def scenario():
+        for args in ({"page": 1}, {"page": 1}, {"page": 2}, {"page": 2}):
+            await _send(dispatch, forward, args)
+        with run_dispatch.unshared():
+            await _send(dispatch, forward, {"page": 1})
+
+    asyncio.run(scenario())
+    assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}, {"page": 2}, {"page": 1}]
