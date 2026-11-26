@@ -361,6 +361,26 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as own:
             return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in own.execute(stmt)]
 
+    def revision_proposals(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[str]]:
+        wanted = list(dict.fromkeys(item_ids))
+        found: dict[str, list[str]] = {item_id: [] for item_id in wanted}
+        if not wanted:
+            return found
+        revisions = self._revisions
+        stmt = (
+            sa.select(revisions.c.item_id, revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                revisions.c.proposal_id.is_not(None),
+                reader.revision_clause(revisions),
+            )
+            .order_by(revisions.c.item_id, revisions.c.revision)
+        )
+        with self._engine.connect() as conn:
+            for item_id, proposal_id in conn.execute(stmt):
+                found[item_id].append(proposal_id)
+        return found
+
     def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection, reader: MemoryReader) -> list[str]:
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:

@@ -134,6 +134,8 @@ WRITES = {
     "lock_holders",
     "hold_direct_cap",
     "lock_signal",
+    "lock_live_evidence",
+    "withdraw_unconsumed",
     "claim_note",
 }
 

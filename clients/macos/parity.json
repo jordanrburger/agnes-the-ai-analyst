@@ -1527,8 +1527,7 @@
           "knowledge.memory"
         ],
         "rail": [
-          "nav-knowledge",
-          "/knowledge"
+          "nav-knowledge"
         ],
         "switches": [
           "knowledge"

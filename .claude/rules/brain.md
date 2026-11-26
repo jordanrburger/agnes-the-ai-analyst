@@ -114,6 +114,10 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check
    only: no proposal, check or approval. Do not add fact checking there.
+   Comments on Brain pages are a capture path too: `src/brain_pages/comments.py`
+   records an `item_report` for a comment on a statement, a page signal for one
+   elsewhere on a topic page; they never get owner or auto trust. Outcomes are
+   posted back to the thread by `settle.py` (job `brain-pages-settle`).
 4. **Propose.** `improvement_agent.py`, hourly.
 5. **Check.** `check_runner.py` every 10 minutes; `recheck_runner.py` hourly.
 6. **Approve.** `policy_decision` in `policy.py`, `review.py`. The instance's
@@ -128,6 +132,9 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    Search: `knowledge_search`, `glossary_search`, `get_semantic_context`,
    `decisions_list`. External MCP clients get no pushed memory, only the
    tools.
+   With `brain_pages`, `src/brain_pages/` also publishes the items as pages
+   (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
+   than a session would receive); `knowledge_search` hits carry `page_url`.
 
 Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop;

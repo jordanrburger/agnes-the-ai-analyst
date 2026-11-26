@@ -21,6 +21,7 @@ from src.corporate_memory.conflict_owner import (
     is_conflict,
     is_owner_update,
     on_owner_path,
+    owner_words,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
@@ -74,7 +75,7 @@ from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candi
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
 from src.corporate_memory.team_pick import pick_team
-from src.corporate_memory.evidence_attach import attach_evidence
+from src.corporate_memory.evidence_attach import add_evidence_in, announce_gave_way
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
     GAP_KNOWLEDGE,
@@ -100,15 +101,17 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.improvement_proposals_pg import (
+    DIRECT_SIGNAL_KEY,
     EVIDENCE_KIND_PROMOTION,
     PROMOTION_WITHDRAWN,
+    SIGNAL_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
     normalise_statement,
 )
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_EXPLICIT_CAPTURE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.service_accounts import HUMAN_KIND
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
@@ -156,6 +159,7 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
         "agent_id": signal.get("agent_id"),
+        DIRECT_SIGNAL_KEY: signal.get(DIRECT_SIGNAL_KEY),
     }
 
 
@@ -327,30 +331,33 @@ class _Run:
             return [DEFINITIONS_UNREADABLE]
         return self._defined_terms_of(signal)
 
-    def _bring_definition_hold(self, proposal_id: str, signal: dict) -> None:
-        hold = self._definition_hold(signal)
+    def _bring_definition_hold(
+        self, proposal_id: str, signal: dict, hold: list[str], *, conn: Any
+    ) -> Callable[[], None] | None:
         if not hold:
-            return
-        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+            return None
+        proposal = self.proposals.lock(proposal_id, conn=conn) or {}
         payload = proposal.get("payload") or {}
         held = payload.get(DEFINED_TERMS_KEY) or []
         combined = sorted({*held, *hold})
         if combined != held:
-            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined, conn=conn)
             named = ", ".join(hold)
             reason = f"{payload.get('reason') or ''} Touches agreed definitions ({named}), so a person decides."
-            self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
+            self.proposals.set_payload_value(proposal_id, "reason", reason.strip(), conn=conn)
             if proposal.get("action") == "create":
                 domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
-                self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
+                self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids, conn=conn)
         offered = payload.get(OWNER_OFFERED_KEY) or []
         offerable = not self.definitions_unreadable and proposal.get("action") in AUTO_ACTIONS
-        if offerable and set(hold) - set(offered):
-            joined = fallback_decision(signal, "")
-            title = str(payload.get("title") or joined.title)
-            statement = str(payload.get("statement") or joined.statement)
-            terms = sorted({*offered, *hold})
-            self._offer_to_metric_owner(replace(joined, title=title, statement=statement), signal, proposal_id, terms)
+        if not offerable or not set(hold) - set(offered):
+            return None
+        joined = fallback_decision(signal, "")
+        title = str(payload.get("title") or joined.title)
+        statement = str(payload.get("statement") or joined.statement)
+        terms = sorted({*offered, *hold})
+        decision = replace(joined, title=title, statement=statement)
+        return lambda: self._offer_to_metric_owner(decision, signal, proposal_id, terms)
 
     def _note_author_outside_groups(self, proposal_id: str) -> None:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
@@ -394,15 +401,22 @@ class _Run:
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         author = self._author_scope(signal)
-        if author.held_reason and not author.team_hint:
-            self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
-        self._bring_definition_hold(proposal_id, signal)
+        hold = self._definition_hold(signal)
+        evidence = [_evidence(signal)]
         try:
-            attach_evidence(proposal_id, [_evidence(signal)])
+            with memory_items_repo().transaction() as conn:
+                self.proposals.lock_live_evidence(evidence, conn=conn)
+                if author.held_reason and not author.team_hint:
+                    self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True, conn=conn)
+                offer = self._bring_definition_hold(proposal_id, signal, hold, conn=conn)
+                _added, gave_way = add_evidence_in(proposal_id, evidence, conn=conn)
         except ValueError as exc:
             if str(exc) != PROPOSAL_NOT_OPEN:
                 raise
             return False
+        announce_gave_way(proposal_id, gave_way)
+        if offer is not None:
+            offer()
         if author.outside_listed:
             self._note_author_outside_groups(proposal_id)
         self._hold_outside_team(proposal_id, signal)
@@ -598,7 +612,7 @@ class _Run:
             self.stats["held_findings"] += 1
 
     def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
-        if signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+        if not owner_words(signal.get("origin"), signal.get("source")):
             return decision
         statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
         author = authored_by(signal, statement)
@@ -625,7 +639,7 @@ class _Run:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if not on_owner_path(proposal):
             return False
-        if is_owner_update(proposal) and signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+        if is_owner_update(proposal) and not owner_words(signal.get("origin"), signal.get("source")):
             return False
         author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
         if author is None or author["user_id"] == statement_author(proposal):
@@ -954,9 +968,9 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     return
                 try:
-                    proposal_id = self.handle(signal, set())
+                    proposal_id = self.handle({**signal, DIRECT_SIGNAL_KEY: signal["id"]}, set())
                 except ValueError as exc:
-                    if str(exc) != PROMOTION_WITHDRAWN:
+                    if str(exc) not in (PROMOTION_WITHDRAWN, SIGNAL_WITHDRAWN):
                         logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
                         failed.append(signal)
                         continue

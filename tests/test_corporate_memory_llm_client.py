@@ -1,6 +1,7 @@
 import pytest
 
 from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMRateLimitError, LLMTimeoutError
+from src.corporate_memory import llm_client
 from src.corporate_memory.llm_client import DefaultModelExtractor, build_memory_extractor
 from src.session_analysis.llm_model import extractor_model
 
@@ -32,6 +33,45 @@ def test_an_openai_compatible_provider_keeps_the_session_analysis_model(monkeypa
         session_analysis={"model": "local-small"},
     )
     assert extractor_model(build_memory_extractor()) == "local-small"
+
+
+def test_brain_pages_model_defaults_to_standard_tier(monkeypatch):
+    _config(monkeypatch, ai=ANTHROPIC)
+    monkeypatch.setattr(llm_client, "configured_brain_pages_model", lambda: "")
+    assert extractor_model(llm_client.build_brain_pages_extractor()) == "claude-sonnet-5-5"
+
+
+def test_brain_pages_model_setting_read_on_every_call(monkeypatch):
+    config = {"model": "claude-opus-5-5"}
+
+    def get_value(*keys, default=None):
+        if keys == ("corporate_memory_v2", "brain_pages_model"):
+            return config["model"]
+        if keys == ("ai",):
+            return ANTHROPIC
+        return default
+
+    monkeypatch.setattr("app.instance_config.get_value", get_value)
+    assert extractor_model(llm_client.build_brain_pages_extractor()) == "claude-opus-5-5"
+    config["model"] = "claude-haiku-5-5"
+    assert extractor_model(llm_client.build_brain_pages_extractor()) == "claude-haiku-5-5"
+
+
+def test_brain_extractors_on_an_openai_compatible_provider_use_the_session_analysis_model(monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gateway.example.com")
+    _config(
+        monkeypatch,
+        ai={"provider": "openai_compat", "api_key": "k", "base_url": "https://gateway.example.com/v1", "model": "m"},
+        session_analysis={"model": "local-small"},
+    )
+    monkeypatch.setattr(llm_client, "configured_brain_pages_model", lambda: "")
+    assert extractor_model(llm_client.build_brain_pages_extractor()) == "local-small"
+    assert extractor_model(llm_client.build_brain_audit_extractor()) == "local-small"
+
+
+def test_audit_extractor_uses_heavy_tier(monkeypatch):
+    _config(monkeypatch, ai=ANTHROPIC)
+    assert extractor_model(llm_client.build_brain_audit_extractor()) == "claude-opus-5-5"
 
 
 class _Fake:

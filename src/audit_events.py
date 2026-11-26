@@ -3294,6 +3294,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
     ),
+    "memory.evidence_opened": AuditEvent(
+        "memory.evidence_opened",
+        "read",
+        "A person opened the source card behind a sentence of a Brain Page, or the conversation it links to, or was refused it.",
+    ),
     "memory.user_summary_read": AuditEvent(
         "memory.user_summary_read", "read", "An admin read the counts of one person's personal memory."
     ),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 
@@ -195,6 +196,7 @@ class ArtifactRecentOpensPgRepository:
         include_everyone: bool,
         principal_ids: list[str],
         principal_agent_id: str | None,
+        brain_ids: Collection[str] = (),
     ) -> list[dict[str, Any]]:
         from src.repositories.artifacts_pg import _HEAD_VERSION_JOIN, _VERIFIABLE_NUMBERS_SQL, ArtifactsPgRepository
 
@@ -212,6 +214,8 @@ class ArtifactRecentOpensPgRepository:
             watching=False,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            brain_ids=brain_ids,
+            with_brain=True,
         )
         params.update({"uid": user_id, "days": days, "limit": limit})
         where = "r.user_id = :uid AND r.last_opened_at > now() - make_interval(days => CAST(:days AS INTEGER))"

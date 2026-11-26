@@ -1,3 +1,5 @@
+import { Button } from '@keboola/design'
+import { CircleSmallIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { ArtifactFrame } from './ArtifactFrame'
 
@@ -58,5 +60,21 @@ export const NoAccess: Story = {
   args: {
     accessHref: '/artifacts-access?share=q3',
     load: () => Promise.resolve(`data:text/html;charset=utf-8,${encodeURIComponent(noAccessDoc)}`),
+  },
+}
+
+export const WithOverlay: Story = {
+  args: {
+    overlay: [92, 124].map((top) => (
+      <div
+        key={top}
+        className="tw:pointer-events-auto tw:absolute"
+        style={{ top, left: 'calc(100% - 40px)' }}
+      >
+        <Button variant="invisible" size="icon-xs" aria-label="Source of this sentence">
+          <CircleSmallIcon aria-hidden fill="currentColor" className="tw:text-muted-foreground" />
+        </Button>
+      </div>
+    )),
   },
 }

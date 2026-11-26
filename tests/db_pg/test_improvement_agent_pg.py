@@ -1212,6 +1212,101 @@ def _guard_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_defined_term_guard" or real(name))
 
 
+def _revenue_definition(monkeypatch) -> None:
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
+
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
+    _guard_on(monkeypatch)
+    metric_repo().create(
+        id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
+    )
+
+
+def _attach_connection_peak(monkeypatch, extractor) -> int:
+    import sqlalchemy as sa
+
+    from src.corporate_memory import improvement_agent
+    from src.db_pg import get_engine
+
+    pool = get_engine().pool
+    window: dict[str, int] = {}
+    attach = improvement_agent._Run._attach
+
+    def measured(self, proposal_id, signal):
+        window.update(base=pool.checkedout(), peak=pool.checkedout(), open=1)
+        try:
+            return attach(self, proposal_id, signal)
+        finally:
+            window["open"] = 0
+
+    def checkout(*_args):
+        if window.get("open"):
+            window["peak"] = max(window["peak"], pool.checkedout())
+
+    monkeypatch.setattr(improvement_agent._Run, "_attach", measured)
+    sa.event.listen(pool, "checkout", checkout)
+    try:
+        _run(extractor)
+    finally:
+        sa.event.remove(pool, "checkout", checkout)
+    assert "base" in window
+    return window["peak"] - window["base"]
+
+
+def test_attaching_with_a_definition_hold_takes_one_connection(store, monkeypatch):
+    signals, proposals, _ = store
+    statement = "Revenue excludes refunds."
+    _capture(signals, "c1", [_signal(0, statement=statement)])
+    _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
+    _revenue_definition(monkeypatch)
+    _capture(signals, "c2", [{**_signal(0, statement=statement, user="u2"), "entities": ["Revenue"]}])
+    assert _attach_connection_peak(monkeypatch, Scripted()) <= 1
+    assert _lessons(proposals)[statement]["payload"]["defined_terms"] == ["Revenue"]
+
+
+def test_attaching_that_supersedes_kept_evidence_takes_one_connection_and_audits_after(store, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import audit_repo
+
+    signals, proposals, _ = store
+    statement = "Revenue excludes refunds."
+    _revenue_definition(monkeypatch)
+    earlier = {
+        "evidence_kind": "signal",
+        "source": "chat",
+        "thread_id": "c1",
+        "user_id": "u1",
+        "signal_kind": "user_taught",
+        "statement": "Revenue leaves refunds out.",
+        "evidence_quote": "revenue leaves refunds out",
+        "conversation_end": T0 - timedelta(hours=1),
+    }
+    payload = {**_create(statement), "domain_ids": ["md_all", "md_finance"], "scope": "all", "entities": []}
+    other = {**earlier, "thread_id": "c0", "user_id": "u0", "statement": statement, "evidence_quote": "excludes"}
+    proposal = proposals.create(action="create", subject="revenue", payload=payload, evidence=[other, earlier])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE improvement_proposal_evidence SET kept_reason = 'quote_in_conversation'"
+                " WHERE proposal_id = :p AND thread_id = 'c1'"
+            ),
+            {"p": proposal["id"]},
+        )
+    _capture(signals, "c1", [{**_signal(0, statement=statement), "entities": ["Revenue"]}])
+    assert _attach_connection_peak(monkeypatch, Scripted()) <= 1
+    stored = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    live = sorted((e["thread_id"], e["statement"], e["kept_reason"]) for e in stored["evidence"] if not e["withdrawn_at"])
+    assert live == [("c0", statement, None), ("c1", statement, None)]
+    assert stored["payload"]["defined_terms"] == ["Revenue"]
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert [row["resource"] for row in rows] == [f"improvement_proposal:{proposal['id']}"]
+
+
 def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_joins(store, monkeypatch):
     from src.corporate_memory.policy import already_known, policy_decision
     from src.grant_scopes import EVERYONE
