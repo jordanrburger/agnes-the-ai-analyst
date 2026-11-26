@@ -56,7 +56,10 @@ import time
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
-_WAIT_TIMEOUT_S = 120.0      # how long to wait for the agnes process to exit
+_WAIT_TIMEOUT_S = 1800.0
+_STILL_RUNNING = "the agnes command that staged it was still running"
+_UNCHECKED = "could not check whether the agnes command that staged it had exited"
+_VERIFY_TIMED_OUT = "verify spawn failed: TimeoutExpired"
 _MOVE_BUDGET_S = 300.0
 _STOP_WAIT_MS = 5000
 _INSTALL_BACKOFF_S = 2.0
@@ -90,29 +93,6 @@ def _log(config_dir: str, msg: str) -> None:
             fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {msg}\n")
     except OSError:
         pass
-
-
-def _pid_alive(pid: int) -> bool:
-    """True if ``pid`` is still running (Windows ``tasklist``)."""
-    try:
-        out = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-            capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return str(pid) in (out.stdout or "")
-
-
-def _wait_for_exit(pid: int, *, timeout_s: float = _WAIT_TIMEOUT_S,
-                   interval_s: float = 1.0) -> None:
-    """Block until ``pid`` exits or the timeout elapses (best-effort — we
-    proceed either way; the retry loop absorbs a still-held lock)."""
-    end = time.monotonic() + timeout_s
-    while time.monotonic() < end:
-        if not _pid_alive(pid):
-            return
-        time.sleep(interval_s)
 
 
 def _venv_dir() -> str | None:
@@ -175,6 +155,9 @@ _SYNCHRONIZE = 0x00100000
 _TH32CS_SNAPPROCESS = 0x2
 _PROCESS_COMMAND_LINE_INFORMATION = 60
 _LAUNCHER_NAMES = ("agnes", "agnes.exe", "agnes.cmd")
+_VENV_LAUNCHER_NAMES = ("python.exe", "pythonw.exe")
+_ERROR_INVALID_PARAMETER = 87
+_WAIT_OBJECT_0 = 0
 
 
 @functools.cache
@@ -194,6 +177,7 @@ def _win_api() -> tuple[Any, Any]:
         ("QueryFullProcessImageNameW", (handle, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)),
          wintypes.BOOL),
         ("WaitForSingleObject", (handle, wintypes.DWORD), wintypes.DWORD),
+        ("GetCurrentProcess", (), handle),
         ("TerminateProcess", (handle, wintypes.UINT), wintypes.BOOL),
         ("CreateToolhelp32Snapshot", (wintypes.DWORD, wintypes.DWORD), handle),
         ("Process32FirstW", (handle, ctypes.c_void_p), wintypes.BOOL),
@@ -311,6 +295,86 @@ def _open_same(k32: Any, proc: _Proc, access: int) -> Any:
     return h
 
 
+def _last_error() -> int:
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    return ctypes.get_last_error()
+
+
+def _is_launcher(proc: _Proc) -> bool:
+    exe = proc.exe or ""
+    name = ntpath.basename(exe).lower()
+    if name in _LAUNCHER_NAMES:
+        return True
+    venv = ntpath.dirname(ntpath.dirname(exe))
+    return name in _VENV_LAUNCHER_NAMES and bool(venv) and os.path.isfile(os.path.join(venv, "pyvenv.cfg"))
+
+
+def _staging_chain(pid: int, started: int | None) -> list[_Proc]:
+    table = _process_table(ancestors_of=pid)
+    root = table.get(pid) or _Proc(pid, 0, None, None, None)
+    if started is not None:
+        if root.created is not None and root.created != started:
+            return []
+        root = root._replace(created=started)
+    chain = [root]
+    seen = {pid}
+    while (up := table.get(chain[-1].ppid)) is not None and up.pid not in seen:
+        if not (_started_after(chain[-1], up) and _is_launcher(up)):
+            break
+        seen.add(up.pid)
+        chain.append(up)
+    return chain
+
+
+def _open_staging(k32: Any, proc: _Proc) -> tuple[bool, Any]:
+    h = k32.OpenProcess(_SYNCHRONIZE | _PROCESS_QUERY_LIMITED_INFORMATION, False, proc.pid)
+    if not h:
+        return _last_error() == _ERROR_INVALID_PARAMETER, None
+    created = _created_at(k32, h)
+    if created is not None and proc.created is not None and created != proc.created:
+        k32.CloseHandle(h)
+        return True, None
+    return False, h
+
+
+def own_start_time() -> int | None:
+    try:
+        k32, _ = _win_api()
+        return _created_at(k32, k32.GetCurrentProcess())
+    except (OSError, AttributeError):
+        return None
+
+
+def _wait_for_exit(pid: int, timeout_s: float, started: int | None = None) -> str:
+    return _wait_for_chain(_staging_chain(pid, started), timeout_s)
+
+
+def _wait_for_chain(chain: list[_Proc], timeout_s: float, interval_s: float = 1.0) -> str:
+    try:
+        k32, _ = _win_api()
+    except (OSError, AttributeError):
+        return _UNCHECKED
+    end = time.monotonic() + timeout_s
+    for proc in chain:
+        while True:
+            gone, h = _open_staging(k32, proc)
+            if h:
+                try:
+                    left_ms = int(max(0.0, end - time.monotonic()) * 1000)
+                    gone = k32.WaitForSingleObject(h, left_ms) == _WAIT_OBJECT_0
+                finally:
+                    k32.CloseHandle(h)
+            if gone:
+                break
+            if time.monotonic() >= end:
+                return _STILL_RUNNING if h else _UNCHECKED
+            time.sleep(interval_s)
+    return ""
+
+
 def _exit_watch(proc: _Proc) -> Callable[[], bool] | None:
     try:
         k32, _ = _win_api()
@@ -319,7 +383,7 @@ def _exit_watch(proc: _Proc) -> Callable[[], bool] | None:
         return None
     if h is None:
         return None
-    return lambda: k32.WaitForSingleObject(h, 0) == 0
+    return lambda: k32.WaitForSingleObject(h, 0) == _WAIT_OBJECT_0
 
 
 def _terminate(proc: _Proc) -> bool:
@@ -332,7 +396,7 @@ def _terminate(proc: _Proc) -> bool:
         return proc.created is not None and still is None
     try:
         k32.TerminateProcess(h, 1)
-        return k32.WaitForSingleObject(h, _STOP_WAIT_MS) == 0
+        return k32.WaitForSingleObject(h, _STOP_WAIT_MS) == _WAIT_OBJECT_0
     finally:
         k32.CloseHandle(h)
 
@@ -463,6 +527,29 @@ def _restore(venv: str, aside: str) -> bool:
     except OSError:
         return False
     return True
+
+
+def _venv_version(venv: str) -> str | None:
+    prefix, suffix = _TOOL_PKG.replace("-", "_") + "-", ".dist-info"
+    try:
+        names = os.listdir(os.path.join(venv, "Lib", "site-packages"))
+    except OSError:
+        return None
+    return next((n[len(prefix):-len(suffix)] for n in names if n.startswith(prefix) and n.endswith(suffix)), None)
+
+
+def _put_back(venv: str, aside: str, config_dir: str, label: str) -> bool:
+    if not _restore(venv, aside):
+        _log(config_dir, f"{label}could not put the previous venv back from {aside}")
+        return False
+    ok, detail = _installed_version_ok(_venv_version(venv))
+    if ok:
+        _log(config_dir, f"{label}restored the previous venv; agnes {detail} runs")
+    elif detail == _VERIFY_TIMED_OUT:
+        _log(config_dir, f"{label}restored the previous venv; agnes did not answer --version in time")
+    else:
+        _log(config_dir, f"{label}put the previous venv back but it does not run: {detail}")
+    return ok or detail == _VERIFY_TIMED_OUT
 
 
 def _reinstall_reason(wheel: str) -> str:
@@ -614,7 +701,7 @@ def _same_version(actual: str, expected: str) -> bool:
     return bool(actual) and _canonical_version(actual) == _canonical_version(expected)
 
 
-def _installed_version_ok(expected_version: str) -> tuple[bool, str]:
+def _installed_version_ok(expected_version: str | None) -> tuple[bool, str]:
     """Run the freshly-installed agnes and confirm it boots and reports the
     expected version. Returns ``(ok, detail)`` — the same shape as
     ``cli.commands.self_upgrade._smoke_test_new_binary``, so a verify failure
@@ -655,11 +742,12 @@ def _installed_version_ok(expected_version: str) -> tuple[bool, str]:
     # (`_smoke_test_new_binary`), minus the `packaging` dep this file forbids.
     tokens = (r.stdout or "").split()
     actual = tokens[-1] if tokens else ""
-    if r.returncode == 0 and _same_version(actual, expected_version):
+    matches = _same_version(actual, expected_version) if expected_version else tokens[:1] == ["agnes"]
+    if r.returncode == 0 and matches:
         return True, actual
     tail = output_tail(r.stderr or "", 120)
     return False, (f"verify reported '{actual}' rc={r.returncode}, "
-                   f"expected {expected_version}" + (f": {tail}" if tail else ""))
+                   f"expected {expected_version or 'agnes <version>'}" + (f": {tail}" if tail else ""))
 
 
 def _sha256(path: str) -> str:
@@ -806,12 +894,11 @@ def _clear_updating(config_dir: str) -> None:
 def run(parent_pid: int, staged_wheel: str, expected_version: str,
         config_dir: str, rollback_wheel: str | None = None,
         install_state_dir: str | None = None, mode: str = "",
-        python: str = "") -> int:
+        python: str = "", parent_started: int | None = None) -> int:
     """Full deferred-update flow. Returns process exit code (0 success)."""
     state_dir = install_state_dir or config_dir
     _log(config_dir, f"deferred update start: pid={parent_pid} wheel={staged_wheel} "
                      f"expect={expected_version} rollback={rollback_wheel or '-'}")
-    _wait_for_exit(parent_pid)
 
     # Ask short agnes commands (the statusline) to step aside for the swap, so
     # they aren't re-locking the venv `uv` is replacing on every render. Cleared
@@ -821,8 +908,14 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
         _log(config_dir, "deferred: another deferred update holds the swap lock; staged wheel kept")
         _write_deferred(config_dir, expected_version)
         return _DEFERRED_RC
-    _set_updating(state_dir)
     try:
+        blocker = _wait_for_exit(parent_pid, _WAIT_TIMEOUT_S, parent_started)
+        if blocker:
+            _log(config_dir, f"deferred after ~{int(_WAIT_TIMEOUT_S)}s: {blocker} (pid {parent_pid}); "
+                             "left the install untouched, staged wheel kept")
+            _write_deferred(config_dir, expected_version, blocker)
+            return _DEFERRED_RC
+        _set_updating(state_dir)
         if mode == "relocate":
             return _relocate(staged_wheel, expected_version, config_dir, state_dir, python)
         return _swap(staged_wheel, expected_version, config_dir, state_dir, rollback_wheel)
@@ -877,13 +970,6 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
                 shutil.rmtree(aside, ignore_errors=True)
             return 0
         _log(config_dir, f"relocate: verify failed: {detail}")
-    if venv and aside:
-        if _restore(venv, aside):
-            _log(config_dir, f"relocate: restored the agnes install at {venv}")
-        else:
-            _log(config_dir, f"relocate: could not restore the agnes install at {venv} from {aside}")
-            if not _looks_like_app_control(detail):
-                detail = _reinstall_reason(staged_wheel)
     if launcher and backup:
         try:
             shutil.copyfile(backup, launcher)
@@ -891,6 +977,9 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
             _log(config_dir, "relocate: kept the previous launcher")
         except OSError as e:
             _log(config_dir, f"relocate: previous launcher left in place ({e})")
+    if venv and aside:
+        if not _put_back(venv, aside, config_dir, "relocate: ") and not _looks_like_app_control(detail):
+            detail = _reinstall_reason(staged_wheel)
     _write_status(config_dir, success=False, reason=detail or f"windows relocation failed rc={rc}")
     return 2 if rc != 0 else 1
 
@@ -926,16 +1015,15 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
         _log(config_dir, f"install failed rc={rc} (see reason above)")
         detail = detail or f"windows deferred install failed rc={rc}"
 
-    if _restore(venv, aside):
-        _log(config_dir, "restored the previous venv")
-    elif (rollback_wheel and os.path.exists(rollback_wheel)
-          and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
-        _log(config_dir, f"rolled back to {rollback_wheel}")
-        shutil.rmtree(aside, ignore_errors=True)
-    else:
-        _log(config_dir, "could not restore the previous install")
-        if not _looks_like_app_control(detail):
-            detail = _reinstall_reason(staged_wheel)
+    if not _put_back(venv, aside, config_dir, ""):
+        if (rollback_wheel and os.path.exists(rollback_wheel)
+                and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
+            _log(config_dir, f"rolled back to {rollback_wheel}")
+            shutil.rmtree(aside, ignore_errors=True)
+        else:
+            _log(config_dir, "could not restore the previous install")
+            if not _looks_like_app_control(detail):
+                detail = _reinstall_reason(staged_wheel)
     _write_status(config_dir, success=False, reason=detail)
     return 2 if rc != 0 else 1
 
@@ -944,7 +1032,8 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) < 4:
         return 64  # usage error
-    parent_pid = int(args[0])
+    pid, _, started = args[0].partition(":")
+    parent_pid = int(pid)
     staged_wheel = args[1]
     expected_version = args[2]
     config_dir = args[3]
@@ -953,7 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = args[6] if len(args) > 6 else ""
     python = args[7] if len(args) > 7 else ""
     return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel, install_state_dir,
-               mode, python)
+               mode, python, int(started) if started else None)
 
 
 if __name__ == "__main__":

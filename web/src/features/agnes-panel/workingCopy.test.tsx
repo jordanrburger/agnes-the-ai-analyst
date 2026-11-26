@@ -9,6 +9,7 @@ import {
   WorkingCopyTools,
   changeLines,
   refetchForTurn,
+  turnFates,
   workingCopyApi,
   type WorkingCopy,
 } from './workingCopy'
@@ -301,6 +302,23 @@ it('marks an earlier private change as past once it was published or discarded',
       past
     />,
   )
-  expect(screen.getByText('Already published or discarded')).toBeTruthy()
+  expect(screen.getByText('Published or discarded')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('remembers which changes went live and which were undone when publishing', () => {
+  const undone = {
+    ...copy,
+    revision: 4,
+    turns: [
+      ...copy.turns,
+      { chat_session_id: 'c1', turn_id: 't2', before_revision: 2, after_revision: 3, clean: true },
+    ],
+    revisions: [{ revision: 4, restored_from: 2, undid: 3 } as WorkingCopy['revisions'][number]],
+  }
+  expect(turnFates(undone, { published: 5 })).toEqual({
+    t1: 'Published in v5',
+    t2: 'Undone · not published',
+  })
+  expect(turnFates(undone, 'discarded')).toEqual({ t1: 'Discarded', t2: 'Undone' })
 })

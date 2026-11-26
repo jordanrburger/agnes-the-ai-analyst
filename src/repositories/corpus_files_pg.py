@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.corpus_files import _in_flight_counts
 from src.source_anchors import not_anchor_sql
 
 if TYPE_CHECKING:
@@ -505,6 +506,21 @@ class CorpusFilesPgRepository:
         for corpus_id, status, n in rows:
             out.setdefault(corpus_id, {})[status or "pending"] = int(n)
         return out
+
+    def in_flight_counts_for_corpora(self, corpus_ids: list[str]) -> dict[str, int]:
+        if not corpus_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT corpus_id, processing_status, processing_detail, COUNT(*) AS n FROM corpus_files "
+                    "WHERE corpus_id = ANY(:ids) "
+                    "AND (processing_status IS NULL OR processing_status IN ('pending', 'processing')) "
+                    "GROUP BY corpus_id, processing_status, processing_detail"
+                ),
+                {"ids": list(corpus_ids)},
+            ).all()
+        return _in_flight_counts(rows)
 
     def top_folder_status_counts(self, corpus_id: str) -> dict[str, dict[str, int]]:
         """Mirrors the DuckDB sibling — see its docstring."""

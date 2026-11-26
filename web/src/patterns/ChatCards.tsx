@@ -3,9 +3,17 @@ import { AgentAvatar, type AgentAvatarState } from './AgentAvatar'
 import { AppLink } from './AppLink'
 import './ChatCards.css'
 
-export function ChatCard({ label, children }: { label: string; children: ReactNode }) {
+export function ChatCard({
+  label,
+  settled = false,
+  children,
+}: {
+  label: string
+  settled?: boolean
+  children: ReactNode
+}) {
   return (
-    <section className="chat-card" aria-label={label}>
+    <section className="chat-card" aria-label={label} data-settled={settled || undefined}>
       {children}
     </section>
   )

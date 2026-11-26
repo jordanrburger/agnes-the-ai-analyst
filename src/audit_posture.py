@@ -581,6 +581,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-settings-changes/{change_id}/undo-in-chat": "agent.settings_change.undo",
     "POST /api/v1/agent-settings-changes/{change_id}/confirm": "agent.settings_change.confirm",
     "POST /api/v1/agent-settings-changes/{change_id}/decline": "agent.settings_change.decline",
+    "POST /api/v1/agent-settings-changes/{change_id}/withdraw": "agent.settings_change.withdraw",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -1627,6 +1628,7 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/data/token": "exempt:noise",
     "POST /_pub/p/{share_id}/engagement": "exempt:noise",
     "POST /_pub/p/{share_id}/presence/ticket": "exempt:noise",
+    "POST /_pub/p/{share_id}/similar": "artifact.read",
     "POST /_pub/p/{share_id}/presence/visibility": "user.artifact_live_cursors.update",
     "POST /_pub/p/{share_id}/presence/choice": "user.artifact_live_cursors.update",
     # Signing out of the reader host ends a session the handoff started, so
@@ -3967,6 +3969,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_creation_undo": "agent.delete",
     "agent_settings_update": "agent.settings_change.apply",
     "agent_settings_undo": "agent.settings_change.undo",
+    "agent_settings_withdraw": "agent.settings_change.withdraw",
     "agent_responsibilities_propose": "agent.settings_change.apply",
     "capability_propose": "agent.settings_change.apply",
     "agent_settings_get": "exempt:self",
@@ -3996,6 +3999,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_query_cost": "data_app.query_cost_read",
     "data_app_views_list": "exempt:ui_support",
     "data_app_agent_info": "exempt:ui_support",
+    "data_app_agent_access_set": "data_app.agent_access_set",
+    "data_app_agent_access_sync": "data_app.agent_access_synced",
     "data_app_view_read": "data_app.agent_view_read",
     "data_app_action_call": "data_app.agent_action_call",
     "data_app_ui_command": "data_app.agent_ui_command",

@@ -69,6 +69,7 @@ _FTS_CONFIG = "simple"
 # in ``src.ingest.retrieval``, which imports THIS module, and a hand-copied
 # second list is the kind of duplication that drifts silently.
 _MAX_FTS_TERMS = 8
+_ANY_TERM_POOL = 64
 
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,23 @@ def _without_stop_words(terms: list[str]) -> list[str]:
     return [t for t in terms if t not in _QUERY_STOP_TOKENS]
 
 
-def _fts_terms(query: str) -> list[str]:
+def _any_term_cap() -> int:
+    from app.instance_config import get_value
+
+    try:
+        return max(1, int(get_value("collections", "search_any_term_max_terms", default=_MAX_FTS_TERMS)))
+    except (TypeError, ValueError):
+        return _MAX_FTS_TERMS
+
+
+def _longest_terms(terms: list[str], cap: int) -> list[str]:
+    if len(terms) <= cap:
+        return terms
+    kept = sorted(sorted(range(len(terms)), key=lambda i: -len(terms[i]))[:cap])
+    return [terms[i] for i in kept]
+
+
+def _fts_terms(query: str, limit: int = _MAX_FTS_TERMS) -> list[str]:
     """Distinct word tokens of ``query``, order-preserving, bounded."""
     seen: set[str] = set()
     out: list[str] = []
@@ -92,7 +109,7 @@ def _fts_terms(query: str) -> list[str]:
         if tok not in seen:
             seen.add(tok)
             out.append(tok)
-        if len(out) >= _MAX_FTS_TERMS:
+        if len(out) >= limit:
             break
     return out
 
@@ -666,7 +683,8 @@ class CorpusChunksPgRepository:
             if len(out) >= limit:
                 return out
 
-            terms = _fts_terms(query)
+            cap = _any_term_cap()
+            terms = _fts_terms(query, _ANY_TERM_POOL if cap < _MAX_FTS_TERMS else _MAX_FTS_TERMS)
             if len(terms) < 2:
                 # A single-term query's AND pass IS its any-term pass —
                 # re-running it would return the identical rows.
@@ -674,6 +692,7 @@ class CorpusChunksPgRepository:
             terms = _without_stop_words(terms)
             if not terms:
                 return out
+            terms = _longest_terms(terms, cap)
             top_up = self._any_term_candidates_within_budget(
                 conn,
                 scope,
