@@ -72,6 +72,7 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
 
     monkeypatch.setattr(embedding_backfill, "datetime", _Fixed)
     monkeypatch.setattr("src.ingest.embeddings.encode_threads", lambda: 1)
+    monkeypatch.setattr("src.ingest.embeddings._container_busy", lambda: True)
     monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
     monkeypatch.setattr(embedding_backfill, "embeds_on_cpu", lambda: on_cpu)
     monkeypatch.setattr(embedding_backfill, "embed_texts", _embed)
