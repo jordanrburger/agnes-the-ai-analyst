@@ -1868,10 +1868,14 @@ class TestReap:
         repo.set_state(stopped, "error", "container stopped while state=running")
         refused = repo.create(slug="refused1", name="Refused1", owner_user_id="owner1", sleep_mode="pause")
         repo.record_deploy(refused, "")
-        repo.set_state(refused, "error", "docker_error: Container is not paused")
+        unpause_refused = 'docker_error: 500 Server Error for .../unpause: ("Container c1 is not paused")'
+        repo.set_state(refused, "error", unpause_refused)
         recreated = repo.create(slug="recreated1", name="Recreated1", owner_user_id="owner1")
         repo.record_deploy(recreated, "abc")
-        repo.set_state(recreated, "error", "docker_error: Container is not paused")
+        repo.set_state(recreated, "error", unpause_refused)
+        failed = repo.create(slug="failed1", name="Failed1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(failed, "")
+        repo.set_state(failed, "error", "docker_error: 500 Server Error for .../networks/create: pool exhausted")
         broken = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
         repo.record_deploy(broken, "abc")
         repo.set_state(broken, "error", "deploy failed")
@@ -1884,7 +1888,8 @@ class TestReap:
         for slug in woken:
             row = repo.get_by_slug(slug)
             assert (row["state"], row["state_detail"]) == ("sleeping", detail)
-        for slug in {"crash1", "paused1", "refused1", "stopped1", "recreated1", "broke1", "never1"} - set(woken):
+        kept = {"crash1", "paused1", "refused1", "stopped1", "recreated1", "failed1", "broke1", "never1"} - set(woken)
+        for slug in kept:
             assert repo.get_by_slug(slug)["state"] == "error"
 
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(

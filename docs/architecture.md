@@ -1399,8 +1399,8 @@ app-repo contract as Keboola's existing Data Apps product. Full design:
   redeploys instead. A container a host or daemon restart shut down is
   `stopped` with `stopped_cleanly` (Docker `exited`, exit code 0 or 143, no
   OOM kill) and is treated like `absent`, including a row left in `error` with detail
-  `container stopped…` or, for a pause-mode app, a Docker refusal (`docker_error:`)
-  from `pause` or `unpause`. Any other `stopped` container (a crash loop, an OOM
+  `container stopped…` or, for a pause-mode app, Docker's `pause` (`is not
+  running`) or `unpause` (`is not paused`) refusal. Any other `stopped` container (a crash loop, an OOM
   kill, or a runner that does not report `stopped_cleanly`) still becomes
   `error` after two sweeps and needs a redeploy.
 

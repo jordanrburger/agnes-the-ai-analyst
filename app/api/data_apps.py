@@ -5110,13 +5110,18 @@ async def purge_trashed_data_apps(
 
 
 _PAUSE_REFUSAL_PREFIXES = ("docker_error:", "reap-idle stop failed: docker_error:")
+_PAUSE_REFUSALS = (("/unpause: ", "is not paused"), ("/pause: ", "is not running"))
+
+
+def _pause_refused(detail: str) -> bool:
+    return detail.startswith(_PAUSE_REFUSAL_PREFIXES) and any(
+        call in detail and refusal in detail for call, refusal in _PAUSE_REFUSALS
+    )
 
 
 def _down_error(row: dict) -> bool:
     detail = row.get("state_detail") or ""
-    return detail in _DOWN_ERROR_DETAILS or (
-        row.get("sleep_mode") == "pause" and detail.startswith(_PAUSE_REFUSAL_PREFIXES)
-    )
+    return detail in _DOWN_ERROR_DETAILS or (row.get("sleep_mode") == "pause" and _pause_refused(detail))
 
 
 def _down_detail(status: dict) -> str:
