@@ -807,6 +807,9 @@ def _enforce_non_admin_sql_rbac(
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
+                not_ready = _collection_table_not_ready(user, None, table)
+                if not_ready is not None:
+                    raise HTTPException(status_code=400, detail=not_ready)
                 raise deny_table(user, table, surface="query")
 
     _extra_deny("view_names", sql_lower, view_names)
@@ -3223,7 +3226,9 @@ def run_catalog_query(
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
         msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
-        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed)
+        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed) or (
+            _table_swap_message(user, conn, msg)
+        )
         msg = _query_error_for_caller(msg, allowed)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
@@ -3506,6 +3511,46 @@ def _table_not_ready_message(row: dict) -> str:
     return (
         f"Table {row.get('id')!r} is registered but not ready to query yet: its data has not reached the query views. "
         "Try again shortly; if this persists, an admin can check its sync."
+    )
+
+
+_MISSING_EXTRACT_FILE_RE = re.compile(r'IO Error: [^"]*"[^"]*?([^"/\\]+)\.parquet"')
+_COLLECTION_TABLE_RE = re.compile(r"collection_(col_[0-9a-f]+)_")
+_UNFINISHED_FILE_STATUSES = ("pending", "processing")
+
+
+def _table_swap_message(user, sys_conn, error_msg: str) -> str | None:
+    missing_file = _MISSING_EXTRACT_FILE_RE.search(error_msg)
+    if missing_file:
+        return _table_not_ready_message({"id": missing_file.group(1)})
+    missing = missing_table_name(error_msg)
+    return _collection_table_not_ready(user, sys_conn, missing) if missing else None
+
+
+def _collection_table_not_ready(user, sys_conn, written: str) -> str | None:
+    table = written.rsplit(".", 1)[-1].strip('"').lower()
+    owner = _COLLECTION_TABLE_RE.match(table)
+    if owner is None:
+        return None
+    collection_id = owner.group(1)
+    from app.auth.access import accessible_collection_ids
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    try:
+        reachable = accessible_collection_ids(user, sys_conn)
+        if reachable is not None and collection_id not in reachable:
+            return None
+        if file_corpora_repo().get(collection_id) is None:
+            return None
+        statuses = corpus_files_repo().status_counts_for_corpora([collection_id]).get(collection_id, {})
+    except Exception:
+        logger.warning("collection ingest state lookup failed for %s", collection_id, exc_info=True)
+        return None
+    if not any(statuses.get(status) for status in _UNFINISHED_FILE_STATUSES):
+        return None
+    return (
+        f"Table {table!r} is not ready to query yet: files in its collection are still being processed. "
+        "Try again shortly; if this persists, check the file's status in the collection."
     )
 
 
@@ -4488,6 +4533,7 @@ def _gate_principal(user, sys_conn, allowed):
         not_in_stack_message=lambda written, name: (
             refuse_table(user, written, surface="query", conn=sys_conn, lookup=name).message
         ),
+        not_ready_message=lambda name: _collection_table_not_ready(user, sys_conn, name),
     )
     return principal, registry_rows
 

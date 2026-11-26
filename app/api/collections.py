@@ -1574,9 +1574,18 @@ def _upsert_corpus_file(
             # purge, and only on the branch that actually purges — an
             # unchanged-content resync stays a no-op.
             _refuse_reingest_of_policied_file(collection_id, file_id)
-            claims_purged = _purge_children_and_content(
-                collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
-            )
+            cf_repo.set_status(file_id, status="pending")
+            try:
+                claims_purged = _purge_children_and_content(
+                    collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
+                )
+            except Exception:
+                cf_repo.set_status(
+                    file_id,
+                    status=existing.get("processing_status") or "pending",
+                    detail=existing.get("processing_detail"),
+                )
+                raise
         cf_repo.update_in_place(
             file_id,
             filename=filename,
@@ -2722,8 +2731,14 @@ def reingest_file(
             raise HTTPException(status_code=409, detail="reingest_in_progress")
         _refuse_reingest_of_policied_file(collection_id, file_id)
         if role_enabled(Role.WORKER):
-            _purge_derived_tabular_row_for_file(collection_id, file_id)
             mark_reingest_requested(file_id, row.get("processing_detail"))
+            try:
+                _purge_derived_tabular_row_for_file(collection_id, file_id)
+            except Exception:
+                cf_repo.set_status(
+                    file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+                )
+                raise
 
             from src.ingest.runner import ingest_file
 

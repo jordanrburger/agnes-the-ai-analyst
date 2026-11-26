@@ -3,7 +3,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from app.api.query import _materialized_hint_for_query_error, _query_error_for_caller
+from app.api.query import _materialized_hint_for_query_error, _query_error_for_caller, _table_swap_message
 from src.db import get_analytics_db_readonly
 from src.orchestrator import SyncOrchestrator
 from src.query_error_hints import without_catalog_suggestion
@@ -130,3 +130,16 @@ def test_every_catalog_suggestion_shape_is_removed():
 def test_a_function_suggestion_stays():
     error = 'Catalog Error: Scalar Function with name sumx does not exist!\nDid you mean "sum"?'
     assert without_catalog_suggestion(error) == error
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        'IO Error: No files found that match the pattern "/data/extracts/collection_col_1a/data/collection_col_1a_sales_9f.parquet"',
+        'IO Error: Cannot open file "/data/extracts/collection_col_1a/data/collection_col_1a_sales_9f.parquet": No such file or directory',
+    ],
+)
+def test_missing_parquet_error_names_the_table_not_the_server_path(raw):
+    message = _table_swap_message(None, None, raw)
+    assert "collection_col_1a_sales_9f" in message and "not ready to query yet" in message
+    assert "/data/extracts" not in message and "IO Error" not in message
