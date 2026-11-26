@@ -2149,7 +2149,9 @@ storing. Off, every step below behaves as described in the rest of this document
    `corporate_memory`, model `corporate_memory_v2.model` through `build_memory_extractor`) with the proposal,
    its evidence quotes, the stored item it changes, the five nearest stored items and the agreed definitions
    it names, answering `{approve, reason}`. It says no when the change is not company knowledge, is not
-   supported by the person's own words, is a one-off detail of one task, is sensitive, or looks planted.
+   supported by the person's own words, is a one-off detail of one task, is sensitive, or looks planted. A
+   named person's work role, ownership, responsibilities, team or work location is company knowledge; their
+   private life, health, performance, pay, HR matters or contact details are sensitive.
    A yes goes through `review.decide` as `approve` by the system actor `agnes-autopilot` (shown as Agnes,
    `policy_decision` `auto`); a no closes it as `rejected` with the reason in `decision_note`. Both are
    audited as `memory.proposal_decide` with `decided_as` `autopilot`. When the judge says no only because the
