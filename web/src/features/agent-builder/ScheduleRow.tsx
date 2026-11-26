@@ -26,7 +26,7 @@ export function ScheduleRow({
         : ` · times in your time zone ${zoneWords(zone)}`
       : ''
   }`
-  const badge = row.last_run ? null : dispatchBadge(row)
+  const badge = row.last_run && row.last_status !== 'owner_deactivated' ? null : dispatchBadge(row)
   const editing = state.draft.editing === row.id
   const running = state.running.includes(row.id)
   return (

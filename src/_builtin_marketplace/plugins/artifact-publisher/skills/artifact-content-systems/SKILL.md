@@ -53,7 +53,7 @@ and checker messages.
 | `agnes/plain-language@1` | Plain language | Let a general reader understand the text on first reading. | [references/plain-language.md](references/plain-language.md) |
 | `agnes/simple-technical-english-strict@1` | Simple technical English (strict) | A stricter controlled register inspired by controlled-language practice such as ASD-STE100. | [references/simple-technical-english-strict.md](references/simple-technical-english-strict.md) |
 | `agnes/simple-technical-english@1` | Simple technical English | A controlled register inspired by controlled-language practice such as ASD-STE100. | [references/simple-technical-english.md](references/simple-technical-english.md) |
-| `agnes/spoken@1` | Written to be heard | Let a listener follow the text when it is read aloud, without seeing the page. | [references/spoken.md](references/spoken.md) |
+| `agnes/spoken@2` | Written to be heard | Let a listener follow the text when it is read aloud, without seeing the page. | [references/spoken.md](references/spoken.md) |
 
 Community content systems are Store skills; list every one you may use with
 `content_system_list` (MCP, optional `kind`) or `agnes content-system list`

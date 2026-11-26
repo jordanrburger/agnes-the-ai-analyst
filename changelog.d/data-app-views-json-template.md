@@ -1,0 +1,2 @@
+### Fixed
+- **The data-app builder skill now includes the `agnes-config/views.json` template and more.** An agent building a hosted app no longer guesses the format of the description it needs for agents; it starts from one shared template with the rules, limits and the chat, CLI and REST steps to turn agent access on. The skill also covers declaring data packages in `tables.json`, alerts, the query cache and query cost.

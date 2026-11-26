@@ -830,12 +830,21 @@ export function ChatViewTable({
   empty?: ReactNode
 }) {
   const acting = rows.some((row) => row.action)
+  const compact = columns.length <= 3
   return (
     <ChatViewFrame label={label} caption={caption} toolbar={toolbar} footer={footer}>
       {rows.length === 0 && empty ? (
         empty
       ) : (
-        <div className={scroll ? 'chat-data__body chat-data__body--scroll' : 'chat-data__body'}>
+        <div
+          className={[
+            'chat-data__body',
+            scroll && 'chat-data__body--scroll',
+            compact && 'chat-data__body--keep',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
           <table className="chat-data__table">
             <thead>
               <tr>
@@ -889,8 +898,10 @@ export function ChatViewTable({
           </table>
         </div>
       )}
-      {rows.length > 0 && cardSort && <div className="chat-view-table__card-sort">{cardSort}</div>}
-      {rows.length > 0 && (
+      {!compact && rows.length > 0 && cardSort && (
+        <div className="chat-view-table__card-sort">{cardSort}</div>
+      )}
+      {!compact && rows.length > 0 && (
         <div className="chat-view-table__cards" role="list" aria-label={label}>
           {rows.map((row) => (
             <div key={row.key} role="listitem" className="chat-view-table__card">

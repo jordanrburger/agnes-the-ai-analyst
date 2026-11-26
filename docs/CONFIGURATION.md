@@ -460,6 +460,7 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Pipeline enabled (operator intent) | `guardrails.enabled` | `true` | `get_guardrails_enabled()` |
 | LLM review model tier | `guardrails.review_model` | `haiku` | `get_guardrails_review_model()` |
 | Per-submitter blocked-row quota / day | `guardrails.blocked_quota_per_day` | `50` | `get_guardrails_blocked_quota_per_day()` |
+| Dry-run LLM reviews per user / hour | `guardrails.dryrun_reviews_per_hour` | `30` | `get_guardrails_dryrun_reviews_per_hour()` |
 | Blocked-bundle byte TTL (days) | `guardrails.blocked_bundle_ttl_days` | `30` | `get_guardrails_blocked_bundle_ttl_days()` |
 | Stuck-review reaper grace (seconds) | `guardrails.stuck_review_grace_seconds` | `1800` | `get_guardrails_stuck_review_grace_seconds()` |
 | Min description chars | `guardrails.min_description_chars` | `60` | `get_guardrails_min_description_chars()` |
@@ -1480,6 +1481,10 @@ scanner that opens the link does not use it up.
 email:
   from_address: "noreply@acme.com"   # the only key read from YAML
 ```
+
+The value must be one e-mail address: no display name, spaces or line breaks, ASCII only, at most
+254 characters (64 before the `@`), with a host name after the `@` made of letters, digits and hyphens. Settings refuses anything else on save, and a stored value that does not pass is
+not used: mail goes out as `noreply@example.com` and the server log says so.
 
 Used for magic link authentication. The relay itself is env-only —
 `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS`; there

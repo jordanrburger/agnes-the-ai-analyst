@@ -730,7 +730,8 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "Nothing to read here",
         (
             "This link doesn’t open anything for you. It may have been deleted or moved "
-            "to the trash, or it isn’t shared with you."
+            "to the trash, or it isn’t shared with you. A link copied from a chat or an "
+            "editor may have lost a trailing _ or -."
         ),
     ),
     403: (
@@ -1131,6 +1132,7 @@ def reader_menu_script_tag(
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
     sharing_url: str | None = None,
+    nearby_url: str | None = None,
     edit_url: str | None = None,
     edit_label: str | None = None,
     brand: str | None = None,
@@ -1211,6 +1213,11 @@ def reader_menu_script_tag(
     entry point from themselves. Omitted entirely when there is nothing to
     offer.
 
+    ``nearby_url`` is the main-origin artifact-detail link with the Nearby
+    artifacts section open, which the Read group's "Nearby artifacts" row
+    opens (hideable as ``nearby``), passed only when ``_menu_tail`` decided
+    this reader can open that page and its Nearby list. Omitted when None.
+
     ``brand`` is the instance's short brand (``get_instance_brand_short``),
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
@@ -1250,6 +1257,8 @@ def reader_menu_script_tag(
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
     if sharing_url:
         attrs += f' data-sharing="{html.escape(sharing_url, quote=True)}"'
+    if nearby_url:
+        attrs += f' data-nearby="{html.escape(nearby_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
         if edit_label:

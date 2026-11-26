@@ -130,10 +130,6 @@ huggingFaceHub = softwareSystem "Hugging Face Hub" "Model weights for the self-h
     tags "Vendor" "AI"
 }
 
-voiceModel = softwareSystem "Read-aloud voice model" "ZONOS3-Mini on Hugging Face at a pinned revision (or an internal mirror set in artifacts.read_aloud.model_url): two checksum-verified model files, about 1.1 GB, fetched once the first time audio is prepared." {
-    tags "Vendor" "AI"
-}
-
 packageIndex = softwareSystem "Python package index" "PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools." {
     tags "Vendor"
 }

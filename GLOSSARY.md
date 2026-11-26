@@ -905,10 +905,6 @@ _Avoid_: Vector search, AI search, smart search
 The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
 _Avoid_: Valid until, expiry, expiration, revoke date
 
-**Read aloud**:
-Hearing an Artifact version spoken by a voice that runs on the instance, from the speaker button on the Artifact page: the text a reader sees, in the Artifact's detected language or one the reader picks, in the reader's chosen **voice** and speed. It starts at the top, or at a selected sentence through **Read from here** in the selection menu, and moves back and forward a paragraph at a time. The audio is prepared in parts when a version is published, and each part plays as soon as it is ready. The text is never sent to an outside service.
-_Avoid_: Text to speech (in user-facing copy), narration, audio version, listen mode
-
 ## Apps
 
 **App**:
@@ -1867,6 +1863,10 @@ _Avoid_: org sync, HR sync, directory import (that is the admin's import), user 
 **Departure**:
 A person who has left: the identity provider says so (Entra account disabled or deleted, Okta deprovisioned or deleted, Google suspended, archived or deleted). They are marked at once; after the grace period (`directory.sync.departure_grace_days`, 30 days) they drop out of the chart, counts and search, and admins still see them in the departed list. Their records, Admin Edits and Job Description are kept, and a person who comes back is the same person. An Okta suspension is leave, not a Departure. An import or SCIM source that stops listing a person also makes a Departure: the row is kept until the grace period ends, while a revert or removing the whole source deletes at once. While a Main Source is set, the highest source in the Source Order that holds the person and is not a provider decides, and a provider disabling an active person is only a notice in Review. Without a Main Source a person leaves when every source that knows them lets them go, so an import or SCIM source that still lists the person keeps them active, and a provider disabling the account is a notice in Review there too.
 _Avoid_: deletion, offboarding, deactivation (that is the account), termination
+
+**Deactivated owner**:
+The state of something whose owner's account an admin has deactivated. The thing stays theirs and readable, but stops acting for them: an agent starts no chat, schedule or triggered run; an App that reads as its owner or as each viewer gets no data; a workflow starts no scheduled run and ignores a call from another system; an Artifact's live data is held and its webhooks send nothing. It ends when the account is active again or an admin moves the thing to an active owner; a schedule that came due meanwhile then runs once, while a trigger delivery or webhook notice from that time is not sent later. An App or workflow that runs as a service account is not in this state when the person who set it up leaves. Shown as **Owner deactivated**.
+_Avoid_: Departure (the identity provider says the person left; the account may still be active), orphaned, ownerless (the owner is still recorded), paused (a Pause is the owner's own brake), disabled
 
 **SCIM source**:
 A source an identity provider or a service of an HR system pushes people to over SCIM 2.0 with a bearer token an admin issued for it. A person is paired by the SCIM user's employee number, then work email, then alias, and two users with one work email are never merged. It has a place in the Source order like an import (and can be the Main Source), never provisions groups, and a user deactivated by the pusher is a Departure while deleting one removes the person from that source only.

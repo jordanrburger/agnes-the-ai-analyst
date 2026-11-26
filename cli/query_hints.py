@@ -171,7 +171,8 @@ def artifact_not_found_hint(ref: str) -> str:
     return (
         f"No artifact {ref} that you can read. List yours with `agnes artifact list`; "
         "an artifact id, its share id or the reader link all work — if it came from a "
-        "link, ask the owner to share it with you. An admin reaching someone else's "
+        "link, ask the owner to share it with you. A link copied from a chat or an editor "
+        "may have lost a trailing _ or -. An admin reaching someone else's "
         "private artifact runs `agnes auth elevate` first."
     )
 

@@ -2174,6 +2174,7 @@ def _menu_tail(
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
     context_query = pages.space_context_query(space_parent) if space_parent else {}
+    nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
     if manage_url:
         manage_query = {**context_query, **({"page": str(page["id"])} if page is not None else {})}
         if number is not None and not head:
@@ -2214,6 +2215,7 @@ def _menu_tail(
         hidden=hidden,
         manage_url=manage_url,
         sharing_url=sharing_url,
+        nearby_url=nearby_url,
         edit_url=edit_url,
         edit_label=edit_label,
         brand=get_instance_brand_short(),
@@ -2237,6 +2239,24 @@ def _menu_tail(
         else None,
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _nearby_url(ctx: ReaderContext, page: dict | None, context_query: dict) -> str | None:
+    from app.artifacts.access import at_least, effective_level
+    from app.switches import switch_value
+
+    if page is not None or ctx.actor is None or ctx.read_only or ctx.user is None:
+        return None
+    if not switch_value("better_search"):
+        return None
+    pub = ctx.artifact
+    if not at_least(effective_level(ctx.user, pub), "read"):
+        return None
+    origin = main_origin()
+    if not origin:
+        return None
+    query = urlencode({**context_query, "view": "connections"})
+    return f"{origin}/artifacts/{quote(str(pub['id']), safe='')}?{query}#pd-nearby"
 
 
 def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
@@ -4403,20 +4423,6 @@ def _preview_grant_context(share_id: str, number: int, token: str) -> ReaderCont
     )
 
 
-def _read_aloud_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
-    from app.render.grants import read_aloud_binding, redeem_read_aloud
-
-    granted = redeem_read_aloud(token, share_id=share_id, number=number, host=_host())
-    if isinstance(granted, str):
-        return granted
-    return ReaderContext(
-        artifact=granted.artifact,
-        current_version=granted.artifact.get("head_version"),
-        read_only=True,
-        asset_binding=read_aloud_binding(granted),
-    )
-
-
 def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
     from app.render.settings import GRANT_SLACK_S, preview_settings
     from src.repositories import artifacts_repo
@@ -4442,12 +4448,10 @@ def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
 
 def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
     from app.artifacts.access import human_id
-    from app.render.grants import is_preview_token, is_read_aloud_token, redeem
+    from app.render.grants import is_preview_token, redeem
 
     if is_preview_token(token):
         return _preview_grant_context(share_id, number, token)
-    if is_read_aloud_token(token):
-        return _read_aloud_grant_context(share_id, number, token)
     granted = redeem(token, share_id=share_id, number=number, host=_host())
     if isinstance(granted, str):
         return granted
