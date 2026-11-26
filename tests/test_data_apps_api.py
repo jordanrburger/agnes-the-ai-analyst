@@ -3339,6 +3339,7 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
+
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential

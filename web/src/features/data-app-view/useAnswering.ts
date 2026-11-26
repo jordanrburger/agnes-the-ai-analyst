@@ -6,7 +6,24 @@ const SECOND_LOOK_MS = 4000
 const RECHECK_MS = 60_000
 
 interface ReadinessClient {
-  readiness: (slug: string, opts?: { serving?: boolean }) => Promise<DataAppReadiness>
+  readiness: (
+    slug: string,
+    opts?: { serving?: boolean; signal?: AbortSignal },
+  ) => Promise<DataAppReadiness>
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(signal.reason)
+      },
+      { once: true },
+    )
+  })
 }
 
 export function isAnswering(readiness: DataAppReadiness | undefined): boolean | null {
@@ -22,11 +39,11 @@ export function useAnswering(client: ReadinessClient, slug: string, enabled: boo
     retry: false,
     gcTime: 0,
     refetchInterval: enabled ? RECHECK_MS : false,
-    queryFn: async () => {
-      const first = await client.readiness(slug, { serving: true })
+    queryFn: async ({ signal }) => {
+      const first = await client.readiness(slug, { serving: true, signal })
       if (isAnswering(first) !== false) return first
-      await new Promise((resolve) => setTimeout(resolve, SECOND_LOOK_MS))
-      return client.readiness(slug, { serving: true })
+      await pause(SECOND_LOOK_MS, signal)
+      return client.readiness(slug, { serving: true, signal })
     },
   })
   const { refetch } = query

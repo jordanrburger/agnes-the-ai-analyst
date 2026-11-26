@@ -120,6 +120,8 @@ function DataAppViewRoute() {
 
   const [attempt, setAttempt] = useState(0)
   const silent = useAnswering(client, slug, running && app?.state === 'running')
+  const [frameLoading, setFrameLoading] = useState(false)
+  const answering = frameLoading ? null : silent.answering
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
@@ -295,7 +297,7 @@ function DataAppViewRoute() {
           marks:
             entity.kind === 'linked' ? (
               linkedBadge(entity)
-            ) : entity.state === 'running' && silent.answering === false ? (
+            ) : entity.state === 'running' && answering === false ? (
               <StatusMark tone="failed" label="Not answering" />
             ) : (
               <StatusMark tone={state.tone} label={state.label} />
@@ -355,7 +357,7 @@ function DataAppViewRoute() {
           canStart: Boolean(entity.deployed_sha) && entity.can_author !== false,
           ownerName: owner,
           hasOwnerEmail: Boolean(entity.owner_email),
-          answering: silent.answering ?? undefined,
+          answering: answering ?? undefined,
         })
         const askGuard = canAsk ? (
           <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
@@ -465,6 +467,7 @@ function DataAppViewRoute() {
             title={title}
             openHref={entity.url}
             onRetry={() => setAttempt((n) => n + 1)}
+            onLoading={setFrameLoading}
           />
         )
         if (!activeTab) return withAsk(open('', entity.name))

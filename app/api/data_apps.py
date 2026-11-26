@@ -4902,8 +4902,6 @@ def settle_readiness(row: dict) -> tuple[str, bool]:
 
 
 def settle_readiness_checked(row: dict, serving: bool = False) -> tuple[str, bool, bool]:
-    """``settle_readiness`` plus whether the runner answered a probe. ``serving``
-    asks a running app for an HTTP answer instead of an open port."""
     state = row["state"]
     ready = False
     checked = False

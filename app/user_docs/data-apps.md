@@ -368,7 +368,7 @@ stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
 tab**. An app that is marked running but doesn't send a page back (its address
 accepts the connection and then stays silent counts too) shows **Not answering** in
-the bar after a second look, and the page offers **Try again**, which reopens the
+the bar after a second look (a page that is still loading is left to finish), and the page offers **Try again**, which reopens the
 app and starts it again if it shut down; people who manage the app also get **Open
 logs**, everyone else can email its owner. {{ brand }} checks again every minute,
 and never says an app is not answering when it could not reach the service that
