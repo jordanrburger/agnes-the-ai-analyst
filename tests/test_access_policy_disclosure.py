@@ -71,31 +71,47 @@ class TestRowScopePayload:
         assert payload["restricted_tables"] == restricted
         assert "restricts 'orders' for you" in payload["note"]
         assert "/catalog/p/sales" in payload["note"]
-        assert "Request access card by itself for 'orders'" in payload["note"]
-        assert "No Request access card" not in payload["note"]
 
-    def test_note_claims_no_card_for_a_table_without_a_package(self):
-        restricted = [
-            {"table": "orders", "restricted_by": "policy", "state": "no_access", "request_access_packages": []}
-        ]
-        note = row_scope_payload(["orders"], restricted=restricted)["note"]
-        assert "shows a Request access card" not in note
-        assert "No Request access card is shown for 'orders'" in note
-        assert "ask the people who manage the data" in note
-
-    def test_mixed_result_names_each_table_in_its_own_clause(self):
-        restricted = [
-            {
-                "table": "orders",
+    def test_note_names_each_table_by_the_card_the_client_shows(self):
+        def entry(table, card, urls):
+            return {
+                "table": table,
                 "restricted_by": "policy",
                 "state": "no_access",
-                "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "/catalog/p/sales"}],
-            },
-            {"table": "invoices", "restricted_by": "policy", "state": "no_access", "request_access_packages": []},
+                "card": card,
+                "request_access_packages": [{"slug": "s", "name": "S", "url": u} for u in urls],
+            }
+
+        restricted = [
+            entry("orders", "request", ["/catalog/p/sales"]),
+            entry("budgets", "link", ["/catalog/p/finance"]),
+            entry("invoices", "none", []),
         ]
-        note = row_scope_payload(["orders", "invoices"], restricted=restricted)["note"]
-        assert "Request access card by itself for 'orders'" in note
-        assert "No Request access card is shown for 'invoices'" in note
+        note = row_scope_payload(["orders", "budgets", "invoices"], restricted=restricted)["note"]
+        assert "/catalog/p/sales" in note
+        assert "/catalog/p/finance" in note
+        only_none = row_scope_payload(["invoices"], restricted=restricted[2:])["note"]
+        assert "/catalog" not in only_none
+
+    def test_restricted_entry_card_follows_packages_and_destination(self, monkeypatch):
+        from app.services import package_access_requests, restricted_tables
+
+        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: True)
+        monkeypatch.setattr(
+            restricted_tables, "table_restriction", lambda *a: {"state": "no_access", "hidden_columns": []}
+        )
+        monkeypatch.setattr(
+            restricted_tables,
+            "reader_packages_of_tables",
+            lambda user, ids, conn: {"orders": [{"slug": "sales", "name": "Sales"}]},
+        )
+        for mode, expected in (
+            ("url", {"orders": "request", "invoices": "none"}),
+            ("off", {"orders": "link", "invoices": "none"}),
+        ):
+            monkeypatch.setattr(package_access_requests, "destination", lambda mode=mode: mode)
+            got = restricted_tables.policy_restricted_tables(["orders", "invoices"], {"id": "u1"}, None)
+            assert {r["table"]: r["card"] for r in got} == expected
 
 
 class TestIdentityOnlyRowVerdict:

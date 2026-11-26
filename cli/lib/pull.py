@@ -3341,7 +3341,8 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "repeat the package link. Otherwise give the package page link, or with no "
         "package say they should ask the people who manage the data. For a source "
         "refusal or a result read through `agnes query` in Bash, "
-        "call `package_access_offer` in a web chat instead.",
+        "call `package_access_offer` in a web chat instead when a package is listed; "
+        "with none, do not call it.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]
