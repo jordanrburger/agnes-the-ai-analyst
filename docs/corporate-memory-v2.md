@@ -2128,7 +2128,10 @@ storing. Off, every step below behaves as described in the rest of this document
    The hourly `corporate-memory-improve` run stays as a sweep. With session sensitivity on, a conversation the
    fast path flags is rated at once: the `brain-fast-path` job queues `session-sensitivity-rate` for that one
    conversation (`enqueue_rating_now`, payload `source` and `thread_id`), which rates it even inside the quiet
-   window, and checks again every 20 seconds (up to 15 minutes) instead of waiting for the 10-minute sweep.
+   window and counts that rating as final (a later message makes it due again), and checks again every 20
+   seconds (up to 15 minutes) instead of waiting for the 10-minute sweep. A conversation the rater holds stops
+   the fast path at once. The judge never decides a proposal whose evidence is not visible yet (a rating not
+   final); the next sweep judges it.
 2. **No domains.** The improvement run offers no memory domains: the prompt leaves out the domain rules
    (`DOMAIN_RULES`, also stripped from a custom policy text) and the `Memory domains` list, and the
    structured output has no `domain_ids` (`DECISION_SCHEMA_WITHOUT_DOMAINS`). Knowledge groups and team hints

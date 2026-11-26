@@ -176,6 +176,8 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
         return done("held", held)
     if evidence_withdrawn(proposal_id):
         return done("skipped", "evidence withdrawn")
+    if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
+        return done("skipped", "no visible evidence yet")
     payload = proposal.get("payload") or {}
     query = f"{payload.get('title') or proposal.get('subject')}. {payload.get('statement') or ''}"
     neighbours = [c for c in judging.nearest(query) if c.id != proposal.get("target_id")]

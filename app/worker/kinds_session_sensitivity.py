@@ -234,7 +234,7 @@ class _Run:
             self.repo.mark_empty_seen(row["source"], row["thread_id"], user_id=row["user_id"], at=row["changed_at"])
             return None
         last_event_at = _last_event_at(events, row)
-        running = _running(last_event_at, self.config, now)
+        running = _running(last_event_at, self.config, now) and (row["source"], row["thread_id"]) != self.now
         rated = row["rated_at"] is not None
         stored_categories = _stored_categories(row["categories"]) if rated else {}
         unrated = events[matched:]

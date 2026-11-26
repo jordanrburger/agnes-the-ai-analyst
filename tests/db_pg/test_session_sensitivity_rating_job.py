@@ -874,4 +874,5 @@ def test_one_conversation_is_rated_at_once_while_still_running(job):
     assert job.run()["rated"] == 0
     assert job.run({"source": "analyst", "thread_id": "s30"})["rated"] == 1
     assert job.row("s30")["decision"] == "normal"
+    assert job.row("s30")["content_seen_at"] is not None
     assert job.row("s31") is None
