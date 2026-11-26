@@ -5,14 +5,14 @@ import logging
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
@@ -63,6 +63,7 @@ from src.issue_connectors import (
     REPORT_TITLE_MAX_LENGTH,
     SOURCE_SURFACE,
     THREAD_REF_MAX_LENGTH,
+    THREAD_URL_MAX_LENGTH,
     CapReached,
     InvalidCursor,
     InvalidDomain,
@@ -74,6 +75,7 @@ from src.issue_connectors import (
     new_link_id,
     normalize_domains,
     service_account_slug,
+    thread_url,
     violates,
     withheld_from_connectors,
 )
@@ -510,6 +512,12 @@ class ConnectorPoster(BaseModel):
     )
 
 
+ThreadUrl = Annotated[str | None, AfterValidator(thread_url)]
+_THREAD_URL = Field(
+    default=None, max_length=THREAD_URL_MAX_LENGTH, description="The thread's web address: an absolute https URL."
+)
+
+
 class ConnectorReportCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -519,6 +527,7 @@ class ConnectorReportCreate(BaseModel):
     title: str | None = Field(default=None, max_length=REPORT_TITLE_MAX_LENGTH)
     body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
     context: dict[str, Any] | None = None
+    thread_url: ThreadUrl = _THREAD_URL
 
 
 class ConnectorReportRef(BaseModel):
@@ -723,6 +732,7 @@ async def file_connector_report(
             role="origin",
             thread_ref=payload.thread_ref,
             reporter_external_user_id=payload.poster.user_id,
+            thread_url=payload.thread_url,
         )
         issue_connectors_repo().insert_inbound_message(
             conn, connector_id=connector["id"], message_id=payload.message_id, issue_id=issue_id, comment_id=None
@@ -1287,6 +1297,7 @@ class ConnectorAck(BaseModel):
         max_length=THREAD_REF_MAX_LENGTH,
         description="Required on a `thread.requested` ack: the thread the connector opened.",
     )
+    thread_url: ThreadUrl = _THREAD_URL
 
 
 class ConnectorAcks(BaseModel):
@@ -1482,6 +1493,7 @@ def _ack_one(connector: dict[str, Any], ack: ConnectorAck, responders: Responder
             target=target,
             message_id=ack.message_id,
             thread_ref=ack.thread_ref,
+            thread_url=ack.thread_url,
             new_link_id=new_link_id(),
             pending_limit=PENDING_COMMENTS_MAX,
         )

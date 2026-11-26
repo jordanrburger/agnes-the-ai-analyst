@@ -94,6 +94,14 @@ class IssueConnectorsPgRepository:
             ).first()
         return found is not None
 
+    def thread_opener_names(self) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text("SELECT name FROM issue_connectors WHERE enabled AND opens_threads ORDER BY lower(name)")
+                ).scalars()
+            )
+
     def list_all(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(f"{_SELECT} ORDER BY lower(c.name)")).mappings().all()
@@ -305,11 +313,12 @@ class IssueConnectorsPgRepository:
         role: str,
         thread_ref: str,
         reporter_external_user_id: str | None,
+        thread_url: str | None = None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
-                "reporter_external_user_id) VALUES (:id, :i, :c, :r, :t, :u)"
+                "reporter_external_user_id, thread_url) VALUES (:id, :i, :c, :r, :t, :u, :url)"
             ),
             {
                 "id": link_id,
@@ -318,6 +327,7 @@ class IssueConnectorsPgRepository:
                 "r": role,
                 "t": thread_ref,
                 "u": reporter_external_user_id,
+                "url": thread_url,
             },
         )
 
@@ -512,6 +522,7 @@ class IssueConnectorsPgRepository:
         thread_ref: str | None,
         new_link_id: str,
         pending_limit: int,
+        thread_url: str | None = None,
     ) -> dict[str, Any]:
         issue_id, event_id, comment_id = target["issue_id"], target["event_id"], target["comment_id"]
         with self._engine.begin() as conn:
@@ -534,10 +545,10 @@ class IssueConnectorsPgRepository:
                     link_id = new_link_id
                     conn.execute(
                         sa.text(
-                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, created_at) "
-                            "VALUES (:id, :i, :c, 'mirror', :t, clock_timestamp())"
+                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
+                            "thread_url, created_at) VALUES (:id, :i, :c, 'mirror', :t, :url, clock_timestamp())"
                         ),
-                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref},
+                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref, "url": thread_url},
                     )
                 conn.execute(
                     sa.text(
@@ -675,7 +686,7 @@ def _via_links(conn: Connection, issue_ids: list[str]) -> dict[str, dict[str, An
         conn.execute(
             sa.text(
                 "SELECT DISTINCT ON (l.issue_id) l.issue_id, l.connector_id, c.name, c.service_account_id, "
-                "p.display_name AS reporter_name FROM issue_connector_links l "
+                "l.thread_url, p.display_name AS reporter_name FROM issue_connector_links l "
                 "JOIN issue_connectors c ON c.id = l.connector_id "
                 "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
                 "AND p.external_user_id = l.reporter_external_user_id "

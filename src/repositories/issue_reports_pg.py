@@ -3395,7 +3395,7 @@ class IssueReportsPgRepository:
                 {"id": issue_id},
             ).scalar()
 
-    def mark_external_filed(self, issue_id: str, *, external_key: str) -> bool:
+    def mark_external_filed(self, issue_id: str, *, external_key: str, in_description: Sequence[str] = ()) -> bool:
         """Record that this report now exists in the external tracker.
 
         Returns whether the link was actually recorded.
@@ -3435,7 +3435,7 @@ class IssueReportsPgRepository:
         if not key:
             raise ValueError(f"external_key must be a non-empty string (issue {issue_id})")
         with self._engine.begin() as conn:
-            return bool(
+            filed = bool(
                 conn.execute(
                     sa.text(
                         "UPDATE issue_reports AS r "
@@ -3451,6 +3451,52 @@ class IssueReportsPgRepository:
                     {"id": issue_id, "key": key},
                 ).rowcount
             )
+            if filed and in_description:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comments SET external_comment_id = 'description:' || id "
+                        "WHERE issue_id = :id AND id = ANY(:ids) AND external_comment_id IS NULL "
+                        f"AND external_error IS NULL AND {OUTBOUND_AUTHOR_KINDS_SQL}"
+                    ),
+                    {"id": issue_id, "ids": list(in_description)},
+                )
+            return filed
+
+    def held_conversation(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            hold = (
+                conn.execute(
+                    sa.text(
+                        "SELECT h.ended_at, c.name FROM issue_answer_holds h "
+                        "JOIN issue_connectors c ON c.id = h.connector_id "
+                        "WHERE h.issue_id = :id AND h.ended_at IS NOT NULL"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if hold is None:
+                return None
+            comments = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.id, c.body, c.created_at, c.author_kind, c.author_display_name, c.author_email, "
+                        "c.author_id, c.automated FROM issue_comments c "
+                        f"WHERE c.issue_id = :id AND c.{OUTBOUND_AUTHOR_KINDS_SQL} "
+                        "AND c.external_comment_id IS NULL AND c.external_error IS NULL "
+                        "AND c.created_at <= :ended AND COALESCE(c.attachments_expected, 0) = 0 AND btrim(c.body) <> '' "
+                        "AND NOT EXISTS (SELECT 1 FROM issue_comment_uploads u WHERE u.comment_id = c.id) "
+                        "ORDER BY c.created_at, c.id"
+                    ),
+                    {"id": issue_id, "ended": hold["ended_at"]},
+                )
+                .mappings()
+                .all()
+            )
+        if not comments:
+            return None
+        return {"connector": hold["name"], "comments": [dict(c) for c in comments]}
 
     def mark_external_error(self, issue_id: str, *, error: str | None) -> bool:
         """Record — or clear — a NON-RETRYABLE outbound failure on a report.

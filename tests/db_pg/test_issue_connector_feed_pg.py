@@ -227,7 +227,10 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env, monkeypatch):
     assert not CARD_LINKS_AND_CONTEXT & set(request["data"])
     missing = _ack(env, {"event_id": request["event_id"], "message_id": "R1"})
     assert missing["rejected"] == [{"index": 0, "error": "thread_ref_required"}]
-    acked = _ack(env, {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9"})
+    bad = {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9", "thread_url": "http://x.test/t"}
+    refused = client.post(f"{API}/acks", json={"acks": [bad]}, headers=env["token"])
+    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_payload", refused.text
+    acked = _ack(env, {**bad, "thread_url": "https://chat.example.com/t/9"})
     (link,) = acked["links"]
     assert link["report_id"] == issue_id and link["status"] == "open"
     (pending,) = link["pending_comments"]
@@ -235,6 +238,8 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env, monkeypatch):
     assert _ack(env, {"comment_id": pending["comment_id"], "message_id": "P1"})["acked"] == 1
     assert client.get(f"{API}/links", headers=env["token"]).json()["data"][0]["pending_comments"] == []
     assert _say(env, "P1", thread="T9")["echo"] is True
+    via = client.get(f"/api/issues/{issue_id}", headers=env["analyst"]).json()["via"]
+    assert (via["name"], via["thread_url"]) == ("The fake connector", "https://chat.example.com/t/9")
 
     later = client.post(f"/api/issues/{issue_id}/comments", json={"body": "Any news"}, headers=env["analyst"])
     assert later.status_code == 201

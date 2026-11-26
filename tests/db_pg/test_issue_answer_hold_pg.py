@@ -35,8 +35,9 @@ def env(seeded_app_both, monkeypatch):
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     filed: list[str] = []
+    real_post_file = sender.post_file
 
-    def _file(row):
+    def _file(row, before_routing=None):
         filed.append(row["id"])
         return sender.SendResult(external_id=f"SUP-{len(filed)}")
 
@@ -82,6 +83,7 @@ def env(seeded_app_both, monkeypatch):
         "connector": connector,
         "fake": FakeConnector(client, created.json()["token"]["token"]),
         "filed": filed,
+        "real_post_file": real_post_file,
         "flags": flags,
         "picks": picks,
     }
@@ -371,6 +373,41 @@ def test_the_answer_reaches_the_support_tracker_as_a_staff_comment_once_routed(e
     answer = next(p["comment"] for p in sent if p["comment"]["id"] == r.json()["comment_id"])
     assert set(answer) == {"id", "body", "created_at", "author_kind", "author_display_name"}
     assert (answer["author_kind"], answer["author_display_name"]) == ("admin", "Answer bot")
+
+
+def test_the_conversation_before_routing_goes_with_the_filing_and_is_not_sent_again(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    fake = env["fake"]
+    thread = fake.file(ANA, "Packages are missing")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    answer = _answer(fake, thread_ref=thread.thread_ref, message_id="A1", body="Open the catalog.", verdict="solved")
+    assert answer.status_code == 200, answer.text
+    answer_id = answer.json()["comment_id"]
+    reply_id = fake.send(thread, ANA, "didnt help")["comment_id"]
+    sent: list[dict] = []
+
+    def _post(payload, *, op):
+        sent.append(payload)
+        if op == "file":
+            return {"issue_key": "SUP-1", "before_routing_ids": [answer_id, "isc_elsewhere"]}
+        return {"external_comment_id": f"C{len(sent)}"}
+
+    monkeypatch.setattr(sender, "post_file", env["real_post_file"])
+    monkeypatch.setattr(sender, "_post", _post)
+    run_route(issue_id)
+    held = sent[0]["before_routing"]
+    assert held["connector"] == "Answer bot"
+    assert [(c["id"], c["author_kind"], c["automated"]) for c in held["comments"]] == [
+        (answer_id, "admin", True),
+        (reply_id, "reporter", False),
+    ]
+    assert repo().get(issue_id)["external_key"] == "SUP-1"
+    for pending in repo().list_pending_comments():
+        sender.deliver_comment(pending)
+    assert [p["comment"]["id"] for p in sent[1:]] == [reply_id]
 
 
 def test_answers_are_refused_late_and_from_another_connector(env):

@@ -1189,8 +1189,13 @@ its own. The connector answers once, with a verdict (`POST /answer`, see the
 [API reference](api-reference.md#issue-connector-api)); a late answer is refused
 and nothing is stored. The answer is stored as a staff comment named after the
 connector and marked automated. It reaches the report's other connector threads
-as any comment does and, once the report has been routed and filed, the support
-tracker as an ordinary staff comment. With `solved`, the report moves to
+as any comment does. When the report is filed with the support tracker, the
+conversation while it was held (each comment written here up to the end of the
+hold, oldest first, without files) goes with the filing as `before_routing:
+{connector, comments: [{id, body, created_at, author_kind, author_display_name,
+automated}]}`; the comments the tracker lists in `before_routing_ids` are
+marked delivered and never sent again, and the rest are sent as ordinary
+comments. With `solved`, the report moves to
 waiting on its reporter, the hold stays active (state `solved`, with an
 `answer_solved` history move), and the reporter and participants get **Waiting
 for your reply**. With `escalate`, the hold ends and routes the report, and a

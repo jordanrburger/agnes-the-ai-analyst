@@ -7295,7 +7295,8 @@ these natural keys, and the first write wins: a replay with a different body
 still answers the original.
 
 - `POST /api/issue-connector/v1/reports` — body `{thread_ref, message_id,
-  poster, body, title?, context?}`; `body` up to 8,000 characters, `title` up
+  poster, body, title?, context?, thread_url?}`; `thread_url` is the thread's
+  absolute `https` address, up to 2,048 characters; `body` up to 8,000 characters, `title` up
   to 200 (left out, the first line of the body, cut to 120), `context` capped
   as `POST /api/issues` caps it, with `connector` set to the connector's name.
   There is no `page_url`. Files the report and answers `201 {report: {id,
@@ -7360,7 +7361,7 @@ minute or more after the first time, within ten minutes, pauses filing
 (`filing_paused_at`) and tells every admin; `PATCH ... {resume_filing: true}`
 clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
 /api/admin/issues` and `GET /api/issues/assigned` carry `via: {connector_id,
-name}` for a report linked to a connector's thread and, for staff and admins,
+name, thread_url}` for a report linked to a connector's thread and, for staff and admins,
 `external_reporter: {name}` when the poster matched no user; each comment a
 connector posted carries `via: {name}`, and each comment carries `automated`,
 true for an automated answer.
@@ -7377,11 +7378,12 @@ true for an automated answer.
   cursor. Delivery is at least once: a retry carries the same `event_id`.
   Audited as `issue.connector_feed_read`.
 - `POST /api/issue-connector/v1/acks` — body `{acks: [{event_id | comment_id,
-  message_id, thread_ref?}]}`, up to 100: what the connector posted, each with
+  message_id, thread_ref?, thread_url?}]}`, up to 100: what the connector posted, each with
   the id of the message it posted. `comment_id` acks a pending comment. An
   acked comment counts as delivered, and a later `POST /comments` with that
   message id is answered as an echo. A `thread.requested` ack carries the
-  `thread_ref` of the thread it opened and links the report to it. Answers
+  `thread_ref` of the thread it opened, and optionally its `thread_url`, and
+  links the report to it. Answers
   `{acked, rejected: [{index, error}], links: [{event_id, report_id, link_id,
   status, responder, answer, pending_comments, pending_more}]}`; `links` gives, for
   each `thread.requested` ack, the report's status and responder and the

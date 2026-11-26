@@ -34904,6 +34904,7 @@ export interface components {
             event_id?: string | null;
             message_id: string;
             thread_ref?: string | null;
+            thread_url?: string | null;
         };
         ConnectorAckLink: {
             answer?: {
@@ -35067,6 +35068,7 @@ export interface components {
             message_id: string;
             poster: components["schemas"]["ConnectorPoster"];
             thread_ref: string;
+            thread_url?: string | null;
             title?: string | null;
         };
         ConnectorReportFiled: {
@@ -41145,6 +41147,7 @@ export interface components {
         IssueVia: {
             connector_id: string;
             name: string;
+            thread_url?: string | null;
         };
         IssueWithdrawalView: {
             answered_at?: string | null;

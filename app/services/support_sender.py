@@ -183,6 +183,7 @@ class SendResult:
     withdrawn: bool = False
     failure: str | None = None
     retry_after_seconds: float | None = None
+    before_routing_ids: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -498,7 +499,7 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
         return None
 
 
-def post_file(row: dict[str, Any]) -> SendResult:
+def post_file(row: dict[str, Any], before_routing: dict[str, Any] | None = None) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
     context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
@@ -538,8 +539,37 @@ def post_file(row: dict[str, Any]) -> SendResult:
             "content_type": "image/png",
             "data_base64": base64.b64encode(shot).decode("ascii"),
         }
+    if before_routing is not None:
+        payload["before_routing"] = before_routing
 
-    return _delivered_id(_post(payload, op="file"), "issue_key", op="file", ref=row["id"])
+    answer = _post(payload, op="file")
+    result = _delivered_id(answer, "issue_key", op="file", ref=row["id"])
+    if not result.ok or before_routing is None or not isinstance(answer, dict):
+        return result
+    rendered = answer.get("before_routing_ids")
+    if not isinstance(rendered, list):
+        return result
+    listed = {str(i) for i in rendered}
+    ids = tuple(comment["id"] for comment in before_routing["comments"] if comment["id"] in listed)
+    return replace(result, before_routing_ids=ids)
+
+
+def _before_routing(repo: Any, issue_id: str) -> dict[str, Any] | None:
+    held = repo.held_conversation(issue_id)
+    if held is None:
+        return None
+    comments = [
+        {
+            "id": comment["id"],
+            "body": comment["body"],
+            "created_at": _iso(comment["created_at"]),
+            "author_kind": comment["author_kind"],
+            "author_display_name": _author_name(comment),
+            "automated": bool(comment["automated"]),
+        }
+        for comment in held["comments"]
+    ]
+    return {"connector": held["connector"], "comments": comments}
 
 
 def _outbound_body(comment: dict[str, Any], link_lines: Sequence[str]) -> Any:
@@ -1110,14 +1140,17 @@ def _deliver_report(issue_id: str) -> bool:
         )
         return False
 
-    result = post_file(row)
+    before_routing = _before_routing(repo, issue_id)
+    result = post_file(row, before_routing) if before_routing else post_file(row)
     if result.ok and result.external_id:
         # The status was checked above, but `post_file` can run for 30
         # seconds and `resolve()` is free to win during it — so the link is
         # recorded CONDITIONALLY and the answer is read. Without that the
         # tracker took ownership of a report an admin had just closed, and
         # its next snapshot reopened it.
-        if not repo.mark_external_filed(issue_id, external_key=result.external_id):
+        if not repo.mark_external_filed(
+            issue_id, external_key=result.external_id, in_description=result.before_routing_ids
+        ):
             current = repo.get(issue_id) or {}
             if current.get("external_key") == result.external_id:
                 return True

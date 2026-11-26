@@ -24,7 +24,8 @@ which image, file or chart from the conversation to include.
 
 ## Following up
 
-[My reports](/me/issues) shows each report and its conversation. You
+[My reports](/me/issues) shows each report and its conversation, and
+**Open thread** where the report is also discussed in a chat tool. You
 get a notification in your [Inbox](/inbox) when your report gets a reply, is
 resolved, waits for your reply or is closed to replies.
 

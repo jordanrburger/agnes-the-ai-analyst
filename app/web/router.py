@@ -128,6 +128,20 @@ def _issue_screenshot_blocked_paths() -> list[str]:
 
 templates.env.globals["issue_screenshot_blocked_paths"] = _issue_screenshot_blocked_paths
 
+
+def _issue_thread_connectors() -> dict[str, list[str]]:
+    from src.issue_privacy import RESTRICTED_PAGES
+    from src.repositories import RequiresPostgresBackend, issue_connectors_repo
+
+    try:
+        names = issue_connectors_repo().thread_opener_names()
+    except RequiresPostgresBackend:
+        names = []
+    return {"names": names, "withheld_paths": [prefix for prefix, _right in RESTRICTED_PAGES]}
+
+
+templates.env.globals["issue_thread_connectors"] = _issue_thread_connectors
+
 _HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
 _MACRO_OWNED_ATTRS = frozenset({"type", "class"})
 
