@@ -21,9 +21,13 @@ SurfaceFactory = Callable[[Check], AgentSurface]
 RESTART_WAITS_S = (20.0, 40.0, 60.0)
 
 
-def _restarting(row: dict[str, Any]) -> bool:
+def _retryable(row: dict[str, Any]) -> str | None:
     error = row.get("error") or ""
-    return "-> 503" in error and "server_upgrading" in error
+    if "-> 503" in error and "server_upgrading" in error:
+        return "instance is restarting"
+    if "-> 429" in error and "concurrency_cap" in error:
+        return "caller has too many running conversations"
+    return None
 
 
 def _now() -> str:
@@ -191,9 +195,10 @@ def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] 
                     return new_rows
                 row = run_attempt(surface, check, repeat, plan)
                 for wait in RESTART_WAITS_S:
-                    if not _restarting(row):
+                    reason = _retryable(row)
+                    if reason is None:
                         break
-                    log(f"[client_set] {check.id} #{repeat}: instance is restarting, retrying in {wait:.0f}s")
+                    log(f"[client_set] {check.id} #{repeat}: {reason}, retrying in {wait:.0f}s")
                     time.sleep(wait)
                     row = run_attempt(surface, check, repeat, plan)
                 spent += row.get("cost_usd") or 0.0
