@@ -75,6 +75,7 @@ EXCLUDED_FROM_SWEEP = {
     "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "computers": "starts machines on the host and needs the runner sidecar; covered by computers acceptance",
     "computer_browser": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "brain_pages": "gates a background sync that publishes artifacts and has no page or route to probe yet",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",

@@ -3931,6 +3931,16 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.brain_pages": {
+        "label": "Brain pages",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Agnes publishes company memory as pages in Artifacts, one set per audience, with each statement's "
+        "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
+        "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
+        "control": "toggle",
+    },
     "features.learned_check_results": {
         "label": "Show check results on Brain › Company memory",
         "area": "knowledge",
@@ -8516,6 +8526,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
         "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
+    },
+    "corporate_memory_v2.brain_pages_model": {
+        "label": "Brain Pages model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that writes Brain Pages and checks every sentence against the memory behind it. "
+        "Blank uses the instance's Sonnet model.",
         "control": "model",
     },
     "corporate_memory_v2.approval_policy": {

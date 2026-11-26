@@ -20,6 +20,7 @@ IMPACT_PROPOSAL_COUNTS = (
 ROUTES_WINDOW_DAYS = 30
 ROUTE_FIELDS = ("model", "cascade_model", "source", "escalations", "format_failures")
 GRAPH_READS_WINDOW_DAYS = 90
+BRAIN_AUDIT_WINDOW_DAYS = 30
 NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
 
 
@@ -204,6 +205,14 @@ def _graph_reads_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _listed(ops_export_repo().graph_search_daily(since=since))
 
 
+def _brain_audit_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.repositories import brain_pages_repo
+
+    first_day = datetime.now(UTC).date() - timedelta(days=BRAIN_AUDIT_WINDOW_DAYS - 1)
+    since = datetime.combine(first_day, time.min, tzinfo=UTC)
+    return _listed(brain_pages_repo().audit_daily(since))
+
+
 def _export_status(selected: frozenset[str]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
@@ -245,6 +254,8 @@ def read_instance_table(
         return _fast_path_table()
     if table == "search_index":
         return _search_index_table()
+    if table == "brain_pages_audit_daily":
+        return _brain_audit_table()
     if table in change_events.TABLES:
         return _listed(change_events.read_rows(table))
     if table == "export_status":

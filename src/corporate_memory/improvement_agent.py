@@ -21,6 +21,7 @@ from src.corporate_memory.conflict_owner import (
     is_conflict,
     is_owner_update,
     on_owner_path,
+    owner_words,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
@@ -108,7 +109,7 @@ from src.repositories.improvement_proposals_pg import (
     normalise_statement,
 )
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_EXPLICIT_CAPTURE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.service_accounts import HUMAN_KIND
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
@@ -598,7 +599,7 @@ class _Run:
             self.stats["held_findings"] += 1
 
     def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
-        if signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+        if not owner_words(signal.get("origin"), signal.get("source")):
             return decision
         statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
         author = authored_by(signal, statement)
@@ -625,7 +626,7 @@ class _Run:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if not on_owner_path(proposal):
             return False
-        if is_owner_update(proposal) and signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+        if is_owner_update(proposal) and not owner_words(signal.get("origin"), signal.get("source")):
             return False
         author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
         if author is None or author["user_id"] == statement_author(proposal):

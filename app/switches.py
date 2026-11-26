@@ -6528,6 +6528,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     *_chat_admin_policy_switches(),
+    Switch(
+        name="brain_pages",
+        purpose="rollout",
+        issue=8165,
+        introduced="2026-11-24",
+        config_keys=("features", "brain_pages"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Company memory is written up as Brain Pages in Artifacts: one Brain Space for each Brain (Company, "
+            "or a memory domain shared with groups), and in it one Brain Page for each subject that at least 3 "
+            "memory items cover, written in plain prose by the Agnes Brain identity, with a source note beside each sentence that "
+            "opens the memory behind it. Jobs: brain-pages-sync (every 5 minutes), brain-pages-settle (every 2 "
+            "minutes); brain-pages-audit runs only on demand. A comment on a Brain Space or Brain Page is classified by "
+            "Agnes and feeds the memory. Needs Postgres, corporate memory and the artifact_knowledge_spaces, "
+            "artifact_space_reader and artifact_viewer switches; without any of them it acts as off. While on, "
+            "the Brain menu opens the Brain list in Artifacts (origin brain). Off: no Brain Page is published, synced or shown, "
+            "pages already published cannot be opened until it is on again, and the Brain menu opens Brain as "
+            "before. Read by the jobs and on every page load."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

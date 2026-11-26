@@ -1879,6 +1879,42 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def open_for_targets(self, target_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(target_ids))
+        if not wanted:
+            return []
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.target_id.in_(wanted),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def by_ids(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
+        wanted = [pid for pid in dict.fromkeys(proposal_ids) if pid]
+        if not wanted:
+            return []
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.id.in_(wanted),
+                proposals.c.target_kind != TARGET_KIND_DATA_REQUEST,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals

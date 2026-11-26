@@ -10602,6 +10602,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with no fallback. Read on every run, no restart."
             ),
         },
+        "brain_pages_model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model that writes Brain Pages and checks every sentence against the memory behind it. "
+                "Blank: the instance's standard (Sonnet) tier model. Read on every run, no restart."
+            ),
+        },
         "approval_policy": {
             "kind": "select",
             "options": ["review", "auto"],

@@ -149,6 +149,22 @@ TABLES = {
         ],
         "primaryKey": ["instance", "day", "source", "language"],
     },
+    "brain_pages_audit_daily": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "day",
+            "runs",
+            "pages_audited",
+            "pages_with_findings",
+            "claims",
+            "unsupported",
+            "dropped",
+            "blended",
+            "error_rate",
+        ],
+        "primaryKey": ["instance", "day"],
+    },
     "change_events_daily": {
         "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
         "primaryKey": ["instance", "day", "change_kind", "actor_class"],
@@ -459,7 +475,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 9
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 10
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -728,6 +744,37 @@ def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_resul
     row = exported[0]
     assert (row["action"], row["calls"], row["empty_calls"], row["distinct_users"]) == ("graph.search", 5, 2, 3)
     assert (row["results_p50"], row["results_p95"]) == (3, 12)
+
+
+def test_brain_pages_audit_daily_rows(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import brain_pages_repo
+
+    repo = brain_pages_repo()
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM brain_page_audits"))
+        conn.execute(sa.text("DELETE FROM brain_audit_runs"))
+    counts = {"pages": 4, "pages_with_findings": 1, "claims": 30, "unsupported": 2, "dropped": 1, "blended": 0}
+    for _ in range(2):
+        repo.finish_audit_run(repo.start_audit_run("claude-opus"), counts)
+    repo.start_audit_run("claude-opus")
+    old = repo.start_audit_run("claude-opus")
+    repo.finish_audit_run(old, counts)
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE brain_audit_runs SET started_at = now() - interval '40 days' WHERE id = :id"), {"id": old}
+        )
+
+    columns, exported = read_instance_table("brain_pages_audit_daily")
+
+    assert {c["name"] for c in columns} >= {"day", "runs", "pages_audited", "error_rate"}
+    assert len(exported) == 1
+    row = exported[0]
+    assert (row["runs"], row["pages_audited"], row["pages_with_findings"], row["claims"]) == (2, 8, 2, 60)
+    assert (row["unsupported"], row["dropped"], row["blended"], row["error_rate"]) == (4, 2, 0, 0.25)
 
 
 def test_every_change_event_action_is_a_cataloged_audit_action():

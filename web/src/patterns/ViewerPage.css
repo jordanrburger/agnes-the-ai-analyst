@@ -212,11 +212,9 @@ body:has(.view-as-banner) .viewer-page {
   }
 }
 
-@media (max-width: 767px) {
-  .viewer-page__panel .side-panel__tabs {
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
+.viewer-page__panel .side-panel__tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 @media (max-width: 767px) {

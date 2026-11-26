@@ -2561,7 +2561,9 @@ pages of 50 (200 when grouped).
 
 Every artifact has an **Origin**, written at creation and never changed:
 `agent` when an agent created it, else `person`; an import of an archive keeps
-the archive's value (`confluence`, `notion`). The column is `artifacts.origin`
+the archive's value (`confluence`, `notion`). `brain` is set by the server only,
+for the Brain pages Agnes Brain writes (ordinary create and archive import refuse
+it with `origin_not_allowed`). The column is `artifacts.origin`
 (`text NOT NULL DEFAULT 'person'`, a lowercase slug, no enum, so a new origin
 needs no migration); the migration backfilled `agent` for rows with a
 creating agent. It is written whatever the `confluence_import` switch says.
@@ -2578,6 +2580,30 @@ part of the query and cache keys) because the list is paged. A ZIP export of a
 non-`person` artifact writes `artifact.origin` and the required capability
 `origin`; an archive with it is refused with `422 unsupported_content` while
 the switch is off, and a `person` archive carries neither.
+
+**Brain pages** (origin `brain`) live apart from ordinary artifacts. Without an
+`origin` filter the list, the facets and search leave them out;
+`GET /api/artifacts?origin=brain` lists the Brain pages the caller may read, needs
+only the `brain_pages` switch (not `confluence_import`) and is empty while
+`brain_pages` is off. The Brain menu opens `/artifacts?origin=brain` and global
+search shows a "Brain" group; the MCP tool `artifact_list` and `agnes artifact list`
+add up to 5 readable Brain pages that match a first-page search with no other filter,
+as `brain_pages` (rows with origin `brain`) and under their own heading. A Brain
+page's `access_label` and viewer `sharing` give the Brain's audience: Company →
+`everyone`, a domain Brain → `groups` with the groups its memory domain is granted
+to (`everyone` when granted to everyone), a closed page → `private`. They get no preview pictures; embeddings are made as
+for any artifact under `better_search`. Access is live from the Brain, with no
+copied shares: Company pages are readable by any signed-in person (not service
+accounts or system identities); a domain Brain's pages by the people who receive
+that memory domain (admins read only); agents read with the caller's rights within
+the agent's memory-domain scope (Company: an agent whose people behind it are all
+persons). Any change to a domain's grants closes its pages and Space, and the
+Company pages whose current version shows a fact of that domain, in the same
+request (the share generation is bumped) until the queued sync reopens them. An
+earlier version of a Brain page is readable by a reader only while every fact on it
+is still active and still in that Brain, or replaced by an active successor that is;
+otherwise only curators and admins read it, on every route that serves a version
+(`?version=`, `?revision=`, embed codes, the reader host). See `corporate-memory-v2.md#brain-pages`.
 
 `owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
 <user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT

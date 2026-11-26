@@ -1601,6 +1601,23 @@ class TestMemorySignalsSmoke:
         assert c.get("/api/memory/signals", headers=h).status_code == 403
 
 
+class TestBrainPagesSmoke:
+    def test_hidden_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/brain-pages/pages/art_x/sentences/bs_0000000000000000", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/sentences", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/suggestions", headers=h).status_code == 404
+
+    def test_unknown_ids(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] == "duckdb":
+            return
+        monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/brain-pages/pages/art_x/sentences/bs_0000000000000000", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/sentences", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/suggestions", headers=h).status_code == 404
+
+
 @pytest.mark.usefixtures("corporate_memory_on")
 class TestMemoryReviewSmoke:
     def test_refused_while_corporate_memory_is_off(self, seeded_app_both, monkeypatch):

@@ -4988,6 +4988,19 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/brain-pages/pages/{artifact_id}/sentences": (
+        "the viewer's list of a Brain Page's sentences, used only to place its margin dots; the page's "
+        "text itself is the artifact's Markdown source, already readable through the CLI and MCP artifact reads"
+    ),
+    "/api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}": (
+        "the source card a Brain Page's margin dot opens in the viewer; the same items and evidence are in the "
+        "CLI (agnes admin memory items) and deliberately never MCP"
+    ),
+    "/api/brain-pages/pages/{artifact_id}/suggestions": (
+        "the curator panel on a Brain page lists the open memory proposals on that page the caller may decide; "
+        "the same proposals are in the CLI (agnes admin memory proposals) and deliberately never MCP: "
+        "an agent never decides what goes into its own memory"
+    ),
     "/api/memory/reach": (
         "the Approve dialog's reach preview before a decision; REST only, since the CLI and MCP never "
         "approve with a picked scope and proposals already carry shared_with"
