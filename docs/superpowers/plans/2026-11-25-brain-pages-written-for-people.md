@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - One rollout switch: `brain_pages` (issue 8165); no new switch. `src.brain_pages.sync.enabled()` stays the gate for every job, route, hook and UI.
-- Postgres only: every new table and column is in one Alembic revision `0671_brain_pages_for_people` on top of `0670_brain_pages`.
+- Postgres only: every new table and column is in one Alembic revision `0672_brain_pages_for_people` on top of `0671_brain_pages`.
 - System identity `brain@system.local`, shown as owner "Agnes Brain".
 - Models: purposes `brain_pages_write` and `brain_pages_check` (workload `corporate_memory`) use the live setting `corporate_memory_v2.brain_pages_model`, read on every call, blank = the instance's Sonnet (`resolve_tier("standard", ai)`, `claude-sonnet-5-5` unless `ai.tiers.standard` is set); `brain_pages_audit` uses the instance's Opus (`resolve_tier("heavy", ai)`); `brain_pages_comment` uses the background memory model (`build_memory_extractor()`).
 - Public Tag: every Brain Space and Brain Page version carries keyword `brain` (a version keyword, not a personal label).
@@ -44,7 +44,7 @@
 ### Task 1: Postgres state for pages, sentence maps, comment items and audits
 
 **Files:**
-- Create: `migrations/versions/0671_brain_pages_for_people.py` (`revision = "0671_brain_pages_for_people"`, `down_revision = "0670_brain_pages"`); update `migrations/HEAD`; add the `migrations/shipped/` marker per `docs/migrations.md`
+- Create: `migrations/versions/0672_brain_pages_for_people.py` (`revision = "0672_brain_pages_for_people"`, `down_revision = "0671_brain_pages"`); update `migrations/HEAD`; add the `migrations/shipped/` marker per `docs/migrations.md`
 - Modify: `src/repositories/brain_pages_pg.py`
 - Modify: `src/brain_pages/comments.py` (constant values only: `STATEMENT = "correction"`, `PAGE = "new_knowledge"`, so today's comment path satisfies the new check until Task 11 replaces it)
 - Test: `tests/db_pg/test_brain_pages_pg.py` (and the existing `tests/db_pg/test_brain_pages_comments_pg.py` stays green)

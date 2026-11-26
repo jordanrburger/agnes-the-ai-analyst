@@ -13,8 +13,8 @@ pytestmark = pytest.mark.pg
 world = sync_tests.world
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0671_brain_pages_for_people"
-_THIS = "0672_brain_pages_brains"
+_PREV = "0672_brain_pages_for_people"
+_THIS = "0673_brain_pages_brains"
 _CONTENT = {"html": "<html><head><title>T</title></head><body><p>x</p></body></html>", "markdown_source": "x"}
 
 
