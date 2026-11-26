@@ -74,7 +74,8 @@ import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { AgentAccessBlock } from './AgentAccess'
 import { SignalsBlock } from './Signals'
-import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
+import { IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
+import { CAN_SEE, ownerNameOf, readsAs, whatYouSee, whoCanOpen } from './accessWords'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -293,7 +294,7 @@ function AccessSection({
     ...(state.data?.group_ids ?? []).map((id) => ({
       id,
       name: names.get(id) ?? id,
-      access: 'Can open',
+      access: CAN_SEE,
     })),
   ]
   const columns: Column<AccessRow>[] = [
@@ -1261,9 +1262,8 @@ function Block({ title, icon, children }: { title: string; icon: ReactNode; chil
 }
 
 function reachText(app: DataAppDetail, instanceName: string): string {
-  if (app.visibility === 'workspace') return `Everyone signed in to ${instanceName}`
-  if (app.visibility === 'shared') return 'Specific groups'
-  return 'Only the owner'
+  const who = whoCanOpen(app.visibility)
+  return app.visibility === 'workspace' ? `${who} in ${instanceName}` : who
 }
 
 function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string } {
@@ -1325,7 +1325,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       )}
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
-          <strong style={{ fontSize: 14 }}>{GRANTS_WORDS[identityKind(app.data_identity)]}</strong>
+          <strong style={{ fontSize: 14 }}>
+            {(ctx.canManage ? readsAs : whatYouSee)({
+              dataIdentity: app.data_identity,
+              isOwner: ctx.isOwner,
+              ownerName: ownerNameOf(app),
+              serviceAccountName: app.service_account?.name ?? null,
+              serviceAccountActive: app.service_account?.active ?? null,
+            })}
+          </strong>
           {canChangeIdentity ? (
             <InfoTip label="What does this mean?">
               {IDENTITY_COPY[identityKind(app.data_identity)].long}

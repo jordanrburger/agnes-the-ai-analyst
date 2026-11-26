@@ -108,7 +108,8 @@ can use chat and hold the **Build apps** permission described in
 
 ## Sharing an app
 
-You choose who can open an app: only you, specific groups, or everyone. As
+You choose who can open an app: **Private** (only you and the people you add
+as collaborators), **Groups**, or **Everyone**. As
 the owner, change it from the app's detail page (reached from its row in
 [Artifacts](/apps)), or ask {{ brand }} in chat.
 
@@ -121,6 +122,16 @@ Decide how the app **reads data** before you share it widely:
 | **Service account** | The app reads data as a [service account](/documentation/service-accounts) an admin bound it to. Everyone who opens the app sees what the account may see, and the app keeps running when you leave. Only an admin chooses it (see *Running an app as a service account* below). Available where your admin has turned on **Service apps**. |
 
 On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
+
+The app's header, the **Who sees what** panel and the details panel in the
+Apps list use the same words. Who can open it reads **Private**, **Groups** or
+**Everyone**, as in the Share dialog. Whose data it reads is **Reads as you**,
+**Reads as** the owner's name, **Reads as each person** or **Reads as** the
+service account's name for the owner, collaborators and admins; people who
+only open the app read **You see** the owner's **data** or **You see your own
+data**. When the app's service account is deactivated, these places say the
+app can't read data. **People & access** lists the groups that can open the
+app as **Can see**, like the Share dialog.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask

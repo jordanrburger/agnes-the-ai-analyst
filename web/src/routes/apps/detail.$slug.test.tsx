@@ -129,7 +129,7 @@ describe('DataAppDetailPage', () => {
     expect(screen.queryByRole('heading', { name: 'Actions' })).not.toBeInTheDocument()
     const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
     expect(aside).toHaveTextContent('Who can open it')
-    expect(aside).toHaveTextContent('Only the owner')
+    expect(aside).toHaveTextContent('Private')
   })
 
   it('offers Open only when the server says the app answers', async () => {

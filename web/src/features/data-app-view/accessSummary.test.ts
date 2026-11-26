@@ -23,7 +23,7 @@ describe('accessChip', () => {
     const chip = accessChip({ ...owner, dataIdentity: 'viewer' })
     expect(chip.warn).toBe(false)
     expect(chip.section).toBe('access')
-    expect(chip.text).toBe("Groups · reads with each person's access · 2 agents")
+    expect(chip.text).toBe('Groups · reads as each person · 2 agents')
   })
 
   it('does not warn about a private app', () => {
@@ -59,6 +59,6 @@ describe('accessChip', () => {
     expect(accessChip({ ...owner, visibility: 'workspace' }).short).toBe('Everyone')
     expect(
       accessChip({ ...owner, visibility: 'private', isOwner: false, canManage: false }).short,
-    ).toBe('Only Roman Novák')
+    ).toBe('Private')
   })
 })
