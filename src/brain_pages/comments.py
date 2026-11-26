@@ -74,9 +74,7 @@ def page_items(repo: Any, topic_id: str) -> list[dict]:
 def withdrawn(thread: Mapping[str, Any]) -> bool:
     author = thread.get("author_user_id")
     return (
-        thread.get("status") == "dismissed"
-        and author is not None
-        and str(thread.get("status_by") or "") == str(author)
+        thread.get("status") == "dismissed" and author is not None and str(thread.get("status_by") or "") == str(author)
     )
 
 

@@ -563,9 +563,7 @@ def test_review_narrowing_an_item_closes_the_pages_showing_it_at_once(world):
     loner = _person(world, "loner1")
     assert effective_level(loner, _artifact(company)) == "read"
     before = int(_artifact(company)["share_generation"])
-    sync_tests._approve(
-        sync_tests.REVENUE, "revenue", ["md_finance"], action="update", target_id=world.ids["revenue"]
-    )
+    sync_tests._approve(sync_tests.REVENUE, "revenue", ["md_finance"], action="update", target_id=world.ids["revenue"])
     assert _brain_pages_closed([company])
     assert effective_level(loner, _artifact(company)) is None
     assert int(_artifact(company)["share_generation"]) > before

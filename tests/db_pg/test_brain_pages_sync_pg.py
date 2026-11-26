@@ -1090,6 +1090,7 @@ def test_domain_rename_retitles_its_pages(world):
     assert artifacts_repo().get(finance)["title"] == "Payroll · Accounting"
     assert artifacts_repo().get(everyone)["head_version"] == company_head
 
+
 def test_space_per_reach_is_an_index_grouped_by_area(world):
     _finance_and_general_areas(world)
     _sync(world.extractor)
