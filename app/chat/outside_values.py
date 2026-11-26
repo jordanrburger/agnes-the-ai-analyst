@@ -32,8 +32,11 @@ FREE_TEXT_KEYS = frozenset(
     }
 )
 
-_EMAIL = re.compile(r"(?:mailto:)?[\w.+\-%]+@[\w\-]+(?:\.[\w\-]+)+")
-_URL_HOST = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://(?:[^/\s@?#]*@)?([^/\s:?#]+)")
+_EMAIL_LOCAL_CHAR = re.compile(r"[\w.+\-%]")
+_EMAIL_DOMAIN = re.compile(r"[\w\-]+(?:\.[\w\-]+)+")
+_SCHEME_CHAR = re.compile(r"[a-zA-Z0-9+.\-]")
+_SCHEME_LETTER = re.compile(r"[a-zA-Z]")
+_URL_TAIL = re.compile(r"(?:[^/\s@?#]*@)?([^/\s:?#]+)")
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _TOKEN_SPLIT = re.compile(r"[\s=*&#?,;()\[\]{}<>\"'`|]+")
 _TOKEN_CHARS = re.compile(r"[A-Za-z0-9_.\-:/]+")
@@ -91,15 +94,47 @@ def _add_host(found: set[Value], host: str) -> None:
         found.add(Value("identifier", host))
 
 
+def _emails(text: str) -> list[str]:
+    emails: list[str] = []
+    end = 0
+    at = text.find("@")
+    while at != -1:
+        start = at
+        while start > end and _EMAIL_LOCAL_CHAR.match(text, start - 1):
+            start -= 1
+        domain = _EMAIL_DOMAIN.match(text, at + 1) if start < at else None
+        if domain:
+            emails.append(text[start : domain.end()])
+            end = domain.end()
+        at = text.find("@", at + 1)
+    return emails
+
+
+def _url_hosts(text: str) -> list[str]:
+    hosts: list[str] = []
+    end = 0
+    sep = text.find("://")
+    while sep != -1:
+        start = sep
+        while start > end and _SCHEME_CHAR.match(text, start - 1):
+            start -= 1
+        tail = _URL_TAIL.match(text, sep + 3) if _SCHEME_LETTER.search(text, start, sep) else None
+        if tail:
+            hosts.append(tail.group(1))
+            end = tail.end()
+        sep = text.find("://", sep + 1)
+    return hosts
+
+
 def extract_from_text(text: str) -> set[Value]:
     text = unquote(_bounded(text))
     found: set[Value] = set()
-    for m in _EMAIL.finditer(text):
-        email = normalize("email", m.group(0))
+    for raw in _emails(text):
+        email = normalize("email", raw)
         found.add(Value("email", email))
         _add_host(found, email.rpartition("@")[2])
-    for m in _URL_HOST.finditer(text):
-        _add_host(found, normalize("host", m.group(1)))
+    for host in _url_hosts(text):
+        _add_host(found, normalize("host", host))
     for m in _UUID.finditer(text):
         found.add(Value("uuid", normalize("uuid", m.group(0))))
     for token in _TOKEN_SPLIT.split(text):
