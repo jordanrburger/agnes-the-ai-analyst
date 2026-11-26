@@ -350,7 +350,7 @@ def _with_share_markdown(row: Any) -> Any:
     return with_share_markdown(row)
 
 
-def _raise_for_status_with_detail(r: httpx.Response) -> None:
+def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True) -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
     A bare ``raise_for_status()`` surfaces only ``Client error '400 Bad
@@ -383,7 +383,12 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         body = detail
     else:
         body = json.dumps(detail, ensure_ascii=False)
-    if r.status_code == 404 and isinstance(detail, dict) and detail.get("error") == "artifact_not_found":
+    if (
+        cut_link_hint
+        and r.status_code == 404
+        and isinstance(detail, dict)
+        and detail.get("error") == "artifact_not_found"
+    ):
         body = f"{body.rstrip('.')}. {_CUT_LINK_HINT}"
     suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
     raise httpx.HTTPStatusError(
@@ -17322,7 +17327,7 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/artifacts/by-code/{_path_segment(words)}", headers=headers_fn(), timeout=30
             )
-        _raise_for_status_with_detail(r)
+        _raise_for_status_with_detail(r, cut_link_hint=False)
         body = r.json()
         return body if isinstance(body, dict) else {}
 
