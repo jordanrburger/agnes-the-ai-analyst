@@ -3,7 +3,7 @@ import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import type { TranscriptItem } from './model'
 import { splitViews } from './genui/fence'
 import { messageText } from './segments'
-import { userBlocks } from './userBlocks'
+import { userBlocks, withoutWorkingCopy } from './userBlocks'
 
 const TITLE_MAX = 120
 
@@ -15,6 +15,16 @@ export const questionBefore = (items: readonly TranscriptItem[], index: number) 
     const item = items[i]
     if (item?.kind !== 'message' || item.message.role !== 'user') continue
     const text = userBlocks(messageText(item.message.parts)).question.replace(/\s+/g, ' ').trim()
+    if (text) return text
+  }
+  return ''
+}
+
+export const askedBefore = (items: readonly TranscriptItem[], index: number) => {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind !== 'message' || item.message.role !== 'user') continue
+    const text = withoutWorkingCopy(messageText(item.message.parts)).trim()
     if (text) return text
   }
   return ''
