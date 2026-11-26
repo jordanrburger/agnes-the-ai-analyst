@@ -343,6 +343,7 @@ function AdminUserDetailRoute() {
             budget: {
               budget,
               busy: setTopup.isPending || clearTopup.isPending,
+              onRetry: () => void budget.refetch(),
               onEdit: () => {
                 setTopup.reset()
                 setToppingUp(true)

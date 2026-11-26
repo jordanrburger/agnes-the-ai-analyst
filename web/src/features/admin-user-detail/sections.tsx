@@ -730,6 +730,7 @@ export interface BudgetProps {
   budget: Loaded<DailyBudget>
   busy: boolean
   onEdit: () => void
+  onRetry: () => void
 }
 
 function budgetSpent(budget: DailyBudget): string {
@@ -744,10 +745,20 @@ function limitReached(budget: DailyBudget): boolean {
   )
 }
 
-export function BudgetBody({ budget, onEdit }: BudgetProps) {
+export function BudgetBody({ budget, onEdit, onRetry }: BudgetProps) {
   if (budget.isPending) return <StateView state="loading" message="Loading today's AI budget" />
   if (budget.isError || !budget.data)
-    return <StateView state="failed" message="Could not load today's AI budget." />
+    return (
+      <StateView
+        state="failed"
+        message="Could not load today's AI budget."
+        action={
+          <Button variant="secondary" size="small" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
+    )
   const data = budget.data
   if (!data.daily_cap_usd)
     return (

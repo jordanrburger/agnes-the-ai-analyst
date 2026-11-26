@@ -47,6 +47,7 @@ describe('BudgetBody', () => {
       budget: { data, isPending: false, isError: false },
       busy: false,
       onEdit,
+      onRetry: vi.fn(),
     }
     renderInRouter(<BudgetBody {...props} />)
     expect(await screen.findByText("They have used today's AI budget")).toBeTruthy()
