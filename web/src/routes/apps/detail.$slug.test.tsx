@@ -224,7 +224,20 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
     await waitFor(() => expect(deployed).toBe(true))
   })
 
@@ -270,7 +283,7 @@ describe('DataAppDetailPage', () => {
     expect(stopped).toBe(false)
   })
 
-  it('deploys a production app with an empty body', async () => {
+  it('deploys exactly the commit the confirmation named', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
@@ -281,8 +294,21 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
-    await waitFor(() => expect(body).toEqual({}))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
+    await waitFor(() => expect(body).toEqual({ sha: 'abcdef0123456789' }))
   })
 
   it('deploys a draft app in dev mode', async () => {
@@ -296,6 +322,16 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     await waitFor(() => expect(body).toEqual({ mode: 'dev' }))
   })
@@ -311,7 +347,20 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('old container output')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
     await screen.findByText('new container output')
   })
 
@@ -404,7 +453,20 @@ describe('DataAppDetailPage', () => {
     )
     const view = mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
     await waitFor(() =>
       expect(shownToasts()).toEqual([
         {

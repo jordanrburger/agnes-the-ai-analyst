@@ -18,6 +18,7 @@ import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY 
 import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
+import { DeployConfirm } from './DeployConfirm'
 import { pluralize } from '../../patterns/pluralize'
 
 export interface DataAppHeaderActions {
@@ -62,6 +63,7 @@ export function useDataAppHeaderActions(
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [confirmingStop, setConfirmingStop] = useState(false)
+  const [confirmingDeploy, setConfirmingDeploy] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [choosingRemoval, setChoosingRemoval] = useState(false)
@@ -83,8 +85,10 @@ export function useDataAppHeaderActions(
     ])
 
   const deploy = useMutation({
-    mutationFn: (draft: boolean) => client.deploy(slug, draft),
+    mutationFn: ({ draft, sha }: { draft: boolean; sha?: string | null }) =>
+      client.deploy(slug, draft, sha),
     onSuccess: () => {
+      setConfirmingDeploy(false)
       toast('Deployed', 'success')
       return invalidate()
     },
@@ -294,6 +298,9 @@ export function useDataAppHeaderActions(
           ? 'Redeploy'
           : 'Deploy'
   const neverDeployed = app.state === 'created'
+  const replacesLive = app.is_draft !== true && Boolean(app.deployed_sha)
+  const shipLatest = () =>
+    replacesLive ? setConfirmingDeploy(true) : deploy.mutate({ draft: app.is_draft === true })
   const deployButton = (
     <IconButton
       variant="primary"
@@ -310,7 +317,7 @@ export function useDataAppHeaderActions(
             ? 'Deploy the latest code again'
             : 'Deploy the latest code and start the app'
       }
-      onClick={() => (canStart ? startApp.mutate() : deploy.mutate(app.is_draft === true))}
+      onClick={() => (canStart ? startApp.mutate() : shipLatest())}
     >
       {deployLabel}
     </IconButton>
@@ -322,7 +329,7 @@ export function useDataAppHeaderActions(
         {
           label: 'Deploy the latest code',
           disabled: deploy.isPending,
-          onSelect: () => deploy.mutate(false),
+          onSelect: () => setConfirmingDeploy(true),
         },
       ]
     : primaryAction === deployButton
@@ -331,11 +338,21 @@ export function useDataAppHeaderActions(
           {
             label: deployLabel,
             disabled: deploy.isPending,
-            onSelect: () => deploy.mutate(app.is_draft === true),
+            onSelect: shipLatest,
           },
         ]
   const dialog = (
     <>
+      {replacesLive && (
+        <DeployConfirm
+          api={api}
+          app={app}
+          open={confirmingDeploy}
+          busy={deploy.isPending}
+          onCancel={() => setConfirmingDeploy(false)}
+          onConfirm={(sha) => deploy.mutate({ draft: false, sha })}
+        />
+      )}
       <ConfirmAction
         open={confirmingStop}
         title={`Stop ${app.name}?`}

@@ -147,11 +147,11 @@ export function dataAppDetailApi(api: ApiClient) {
           body: payload,
         }),
       ),
-    deploy: (slug: string, isDraft: boolean): Promise<DataAppDeployResult> =>
+    deploy: (slug: string, isDraft: boolean, sha?: string | null): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deploy', {
           params: { path: { slug } },
-          body: isDraft ? { mode: 'dev' } : {},
+          body: isDraft ? { mode: 'dev' } : sha ? { sha } : {},
         }),
       ),
     start: (slug: string, sha: string): Promise<DataAppDeployResult> =>
