@@ -322,7 +322,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
             },
             {
-                "label": "Corporate memory",
+                "label": "Company memory",
                 "href": f"{IMPROVEMENT_PATH}/items",
                 "match": [f"{IMPROVEMENT_PATH}/items"],
             },

@@ -65,7 +65,7 @@ pin, rename, archive and delete them.
 
 **Let the chat remember your preferences** · Available [chat_user_memory] — The chat saves
 a note such as "answer in Czech" and shows it under the answer, where you can undo or edit
-it. **Settings › Memory** lists every note and lets you choose to be asked first.
+it. **Settings › My memory** lists every note and lets you choose to be asked first.
 
 **Ask from Slack** · Admin turns on — Once the Agnes app is installed in Slack,
 link your account and ask in a direct message, with `/agnes` or by mentioning

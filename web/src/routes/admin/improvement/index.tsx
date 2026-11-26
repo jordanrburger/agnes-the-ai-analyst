@@ -74,7 +74,7 @@ const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
 
 const SUBTITLE =
-  'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
+  'What Agnes learned from conversations and proposes to change in company memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
 function validateSearch(raw: Record<string, unknown>): ReviewSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }

@@ -47,7 +47,7 @@ export const Route = createFileRoute('/semantic-layer/$slug/')({
 })
 
 function SemanticModelOverviewRoute() {
-  const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Definitions')
+  const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Semantic layer')
   const { slug } = Route.useParams()
   const search = validateSearch(Route.useSearch())
   const navigate = Route.useNavigate()
@@ -71,7 +71,7 @@ function SemanticModelOverviewRoute() {
 
   useEffect(() => {
     if (data) {
-      document.title = `${data.model_name} — Definitions — ${bootstrap.instance.name}`
+      document.title = `${data.model_name} — Semantic layer — ${bootstrap.instance.name}`
     }
   }, [data, bootstrap.instance.name])
 
