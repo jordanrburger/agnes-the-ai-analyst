@@ -34,7 +34,7 @@ waiting. When someone in
 {{ brand }} asked, a reply sets it back to Open; when the support team asked,
 they set its status.
 
-A report may first get an automated answer: a thanks closes it, and any other
+A report may first get an automated answer, marked **Automated**: a thanks closes it, and any other
 reply or **Ask for a person** sends it to a person. With no reply it is
 resolved after 7 working days, and a reply reopens it.
 

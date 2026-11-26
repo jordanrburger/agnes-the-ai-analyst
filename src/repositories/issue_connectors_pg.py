@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
 from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
 
 _SETTABLE = frozenset(
@@ -344,7 +345,7 @@ class IssueConnectorsPgRepository:
     def assign_positions(self, limit: int) -> int:
         with self._engine.connect() as conn:
             waiting = conn.execute(
-                sa.text("SELECT EXISTS (SELECT 1 FROM issue_connector_events WHERE position IS NULL)")
+                sa.text(f"SELECT EXISTS (SELECT 1 {_SEQUENCEABLE})"), {"screenshot_wait": SCREENSHOT_WAIT_SECONDS}
             ).scalar()
         if not waiting:
             return 0
@@ -352,8 +353,8 @@ class IssueConnectorsPgRepository:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": _SEQUENCER_LOCK})
             ids = (
                 conn.execute(
-                    sa.text("SELECT id FROM issue_connector_events WHERE position IS NULL ORDER BY id LIMIT :n"),
-                    {"n": int(limit)},
+                    sa.text(f"SELECT e.id {_SEQUENCEABLE} ORDER BY e.id LIMIT :n"),
+                    {"n": int(limit), "screenshot_wait": SCREENSHOT_WAIT_SECONDS},
                 )
                 .scalars()
                 .all()
@@ -420,7 +421,8 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
+                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.context_json, "
+                    "r.screenshot_path, r.source_surface, r.created_by, "
                     f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
                     "r.external_resolved_by, r.external_key, "
@@ -585,7 +587,8 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
+                    "SELECT e.event_id, e.issue_id, r.id, e.occurred_at, r.number, r.title, r.body, r.status, "
+                    "r.page_url, r.context_json, r.screenshot_path, "
                     f"r.source_surface, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT} "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
@@ -607,7 +610,10 @@ class IssueConnectorsPgRepository:
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
                     "LEFT JOIN issue_triage t ON t.issue_id = h.issue_id "
                     "LEFT JOIN issue_connector_links l ON l.issue_id = h.issue_id AND l.connector_id = :c "
-                    "WHERE h.connector_id = :c AND h.state = 'answering' ORDER BY h.answer_by, h.issue_id LIMIT :n"
+                    "WHERE h.connector_id = :c AND h.state = 'answering' "
+                    "AND NOT EXISTS (SELECT 1 FROM issue_connector_events t WHERE t.connector_id = h.connector_id "
+                    "AND t.issue_id = h.issue_id AND t.kind = 'thread.requested' AND t.position IS NULL) "
+                    "ORDER BY h.answer_by, h.issue_id LIMIT :n"
                 ),
                 {"c": connector_id, "n": limit},
             ).mappings()
@@ -690,6 +696,15 @@ def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any
 
 
 _SEQUENCER_LOCK = "issue_connector_events:sequencer"
+
+
+_SEQUENCEABLE = (
+    "FROM issue_connector_events e WHERE e.position IS NULL "
+    "AND NOT EXISTS (SELECT 1 FROM issue_connector_events t JOIN issue_reports s ON s.id = t.issue_id "
+    "WHERE t.connector_id = e.connector_id AND t.issue_id = e.issue_id AND t.kind = 'thread.requested' "
+    "AND t.position IS NULL AND s.screenshot_expected AND s.screenshot_path IS NULL "
+    "AND s.created_at > now() - make_interval(secs => :screenshot_wait))"
+)
 
 _LIVE_REQUEST = (
     "e.kind = 'thread.requested' AND e.connector_id IS NOT NULL "
