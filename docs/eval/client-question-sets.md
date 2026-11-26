@@ -21,6 +21,10 @@ instance itself. Until then the runner drives an instance from outside.
 - **Eval conversations are ordinary conversations today.** Agent-API conversations of people and service accounts are
   analysed by session analysis and can feed the Brain. On a client instance, check the `session_analysis`,
   `corporate_memory_v2` and fast-path switches first, and get the operator's agreement if they are on.
+- **Start every run with an empty personal memory.** The caller's agent writes personal notes from eval conversations,
+  and the next run reads them, so runs stop being comparable. Before each run, list the caller's notes with
+  `agnes --profile <profile> memory notes list` and remove them with `agnes --profile <profile> memory notes remove <id>`.
+  Record in the run notes that the memory was empty.
 - **Questions run one at a time.** Prefer off-peak hours on a production instance.
 
 ## The question file (`agnes.answer-checks/v1`)
