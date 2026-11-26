@@ -345,3 +345,33 @@ def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_
     assert result.failed["p1"].startswith("PathTaken")
     assert repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1") == mapped_id
     assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
+
+
+def test_a_hand_upload_and_a_synced_document_are_found_by_one_search(pg_engine_at_head, monkeypatch, tmp_path):
+    import io
+
+    import src.repositories as factory
+    from src.ingest import retrieval
+    from tests.helpers.read_scope import collection_scope
+
+    from ._parity_sweep_util import build_seeded_client
+
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
+    auth = {"Authorization": f"Bearer {token}"}
+    corpus_id = client.post("/api/collections", json={"name": "One index"}, headers=auth).json()["id"]
+
+    upload = client.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": ("notes.md", io.BytesIO(b"# Notes\n\nThe zebra protocol governs uploads."), "text/markdown")},
+        headers=auth,
+    )
+    assert upload.status_code == 201, upload.text
+    wiki = Wiki()
+    wiki.edit(_doc("p1", "# Wiki\n\nThe zebra protocol governs synced pages."))
+    assert sync_documents(wiki, corpus_id).failed == {}
+
+    hits = retrieval.search(collection_scope([corpus_id]), "zebra protocol", k=5)
+
+    synced_id = factory.corpus_file_sources_repo().resolve(corpus_id, "p1")
+    assert {hit["file_id"] for hit in hits} == {upload.json()[0]["file_id"], synced_id}
