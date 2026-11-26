@@ -44633,8 +44633,14 @@ export interface components {
             key: string;
             values: (string | boolean)[];
         };
+        OntologyCostOut: {
+            cost_basis: string;
+            documents: number;
+            estimated_cost_usd?: number | null;
+        };
         OntologyDraftCreate: {
             name: string;
+            questions?: string[];
         };
         OntologyDraftOut: {
             created_at?: string | null;
@@ -44645,16 +44651,21 @@ export interface components {
                 [key: string]: unknown;
             };
             id: string;
+            impact?: components["schemas"]["OntologyImpactOut"] | null;
             leftover_report?: string | null;
             name: string;
             node_types?: {
                 [key: string]: unknown;
             };
+            questions?: string[];
             saved_model_slug?: string | null;
             updated_at?: string | null;
         };
         OntologyDraftUpdate: {
             document_sample?: unknown[] | null;
+            dry_run_results?: {
+                [key: string]: unknown;
+            } | null;
             edge_types?: {
                 [key: string]: unknown;
             } | null;
@@ -44662,6 +44673,8 @@ export interface components {
             node_types?: {
                 [key: string]: unknown;
             } | null;
+            questions?: string[] | null;
+            suggest_sample?: components["schemas"]["OntologySampleSuggestion"] | null;
         };
         OntologyDryRunEdge: {
             dst_type?: string | null;
@@ -44695,6 +44708,12 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        OntologyImpactOut: {
+            already_read?: components["schemas"]["OntologyCostOut"] | null;
+            extraction_enabled: boolean;
+            in_scope: components["schemas"]["OntologyCostOut"];
+            query_map_enabled: boolean;
+        };
         OntologyImportOut: {
             draft: components["schemas"]["OntologyDraftOut"];
             report: string;
@@ -44703,9 +44722,14 @@ export interface components {
             text: string;
         };
         OntologyProposeRequest: {
-            collection_id: string;
+            collection_id?: string | null;
             replace: boolean;
             sample_size: number;
+            use_draft_sample: boolean;
+        };
+        OntologySampleSuggestion: {
+            collection_id: string;
+            size: number;
         };
         OntologySaveOut: {
             model: {
@@ -70836,7 +70860,9 @@ export interface operations {
     };
     get_draft_api_admin_ontology_drafts__draft_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_impact?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

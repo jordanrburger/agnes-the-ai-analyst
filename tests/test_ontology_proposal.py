@@ -57,3 +57,30 @@ def test_text_from_untrusted_documents_is_cleaned_and_cannot_steal_another_types
     assert ontology["node_types"]["client"] == {"description": "", "synonyms": ["account"]}
     assert safe_filename("a\nb.pdf") == "a b.pdf"
     assert safe_filename("x<<<.pdf") == "document"
+
+
+def test_an_example_quote_is_kept_only_when_it_occurs_in_the_sampled_text():
+    document = {"collection_id": "c", "file_id": "f", "name": "a.md"}
+    sources = [(document, "The billing\n   application is owned by the payments squad.")]
+    result = {
+        "entity_types": [
+            {"name": "service", "example": "The billing application is owned by"},
+            {"name": "team", "example": "The platform squad owns billing"},
+            {"name": "squad", "example": "squad."},
+        ],
+        "relationship_types": [
+            {"name": "owned_by", "from": "service", "to": "team", "example": "owned by the payments squad."},
+            {"name": "runs", "from": "team", "to": "service", "example": "squad runs the billing application"},
+        ],
+    }
+    ontology = proposal_to_ontology(result, fallback_name="x", sources=sources)
+    assert ontology["node_types"]["service"]["builder_example"] == {
+        "quote": "The billing application is owned by",
+        "document": "a.md",
+        "collection_id": "c",
+        "file_id": "f",
+    }
+    assert "builder_example" not in ontology["node_types"]["team"]
+    assert "builder_example" not in ontology["node_types"]["squad"]
+    assert ontology["edge_types"]["owned_by"]["builder_example"]["quote"] == "owned by the payments squad."
+    assert "builder_example" not in ontology["edge_types"]["runs"]

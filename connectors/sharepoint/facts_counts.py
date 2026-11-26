@@ -92,7 +92,9 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     since = None if wanted is not None else resolve_extract_since(connection)
     return count_candidates(
         connection_id,
-        lambda: corpus_file_sources_repo().pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)),
+        lambda: corpus_file_sources_repo().pending_extraction_candidates(
+            corpus_ids, **excluded_path_filter(connection)
+        ),
         wanted=wanted,
         since=since,
     )
@@ -151,6 +153,32 @@ def count_candidates(
         elif not is_current_version(entry, model=model, fingerprint=fingerprint):
             older_version += 1
     return pending, older_version
+
+
+def count_read_documents() -> int:
+    from connectors.sharepoint.facts_extraction import load_state
+    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
+
+    read = 0
+    for connection in source_connections_repo().list(source_type="sharepoint"):
+        docs_state: Dict[str, Any] = load_state(str(connection["id"]))["docs"]
+        if not docs_state:
+            continue
+        corpus_ids = collection_ids_for(connection)
+        if use_pg() and has_managed_document_collections(set(corpus_ids)):
+            continue
+        since = resolve_extract_since(connection)
+        rows = corpus_file_sources_repo().pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection))
+        for row in rows:
+            entry = docs_state.get(str(row["file_id"]))
+            if (
+                isinstance(entry, dict)
+                and entry.get("status") in ("done", "empty_reply")
+                and entry.get("extracted_sha") == str(row.get("sha256") or "")
+                and not modified_before(row.get("source_modified_at"), since)
+            ):
+                read += 1
+    return read
 
 
 def reread_notice(*, types_before: Optional[set] = None) -> Optional[Dict[str, Any]]:

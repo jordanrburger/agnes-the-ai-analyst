@@ -4439,8 +4439,8 @@ reasoning as `…/extraction/config`.
 
 ### `/api/admin/ontology` — Ontology builder (spec 2026-08-27 §13.2)
 
-Admin-only, behind the `facts` feature flag. The builder shell on
-`/admin/ontology` authors the entity/relationship types the fact graph
+Admin-only, behind the `facts` feature flag. The guided builder on
+`/admin/ontology` (Goal, Sample, Proposal, Review, Test, Publish) authors the entity/relationship types the fact graph
 extracts against. Everything fills an **unsaved draft**; only `save`
 materializes it — conversation and import never apply on their own.
 
@@ -4452,12 +4452,12 @@ materializes it — conversation and import never apply on their own.
 - /api/admin/ontology/dry-run
 
 `POST/GET /drafts` create and list drafts; `GET/PUT/DELETE /drafts/{id}` read,
-edit and discard one. `POST …/import` translates a pasted or uploaded
+edit and discard one. A draft keeps `questions` (the saved test questions, at most 20 of 300 characters) and `dry_run_results` (the last dry run on a sample document with the questions ticked as answered; send `{}` to clear it). `PUT` with `suggest_sample` (`collection_id`, `size` 1 to 12) replaces that collection's documents in the sample with a spread of its indexed documents. `GET …?include_impact=true` adds `impact`: the indexed documents in the sampled collections and the documents already read from SharePoint sources, each with `estimated_cost_usd` (`null` with `cost_basis: no_history` when there is no cost history), plus whether claim extraction and the ontology search map are on. `POST …/import` translates a pasted or uploaded
 ontology (the producer's YAML) into the draft, reporting the leftovers the
 translator could not place structurally (mirrors the allowlisted
 `/api/admin/metrics/import`). `POST …/save` validates the frozen draft against
 the vendored Ossie schema and materializes it into a semantic model through
-the same path `agnes admin semantic import` uses. `POST …/propose` (`collection_id`, `sample_size` 1 to 12, `replace`) sends a diverse sample of the collection's indexed documents to the server-side LLM in one call and fills an empty draft with a wide ontology: at most 16 entity and 16 relationship types, each type with the other names the documents use. It answers `409 draft_not_empty` for a draft that already has types (unless `replace` is true), `422 no_readable_documents` or `empty_proposal`, and a typed `501` when no LLM provider is configured. `POST /dry-run` runs
+the same path `agnes admin semantic import` uses. `POST …/propose` (`collection_id`, `sample_size` 1 to 12, `replace`, or `use_draft_sample` to read the first 12 documents of the draft's own sample and leave the sample as it is) sends the sampled documents to the server-side LLM in one call and fills an empty draft with a wide ontology: at most 16 entity and 16 relationship types, each type with the other names the documents use and, as `builder_example`, one quote that was found word for word in a sampled document. A caller who cannot read that document does not get the quote, and `save` never puts it into the semantic model. It answers `409 draft_not_empty` for a draft that already has types (unless `replace` is true), `422 no_readable_documents` or `empty_proposal`, and a typed `501` when no LLM provider is configured. `POST /dry-run` runs
 the draft's current types over one selected document through the server-side
 LLM and returns proposed facts/edges plus a **not-captured** block; it is a
 typed `501` when no LLM provider is configured. Admin-only authoring with no

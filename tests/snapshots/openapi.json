@@ -111450,12 +111450,51 @@
         "title": "OnlyWhen",
         "type": "object"
       },
+      "OntologyCostOut": {
+        "properties": {
+          "cost_basis": {
+            "title": "Cost Basis",
+            "type": "string"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          }
+        },
+        "required": [
+          "documents",
+          "cost_basis"
+        ],
+        "title": "OntologyCostOut",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
             "default": "Untitled ontology",
             "title": "Name",
             "type": "string"
+          },
+          "questions": {
+            "items": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Questions",
+            "type": "array"
           }
         },
         "title": "OntologyDraftCreate",
@@ -111509,6 +111548,16 @@
             "title": "Id",
             "type": "string"
           },
+          "impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologyImpactOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "leftover_report": {
             "anyOf": [
               {
@@ -111528,6 +111577,13 @@
             "additionalProperties": true,
             "title": "Node Types",
             "type": "object"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
           },
           "saved_model_slug": {
             "anyOf": [
@@ -111574,6 +111630,19 @@
             ],
             "title": "Document Sample"
           },
+          "dry_run_results": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last dry run on a sample document and the questions ticked as answered; {} clears it.",
+            "title": "Dry Run Results"
+          },
           "edge_types": {
             "anyOf": [
               {
@@ -111608,6 +111677,35 @@
               }
             ],
             "title": "Node Types"
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 300,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved test questions; replaces the whole list.",
+            "title": "Questions"
+          },
+          "suggest_sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologySampleSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replace this collection's documents in the sample with a spread of its indexed documents."
           }
         },
         "title": "OntologyDraftUpdate",
@@ -111779,6 +111877,38 @@
         "title": "OntologyDryRunRequest",
         "type": "object"
       },
+      "OntologyImpactOut": {
+        "properties": {
+          "already_read": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologyCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extraction_enabled": {
+            "title": "Extraction Enabled",
+            "type": "boolean"
+          },
+          "in_scope": {
+            "$ref": "#/components/schemas/OntologyCostOut"
+          },
+          "query_map_enabled": {
+            "title": "Query Map Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "in_scope",
+          "extraction_enabled",
+          "query_map_enabled"
+        ],
+        "title": "OntologyImpactOut",
+        "type": "object"
+      },
       "OntologyImportOut": {
         "properties": {
           "draft": {
@@ -111812,8 +111942,15 @@
       "OntologyProposeRequest": {
         "properties": {
           "collection_id": {
-            "title": "Collection Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
           },
           "replace": {
             "default": false,
@@ -111826,12 +111963,35 @@
             "minimum": 1.0,
             "title": "Sample Size",
             "type": "integer"
+          },
+          "use_draft_sample": {
+            "default": false,
+            "description": "Read the draft's own document sample (its first 12 documents) instead of picking one.",
+            "title": "Use Draft Sample",
+            "type": "boolean"
+          }
+        },
+        "title": "OntologyProposeRequest",
+        "type": "object"
+      },
+      "OntologySampleSuggestion": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "size": {
+            "default": 8,
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Size",
+            "type": "integer"
           }
         },
         "required": [
           "collection_id"
         ],
-        "title": "OntologyProposeRequest",
+        "title": "OntologySampleSuggestion",
         "type": "object"
       },
       "OntologySaveOut": {
@@ -209852,6 +210012,18 @@
             }
           },
           {
+            "description": "Also count the documents in the sampled collections and the documents already read, each with an estimated cost.",
+            "in": "query",
+            "name": "include_impact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also count the documents in the sampled collections and the documents already read, each with an estimated cost.",
+              "title": "Include Impact",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -210052,7 +210224,7 @@
     },
     "/api/admin/ontology/drafts/{draft_id}/propose": {
       "post": {
-        "description": "One model call over a diverse sample of a collection fills an EMPTY draft\nwith a wide ontology (a few broad entity and relationship types, with the\nother names the documents use). Nothing is saved and nothing is read again:\nthe admin reviews the draft in the builder, tests it with the dry run and\nsaves it like any imported one.",
+        "description": "One model call over a diverse sample of a collection, or over the draft's\nown document sample, fills an EMPTY draft with a wide ontology (a few broad\nentity and relationship types, with the other names the documents use). Each\ntype keeps one example quote only when it occurs in the sampled text. Nothing\nis saved and nothing is read again: the admin reviews the draft in the\nbuilder, tests it with the dry run and saves it like any imported one.",
         "operationId": "propose_ontology_api_admin_ontology_drafts__draft_id__propose_post",
         "parameters": [
           {

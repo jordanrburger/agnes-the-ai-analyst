@@ -13,10 +13,11 @@ names of a thing when it searches your documents.
 
 ## Where it comes from
 
-On the [Ontology](/admin/ontology) page each entity type can carry other names
-(`synonyms: [component, application, system]` in an imported file). Saving the
-ontology is the only step: nothing is re-read and nothing is embedded again. A
-saved change reaches the next search within about ten seconds.
+On the [Ontology builder](/admin/ontology) page each entity type can carry other
+names (**Also called** on its card, or `synonyms: [component, application,
+system]` in an imported file). Publishing the ontology is the only step: nothing
+is re-read and nothing is embedded again. A published change reaches the next
+search within about ten seconds. See [Build the ontology](/documentation/ontology-builder).
 
 ## What happens to a question
 
