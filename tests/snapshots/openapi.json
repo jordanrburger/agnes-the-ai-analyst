@@ -88387,8 +88387,9 @@
             "anyOf": [
               {
                 "enum": [
-                  "report_resolved",
                   "not_triaged",
+                  "report_resolved",
+                  "has_duplicates",
                   "relink_pending",
                   "withdraw_not_available"
                 ],

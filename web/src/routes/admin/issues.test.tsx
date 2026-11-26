@@ -589,13 +589,13 @@ describe('AdminIssuesPage responder controls', () => {
 
 describe('AdminIssuesPage duplicate mark', () => {
   const DATA = { id: 'data', name: 'Data team', kind: 'group' }
-  const triage = (marks: boolean, refusal: string | null) => ({
+  const triage = (refusal: string | null) => ({
     state: 'decided',
     version: 3,
     responder: DATA,
     moves: [],
     reassign_to: [],
-    marks_duplicate: marks,
+    marks_duplicate: refusal === null,
     duplicate_refusal: refusal,
   })
 
@@ -611,7 +611,7 @@ describe('AdminIssuesPage duplicate mark', () => {
   }
 
   it('offers the mark on a report a team the admin is not in holds', async () => {
-    const panel = await open({ ...DETAIL, triage: triage(true, null) })
+    const panel = await open({ ...DETAIL, triage: triage(null) })
     expect(
       await within(panel).findByRole('button', { name: 'Mark as duplicate…' }),
     ).toBeInTheDocument()
@@ -621,7 +621,7 @@ describe('AdminIssuesPage duplicate mark', () => {
     const panel = await open({
       ...DETAIL,
       external_key: 'TRACK-9',
-      triage: triage(false, 'withdraw_not_available'),
+      triage: triage('withdraw_not_available'),
     })
     await within(panel).findByText(
       'It can be marked a duplicate once support no longer holds TRACK-9.',

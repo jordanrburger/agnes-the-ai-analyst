@@ -1331,7 +1331,6 @@ describe('Assigned to my teams', () => {
             id: 'i7',
             number: 7,
             title: 'Table renders raw',
-            triage: { ...TRIAGE, marks_duplicate: true },
           }),
         'POST /api/issues/i1/duplicate': async (req) => {
           posted = await req.json()

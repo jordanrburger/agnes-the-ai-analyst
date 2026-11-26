@@ -392,6 +392,11 @@ class IssueRelinkView(BaseModel):
     answered_at: datetime | None = None
 
 
+DuplicateRefusal = Literal[
+    "not_triaged", "report_resolved", "has_duplicates", "relink_pending", "withdraw_not_available"
+]
+
+
 class IssueTriageView(BaseModel):
     """Who has the report and how it got there. Only the report's responders and admins get it."""
 
@@ -414,11 +419,9 @@ class IssueTriageView(BaseModel):
     marks_duplicate: bool = Field(
         default=False, description="The caller can mark it a duplicate of another report now."
     )
-    duplicate_refusal: Literal["report_resolved", "not_triaged", "relink_pending", "withdraw_not_available"] | None = (
-        Field(
-            default=None,
-            description="Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
-        )
+    duplicate_refusal: DuplicateRefusal | None = Field(
+        default=None,
+        description="Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
     )
 
 

@@ -1061,8 +1061,10 @@ def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes
         "Data team",
     )
     assert (staff["marks_duplicate"], staff["duplicate_refusal"]) == (False, "report_resolved")
-    merged = _staff_triage(env, original["id"])["moves"][-1]
+    tracked = _staff_triage(env, original["id"])
+    merged = tracked["moves"][-1]
     assert (merged["move"], merged["related_number"]) == ("duplicate_received", duplicate["number"])
+    assert (tracked["marks_duplicate"], tracked["duplicate_refusal"]) == (False, "has_duplicates")
     history = _get(env, f"/api/issues/{original['id']}", env["admin_token"]).json()["participant_history"]
     assert [(h["event"], h["user_id"], h["actor_id"]) for h in history] == [
         ("added", "dup0", "member1"),

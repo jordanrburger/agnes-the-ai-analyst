@@ -41111,7 +41111,7 @@ export interface components {
             webhook_delivered_at?: string | null;
         };
         IssueTriageView: {
-            duplicate_refusal?: ("report_resolved" | "not_triaged" | "relink_pending" | "withdraw_not_available") | null;
+            duplicate_refusal?: ("not_triaged" | "report_resolved" | "has_duplicates" | "relink_pending" | "withdraw_not_available") | null;
             marks_duplicate: boolean;
             moves: components["schemas"]["IssueResponderMoveView"][];
             reassign_to: components["schemas"]["IssueResponderRef"][];

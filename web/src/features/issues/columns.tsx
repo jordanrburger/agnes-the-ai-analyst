@@ -15,7 +15,7 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
 
 export type IssueViewer = 'admin' | 'reporter'
 
-function issueStatus(row: IssueQueueRow, isAdmin: boolean): { tone: StatusTone; label: string } {
+export function issueStatus(row: IssueQueueRow, isAdmin: boolean): { tone: StatusTone; label: string } {
   if (row.status === 'resolved') return { tone: 'ready', label: 'Resolved' }
   if (row.status === 'awaiting_customer')
     return isAdmin
