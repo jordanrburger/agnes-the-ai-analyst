@@ -395,20 +395,25 @@ class TestDryRunFailClosed:
         mock_review.assert_not_called()
 
     def test_description_only_in_the_bundle_is_judged_like_the_upload(self, web_client, monkeypatch):
-        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+        _enable_guardrails(monkeypatch)
         _, cookies = _create_user(web_client, "heidi@x.com")
 
-        r = web_client.post(
-            "/api/store/entities/dryrun",
-            files={"file": ("s.zip", _make_skill_zip("clean-skill"), "application/zip")},
-            data={"type": "skill"},
-            cookies=cookies,
-        )
+        with patch(
+            "src.store_guardrails.llm_review.review_bundle",
+            return_value=_SAFE_VERDICT,
+        ) as mock_review:
+            r = web_client.post(
+                "/api/store/entities/dryrun",
+                files={"file": ("s.zip", _make_skill_zip("bundle-described"), "application/zip")},
+                data={"type": "skill"},
+                cookies=cookies,
+            )
 
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["inline_checks"]["content"]["status"] == "pass", body
         assert body["would_publish"] is True, body
+        assert mock_review.call_args.kwargs["description"] == _OK_DESC
 
 
 class TestDryRunAntiEnumeration:
