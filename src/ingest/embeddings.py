@@ -36,12 +36,20 @@ MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
 _MAX_ENCODE_THREADS = 4
 _CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
+_CGROUP_CPU_PRESSURE = Path("/sys/fs/cgroup/cpu.pressure")
+_CGROUP_CPU_STAT = Path("/sys/fs/cgroup/cpu.stat")
+CPU_PERCENT_MAX_DEFAULT = 50
+CPU_PERCENT_STEP = 25
+PRESSURE_BUSY_PERCENT = 5.0
+THROTTLED_BUSY_SHARE = 0.05
 
 _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
 _model_name = None
 _model_lock = threading.Lock()
 _mps_encode_lock = threading.Lock()
 _serving_cache: tuple[float, str] | None = None
+_pace_lock = threading.Lock()
+_pace: dict[str, int] = {"percent": 0, "periods": 0, "throttled": 0}
 
 
 def _m3_default_on() -> bool:
@@ -60,9 +68,45 @@ def background_cpu_percent() -> int:
     return min(100, max(1, percent))
 
 
+def background_cpu_ceiling() -> int:
+    floor = background_cpu_percent()
+    try:
+        from app.instance_config import get_value
+
+        ceiling = int(get_value("search", "embeddings", "background_cpu_percent_max", default=CPU_PERCENT_MAX_DEFAULT))
+    except Exception:
+        return max(floor, CPU_PERCENT_MAX_DEFAULT)
+    return min(100, max(floor, ceiling))
+
+
+def _container_busy() -> bool | None:
+    pressure = _cgroup_cpu_pressure()
+    periods, throttled = _cgroup_throttling()
+    with _pace_lock:
+        last_periods, last_throttled = _pace["periods"], _pace["throttled"]
+        _pace["periods"], _pace["throttled"] = periods, throttled
+    if pressure is None and not periods:
+        return None
+    waited = pressure is not None and pressure >= PRESSURE_BUSY_PERCENT
+    new_periods = periods - last_periods
+    held = new_periods > 0 and (throttled - last_throttled) / new_periods >= THROTTLED_BUSY_SHARE
+    return waited or held
+
+
+def _paced_percent() -> int:
+    floor = background_cpu_percent()
+    busy = _container_busy()
+    with _pace_lock:
+        if busy is None or busy:
+            _pace["percent"] = floor
+        else:
+            _pace["percent"] = min(background_cpu_ceiling(), max(floor, _pace["percent"] or floor) + CPU_PERCENT_STEP)
+        return _pace["percent"]
+
+
 def background_rest_seconds(busy_seconds: float) -> float:
     cpu_seconds = busy_seconds * encode_threads()
-    return max(0.0, cpu_seconds * 100 / background_cpu_percent() - busy_seconds)
+    return max(0.0, cpu_seconds * 100 / _paced_percent() - busy_seconds)
 
 
 def transition_enabled() -> bool:
@@ -246,6 +290,24 @@ def _cgroup_cpus() -> float | None:
 def encode_threads() -> int:
     cpus = _cgroup_cpus() or os.cpu_count() or 1
     return max(1, min(_MAX_ENCODE_THREADS, int(cpus // 2)))
+
+
+def _cgroup_cpu_pressure() -> float | None:
+    try:
+        for line in _CGROUP_CPU_PRESSURE.read_text().splitlines():
+            if line.startswith("some "):
+                return float(dict(part.split("=") for part in line.split()[1:])["avg10"])
+    except (OSError, KeyError, ValueError):
+        return None
+    return None
+
+
+def _cgroup_throttling() -> tuple[int, int]:
+    try:
+        fields = dict(line.split() for line in _CGROUP_CPU_STAT.read_text().splitlines())
+        return int(fields["nr_periods"]), int(fields["nr_throttled"])
+    except (OSError, KeyError, ValueError):
+        return 0, 0
 
 
 def _apply_encode_threads() -> None:
