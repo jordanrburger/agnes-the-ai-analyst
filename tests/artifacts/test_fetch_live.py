@@ -405,9 +405,9 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream, cache, mo
 
 def test_a_refresh_after_a_reconnect_runs_its_own_fetch_instead_of_joining(live, pub, upstream):
     upstream.hold = threading.Event()
-    called_at: list[float] = []
-    upstream.on_call = lambda: called_at.append(time.monotonic())
     out: dict[str, dict] = {}
+    first_running: list[bool] = []
+    upstream.on_call = lambda: first_running.append("old" not in out)
 
     def refresh(tag: str) -> None:
         out[tag] = _refresh(live, pub)["open_issues"]
@@ -419,14 +419,14 @@ def test_a_refresh_after_a_reconnect_runs_its_own_fetch_instead_of_joining(live,
         assert upstream.entered.wait(10)
         upstream.binding = "b2"
         second.start()
-        wait_until(lambda: len(called_at) == 2, timeout=8)
+        wait_until(lambda: len(first_running) == 2, timeout=30)
     finally:
         upstream.hold.set()
         first.join(30)
         if second.ident is not None:
             second.join(30)
     assert not first.is_alive() and not second.is_alive()
-    assert called_at[1] - called_at[0] < 10
+    assert first_running == [True, True]
     assert out["new"]["rows"] == [[2, 1800003]]
     assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
 
