@@ -280,7 +280,10 @@ def date_cs(rng: random.Random) -> str:
 
 
 def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(FONT_FILES[name], size)
+    path = FONT_FILES[name]
+    if not Path(path).is_file():
+        raise SystemExit(f"font not found: {path}. Edit FONT_FILES in this script.")
+    return ImageFont.truetype(path, size)
 
 
 class Page:
@@ -541,9 +544,6 @@ def degrade(image: Image.Image, name: str, rng: random.Random) -> tuple[Image.Im
 
 
 def generate(out: Path, seed: int, degradations: list[str], kinds: list[str], real: Path | None) -> dict:
-    missing = [f"{name}: {path}" for name, path in FONT_FILES.items() if not Path(path).is_file()]
-    if missing:
-        raise SystemExit("fonts not found, edit FONT_FILES in this script:\n" + "\n".join(missing))
     out.mkdir(parents=True, exist_ok=True)
     items = []
     fonts = sorted(FONT_FILES)
@@ -588,6 +588,8 @@ def generate(out: Path, seed: int, degradations: list[str], kinds: list[str], re
         taken = {item["id"] for item in items}
         for path in sorted(real.iterdir()):
             truth = path.with_suffix(".txt")
+            if truth.is_file() and path.suffix.lower() not in (".pdf", *IMAGE_SUFFIXES, ".txt"):
+                print(f"skipped {path.name}: only pdf, png and jpg scans are accepted", file=sys.stderr)
             if path.suffix.lower() in (".pdf", *IMAGE_SUFFIXES) and truth.is_file():
                 item_id = "real-" + re.sub(r"[^A-Za-z0-9_-]", "_", path.name)
                 while item_id in taken:
@@ -619,9 +621,7 @@ def unwrap(value: str) -> str:
     return fenced.group(1) if fenced else value
 
 
-def clean_text(value: str, markup: bool = True) -> str:
-    if not markup:
-        return re.sub(r"\s+", " ", unicodedata.normalize("NFC", value)).strip()
+def clean_text(value: str) -> str:
     value = unicodedata.normalize("NFC", re.sub(r"<!--.*?-->", " ", value, flags=re.S))
     lines = []
     for line in value.splitlines():
@@ -690,7 +690,7 @@ def occurrences(value: str, text: str) -> int:
 
 def score_item(item: dict, hypothesis: str) -> dict:
     hypothesis = unwrap(hypothesis)
-    reference = clean_text(item["text"], markup=False)
+    reference = clean_text(item["text"])
     hyp = clean_text(hypothesis)
     distance, errors = align(reference, hyp)
     diacritics = sum(1 for c in reference if c in DIACRITICS)
@@ -774,61 +774,50 @@ def engine_tesseract(corpus: Path, item: dict, lang: str) -> str:
     return done.stdout
 
 
-def engine_instance(corpus: Path, items: list[dict]) -> dict[str, str]:
+def agnes_cli(*args: str, tries: int = 3) -> str:
+    for attempt in range(1, tries + 1):
+        done = subprocess.run(["agnes", *args], capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout
+        if attempt == tries:
+            raise SystemExit(f"agnes {' '.join(args[:2])} failed: {(done.stderr or done.stdout).strip()[-400:]}")
+        time.sleep(5 * attempt)
+    return ""
+
+
+def engine_instance(corpus: Path, items: list[dict], batch: int) -> dict[str, str]:
     out: dict[str, str] = {}
-    for start in range(0, len(items), BATCH):
-        out.update(instance_batch(corpus, items[start : start + BATCH], start // BATCH))
+    for start in range(0, len(items), batch):
+        out.update(instance_batch(corpus, items[start : start + batch], start // batch))
     return out
 
 
 def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 600) -> dict[str, str]:
-    created = json.loads(
-        subprocess.run(
-            ["agnes", "collections", "create", "--name", f"ocr-eval-{int(time.time())}-{index}", "--json"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-    )
+    created = json.loads(agnes_cli("collections", "create", "--name", f"ocr-eval-{int(time.time())}-{index}", "--json"))
     collection = created["id"]
     names = {}
     for item in items:
         name = item.get("file") or f"{item['id']}.pdf"
         names[name] = item["id"]
-    subprocess.run(
-        ["agnes", "collections", "upload", collection, *[str(corpus / n) for n in names]],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    agnes_cli("collections", "upload", collection, *[str(corpus / n) for n in names])
     deadline = time.time() + wait_s
     files: list[dict] = []
     while time.time() < deadline:
-        shown = json.loads(
-            subprocess.run(
-                ["agnes", "collections", "show", collection, "--limit", "200", "--json"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
-        )
+        shown = json.loads(agnes_cli("collections", "show", collection, "--limit", "200", "--json"))
         files = shown["files"]
         if len(files) >= len(names) and all(
             f["processing_status"] in ("indexed", "rejected", "needs_review") for f in files
         ):
             break
         time.sleep(10)
-    out: dict[str, str] = {}
+    out: dict[str, str] = {item["id"]: "" for item in items}
     for entry in files:
         name = entry.get("filename") or entry.get("name") or entry.get("original_name")
         item_id = names.get(name)
         if item_id and entry["processing_status"] == "indexed":
-            out[item_id] = subprocess.run(
-                ["agnes", "collections", "cat", collection, entry.get("file_id") or entry["id"]],
-                capture_output=True,
-                text=True,
-            ).stdout
-    print(f"collection {collection}: {len(out)} of {len(names)} transcribed", file=sys.stderr)
+            out[item_id] = agnes_cli("collections", "cat", collection, entry.get("file_id") or entry["id"])
+    transcribed = sum(bool(text) for text in out.values())
+    print(f"collection {collection}: {transcribed} of {len(names)} transcribed", file=sys.stderr)
     return out
 
 
@@ -851,12 +840,13 @@ def paddle_reader(code: str):
         return PaddleOCR(lang="latin", **options)
 
 
-def run(corpus: Path, engine: str, out: Path, lang: str, match: str, resume: bool) -> int:
+def run(corpus: Path, engine: str, out: Path, lang: str, match: str, resume: bool, batch: int) -> int:
     manifest = load_manifest(corpus)
     manifest["items"] = [i for i in manifest["items"] if re.search(match, i["id"])]
     out.mkdir(parents=True, exist_ok=True)
     if engine == "instance":
-        for item_id, text in engine_instance(corpus, manifest["items"]).items():
+        todo = [i for i in manifest["items"] if not (resume and (out / f"{i['id']}.txt").is_file())]
+        for item_id, text in engine_instance(corpus, todo, batch).items():
             (out / f"{item_id}.txt").write_text(text, encoding="utf-8")
         return 0
     started = time.time()
@@ -893,6 +883,7 @@ def main() -> int:
     runner.add_argument("--lang", default="")
     runner.add_argument("--match", default="")
     runner.add_argument("--resume", action="store_true")
+    runner.add_argument("--batch", type=int, default=BATCH)
     scorer = sub.add_parser("score")
     scorer.add_argument("--corpus", type=Path, required=True)
     scorer.add_argument("--hyp", type=Path, required=True)
@@ -903,7 +894,7 @@ def main() -> int:
         print(f"{len(manifest['items'])} pages in {args.out}")
         return 0
     if args.cmd == "run":
-        return run(args.corpus, args.engine, args.out, args.lang, args.match, args.resume)
+        return run(args.corpus, args.engine, args.out, args.lang, args.match, args.resume, args.batch)
     return score(args.corpus, args.hyp, args.json)
 
 
