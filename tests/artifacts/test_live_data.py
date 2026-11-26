@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
+from app.coordination.base import CoordinationUnavailable
 from app.coordination.memory import MemoryCoordinationBackend
 from src.artifacts.errors import ArtifactError
 from tests.artifacts.fakes import FakeObjectStore
@@ -1971,7 +1972,11 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
             release.wait(10)
         return value
 
+    def coordination_down(*args, **kwargs):
+        raise CoordinationUnavailable("coordination is down")
+
     monkeypatch.setattr(live, "_viewer_entry_at", cached)
+    monkeypatch.setattr(cache, "lease_acquire", coordination_down)
     older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)
