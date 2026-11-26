@@ -2020,7 +2020,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Brain autopilot: company memory runs on its own. A conversation that yields company memory signals is "
+            "Brain autopilot: company memory runs on its own. Capture keeps every correction and taught fact (a quote is "
+            "matched loosely against all user turns or falls back to the person's own turn, and an empty statement "
+            "gets one stricter retry). A conversation that yields company memory signals is "
             "proposed at once; proposals carry no memory domains and reach everyone unless personal; no memory "
             "checks run; one model call approves or rejects each create, update or retire proposal, and an "
             "approved one is stored by Agnes with no person asked. A conflict with stored memory, an agreed "
