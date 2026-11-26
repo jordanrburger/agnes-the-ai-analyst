@@ -173,18 +173,19 @@ class BrainPagesPgRepository:
             return cast(datetime, conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one())
 
     def set_closed(self, artifact_id: str, closed: bool, *, closed_before: datetime | None = None) -> bool:
-        value = sa.func.now() if closed else None
         changed = 0
         with self._engine.begin() as conn:
             for table in (_topics, _areas):
-                stale: sa.ColumnElement[bool] = (
-                    table.c.closed_at.is_(None) if closed else table.c.closed_at.is_not(None)
-                )
-                if not closed and closed_before is not None:
+                mine = table.c.artifact_id == artifact_id
+                if closed:
+                    was_open = sa.select(table.c.id).where(mine, table.c.closed_at.is_(None)).with_for_update()
+                    changed += len(conn.execute(was_open).all())
+                    conn.execute(sa.update(table).where(mine).values(closed_at=sa.func.clock_timestamp()))
+                    continue
+                stale: sa.ColumnElement[bool] = table.c.closed_at.is_not(None)
+                if closed_before is not None:
                     stale = sa.and_(stale, table.c.closed_at < closed_before)
-                changed += conn.execute(
-                    sa.update(table).where(table.c.artifact_id == artifact_id, stale).values(closed_at=value)
-                ).rowcount
+                changed += conn.execute(sa.update(table).where(mine, stale).values(closed_at=None)).rowcount
         return bool(changed)
 
     def active_lineage(self, item_ids: list[str]) -> dict[str, set[str]]:

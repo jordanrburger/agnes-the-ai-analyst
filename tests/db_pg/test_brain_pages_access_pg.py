@@ -540,3 +540,16 @@ def test_sync_running_during_grant_change_keeps_closed_pages_closed(world, monke
     monkeypatch.setattr(publish.Publisher, "_share", real)
     sync_tests._sync(world.extractor)
     assert effective_level(_person(world, "fin1"), _artifact(finance)) == "read"
+
+
+def test_second_close_keeps_a_sync_started_between_closes_from_reopening(world):
+    from src.repositories import brain_pages_repo
+
+    sync_tests._sync(world.extractor)
+    finance = _finance_page()
+    repo = brain_pages_repo()
+    assert repo.set_closed(finance, True) is True
+    opened = repo.clock()
+    assert repo.set_closed(finance, True) is False
+    assert repo.set_closed(finance, False, closed_before=opened) is False
+    assert _brain_pages_closed([finance])
