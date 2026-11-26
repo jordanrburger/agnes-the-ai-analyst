@@ -583,6 +583,54 @@ def _e2e_client(pg_engine_at_head, monkeypatch, tmp_path):
     return client, auth, cr.json()["id"]
 
 
+@pytest.mark.parametrize("reserve_while_storing", [False, True])
+def test_storage_rejection_respects_a_new_document_reservation(
+    pg_engine_at_head, monkeypatch, tmp_path, reserve_while_storing
+):
+    from fastapi import HTTPException
+    from fastapi.concurrency import run_in_threadpool
+
+    from app.api import collections
+    from src.repositories import corpus_files_repo, document_reader_access_repo, source_connections_repo
+
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
+    if reserve_while_storing:
+        source_connections_repo().create(
+            id="upload-race",
+            name="Upload race",
+            source_type="google_drive_documents",
+            config={"collection_id": corpus_id},
+        )
+
+    async def reject_storage(collection_id, _filename, _upload):
+        if reserve_while_storing:
+            reserved = await run_in_threadpool(
+                document_reader_access_repo().reserve_collection, "upload-race", collection_id
+            )
+            assert reserved
+        raise HTTPException(status_code=413, detail="synthetic_size_limit")
+
+    monkeypatch.setattr(collections, "store_corpus_file", reject_storage)
+    response = client.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": ("document.md", b"content", "text/markdown")},
+        data={"paths": "docs/document.md"},
+        headers=auth,
+    )
+    repo = corpus_files_repo()
+    if reserve_while_storing:
+        assert response.status_code == 409, response.text
+        assert response.json() == {"detail": "collection_source_managed"}
+        assert repo.count_for_corpus(corpus_id) == 0
+    else:
+        assert response.status_code == 422, response.text
+        [file] = response.json()
+        assert file["processing_status"] == "rejected"
+        assert file["processing_detail"] == {"reason": "storage_error:synthetic_size_limit"}
+        assert file["path"] is None
+        assert repo.get(file["file_id"])["storage_path"] is None
+
+
 def test_cross_anchor_collision_in_one_batch_rejected(pg_engine_at_head, monkeypatch, tmp_path):
     """The per-key guards compare `paths` against itself and
     `source_stable_ids` against itself, but the match is stable_id FIRST then

@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 MAX_DOCUMENTS = 500
 ACCESS_LIFETIME = timedelta(minutes=5)
+_PROJECTED_PATH_BYTES = 2_048
+_OVERFLOW_BASENAME_BYTES = 512
 _MICROSOFT_DOCUMENT_SCOPES = (
     "https://graph.microsoft.com/Files.Read https://graph.microsoft.com/User.Read offline_access"
 )
@@ -102,7 +104,7 @@ class _SnapshotProgress:
         stamp = f"{recipe}:table-evidence-v2"
         if recipe == "docling":
             stamp += ":ocr-complete-v1"
-        stamp += ":folder-path-v1"
+        stamp += ":folder-path-v2"
         if self.reviewed_manifest_sha256 is not None:
             return f"{stamp}:{self.reviewed_manifest_sha256}"
         return stamp
@@ -410,10 +412,23 @@ def _project(connection_id: str, user_id: str, document: IncomingDocument) -> In
     segments = document.path.split("/")
     if not all(segments) or "\\" in document.path or "\x00" in document.path:
         raise ManagedDocumentSyncError("The provider returned an invalid document path")
-    path = "/".join(segment.replace(".", "．") if segment in (".", "..") else segment for segment in segments)
+    segments = [segment.replace(".", "．") if segment in (".", "..") else segment for segment in segments]
     key = hashlib.sha256(f"{connection_id}\0{user_id}\0{document.stable_id}".encode()).hexdigest()
+    suffix = f"~{key[:16]}"
+    path = "/".join(segments)
+    if len(path.encode("utf-8")) + len(suffix) > _PROJECTED_PATH_BYTES:
+        basename = segments[-1].encode("utf-8")[:_OVERFLOW_BASENAME_BYTES].decode("utf-8", errors="ignore")
+        remaining = _PROJECTED_PATH_BYTES - len(basename.encode("utf-8")) - len(suffix)
+        folders = []
+        for folder in segments[:-1]:
+            size = len(folder.encode("utf-8")) + 1
+            if size > remaining:
+                break
+            folders.append(folder)
+            remaining -= size
+        path = "/".join((*folders, basename))
     markdown_hash = hashlib.sha256(document.markdown.encode()).hexdigest()
-    return replace(document, stable_id=key, path=f"{path}~{key[:16]}", source_sha256=markdown_hash)
+    return replace(document, stable_id=key, path=f"{path}{suffix}", source_sha256=markdown_hash)
 
 
 def _previous_checkpoint(encoded: str | None, collection_id: str) -> _Checkpoint:

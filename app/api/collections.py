@@ -36,6 +36,8 @@ import logging
 import re
 import threading
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -1579,17 +1581,42 @@ def _upsert_corpus_file_serialized(
 def _upsert_corpus_file(
     collection_id: str, *, managed_connection_id: str | None = None, **fields: Any
 ) -> tuple[str, bool, int]:
+    with _collection_write_lease(collection_id, managed_connection_id):
+        return _write_corpus_file(collection_id, **fields)
+
+
+@contextmanager
+def _collection_write_lease(collection_id: str, managed_connection_id: str | None = None) -> Iterator[None]:
     from src.repositories import document_reader_access_repo, use_pg
 
     if not use_pg():
         if managed_connection_id is not None:
             raise HTTPException(status_code=409, detail="collection_source_managed")
-        return _write_corpus_file(collection_id, **fields)
+        yield
+        return
     policies = document_reader_access_repo()
     with policies.collection_lock(collection_id, shared=True) as acquired:
         if not acquired or policies.reservation_for(collection_id) != managed_connection_id:
             raise HTTPException(status_code=409, detail="collection_source_managed")
-        return _write_corpus_file(collection_id, **fields)
+        yield
+
+
+def _record_storage_rejection(collection_id: str, filename: str, detail: object) -> dict | None:
+    with _corpus_file_write_lock:
+        if file_corpora_repo().get(collection_id) is None:
+            return None
+        with _collection_write_lease(collection_id):
+            files = corpus_files_repo()
+            file_id = files.add(
+                corpus_id=collection_id,
+                filename=filename,
+                sha256="",
+                file_type=None,
+                size_bytes=None,
+                storage_path=None,
+            )
+            files.set_status(file_id, status="rejected", detail={"reason": f"storage_error:{detail}"})
+            return files.get(file_id)
 
 
 def _write_corpus_file(
@@ -1849,6 +1876,38 @@ def _refuse_unreadable_upload_targets(
         for file_id in candidates:
             if file_id is not None and not scope.sp_allows_file(file_id):
                 raise HTTPException(status_code=404, detail="file_not_found")
+
+
+def _prepare_upload_batch(
+    collection_id: str,
+    *,
+    n_files: int,
+    paths: list[str] | None,
+    source_stable_ids: list[str] | None,
+    user: dict,
+) -> tuple[Any, Any, ReadScope]:
+    sources_repo = corpus_file_sources_repo() if source_stable_ids is not None else None
+    cf_repo = corpus_files_repo()
+    scope = read_scope_for_request(user)
+    _refuse_unreadable_upload_targets(
+        collection_id,
+        n_files=n_files,
+        paths=paths,
+        source_stable_ids=source_stable_ids,
+        sources_repo=sources_repo,
+        cf_repo=cf_repo,
+        scope=scope,
+    )
+    if sources_repo is not None:
+        _preflight_source_anchored_batch(
+            collection_id,
+            n_files=n_files,
+            paths=paths,
+            source_stable_ids=source_stable_ids,
+            sources_repo=sources_repo,
+            cf_repo=cf_repo,
+        )
+    return sources_repo, cf_repo, scope
 
 
 def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
@@ -2117,30 +2176,14 @@ async def upload_files(
     # with a 501 before any file is stored, never partway through a batch.
     # Omitting `source_stable_ids` entirely never touches this repo at all,
     # which is what keeps the plain-`paths` flow byte-identical on DuckDB.
-    sources_repo = await run_in_threadpool(corpus_file_sources_repo) if source_stable_ids is not None else None
-
-    cf_repo = await run_in_threadpool(corpus_files_repo)
-    upload_scope = await run_in_threadpool(read_scope_for_request, user)
-    await run_in_threadpool(
-        _refuse_unreadable_upload_targets,
+    sources_repo, cf_repo, upload_scope = await run_in_threadpool(
+        _prepare_upload_batch,
         collection_id,
         n_files=len(files),
         paths=paths,
         source_stable_ids=source_stable_ids,
-        sources_repo=sources_repo,
-        cf_repo=cf_repo,
-        scope=upload_scope,
+        user=user,
     )
-    if sources_repo is not None:
-        await run_in_threadpool(
-            _preflight_source_anchored_batch,
-            collection_id,
-            n_files=len(files),
-            paths=paths,
-            source_stable_ids=source_stable_ids,
-            sources_repo=sources_repo,
-            cf_repo=cf_repo,
-        )
 
     # 2026-08-31 plan, Task 5: SharePoint source-ACL ingest gate — refuse a
     # batch carrying any file whose source path/item sits under an excluded
@@ -2259,20 +2302,10 @@ async def upload_files(
             except HTTPException as exc:
                 # Size cap or empty — treat as rejected so the rest of the
                 # batch still processes.
-                file_id = cf_repo.add(
-                    corpus_id=collection_id,
-                    filename=fname,
-                    sha256="",
-                    file_type=None,
-                    size_bytes=None,
-                    storage_path=None,
-                )
-                cf_repo.set_status(
-                    file_id,
-                    status="rejected",
-                    detail={"reason": f"storage_error:{exc.detail}"},
-                )
-                row = cf_repo.get(file_id)
+                row = await run_in_threadpool(_record_storage_rejection, collection_id, fname, exc.detail)
+                if row is None:
+                    collection_gone = True
+                    break
                 [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
                 results.append({**file_out, "claims_purged": 0})
                 any_rejected = True

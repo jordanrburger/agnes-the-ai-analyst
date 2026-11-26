@@ -35,6 +35,8 @@ is *for* (see ``migrations/versions/0084_fact_alias_sources.py``).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Dict, List
 from uuid import uuid4
 
@@ -61,6 +63,19 @@ class SharePointCollectionConsolidationPgRepository:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def fold_lock(self) -> Iterator[bool]:
+        params = {"key": "sharepoint-collection-fold"}
+        with self._engine.connect() as conn:
+            acquired = bool(conn.scalar(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))"), params))
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), params)
+                    conn.commit()
 
     def preview(self, collection_ids: List[str]) -> List[Dict[str, Any]]:
         """One row per LIVE collection in ``collection_ids``: ``{id, name,

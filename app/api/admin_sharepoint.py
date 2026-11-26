@@ -232,6 +232,7 @@ from src.repositories import (
     sharepoint_collection_consolidation_repo,
     sharepoint_connection_merge_repo,
     source_connections_repo,
+    use_pg,
     user_groups_repo,
 )
 from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
@@ -2618,6 +2619,36 @@ def _consolidation_target_lease(target_id: str) -> Iterator[None]:
         yield
 
 
+@contextmanager
+def _sharepoint_fold_lease(*, dry_run: bool) -> Iterator[None]:
+    if dry_run or not use_pg():
+        yield
+        return
+
+    with sharepoint_collection_consolidation_repo().fold_lock() as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail={"error": "sharepoint_merge_in_progress"})
+        yield
+
+
+def _pending_split_merge(connection_ids: set[str], *, owner_id: str | None = None) -> dict[str, Any]:
+    pending: dict[str, Any] = {}
+    for row in source_connections_repo().list(source_type="sharepoint"):
+        state = (row.get("config") or {}).get("split_merge") or {}
+        if state.get("status") != "in_progress":
+            continue
+        group = {row["id"], *(state.get("sibling_ids") or [])}
+        if group.isdisjoint(connection_ids):
+            continue
+        if row["id"] != owner_id or group != connection_ids:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "sharepoint_merge_in_progress", "connection_id": row["id"]},
+            )
+        pending = state
+    return pending
+
+
 def _split_family_connection_ids(row: Dict[str, Any]) -> List[str]:
     """Every SharePoint connection id belonging to the SAME site split as
     ``row`` — its own id, the split's parent connection id, and every OTHER
@@ -2724,6 +2755,8 @@ def consolidate_collections(
     :class:`~src.repositories.sharepoint_collection_consolidation_pg.
     ConsolidationConflict`) when the merge would collide on
     ``corpus_files.path`` or ``corpus_file_sources.source_stable_id``.
+    ``409 sharepoint_merge_in_progress`` means a SharePoint merge is running
+    or one of the selected connections belongs to an unfinished split merge.
 
     Not included: ACL-mirroring permission ZONES (``config.acl_zones``) can
     carry their own, separate per-zone collection id
@@ -2759,6 +2792,11 @@ def consolidate_collections(
     the real merge, same posture as the ``blocking`` (foreign-connection)
     list above.
     """
+    with _sharepoint_fold_lease(dry_run=body.dry_run):
+        return _consolidate_collections(connection_id, body, user)
+
+
+def _consolidate_collections(connection_id: str, body: ConsolidateCollectionsBody, user: dict):
     row = _sharepoint_connection_or_404(connection_id)
 
     if body.target_collection_id and body.target:
@@ -2781,6 +2819,8 @@ def consolidate_collections(
     else:
         family_rows = [row]
     family_connection_ids = [r["id"] for r in family_rows]
+    if not body.dry_run:
+        _pending_split_merge(set(family_connection_ids))
 
     corpora = file_corpora_repo()
     scope_collection_ids = sorted(
@@ -3637,6 +3677,12 @@ def merge_split_connections(
     * ``409 target_already_merged`` / ``409 sibling_already_merged`` — the
       target (or a sibling) already carries a ``config.merged_into`` marker
       from an EARLIER split-merge.
+    * ``409 sharepoint_merge_in_progress`` — another fold is running or
+      an unfinished split merge owns one of the selected connections.
+    * ``409 sharepoint_merge_target_changed`` — retry the unfinished
+      split merge with its original destination.
+    * ``409 sharepoint_merge_destination_unknown`` — a legacy unfinished
+      merge has folded collections without recording the destination.
     * ``409 crawl_or_facts_running`` — any involved connection has a
       queued/running ``corpus-extraction``/``sharepoint-facts-extraction``
       job (:func:`_connections_with_running_jobs`) — moving state out from
@@ -3690,6 +3736,11 @@ def merge_split_connections(
     /{id}``, which already knows how to clean those up — this endpoint does
     not reimplement that.
     """
+    with _sharepoint_fold_lease(dry_run=body.dry_run):
+        return _merge_split_connections(connection_id, body, user)
+
+
+def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dict):
     row = _sharepoint_connection_or_404(connection_id)
 
     if body.sibling_ids and body.all_split_siblings:
@@ -3725,7 +3776,13 @@ def merge_split_connections(
 
     if (row.get("config") or {}).get("merged_into"):
         raise HTTPException(status_code=409, detail={"error": "target_already_merged"})
-    already_merged = [s["id"] for s in sibling_rows if (s.get("config") or {}).get("merged_into")]
+    pending = _pending_split_merge(group_ids, owner_id=connection_id)
+    already_merged = [
+        sibling["id"]
+        for sibling in sibling_rows
+        if (merged := (sibling.get("config") or {}).get("merged_into"))
+        and (not pending or merged.get("connection_id") != connection_id)
+    ]
     if already_merged:
         raise HTTPException(
             status_code=409, detail={"error": "sibling_already_merged", "connection_ids": already_merged}
@@ -3736,6 +3793,18 @@ def merge_split_connections(
     # precondition would otherwise fire first — same shape
     # `consolidate_collections` resolves its own PG-only repo in.
     merge_repo = sharepoint_connection_merge_repo()
+    target_collection_id = body.target.collection_id
+    recorded_destination = pending.get("target_collection_id")
+    if recorded_destination:
+        matches = target_collection_id == recorded_destination or (
+            body.target.name is not None and body.target.name == pending.get("target_name")
+        )
+        if not matches:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "sharepoint_merge_target_changed", "collection_id": recorded_destination},
+            )
+        target_collection_id = recorded_destination
 
     running = _connections_with_running_jobs(sorted(group_ids))
     if running:
@@ -3789,17 +3858,24 @@ def merge_split_connections(
             for s in [*_scopes(row), *[sc for moved in moved_scopes_by_sibling.values() for sc in moved]]
             if (cid := s.get("collection_id"))
         }
-        - ({body.target.collection_id} if body.target.collection_id else set())
+        - ({target_collection_id} if target_collection_id else set())
     )
-    blocking = _managed_destination_blocking(body.target.collection_id) + [
+    corpora = file_corpora_repo()
+    if (
+        pending
+        and not recorded_destination
+        and any(corpora.get(cid) is None for cid in prospective_source_collection_ids)
+    ):
+        raise HTTPException(status_code=409, detail={"error": "sharepoint_merge_destination_unknown"})
+
+    blocking = _managed_destination_blocking(target_collection_id) + [
         {"collection_id": cid, "connection_id": foreign_id}
         for cid in prospective_source_collection_ids
         if (foreign_id := _foreign_connection_referencing(cid, exclude_connection_ids=group_ids)) is not None
     ]
 
-    corpora = file_corpora_repo()
-    if body.target.collection_id:
-        target_collection = corpora.get(body.target.collection_id)
+    if target_collection_id:
+        target_collection = corpora.get(target_collection_id)
         if target_collection is None:
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_ref = _collection_ref(target_collection)
@@ -3835,22 +3911,23 @@ def merge_split_connections(
             detail={"error": "collection_referenced_by_other_connection", "blocking": blocking},
         )
 
-    if body.target.collection_id:
-        target_collection_id = body.target.collection_id
-    else:
+    if not target_collection_id:
         target_collection_id = _create_named_collection(
             name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
     with _consolidation_target_lease(target_collection_id):
         now_iso = datetime.now(timezone.utc).isoformat()
-        source_connections_repo().update(
-            connection_id,
-            config={
-                **(row.get("config") or {}),
-                "split_merge": {"status": "in_progress", "sibling_ids": sibling_ids, "at": now_iso},
-            },
-        )
+        progress = {
+            "status": "in_progress",
+            "sibling_ids": sibling_ids,
+            "target_collection_id": target_collection_id,
+            "target_name": pending.get("target_name") or body.target.name,
+            "at": now_iso,
+        }
+        previous_config = row.get("config") or {}
+        owner_config = {**previous_config, "split_merge": progress}
+        source_connections_repo().update(connection_id, config=owner_config)
 
         consolidation_summary: Dict[str, Any] = {}
         if prospective_source_collection_ids:
@@ -3860,6 +3937,7 @@ def merge_split_connections(
                     source_ids=prospective_source_collection_ids, target_id=target_collection_id
                 )
             except ConsolidationConflict as exc:
+                source_connections_repo().update(connection_id, config=previous_config)
                 raise HTTPException(
                     status_code=409,
                     detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
@@ -3885,14 +3963,8 @@ def merge_split_connections(
                     scope["collection_id"] = target_collection_id
                 merged_scopes.append(scope)
 
-        source_connections_repo().update(
-            connection_id,
-            config={
-                **(row.get("config") or {}),
-                "scopes": merged_scopes,
-                "split_merge": {"status": "done", "sibling_ids": sibling_ids, "at": now_iso},
-            },
-        )
+        routed_config = {**owner_config, "scopes": merged_scopes}
+        source_connections_repo().update(connection_id, config=routed_config)
 
         for sibling in sibling_rows:
             source_connections_repo().update(
@@ -3903,6 +3975,10 @@ def merge_split_connections(
                     "merged_into": {"connection_id": connection_id, "at": now_iso},
                 },
             )
+
+        source_connections_repo().update(
+            connection_id, config={**routed_config, "split_merge": {**progress, "status": "done"}}
+        )
 
     per_sibling = [
         {

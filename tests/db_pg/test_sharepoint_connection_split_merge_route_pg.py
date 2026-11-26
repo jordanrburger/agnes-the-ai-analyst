@@ -15,9 +15,12 @@ that a repeat call converges.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 import sqlalchemy as sa
 
+from tests._wait import wait_until
 from tests.db_pg._parity_sweep_util import build_seeded_client
 
 BASE = "/api/admin/sharepoint/connections"
@@ -91,6 +94,119 @@ def _put_crawl_state(pg_engine, connection_id: str, payload: dict) -> None:
 
 
 class TestSplitMergeRoute:
+    @pytest.mark.parametrize(
+        ("first_endpoint", "second_endpoint"),
+        [
+            ("collections/consolidate", "splits/merge"),
+            ("splits/merge", "collections/consolidate"),
+            ("splits/merge", "splits/merge"),
+        ],
+    )
+    def test_overlapping_merges_cannot_route_the_same_scopes_to_different_targets(
+        self, tmp_path, monkeypatch, pg_engine, first_endpoint, second_endpoint
+    ):
+        from src.repositories import source_connections_repo
+
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        owner = _create_connection(client, token, name="concurrent-origin")
+        first_sibling = _create_connection(client, token, name="concurrent-first-sibling")
+        second_sibling = _create_connection(client, token, name="concurrent-second-sibling")
+        _seed_collection(pg_engine, "col_original", "Original")
+        _seed_collection(pg_engine, "col_first", "First")
+        _seed_collection(pg_engine, "col_second", "Second")
+        _seed_file(pg_engine, file_id="original-file", corpus_id="col_original", path="plan.md")
+        _set_scopes(owner, [_scope(source_scope_id="scope", collection_id="col_original", display_path="Original")])
+
+        def post(endpoint, destination, sibling):
+            payload = {
+                "collections/consolidate": {"target_collection_id": destination},
+                "splits/merge": {"sibling_ids": [sibling], "target": {"collection_id": destination}},
+            }[endpoint]
+            return client.post(f"{BASE}/{owner}/{endpoint}", json={**payload, "dry_run": False}, headers=_auth(token))
+
+        def first_waits_for_collection():
+            with pg_engine.connect() as conn:
+                return conn.scalar(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
+                        "AND wait_event_type = 'Lock' AND query LIKE 'SELECT id FROM file_corpora WHERE id = ANY(%')"
+                    )
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            with pg_engine.begin() as transaction:
+                transaction.execute(sa.text("SELECT id FROM file_corpora WHERE id = 'col_original' FOR UPDATE"))
+                first = executor.submit(post, first_endpoint, "col_first", first_sibling)
+                wait_until(first_waits_for_collection, timeout=10)
+                second = executor.submit(post, second_endpoint, "col_second", second_sibling).result(timeout=5)
+                assert second.status_code == 409, second.text
+                assert second.json()["detail"]["error"] == "sharepoint_merge_in_progress"
+            success = first.result(timeout=10)
+            assert success.status_code == 200, success.text
+
+        assert {scope["collection_id"] for scope in source_connections_repo().get(owner)["config"]["scopes"]} == {
+            "col_first"
+        }
+        with pg_engine.connect() as conn:
+            assert conn.scalar(sa.text("SELECT corpus_id FROM corpus_files WHERE id = 'original-file'")) == "col_first"
+
+    def test_partial_merge_reuses_its_destination_and_refuses_a_different_one(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import sharepoint_collection_consolidation_repo, source_connections_repo
+
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        owner = _create_connection(client, token, name="resume-owner")
+        sibling = _create_connection(client, token, name="resume-sibling")
+        _seed_collection(pg_engine, "col_original", "Original")
+        _seed_collection(pg_engine, "col_sibling", "Sibling")
+        _seed_collection(pg_engine, "col_destination", "Original Destination")
+        _seed_collection(pg_engine, "col_wrong", "Wrong Destination")
+        _seed_file(pg_engine, file_id="original-file", corpus_id="col_original", path="plan.md")
+        _seed_file(pg_engine, file_id="sibling-file", corpus_id="col_sibling", path="notes.md")
+        _set_scopes(owner, [_scope(source_scope_id="owner", collection_id="col_original", display_path="Original")])
+        _set_scopes(sibling, [_scope(source_scope_id="sibling", collection_id="col_sibling", display_path="Sibling")])
+        repo = source_connections_repo()
+        repo.update(
+            owner,
+            config={
+                **repo.get(owner)["config"],
+                "split_merge": {
+                    "status": "in_progress",
+                    "sibling_ids": [sibling],
+                    "target_collection_id": "col_destination",
+                    "target_name": "Original Destination",
+                },
+            },
+        )
+        sharepoint_collection_consolidation_repo().consolidate(
+            source_ids=["col_original", "col_sibling"], target_id="col_destination"
+        )
+
+        blocked = client.post(
+            f"{BASE}/{sibling}/collections/consolidate",
+            json={"target_collection_id": "col_wrong", "dry_run": False},
+            headers=_auth(token),
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert blocked.json()["detail"]["error"] == "sharepoint_merge_in_progress"
+
+        route = f"{BASE}/{owner}/splits/merge"
+        payload = {"sibling_ids": [sibling], "dry_run": False}
+        changed = client.post(route, json={**payload, "target": {"collection_id": "col_wrong"}}, headers=_auth(token))
+        assert changed.status_code == 409, changed.text
+        assert changed.json()["detail"]["error"] == "sharepoint_merge_target_changed"
+
+        resumed = client.post(route, json={**payload, "target": {"name": "Original Destination"}}, headers=_auth(token))
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["target"]["id"] == "col_destination"
+        assert repo.get(owner)["config"]["split_merge"]["status"] == "done"
+        assert {scope["collection_id"] for scope in repo.get(owner)["config"]["scopes"]} == {"col_destination"}
+        assert repo.get(sibling)["config"]["merged_into"]["connection_id"] == owner
+        with pg_engine.connect() as conn:
+            assert conn.scalars(sa.text("SELECT corpus_id FROM corpus_files ORDER BY id")).all() == [
+                "col_destination",
+                "col_destination",
+            ]
+
     @pytest.mark.parametrize("endpoint", ["collections/consolidate", "splits/merge"])
     def test_reader_managed_destination_blocks_preview_and_execution(self, tmp_path, monkeypatch, pg_engine, endpoint):
         from src.repositories import document_reader_access_repo, file_corpora_repo, source_connections_repo

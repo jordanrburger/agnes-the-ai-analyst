@@ -160,6 +160,10 @@ configured folder. The normal worker uses `document-reader-refresh` to publish t
 revisions for that reader. If an inventory is incomplete or lists conflicting revisions or paths for
 one file, that reader's refresh fails. A complete empty inventory withdraws access to the last file.
 
+Folder searches use the stored source path. When a reader-scoped path exceeds 2,048 UTF-8 bytes,
+Agnes keeps the leading folder levels that fit and bounds the file name if needed. The source link
+still points to the document at its original location.
+
 ## Testing a source
 
 `tests/db_pg/test_document_source_sync_pg.py` drives the runner with an in-memory source. A new

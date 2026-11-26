@@ -757,6 +757,7 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
 def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed, monkeypatch, pg_engine_at_head):
     import json
     from dataclasses import replace
+    from random import Random
 
     from cryptography.fernet import Fernet
 
@@ -789,28 +790,34 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
 
     downloaded = []
     revalidated = []
+    random = Random(8267)
+    names = ["".join(map(chr, random.sample(range(0x4E00, 0x9FFF), 240))) for _ in range(14)]
+    prefix = "ENG/Quarterly/"
+    paths = {"shared-name": f"{prefix}../shared-name", "deep-name": prefix + "/".join(names)}
+    assert len(paths["deep-name"].encode()) > 9_000
 
     class Provider:
         def __init__(self, subject, progress, profile):
             self.subject = subject
             self.fingerprint = f"provider-revision-one:{progress.preparation_profile(profile)}"
-            self.cached = progress.previous.reusable().get("shared-name")
+            self.cached = progress.previous.reusable()
 
         def changes(self, cursor):
             assert cursor in (None, "upstream-checkpoint")
-            if self.cached is None or self.cached.fingerprint != self.fingerprint:
-                yield SourceChange("shared-name", fingerprint=self.fingerprint)
+            for stable_id in paths:
+                known = self.cached.get(stable_id)
+                if known is None or known.fingerprint != self.fingerprint:
+                    yield SourceChange(stable_id, fingerprint=self.fingerprint)
 
         def download(self, stable_id):
-            downloaded.append(self.subject)
-            return replace(_doc(stable_id, f"# Projection for {self.subject}"), path=f"ENG/Quarterly/../{stable_id}")
+            downloaded.append((self.subject, stable_id))
+            return replace(_doc(stable_id, f"# Projection for {self.subject}"), path=paths[stable_id])
 
         def completed_checkpoint(self):
-            return "upstream-checkpoint", {"shared-name": self.fingerprint}
+            return "upstream-checkpoint", dict.fromkeys(paths, self.fingerprint)
 
         def validate_cached(self, stable_id):
-            assert stable_id == "shared-name"
-            revalidated.append(self.subject)
+            revalidated.append((self.subject, stable_id))
 
     def documents(connection_id, config, secret, progress):
         assert connection_id == "managed"
@@ -826,19 +833,39 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
         previous_projection.setattr(
             managed_document_sync,
             "_project",
-            lambda connection, reader, document: project(connection, reader, replace(document, path="shared-name")),
+            lambda connection, reader, document: project(
+                connection, reader, replace(document, path=document.path.rsplit("/", 1)[-1])
+            ),
         )
         previous_projection.setattr(
             managed_document_sync._SnapshotProgress,
             "preparation_profile",
-            lambda progress, name: profile(progress, name).removesuffix(":folder-path-v1"),
+            lambda progress, name: (
+                profile(progress, name).removesuffix(":folder-path-v2").removesuffix(":folder-path-v1")
+            ),
         )
         for user in ("u", "other"):
             assert managed_document_sync.run_document_reader_refresh("managed", user) == {
                 "status": "ready",
-                "indexed": 1,
+                "indexed": 2,
             }
-    my_file, other_file = indexed
+    my_file, my_deep, other_file, other_deep = indexed
+    files = repos.corpus_files_repo()
+    flat_paths = {file_id: files.get(file_id)["path"] for file_id in indexed}
+    assert all("/" not in path for path in flat_paths.values())
+    with pg_engine_at_head.connect() as conn:
+        stored = conn.execute(sa.text("SELECT cursor FROM document_reader_access WHERE connection_id = 'managed'"))
+        checkpoints = [managed_document_sync._Checkpoint.model_validate_json(cursor) for cursor in stored.scalars()]
+        with pytest.raises(sa.exc.DatabaseError, match="index row (size|requires)"), conn.begin_nested():
+            conn.execute(
+                sa.text("UPDATE corpus_files SET path = :path WHERE id = :file_id"),
+                {"path": paths["deep-name"], "file_id": my_deep},
+            )
+    assert len(checkpoints) == 2
+    assert all(
+        checkpoint.cursor == "upstream-checkpoint" and checkpoint.documents.keys() == paths.keys()
+        for checkpoint in checkpoints
+    )
     mine = read_scope_for_request({"id": "u", "email": "u@example.org"})
     assert mine.managed_snapshot_complete(CORPUS_ID)
     assert mine.sp_allows_file(my_file)
@@ -847,23 +874,32 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     chunks.add_many(
         [{"corpus_id": CORPUS_ID, "file_id": file_id, "ordinal": 0, "text": "quarterly facts"} for file_id in indexed]
     )
-    prefix = "ENG/Quarterly/"
     assert chunks.search_candidates(mine, "quarterly", limit=20, path_prefix=prefix) == []
     for user in ("u", "other"):
-        assert managed_document_sync.run_document_reader_refresh("managed", user) == {"status": "ready", "indexed": 1}
-    assert indexed == [my_file, other_file]
-    assert all(repos.corpus_files_repo().get(file_id)["path"].startswith(f"{prefix}．．/") for file_id in indexed)
+        assert managed_document_sync.run_document_reader_refresh("managed", user) == {"status": "ready", "indexed": 2}
+    assert indexed == [my_file, my_deep, other_file, other_deep]
+    assert all(files.get(file_id)["path"] == f"{prefix}．．/{flat_paths[file_id]}" for file_id in (my_file, other_file))
+    deep_prefix = f"{prefix}{names[0]}/"
+    deep_paths = [files.get(file_id)["path"] for file_id in (my_deep, other_deep)]
+    assert all(path.startswith(deep_prefix) and len(path.encode()) <= 2_048 for path in deep_paths)
+    assert [path.rsplit("~", 1)[-1] for path in deep_paths] == [
+        flat_paths[file_id].rsplit("~", 1)[-1] for file_id in (my_deep, other_deep)
+    ]
+    assert all(len(path.rsplit("/", 1)[-1].encode()) < len(flat_paths[my_deep].encode()) for path in deep_paths)
     assert {row["file_id"] for row in chunks.search_candidates(mine, "quarterly", limit=20, path_prefix=prefix)} == {
-        my_file
+        my_file,
+        my_deep,
     }
     assert {
-        row["file_id"] for row in chunks.search_by_filename(mine, ["shared-name"], limit=20, path_prefix=prefix)
-    } == {my_file}
-    assert repo.visible_file_ids("managed", "other") == {other_file}
-    assert managed_document_sync.run_document_reader_refresh("managed", "u") == {"status": "ready", "indexed": 1}
-    assert downloaded == ["upstream-u", "upstream-other", "upstream-u", "upstream-other"]
-    assert revalidated == ["upstream-u"]
-    assert repo.visible_file_ids("managed", "u") == {my_file}
+        row["file_id"] for row in chunks.search_by_filename(mine, ["deep-name"], limit=20, path_prefix=deep_prefix)
+    } == {my_deep}
+    assert repo.visible_file_ids("managed", "other") == {other_file, other_deep}
+    assert managed_document_sync.run_document_reader_refresh("managed", "u") == {"status": "ready", "indexed": 2}
+    assert downloaded == [
+        (f"upstream-{user}", stable_id) for user in ("u", "other", "u", "other") for stable_id in paths
+    ]
+    assert sorted(revalidated) == [("upstream-u", "deep-name"), ("upstream-u", "shared-name")]
+    assert repo.visible_file_ids("managed", "u") == {my_file, my_deep}
 
     replacement = json.dumps(
         {
@@ -876,7 +912,7 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     assert not mine.sp_allows_file(my_file)
     assert not mine.managed_snapshot_complete(CORPUS_ID)
     assert repo.reader_status("managed", "u")["status"] == "expired"
-    assert repo.visible_file_ids("managed", "other") == {other_file}
+    assert repo.visible_file_ids("managed", "other") == {other_file, other_deep}
 
     def interrupted(connection_id, config, secret, _progress):
         yield _doc("shared-name", "# A partially refreshed projection")
@@ -887,7 +923,7 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
         managed_document_sync.run_document_reader_refresh("managed", "u")
     assert repo.reader_status("managed", "u")["status"] == "awaiting_refresh"
     assert not mine.sp_allows_file(my_file)
-    assert repo.visible_file_ids("managed", "other") == {other_file}
+    assert repo.visible_file_ids("managed", "other") == {other_file, other_deep}
 
 
 def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing(repos, monkeypatch, tmp_path):
