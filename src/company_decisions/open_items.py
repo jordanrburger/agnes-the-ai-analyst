@@ -4,6 +4,7 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from datetime import datetime
 from typing import Any
 
@@ -95,12 +96,22 @@ def _organisation_wide(item: Mapping[str, Any]) -> bool:
     return str(item.get("scope") or "all") == "all"
 
 
+@lru_cache(maxsize=8192)
 def term_pattern(term: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w])" + re.escape(_fold(term)) + r"(?![\w])")
 
 
+@lru_cache(maxsize=8192)
+def _defining_patterns(term: str) -> tuple[re.Pattern[str], ...]:
+    escaped = re.escape(_fold(term))
+    return tuple(re.compile(pattern.format(t=escaped)) for pattern in _DEFINING)
+
+
 def names_term(text: str, term: str) -> bool:
-    return bool(term) and term_pattern(term).search(_fold(text)) is not None
+    if not term:
+        return False
+    folded = _fold(text)
+    return _fold(term) in folded and term_pattern(term).search(folded) is not None
 
 
 _CALCULATION = re.compile(
@@ -111,8 +122,9 @@ _CALCULATION = re.compile(
 
 def defines_term(text: str, term: str) -> bool:
     folded = _fold(text)
-    escaped = re.escape(_fold(term))
-    if any(re.search(pattern.format(t=escaped), folded) for pattern in _DEFINING):
+    if _fold(term) not in folded:
+        return False
+    if any(pattern.search(folded) for pattern in _defining_patterns(term)):
         return True
     named = term_pattern(term)
     for part in re.split(r"(?<=[.;!?])\s+", folded):
