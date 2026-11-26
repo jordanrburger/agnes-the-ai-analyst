@@ -41,9 +41,12 @@ export const DataFileDialog = ({
       )
       if (!result) return
       if (register && !result.table_name) {
-        toast.warning('File uploaded, but it could not be set up for querying.', {
-          timeout: 9000,
-        })
+        toast.warning(
+          `File uploaded, but it could not be set up for querying. It's still attached, so ${brand} can read it in this chat, or save it as CSV and try again.`,
+          {
+            timeout: 9000,
+          },
+        )
       } else {
         toast.success(result.hint || 'File uploaded to your workspace.', { timeout: 5000 })
       }
