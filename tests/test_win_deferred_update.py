@@ -5,7 +5,6 @@ process exits. These tests exercise its pure logic (PID-wait / uv-install /
 verify / rollback / status) with subprocess mocked, so they run on any OS."""
 
 import json
-import subprocess
 
 import pytest
 
@@ -16,7 +15,7 @@ _real_wait_for_exit = h._wait_for_exit
 
 @pytest.fixture(autouse=True)
 def _staging_process_exited(monkeypatch):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s: True)
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s: "")
 
 
 @pytest.fixture(autouse=True)
@@ -609,7 +608,7 @@ def test_recorded_reason_is_redacted_like_upgrade_status(tmp_path):
 
 
 class _FakeKernel:
-    def __init__(self, alive_for, *, created=None, open_error=87):
+    def __init__(self, alive_for, *, created=None, open_error=h._ERROR_INVALID_PARAMETER):
         self.alive_for = dict(alive_for)
         self.created = created or {}
         self.open_error = open_error
@@ -618,6 +617,13 @@ class _FakeKernel:
 
     def GetCurrentProcess(self):
         return "helper"
+
+    def GetProcessTimes(self, handle, created, *rest):
+        value = 100 if handle == "helper" else self.created.get(self.handles[handle])
+        if value is None:
+            return 0
+        created._obj.value = value
+        return 1
 
     def OpenProcess(self, access, inherit, pid):
         if pid not in self.alive_for:
@@ -632,7 +638,7 @@ class _FakeKernel:
         if self.alive_for[pid] > 0:
             self.alive_for[pid] -= 1
             return 258
-        return 0
+        return h._WAIT_OBJECT_0
 
     def CloseHandle(self, handle):
         self.handles.pop(handle, None)
@@ -643,18 +649,14 @@ def _kernel(monkeypatch, kernel, table=None):
     monkeypatch.setattr(h, "_win_api", lambda: (kernel, None))
     monkeypatch.setattr(h, "_last_error", lambda: kernel.open_error)
     monkeypatch.setattr(h, "_process_table", lambda ancestors_of=None: table or {})
-    monkeypatch.setattr(
-        h, "_created_at", lambda k32, handle: 100 if handle == "helper" else kernel.created.get(kernel.handles[handle])
-    )
     monkeypatch.setattr(h.time, "sleep", lambda s: None)
-    monkeypatch.setattr(h.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(a, 10)))
 
 
 def test_wait_holds_until_the_staging_process_exits(monkeypatch):
     kernel = _FakeKernel({30: 3})
     _kernel(monkeypatch, kernel)
 
-    assert h._wait_for_exit(30, 60.0) is True
+    assert h._wait_for_exit(30, 60.0) == ""
     assert kernel.waited == [30, 30, 30, 30]
 
 
@@ -662,14 +664,14 @@ def test_a_staging_process_that_cannot_be_checked_is_not_treated_as_exited(monke
     kernel = _FakeKernel({}, open_error=5)
     _kernel(monkeypatch, kernel)
 
-    assert h._wait_for_exit(30, 0.0) is False
+    assert h._wait_for_exit(30, 0.0) == h._UNCHECKED
 
 
 def test_a_reused_pid_counts_as_exited(monkeypatch):
     kernel = _FakeKernel({30: 99}, created={30: 500})
     _kernel(monkeypatch, kernel)
 
-    assert h._wait_for_exit(30, 0.0) is True
+    assert h._wait_for_exit(30, 0.0) == ""
     assert kernel.waited == []
 
 
@@ -685,27 +687,28 @@ def test_wait_covers_the_launchers_the_staging_process_runs_under(monkeypatch, t
     kernel = _FakeKernel({30: 0, 20: 2, 10: 1, 5: 99}, created={30: 400, 20: 300, 10: 200, 5: 100})
     _kernel(monkeypatch, kernel, table)
 
-    assert h._wait_for_exit(30, 60.0) is True
+    assert h._wait_for_exit(30, 60.0) == ""
     assert kernel.waited == [30, 20, 20, 20, 10, 10]
 
 
-@pytest.mark.parametrize("mode", ["", "relocate"])
-def test_run_defers_while_the_staging_process_still_runs(monkeypatch, tmp_path, mode):
+def test_run_defers_while_the_staging_process_still_runs(monkeypatch, tmp_path):
     tools, wheel, cfg = _tool_venv(tmp_path)
+    (cfg / h._UPDATING_SENTINEL).write_text("staged")
     kernel = _FakeKernel({30: 10**6})
     _kernel(monkeypatch, kernel)
     monkeypatch.setattr(h, "_WAIT_TIMEOUT_S", 0.0)
     moved = []
     monkeypatch.setattr(h, "_move_aside", lambda *a: moved.append(a) or (True, ""))
 
-    assert h.run(30, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == h._DEFERRED_RC
+    assert h.run(30, str(wheel), "0.72.2", str(cfg), None) == h._DEFERRED_RC
 
     assert moved == []
+    assert not (cfg / h._UPDATING_SENTINEL).exists()
     assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
     assert wheel.exists()
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status["last_outcome"] == "deferred"
-    assert status["deferred_reason"] == "the agnes command that staged it was still running"
+    assert status["deferred_reason"] == h._STILL_RUNNING
 
 
 @pytest.mark.parametrize("mode", ["", "relocate"])

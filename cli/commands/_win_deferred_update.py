@@ -56,7 +56,10 @@ import time
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
-_WAIT_TIMEOUT_S = 600.0
+_WAIT_TIMEOUT_S = 1800.0
+_STILL_RUNNING = "the agnes command that staged it was still running"
+_UNCHECKED = "could not check whether the agnes command that staged it had exited"
+_VERIFY_TIMED_OUT = "verify spawn failed: TimeoutExpired"
 _MOVE_BUDGET_S = 300.0
 _STOP_WAIT_MS = 5000
 _INSTALL_BACKOFF_S = 2.0
@@ -336,29 +339,28 @@ def _open_staging(k32: Any, proc: _Proc, not_after: int | None) -> tuple[bool, A
     return False, h
 
 
-def _wait_for_exit(pid: int, timeout_s: float, interval_s: float = 1.0) -> bool:
+def _wait_for_exit(pid: int, timeout_s: float, interval_s: float = 1.0) -> str:
     try:
         k32, _ = _win_api()
         not_after = _created_at(k32, k32.GetCurrentProcess())
     except (OSError, AttributeError):
-        return False
+        return _UNCHECKED
     end = time.monotonic() + timeout_s
-    pending = _staging_chain(pid)
-    while pending:
-        gone, h = _open_staging(k32, pending[0], not_after)
-        if h:
-            try:
-                left_ms = int(max(0.0, end - time.monotonic()) * 1000)
-                gone = k32.WaitForSingleObject(h, left_ms) == _WAIT_OBJECT_0
-            finally:
-                k32.CloseHandle(h)
-        if gone:
-            pending.pop(0)
-            continue
-        if time.monotonic() >= end:
-            return False
-        time.sleep(interval_s)
-    return True
+    for proc in _staging_chain(pid):
+        while True:
+            gone, h = _open_staging(k32, proc, not_after)
+            if h:
+                try:
+                    left_ms = int(max(0.0, end - time.monotonic()) * 1000)
+                    gone = k32.WaitForSingleObject(h, left_ms) == _WAIT_OBJECT_0
+                finally:
+                    k32.CloseHandle(h)
+            if gone:
+                break
+            if time.monotonic() >= end:
+                return _STILL_RUNNING if h else _UNCHECKED
+            time.sleep(interval_s)
+    return ""
 
 
 def _exit_watch(proc: _Proc) -> Callable[[], bool] | None:
@@ -369,7 +371,7 @@ def _exit_watch(proc: _Proc) -> Callable[[], bool] | None:
         return None
     if h is None:
         return None
-    return lambda: k32.WaitForSingleObject(h, 0) == 0
+    return lambda: k32.WaitForSingleObject(h, 0) == _WAIT_OBJECT_0
 
 
 def _terminate(proc: _Proc) -> bool:
@@ -382,7 +384,7 @@ def _terminate(proc: _Proc) -> bool:
         return proc.created is not None and still is None
     try:
         k32.TerminateProcess(h, 1)
-        return k32.WaitForSingleObject(h, _STOP_WAIT_MS) == 0
+        return k32.WaitForSingleObject(h, _STOP_WAIT_MS) == _WAIT_OBJECT_0
     finally:
         k32.CloseHandle(h)
 
@@ -524,16 +526,18 @@ def _venv_version(venv: str) -> str | None:
     return next((n[len(prefix):-len(suffix)] for n in names if n.startswith(prefix) and n.endswith(suffix)), None)
 
 
-def _put_back(venv: str, aside: str, version: str | None, config_dir: str, label: str) -> bool:
+def _put_back(venv: str, aside: str, config_dir: str, label: str) -> bool:
     if not _restore(venv, aside):
         _log(config_dir, f"{label}could not put the previous venv back from {aside}")
         return False
-    ok, detail = _installed_version_ok(version)
+    ok, detail = _installed_version_ok(_venv_version(venv))
     if ok:
         _log(config_dir, f"{label}restored the previous venv; agnes {detail} runs")
+    elif detail == _VERIFY_TIMED_OUT:
+        _log(config_dir, f"{label}restored the previous venv; agnes did not answer --version in time")
     else:
         _log(config_dir, f"{label}put the previous venv back but it does not run: {detail}")
-    return ok
+    return ok or detail == _VERIFY_TIMED_OUT
 
 
 def _reinstall_reason(wheel: str) -> str:
@@ -726,8 +730,8 @@ def _installed_version_ok(expected_version: str | None) -> tuple[bool, str]:
     # (`_smoke_test_new_binary`), minus the `packaging` dep this file forbids.
     tokens = (r.stdout or "").split()
     actual = tokens[-1] if tokens else ""
-    expected = _same_version(actual, expected_version) if expected_version else tokens[:1] == ["agnes"]
-    if r.returncode == 0 and expected:
+    matches = _same_version(actual, expected_version) if expected_version else tokens[:1] == ["agnes"]
+    if r.returncode == 0 and matches:
         return True, actual
     tail = output_tail(r.stderr or "", 120)
     return False, (f"verify reported '{actual}' rc={r.returncode}, "
@@ -883,11 +887,6 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
     state_dir = install_state_dir or config_dir
     _log(config_dir, f"deferred update start: pid={parent_pid} wheel={staged_wheel} "
                      f"expect={expected_version} rollback={rollback_wheel or '-'}")
-    if not _wait_for_exit(parent_pid, _WAIT_TIMEOUT_S):
-        _log(config_dir, f"deferred: the agnes process that staged the update (pid {parent_pid}) did not exit "
-                         f"within ~{int(_WAIT_TIMEOUT_S)}s; left the install untouched, staged wheel kept")
-        _write_deferred(config_dir, expected_version, "the agnes command that staged it was still running")
-        return _DEFERRED_RC
 
     # Ask short agnes commands (the statusline) to step aside for the swap, so
     # they aren't re-locking the venv `uv` is replacing on every render. Cleared
@@ -897,8 +896,14 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
         _log(config_dir, "deferred: another deferred update holds the swap lock; staged wheel kept")
         _write_deferred(config_dir, expected_version)
         return _DEFERRED_RC
-    _set_updating(state_dir)
     try:
+        blocker = _wait_for_exit(parent_pid, _WAIT_TIMEOUT_S)
+        if blocker:
+            _log(config_dir, f"deferred after ~{int(_WAIT_TIMEOUT_S)}s: {blocker} (pid {parent_pid}); "
+                             "left the install untouched, staged wheel kept")
+            _write_deferred(config_dir, expected_version, blocker)
+            return _DEFERRED_RC
+        _set_updating(state_dir)
         if mode == "relocate":
             return _relocate(staged_wheel, expected_version, config_dir, state_dir, python)
         return _swap(staged_wheel, expected_version, config_dir, state_dir, rollback_wheel)
@@ -922,7 +927,6 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
               state_dir: str, python: str) -> int:
     venv = _venv_dir()
     aside = f"{venv}.old-{os.getpid()}" if venv and os.path.isdir(venv) else None
-    prior = _venv_version(venv) if aside and venv else None
     moved, held = _move_aside(venv, aside, config_dir) if venv and aside else (True, "")
     if not moved:
         _log(config_dir, f"relocate: the agnes install at {venv} is in use ({held}); left it untouched, "
@@ -954,9 +958,6 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
                 shutil.rmtree(aside, ignore_errors=True)
             return 0
         _log(config_dir, f"relocate: verify failed: {detail}")
-    if venv and aside:
-        if not _put_back(venv, aside, prior, config_dir, "relocate: ") and not _looks_like_app_control(detail):
-            detail = _reinstall_reason(staged_wheel)
     if launcher and backup:
         try:
             shutil.copyfile(backup, launcher)
@@ -964,6 +965,9 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
             _log(config_dir, "relocate: kept the previous launcher")
         except OSError as e:
             _log(config_dir, f"relocate: previous launcher left in place ({e})")
+    if venv and aside:
+        if not _put_back(venv, aside, config_dir, "relocate: ") and not _looks_like_app_control(detail):
+            detail = _reinstall_reason(staged_wheel)
     _write_status(config_dir, success=False, reason=detail or f"windows relocation failed rc={rc}")
     return 2 if rc != 0 else 1
 
@@ -977,7 +981,6 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
         return _DEFERRED_RC
     aside = f"{venv}.old-{os.getpid()}"
     python = _venv_base_python(venv)
-    prior = _venv_version(venv)
     moved, held = _move_aside(venv, aside, config_dir)
     if not moved:
         _log(config_dir, f"deferred: venv in use after ~{int(_MOVE_BUDGET_S)}s ({held}); "
@@ -1000,7 +1003,7 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
         _log(config_dir, f"install failed rc={rc} (see reason above)")
         detail = detail or f"windows deferred install failed rc={rc}"
 
-    if not _put_back(venv, aside, prior, config_dir, ""):
+    if not _put_back(venv, aside, config_dir, ""):
         if (rollback_wheel and os.path.exists(rollback_wheel)
                 and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
             _log(config_dir, f"rolled back to {rollback_wheel}")
