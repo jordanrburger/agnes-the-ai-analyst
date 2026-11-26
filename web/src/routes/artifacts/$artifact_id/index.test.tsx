@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
+import { dayAndClock } from '../../../patterns'
 import { createAppRouter } from '../../../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -927,6 +928,20 @@ describe('artifact viewer parity with the reader', () => {
             { query: 'mrr', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
             { query: 'churn', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
             { kind: 'needs_connection', source: 'Ledger', source_id: 'https://evil.example.com' },
+            {
+              query: 'mrr',
+              kind: 'budget_exhausted',
+              source: 'Salesforce',
+              source_id: 'sfdc',
+              refreshed_at: '2026-11-13T10:00:00Z',
+            },
+            {
+              query: 'churn',
+              kind: 'budget_exhausted',
+              source: 'Salesforce',
+              source_id: 'sfdc',
+              refreshed_at: '2026-11-11T08:00:00Z',
+            },
           ],
         }),
       ),
@@ -938,6 +953,10 @@ describe('artifact viewer parity with the reader', () => {
     )
     expect(screen.getAllByText('Connect Salesforce to see these numbers.')).toHaveLength(1)
     expect(screen.getByText('Connect Ledger to see these numbers.')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Daily limit reached/)).toHaveLength(1)
+    expect(screen.getByText(/^Daily limit reached/)).toHaveTextContent(
+      `Daily limit reached; showing numbers from ${dayAndClock('2026-11-11T08:00:00Z')}.`,
+    )
     expect(screen.queryByRole('link', { name: /^Connect Ledger/ })).not.toBeInTheDocument()
     const frame = await readingFrame()
     fromFrame(frame, {
