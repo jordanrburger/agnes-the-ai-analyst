@@ -58599,6 +58599,16 @@
             "title": "Derived",
             "type": "boolean"
           },
+          "drive_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDriveCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "feeds": {
             "anyOf": [
               {
@@ -58736,6 +58746,11 @@
           },
           "can_store_secrets": {
             "title": "Can Store Secrets",
+            "type": "boolean"
+          },
+          "google_drive_available": {
+            "default": false,
+            "title": "Google Drive Available",
             "type": "boolean"
           },
           "sources": {
@@ -155322,6 +155337,142 @@
           "tools"
         ],
         "title": "SourceDetailDTO",
+        "type": "object"
+      },
+      "SourceDriveCell": {
+        "description": "A Google Drive connection: its folder, Collection, schedule and last sync.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "collection_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Slug"
+          },
+          "deletion_refused": {
+            "default": false,
+            "title": "Deletion Refused",
+            "type": "boolean"
+          },
+          "folder_id": {
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "folder_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Name"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDriveResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "recursive": {
+            "default": false,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "schedule"
+        ],
+        "title": "SourceDriveCell",
+        "type": "object"
+      },
+      "SourceDriveResult": {
+        "properties": {
+          "added": {
+            "default": 0,
+            "title": "Added",
+            "type": "integer"
+          },
+          "deleted": {
+            "default": 0,
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "unchanged": {
+            "default": 0,
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "SourceDriveResult",
         "type": "object"
       },
       "SourceFeedsCell": {

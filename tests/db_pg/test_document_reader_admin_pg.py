@@ -8,7 +8,6 @@ from cryptography.fernet import Fernet
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
 
-
 pytestmark = pytest.mark.pg_only
 
 
@@ -25,7 +24,7 @@ def test_document_reader_setup_queue_refresh_rotation_and_removal(pg_engine, tmp
     register_all_kinds()
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr("src.ingest.managed_document_sync._documents", lambda *args: (item for item in ()))
-    catalog = ["google_drive"]
+    catalog = ["google_drive_documents"]
     monkeypatch.setattr("app.api.admin_source_connections.available_document_source_types", lambda: catalog)
     monkeypatch.setattr("src.ingest.managed_document_sync.available_document_source_types", lambda: catalog)
     headers = {"Authorization": "Bearer " + admin_token}
@@ -39,7 +38,7 @@ def test_document_reader_setup_queue_refresh_rotation_and_removal(pg_engine, tmp
         "/api/admin/source-connections",
         json={
             "name": "Drive",
-            "source_type": "google_drive",
+            "source_type": "google_drive_documents",
             "config": {"collection_id": "col_docs", "client_id": "client", "root_id": "root"},
         },
         headers=headers,

@@ -2242,7 +2242,7 @@ def test_facts_preflight_refuses_managed_collection_before_reading_documents(pg_
 
     connection_id = "managed-documents"
     _seed_collection()
-    source_connections_repo().create(id=connection_id, name="Managed", source_type="google_drive", config={})
+    source_connections_repo().create(id=connection_id, name="Managed", source_type="google_drive_documents", config={})
     assert document_reader_access_repo().reserve_collection(connection_id, CORPUS_A)
     _seed_connection()
     _seed_ontology()

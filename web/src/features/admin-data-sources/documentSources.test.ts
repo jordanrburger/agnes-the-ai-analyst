@@ -1,10 +1,31 @@
 import { expect, it } from 'vitest'
 import {
   confluenceDownloadHostsText,
+  documentDraftDestinationOptions,
   documentDraftErrors,
   draftSettings,
+  isDocumentSource,
   updateConfluenceDownloadHosts,
 } from './documentSources'
+import { sourceCardProps } from './model'
+
+it('offers only collections that are not fed by a connected source for a new draft', () => {
+  expect(
+    documentDraftDestinationOptions([
+      { id: 'new', name: 'New manuscripts', slug: 'new', source: null },
+      {
+        id: 'drive',
+        name: 'Synced handbooks',
+        slug: 'drive',
+        source: { type: 'google_drive', connection_id: 'service-account' },
+      },
+      { id: 'plain', name: 'Plain collection', slug: 'plain' },
+    ]),
+  ).toEqual([
+    { value: 'new', label: 'New manuscripts' },
+    { value: 'plain', label: 'Plain collection' },
+  ])
+})
 
 it.each([
   { input: 'docling-cuda', saved: 'docling-cpu', valid: true },
@@ -22,10 +43,37 @@ it.each([
     },
   }
 
-  expect(Object.keys(documentDraftErrors('google_drive', draft))).toEqual(
+  expect(Object.keys(documentDraftErrors('google_drive_documents', draft))).toEqual(
     valid ? [] : ['preparation_profile'],
   )
-  expect(draftSettings('google_drive', draft).config.preparation_profile).toBe(saved)
+  expect(draftSettings('google_drive_documents', draft).config.preparation_profile).toBe(saved)
+})
+
+it('keeps reader access distinct from a Drive service-account connection', () => {
+  const managed = draftSettings('google_drive_documents', {
+    name: 'Manuals',
+    collection_id: 'documents',
+    fields: { client_id: 'client1', root_id: 'folder1' },
+  })
+  const card = { id: 'drive1', name: managed.name, derived: false, is_default: false }
+  expect(managed.source_type).toBe('google_drive_documents')
+  expect(isDocumentSource(managed.source_type)).toBe(true)
+  expect(isDocumentSource('google_drive')).toBe(false)
+  expect(sourceCardProps({ ...card, source_type: managed.source_type }).kind).toBe(
+    'Google Drive with reader access',
+  )
+  expect(
+    sourceCardProps({
+      ...card,
+      source_type: 'google_drive',
+      drive_sync: {
+        folder_id: 'folder1',
+        recursive: false,
+        schedule: 'manual',
+        deletion_refused: false,
+      },
+    }),
+  ).toMatchObject({ kind: 'Google Drive', status: 'scheduled' })
 })
 
 it('saves a confirmed SharePoint folder with its delegated app and destination', () => {

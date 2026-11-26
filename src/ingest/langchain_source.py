@@ -51,6 +51,7 @@ class LangChainSource:
         max_delete_share: float = 0.5,
         guard_floor: int = 10,
         allow_mass_delete: bool = False,
+        trust_empty_listing: bool = False,
     ) -> None:
         if not prefix or ":" in prefix:
             raise ValueError("prefix must be non-empty and must not contain ':'")
@@ -62,6 +63,7 @@ class LangChainSource:
         self._max_delete_share = max_delete_share
         self._guard_floor = guard_floor
         self._allow_mass_delete = allow_mass_delete
+        self._trust_empty_listing = trust_empty_listing
         self._collection_id = collection_id
         self._pending: dict[str, tuple[IncomingDocument, Path]] = {}
         self._spool: TemporaryDirectory[str] | None = None
@@ -79,7 +81,7 @@ class LangChainSource:
             spooled.write_bytes(document.markdown.encode("utf-8", "surrogatepass"))
             self._pending[document.stable_id] = (replace(document, markdown=""), spooled)
         seen = set(self._pending)
-        gone = sorted(stored - seen) if seen else []
+        gone = sorted(stored - seen) if seen or self._trust_empty_listing else []
         if self._refuses(len(stored), len(gone)):
             raise UnsafeDeletion(
                 f"{len(gone)} of {len(stored)} stored documents under {self._prefix} are missing from the listing"

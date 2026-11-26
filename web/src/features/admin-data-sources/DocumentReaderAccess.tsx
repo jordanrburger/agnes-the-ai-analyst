@@ -70,7 +70,7 @@ const READER_ERRORS: Record<string, string> = {
 }
 
 const INPUTS = {
-  google_drive: {
+  google_drive_documents: {
     subject: 'Google Drive permission ID',
     hint: 'Use the permissionId from Drive’s account information for this reader.',
     fields: [

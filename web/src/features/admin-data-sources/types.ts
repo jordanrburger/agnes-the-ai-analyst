@@ -28,3 +28,11 @@ export type SpScopeRemoval = components['schemas']['ScopeRemovalOut']
 export type ImportedConnection = SourceConnection & { token_seeded?: boolean }
 export type ChatToolsGrant = components['schemas']['MCPSourceGrantResult']
 export type SemanticCoverage = components['schemas']['SemanticCoverage']
+export type CollectionRow = components['schemas']['CollectionOut']
+export type DriveCell = components['schemas']['SourceDriveCell']
+export interface CreatedCollection {
+  id: string
+  slug: string
+  name: string
+  visibility?: string
+}

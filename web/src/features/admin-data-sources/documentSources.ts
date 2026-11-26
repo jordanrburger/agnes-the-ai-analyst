@@ -1,5 +1,10 @@
+import type { CollectionRow } from './types'
+
 export const DOCUMENT_SOURCES = {
-  google_drive: { name: 'Google Drive', description: 'Documents and files from a Drive folder' },
+  google_drive_documents: {
+    name: 'Google Drive with reader access',
+    description: 'Documents and files, with access checked for each reader',
+  },
   confluence: {
     name: 'Confluence Cloud',
     description: 'Pages and attachments from selected spaces',
@@ -35,7 +40,7 @@ export const CONFLUENCE_DOWNLOAD_HOSTS = {
 }
 
 export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
-  google_drive: [
+  google_drive_documents: [
     {
       key: 'root_id',
       label: 'Drive folder',
@@ -177,6 +182,12 @@ export interface DocumentDraft {
 
 export const emptyDocumentDraft: DocumentDraft = { name: '', collection_id: '', fields: {} }
 
+export function documentDraftDestinationOptions(collections: readonly CollectionRow[]) {
+  return collections
+    .filter(({ source }) => !source)
+    .map(({ id, name }) => ({ value: id, label: name }))
+}
+
 function driveFolder(value: string): string {
   if (!value.startsWith('https://')) return value
   try {
@@ -238,7 +249,11 @@ export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDra
     if (client && !isEntraGuid(client))
       errors.client_id = 'Enter the application (client) ID as a GUID.'
   }
-  if (kind === 'google_drive' && !draft.fields.root_id?.trim() && !draft.fields.drive_id?.trim())
+  if (
+    kind === 'google_drive_documents' &&
+    !draft.fields.root_id?.trim() &&
+    !draft.fields.drive_id?.trim()
+  )
     errors.root_id = 'Choose a Drive folder or enter a shared drive ID.'
   return errors
 }

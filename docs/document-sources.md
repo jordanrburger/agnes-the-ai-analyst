@@ -114,8 +114,7 @@ result = sync_documents(source, collection_id)
   Cost is one full read of the source per run. The whole listing is read first and its text is spooled to a temporary
   directory (the size of the listing, removed with the source object), so a duplicate id or a refused deletion is found
   before anything is written.
-- A document stored under the prefix that the loader no longer returns is deleted. An empty listing deletes nothing,
-  and a source never deletes documents of another prefix.
+- A document stored under the prefix that the loader no longer returns is deleted. An empty listing deletes nothing unless `trust_empty_listing` is set, and a source never deletes documents of another prefix.
 - Delete guard: when at least `guard_floor` (default 10) documents are stored under the prefix and more than
   `max_delete_share` (default 0.5) of them, counted before this run's adds, are missing from the listing, `changes()` raises `UnsafeDeletion` before any add
   or delete, so a truncated listing cannot empty a Collection. `allow_mass_delete=True` bypasses it. Below
@@ -126,6 +125,40 @@ result = sync_documents(source, collection_id)
   as UTC, anything unparseable is ignored); it becomes `modified_at`, so an older revision never replaces a newer one.
 - Access is the collection's. A loader gives no per-document permissions.
 - Scheduling, credentials and creating the collection stay with the caller, as for every source.
+
+## Google Drive with a service account
+
+`connectors/google_drive/` connects one Drive folder to a Collection through a source connection of type `google_drive`.
+People read the synced files according to their Collection and file grants in Agnes.
+
+- Config: `folder_id`, `collection_id`, optional `recursive` (default false), `schedule` (default `every 6h`, at least
+  15 minutes apart, or `manual`) and `folder_name` (display only). The service account's JSON key is the connection's
+  vault secret, read on every run and never written to disk; only a key whose `token_uri` is
+  `https://oauth2.googleapis.com/token` is accepted.
+- `DriveFolderLoader` checks that the folder is readable (a not-shared folder fails with 404 instead of listing as
+  empty), lists it through the Drive v3 API following `nextPageToken`, keeps Google Docs only and exports each one as
+  text with `files.export`. `source`, `title` and `when` come from the listing. A listing Google marks
+  `incompleteSearch` raises `DriveListingIncomplete` and stops the run before any write. A Doc whose export fails
+  arrives empty, keeps its stored text (it is skipped as `EmptyDocument`) and is named in `config.sync.last_error`.
+  The needed packages (`google-api-python-client`, `google-auth`) are part of the server extra.
+- A listing that is empty because the folder holds no Google Docs is trusted (`trust_empty_listing`), so removing the
+  last Doc removes its copy, subject to the delete guard.
+- `connectors/google_drive/sync.py::run_due` is the `document-source-sync` job, every 5 minutes. It syncs the connections
+  that are due (`config.sync.last_run_at` against `config.schedule`), oldest run first, at most 10 per sweep, and no new connection starts after 20 minutes (one very large folder can run longer).
+  Each connection uses the prefix `gdrive-<connection id>`, so two connections on one Collection never delete each other's
+  documents. A payload `connection_id` syncs that connection now; `force: true` bypasses the delete guard.
+- The server writes `config.sync` (`last_run_at`, `last_job_id`, `last_result`, `last_error`); an update of the connection
+  keeps it. Deleting a connection, or changing its Collection, leaves the documents already synced where they are; remove them from the old Collection by hand. A Collection with a Google Drive connection is
+  managed like a SharePoint one: hand uploads into it are refused.
+
+## Google Drive with reader access
+
+Enable `google_drive_documents` in `document_sources.available_types` and choose **Google Drive
+with reader access** in **Admin → Data Sources**. The connection has a dedicated destination
+Collection. Each enrolled Google account verifies a complete inventory for its own access to the
+configured folder. The normal worker uses `document-reader-refresh` to publish the verified document
+revisions for that reader. If an inventory is incomplete or lists conflicting revisions or paths for
+one file, that reader's refresh fails. A complete empty inventory withdraws access to the last file.
 
 ## Testing a source
 

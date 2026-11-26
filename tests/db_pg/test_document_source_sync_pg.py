@@ -114,9 +114,7 @@ def test_sharepoint_reader_picker_stays_available_with_legacy_sharepoint_off(
     assert "document_reader_folders" not in client.get(path, headers=admin).json()
     response = client.get(path, params=opt_in, headers=admin)
     assert response.status_code == 200, response.text
-    folders = [
-        {"source_scope_id": "confirmed-folder", "display_path": "Documents / Reports", "collection_id": current}
-    ]
+    folders = [{"source_scope_id": "confirmed-folder", "display_path": "Documents / Reports", "collection_id": current}]
     assert response.json()["document_reader_folders"] == folders
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
     assert client.get(legacy_path, headers=admin).status_code == 200
@@ -599,12 +597,11 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
     from fastapi import HTTPException
 
     from app.api.collections import _readable_file_or_404
-    from src.sharepoint_access.scope import read_scope_for_request
-
     from src.ingest import retrieval
     from src.ingest.embeddings import embedding_dimension
     from src.search import ontology_map
     from src.semantic.document_validation import SPEC_VERSION
+    from src.sharepoint_access.scope import read_scope_for_request
 
     state = tmp_path / "state"
     state.mkdir(exist_ok=True)
@@ -767,9 +764,11 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     config = {"collection_id": CORPUS_ID, "client_id": "client", "root_id": "folder"}
-    monkeypatch.setattr(managed_document_sync, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setattr(managed_document_sync, "available_document_source_types", lambda: ["google_drive_documents"])
 
-    repos.source_connections_repo().create(id="managed", name="Managed", source_type="google_drive", config=config)
+    repos.source_connections_repo().create(
+        id="managed", name="Managed", source_type="google_drive_documents", config=config
+    )
     repo = repos.document_reader_access_repo()
     assert repo.reserve_collection("managed", CORPUS_ID)
     vault = repos.system_secrets_repo()
@@ -781,7 +780,7 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
             json.dumps(
                 {
                     "subject": f"upstream-{user}",
-                    "binding": managed_document_sync.connection_binding("google_drive", config),
+                    "binding": managed_document_sync.connection_binding("google_drive_documents", config),
                     "credential": {"client_secret": "fixture", "refresh_token": "fixture"},
                 }
             ),
@@ -832,7 +831,7 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     replacement = json.dumps(
         {
             "subject": "upstream-u",
-            "binding": managed_document_sync.connection_binding("google_drive", config),
+            "binding": managed_document_sync.connection_binding("google_drive_documents", config),
             "credential": {"client_secret": "fixture", "refresh_token": "rotated"},
         }
     )
@@ -1045,7 +1044,7 @@ def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing
     )
 
     reference = repos.file_corpora_repo().create(name="Reference", slug="reference", description=None, created_by="u")
-    sources.create(id="drive-reference", name="Drive reference", source_type="google_drive", config={})
+    sources.create(id="drive-reference", name="Drive reference", source_type="google_drive_documents", config={})
     assert access.reserve_collection("drive-reference", reference)
     assert access.set_reader("drive-reference", "u", reference, "drive-subject")
     table = "```agnes-evidence-v1 currency_names\ncurrency,name\nCZK,Czech koruna\n```"
@@ -1152,10 +1151,12 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
         "src.net.ssrf_safe_client.build_client", lambda **_: httpx.Client(transport=httpx.MockTransport(endpoint))
     )
     monkeypatch.setattr(sync, "_google_token", token)
-    monkeypatch.setattr(sync, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setattr(sync, "available_document_source_types", lambda: ["google_drive_documents"])
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     config = {"collection_id": CORPUS_ID, "client_id": "client", "root_id": "source-root"}
-    repos.source_connections_repo().create(id="workbooks", name="Sheets", source_type="google_drive", config=config)
+    repos.source_connections_repo().create(
+        id="workbooks", name="Sheets", source_type="google_drive_documents", config=config
+    )
     repos.users_repo().create("u", "u@example.com", "Reader")
     access = repos.document_reader_access_repo()
     assert access.reserve_collection("workbooks", CORPUS_ID)
@@ -1165,7 +1166,7 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
         json.dumps(
             {
                 "subject": "alice",
-                "binding": sync.connection_binding("google_drive", config),
+                "binding": sync.connection_binding("google_drive_documents", config),
                 "credential": {"client_secret": "synthetic", "refresh_token": "synthetic"},
             }
         ),
@@ -1328,10 +1329,12 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
         "src.net.ssrf_safe_client.build_client", lambda **_: httpx.Client(transport=httpx.MockTransport(endpoint))
     )
     monkeypatch.setattr(sync, "_google_token", token)
-    monkeypatch.setattr(sync, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setattr(sync, "available_document_source_types", lambda: ["google_drive_documents"])
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     config = {"collection_id": CORPUS_ID, "client_id": "client", "root_id": "source-root"}
-    repos.source_connections_repo().create(id="prose", name="Prose", source_type="google_drive", config=config)
+    repos.source_connections_repo().create(
+        id="prose", name="Prose", source_type="google_drive_documents", config=config
+    )
     access = repos.document_reader_access_repo()
     assert access.reserve_collection("prose", CORPUS_ID)
     group = repos.user_groups_repo().create("Pilot Readers")
@@ -1345,7 +1348,7 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
             json.dumps(
                 {
                     "subject": subject,
-                    "binding": sync.connection_binding("google_drive", config),
+                    "binding": sync.connection_binding("google_drive_documents", config),
                     "credential": {"client_secret": "synthetic", "refresh_token": "synthetic"},
                 }
             ),
@@ -1457,7 +1460,9 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     from tests.db_pg.test_alembic_roundtrip import _alembic_config
 
     repos.users_repo().create("u", "owner@example.org", "Owner")
-    repos.source_connections_repo().create(id="managed", name="Managed", source_type="google_drive", config={})
+    repos.source_connections_repo().create(
+        id="managed", name="Managed", source_type="google_drive_documents", config={}
+    )
     access = repos.document_reader_access_repo()
     assert access.reserve_collection("managed", CORPUS_ID)
     assert access.bind("managed", "u", CORPUS_ID, "source-owner")
@@ -1507,7 +1512,8 @@ def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, index
     from cryptography.fernet import Fernet
     from fastapi import BackgroundTasks, HTTPException, Response
 
-    from app.api import admin_source_connections as admin, collections
+    from app.api import admin_source_connections as admin
+    from app.api import collections
     from app.worker.kinds import _run_collections_purge
     from src.ingest.managed_document_sync import reader_secret_name
 
@@ -1517,7 +1523,7 @@ def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, index
     original = {"collection_id": CORPUS_ID, "client_id": "sample-client", "root_id": "first"}
     target = corpora.create(name="Replacement", slug="replacement", description=None, created_by="u")
     config = {**original, "collection_id": target}
-    sources.create(id="managed-source", name="Documents", source_type="google_drive", config=original)
+    sources.create(id="managed-source", name="Documents", source_type="google_drive_documents", config=original)
     assert access.reserve_collection("managed-source", CORPUS_ID)
     wiki = Wiki()
     wiki.edit(_doc("p1", "Original source evidence"))
@@ -1526,7 +1532,7 @@ def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, index
     repos.corpus_chunks_repo().add_many(
         [{"corpus_id": CORPUS_ID, "file_id": file_id, "ordinal": 0, "text": "Original source evidence"}]
     )
-    monkeypatch.setattr(admin, "available_document_source_types", lambda: {"google_drive"})
+    monkeypatch.setattr(admin, "available_document_source_types", lambda: {"google_drive_documents"})
     monkeypatch.setattr(collections, "_schedule_derived_purge", lambda *_: None)
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     vault = repos.system_secrets_repo()
@@ -1552,16 +1558,16 @@ def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, index
     admin.delete_connection("managed-source", Response(), BackgroundTasks(), _user={"id": "u"})
     assert access.reservation_for(target) is None
 
-    sources.create(id="abandoned", name="Abandoned", source_type="google_drive", config=config)
+    sources.create(id="abandoned", name="Abandoned", source_type="google_drive_documents", config=config)
     assert access.reserve_collection("abandoned", target)
     sources.delete("abandoned")
-    sources.create(id="replacement", name="Replacement", source_type="google_drive", config=config)
+    sources.create(id="replacement", name="Replacement", source_type="google_drive_documents", config=config)
     assert access.reserve_collection("replacement", target)
     assert access.reservation_for(target) == "replacement"
 
     assert sync_documents(wiki, target, sink=CollectionSink(managed_connection_id="replacement")).failed == {}
     admin.delete_connection("replacement", Response(), BackgroundTasks(), _user={"id": "u"})
     assert access.reservation_for(target) == "replacement"
-    sources.create(id="next-source", name="Next source", source_type="google_drive", config=config)
+    sources.create(id="next-source", name="Next source", source_type="google_drive_documents", config=config)
     assert not access.reserve_collection("next-source", target)
     assert repos.corpus_files_repo().get(indexed[-1])["corpus_id"] == target

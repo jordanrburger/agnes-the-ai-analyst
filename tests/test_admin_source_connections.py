@@ -19,12 +19,10 @@ Covers:
 
 from __future__ import annotations
 
-
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
-
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
@@ -2839,13 +2837,13 @@ def test_managed_document_connection_catalog_gates_setup_and_rejects_shared_cred
         )
 
     config = {"collection_id": "col_docs", "client_id": "test-client", "root_id": "sample"}
-    body = {"name": "documents-" + uuid.uuid4().hex, "source_type": "google_drive", "config": config}
+    body = {"name": "documents-" + uuid.uuid4().hex, "source_type": "google_drive_documents", "config": config}
     assert client.post(BASE, headers=headers, json=body).status_code == 403
     assert select_catalog(["unregistered"]).status_code == 422
-    assert select_catalog(["google_drive"]).status_code == 200
+    assert select_catalog(["google_drive_documents"]).status_code == 200
     overview = client.get("/api/admin/data-sources/overview", headers=headers)
     assert overview.status_code == 200
-    assert overview.json()["available_document_source_types"] == ["google_drive"]
+    assert overview.json()["available_document_source_types"] == ["google_drive_documents"]
     assert client.post(BASE, headers=headers, json={**body, "config": {}}).status_code == 400
     created = client.post(BASE, headers=headers, json=body)
     assert created.status_code == 201, created.text

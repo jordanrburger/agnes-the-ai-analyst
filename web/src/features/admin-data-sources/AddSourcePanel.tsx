@@ -118,6 +118,7 @@ import { pluralWord, pluralize } from '../../patterns/pluralize'
 import {
   DOCUMENT_SOURCES,
   draftSettings,
+  documentDraftDestinationOptions,
   documentDraftErrors,
   emptyDocumentDraft,
   isDocumentSource,
@@ -133,6 +134,7 @@ type Family =
   | 'databricks'
   | 'sharepoint'
   | 'claude_enterprise'
+  | 'google_drive'
   | 'csv'
   | 'jira'
 type Choice = Family | `project:${string}`
@@ -144,6 +146,7 @@ const FAMILIES: readonly Family[] = [
   'databricks',
   'sharepoint',
   'claude_enterprise',
+  'google_drive',
   'csv',
   'jira',
 ]
@@ -197,6 +200,8 @@ export interface AddSourcePanelProps {
   onSharePoint: () => void
   onClaudeEnterprise: () => void
   claudeEnterprise: boolean
+  onGoogleDrive: () => void
+  googleDrive: boolean
 }
 
 interface RegisterItem {
@@ -394,6 +399,8 @@ export function AddSourcePanel({
   onSharePoint,
   onClaudeEnterprise,
   claudeEnterprise,
+  onGoogleDrive,
+  googleDrive,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -406,6 +413,7 @@ export function AddSourcePanel({
   const destinations = useQuery({
     queryKey: ['admin-data-sources', 'document-destinations'],
     queryFn: client.documentDestinations,
+    select: documentDraftDestinationOptions,
     enabled: open && !!documentKind,
   })
   const sharePointFolders = useSharePointFolders(
@@ -1184,6 +1192,23 @@ export function AddSourcePanel({
           },
         ]
       : []),
+    ...(googleDrive
+      ? [
+          {
+            value: 'google_drive' as Choice,
+            title: 'Google Drive',
+            description: 'Sync Google Docs with a service account',
+            leading: <LogoOrMonogram name="Google Drive" seed="google_drive" size={24} />,
+            detail: (
+              <p>
+                The Google Docs in one Drive folder are read as text on a schedule and kept in a
+                Collection people and agents can search. Continue to connect the folder with a
+                service account key and pick the Collection.
+              </p>
+            ),
+          },
+        ]
+      : []),
     {
       value: 'csv' as Choice,
       title: 'CSV / files',
@@ -1238,7 +1263,7 @@ export function AddSourcePanel({
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
-    ...(choice === 'sharepoint' || choice === 'claude_enterprise'
+    ...(choice === 'sharepoint' || choice === 'claude_enterprise' || choice === 'google_drive'
       ? { submitLabel: 'Continue' }
       : {}),
   }
@@ -1599,7 +1624,7 @@ export function AddSourcePanel({
           : 'Finish'
       : choice === 'csv'
         ? 'Upload a file'
-        : choice === 'sharepoint' || choice === 'claude_enterprise'
+        : choice === 'sharepoint' || choice === 'claude_enterprise' || choice === 'google_drive'
           ? 'Continue'
           : 'Close'
 
@@ -1644,6 +1669,7 @@ export function AddSourcePanel({
     if (choice === 'csv') window.location.assign('/library?upload=1')
     if (choice === 'sharepoint') onSharePoint()
     if (choice === 'claude_enterprise') onClaudeEnterprise()
+    if (choice === 'google_drive') onGoogleDrive()
     return null
   }
 

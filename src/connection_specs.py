@@ -8,10 +8,16 @@ see a denormalized config (e.g. a trailing-slash stack URL).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Tuple
 
 from src.ingest.document_source_config import DOCUMENT_SOURCE_CONFIGS
+
+GOOGLE_DRIVE_DEFAULT_SCHEDULE = "every 6h"
+GOOGLE_DRIVE_MIN_INTERVAL_MINUTES = 15
+GOOGLE_DRIVE_CONFIG_KEYS = frozenset({"folder_id", "collection_id", "recursive", "schedule", "folder_name"})
+_DRIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @dataclass(frozen=True)
@@ -179,14 +185,54 @@ def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "backfill_days": backfill_days, "refresh_days": refresh_days}
 
 
+def _validate_google_drive(config: Dict[str, Any]) -> Dict[str, Any]:
+    from src.scheduler import is_valid_schedule, shortest_gap_minutes
+
+    unknown = sorted(set(config) - GOOGLE_DRIVE_CONFIG_KEYS - {"sync"})
+    if unknown:
+        raise ValueError(f"google_drive connection does not accept config.{', config.'.join(unknown)}")
+    folder_id = str(config.get("folder_id") or "").strip()
+    if not folder_id:
+        raise ValueError("google_drive connection requires config.folder_id")
+    if not _DRIVE_ID.fullmatch(folder_id):
+        raise ValueError("config.folder_id may hold only letters, digits, '-' and '_' (the id from the folder's URL)")
+    collection_id = str(config.get("collection_id") or "").strip()
+    if not collection_id:
+        raise ValueError("google_drive connection requires config.collection_id")
+    recursive = config.get("recursive", False)
+    if not isinstance(recursive, bool):
+        raise ValueError("config.recursive must be true or false")
+    out: Dict[str, Any] = {"folder_id": folder_id, "collection_id": collection_id, "recursive": recursive}
+    folder_name = str(config.get("folder_name") or "").strip()
+    if folder_name:
+        out["folder_name"] = folder_name[:200]
+    schedule = str(config.get("schedule") or "").strip()
+    if schedule:
+        gap = shortest_gap_minutes(schedule)
+        too_frequent = gap is not None and gap < GOOGLE_DRIVE_MIN_INTERVAL_MINUTES
+        if schedule.lower() != "manual" and (
+            not is_valid_schedule(schedule) or schedule.lower() == "on_change" or too_frequent
+        ):
+            raise ValueError(
+                "config.schedule must be 'manual' or a schedule like 'every 6h', 'daily 03:00' or a cron line, "
+                f"at least {GOOGLE_DRIVE_MIN_INTERVAL_MINUTES} minutes apart"
+            )
+        out["schedule"] = schedule
+    return out
+
+
 _SPECS: Dict[str, ConnectionSpec] = {
     **{
         name: ConnectionSpec(
             name,
             config_class.validate_config,
             required=tuple(key for key, field_info in config_class.model_fields.items() if field_info.is_required()),
-            optional=tuple(key for key, field_info in config_class.model_fields.items() if not field_info.is_required()),
-            hints={"root_id": "Set root_id or drive_id to select the sync scope"} if name == "google_drive" else {},
+            optional=tuple(
+                key for key, field_info in config_class.model_fields.items() if not field_info.is_required()
+            ),
+            hints={"root_id": "Set root_id or drive_id to select the sync scope"}
+            if name == "google_drive_documents"
+            else {},
             secret_help="Provision each reader's delegated credential in the document source vault.",
             uses_connection_secret=False,
         )
@@ -244,6 +290,20 @@ _SPECS: Dict[str, ConnectionSpec] = {
         secret_help="agnes admin connection secret <id> --from-file cert.pem  "
         "(the certificate AND its private key in one PEM), or the Entra client secret "
         "for auth_method=client_secret",
+    ),
+    "google_drive": ConnectionSpec(
+        "google_drive",
+        _validate_google_drive,
+        required=("folder_id", "collection_id"),
+        optional=("recursive", "schedule", "folder_name"),
+        hints={
+            "folder_id": "the id in the folder's Drive URL; its Google Docs are synced as text",
+            "collection_id": "the Collection that receives the documents",
+            "recursive": "also read sub-folders, defaults to false",
+            "schedule": "'manual' or e.g. 'every 6h' (the default), at least 15 minutes apart",
+        },
+        secret_help="agnes admin connection secret <id> --from-file key.json  (a service account's JSON key; "
+        "share the folder with its client_email)",
     ),
     "claude_enterprise": ConnectionSpec(
         "claude_enterprise",

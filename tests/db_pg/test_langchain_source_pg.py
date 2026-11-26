@@ -153,6 +153,11 @@ def test_an_empty_listing_deletes_nothing_and_a_source_never_deletes_another_sou
     assert sources.resolve(CORPUS_ID, "my_docs:a") is None
     assert sources.resolve(CORPUS_ID, "myXdocs:a") is not None
 
+    emptied = sync_documents(LangChainSource(Loader(), CORPUS_ID, "my_docs", trust_empty_listing=True), CORPUS_ID)
+    assert emptied.deleted == 1
+    assert sources.resolve(CORPUS_ID, "my_docs:b") is None
+    assert sources.resolve(CORPUS_ID, "myXdocs:a") is not None
+
 
 def test_a_listing_that_would_remove_most_documents_is_refused_unless_forced_and_small_sets_are_exempt(repos):
     def run(*names: str, prefix: str = "docs", **options):
@@ -192,3 +197,109 @@ def test_title_and_modified_keys_name_the_file_and_stamp_the_revision_without_to
     assert [d.filename for d in documents] == ["Plan Q3", "Plan Q3"]
     assert [d.path for d in documents] == ["docs/docs.example.com/d/1", "docs/docs.example.com/d/2"]
     assert [d.modified_at for d in documents] == [datetime(2026, 11, 20, 10, 0, tzinfo=UTC), None]
+
+
+def test_two_drive_connections_on_one_collection_never_delete_each_others_documents_and_updates_keep_the_sync_record(
+    repos, monkeypatch
+):
+    from fastapi import BackgroundTasks, HTTPException
+
+    from app.api.admin_source_connections import (
+        CreateConnectionBody,
+        UpdateConnectionBody,
+        _create_connection_row,
+        _update_connection_under_lease,
+    )
+    from connectors.google_drive import sync as drive_sync
+
+    listings: dict[str, list[str]] = {"conn-1": ["a", "b"], "conn-2": ["c"]}
+
+    def fake_open_loader(connection_id, config):
+        if listings[connection_id] is None:
+            raise RuntimeError("boom")
+        pages = [
+            Page(
+                f"text of {doc}",
+                {"source": f"https://docs.google.com/document/d/{doc}", "title": doc, "when": "2026-11-20T10:00:00Z"},
+            )
+            for doc in listings[connection_id]
+        ]
+        return Loader(*pages)
+
+    monkeypatch.setattr(drive_sync, "_open_loader", fake_open_loader)
+    connections = repos.source_connections_repo()
+    for connection_id in listings:
+        connections.create(
+            id=connection_id,
+            name=f"drive {connection_id}",
+            source_type="google_drive",
+            config={"folder_id": "folder", "collection_id": CORPUS_ID},
+        )
+    sources = repos.corpus_file_sources_repo()
+    private_collection = repos.file_corpora_repo().create(
+        name="Private Drive", slug="private-drive", description=None, created_by="admin"
+    )
+    shared_target = {"root_id": "folder", "client_id": "client", "collection_id": CORPUS_ID}
+    private_create = CreateConnectionBody(
+        name="Private Drive", source_type="google_drive_documents", config=shared_target
+    )
+    with pytest.raises(HTTPException, match="document_source_requires_dedicated_empty_collection"):
+        _create_connection_row(private_create, "private-drive", shared_target, "admin")
+    assert connections.get("private-drive") is None
+
+    connections.create(
+        id="private-drive",
+        name="Private Drive",
+        source_type="google_drive_documents",
+        config={"root_id": "folder", "client_id": "client", "collection_id": private_collection},
+    )
+    access = repos.document_reader_access_repo()
+    assert not access.reserve_collection("private-drive", CORPUS_ID)
+    assert access.reserve_collection("private-drive", private_collection)
+
+    private_target = {"folder_id": "folder", "collection_id": private_collection}
+    create = CreateConnectionBody(name="Conflict", source_type="google_drive", config=private_target)
+    with pytest.raises(HTTPException, match="document_source_collection_already_bound"):
+        _create_connection_row(create, "conflict", private_target, "admin")
+    with pytest.raises(HTTPException, match="document_source_collection_already_bound"):
+        _update_connection_under_lease(
+            "conn-2", UpdateConnectionBody(config=private_target), BackgroundTasks(), {"id": "admin"}
+        )
+    assert connections.get("conflict") is None
+    assert connections.get("conn-2")["config"]["collection_id"] == CORPUS_ID
+
+    first = drive_sync.run_due({})
+    assert (first["connections"], first["added"], first["errors"]) == (2, 3, [])
+    assert drive_sync.run_due({})["connections"] == 0
+
+    listings["conn-1"] = ["a"]
+    again = drive_sync.run_due({"connection_id": "conn-1"})
+    assert (again["deleted"], again["errors"]) == (1, [])
+    assert sources.resolve(CORPUS_ID, "gdrive-conn-1:https://docs.google.com/document/d/b") is None
+    assert sources.resolve(CORPUS_ID, "gdrive-conn-2:https://docs.google.com/document/d/c") is not None
+
+    listings["conn-2"] = None
+    failed = drive_sync.run_due({"connection_id": "conn-2"})
+    assert failed["errors"][0]["slug"] == "drive conn-2"
+    assert sources.resolve(CORPUS_ID, "gdrive-conn-2:https://docs.google.com/document/d/c") is not None
+
+    _update_connection_under_lease(
+        "conn-2",
+        UpdateConnectionBody(config={"folder_id": "folder", "collection_id": CORPUS_ID, "schedule": "every 1h"}),
+        BackgroundTasks(),
+        {"id": "admin"},
+    )
+    stored = connections.get("conn-2")["config"]
+    assert stored["schedule"] == "every 1h"
+    assert stored["sync"]["last_error"] and stored["sync"]["last_run_at"]
+
+    connections.create(id="conflict", name="Conflict", source_type="google_drive", config=private_target)
+
+    def unexpected_loader(*args):
+        pytest.fail("Drive was accessed for a Collection reserved for per-reader access")
+
+    monkeypatch.setattr(drive_sync, "_open_loader", unexpected_loader)
+    conflict = drive_sync.run_due({"connection_id": "conflict"})
+    assert conflict["errors"] == [
+        {"slug": "Conflict", "error": "the Collection is reserved by a document source with per-reader access"}
+    ]

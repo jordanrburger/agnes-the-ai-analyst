@@ -598,7 +598,7 @@ export function DocumentScopeSummary({
     queryKey: ['admin-data-sources', 'document-destinations'],
     queryFn: client.documentDestinations,
   })
-  const collection = options.data?.find((item) => item.value === config.collection_id)
+  const collection = options.data?.find((item) => item.id === config.collection_id)
   const sharePoint = kind === 'sharepoint_documents'
   const connectionId =
     typeof config.sharepoint_connection_id === 'string' ? config.sharepoint_connection_id : ''
@@ -678,7 +678,7 @@ export function DocumentScopeSummary({
           {
             label: 'Destination collection',
             value: collection ? (
-              <ResourceChip kind="collection" name={collection.label} />
+              <ResourceChip kind="collection" name={collection.name} />
             ) : options.isPending ? (
               'Loading…'
             ) : (

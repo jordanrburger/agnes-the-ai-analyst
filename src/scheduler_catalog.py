@@ -116,6 +116,7 @@ CATALOG: dict[str, RowInfo] = {
         sharepoint_subscriptions_renew="SharePoint subscription renewal",
         sp_freshness_dispatch="SharePoint freshness checks",
         extraction_run_due="SharePoint extraction schedules",
+        document_source_sync="Document source sync",
         support_sync="Support sync",
         support_pull="Support pull",
         issue_connector_maintenance="Issue connector upkeep",

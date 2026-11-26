@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from src.ingest.document_preparation import PreparationProfile
 
-
 Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")
 ]
@@ -141,7 +140,7 @@ class DominoConfig(DocumentSourceConfig):
 
 
 DOCUMENT_SOURCE_CONFIGS: dict[str, type[DocumentSourceConfig]] = {
-    "google_drive": DriveConfig,
+    "google_drive_documents": DriveConfig,
     "confluence": ConfluenceConfig,
     "domino": DominoConfig,
     "sharepoint_documents": SharePointDocumentConfig,

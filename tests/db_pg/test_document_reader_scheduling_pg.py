@@ -15,11 +15,11 @@ def source(seeded_app_both, monkeypatch):
     from src import repositories as factory
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-    monkeypatch.setattr(dispatch, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setattr(dispatch, "available_document_source_types", lambda: ["google_drive_documents"])
     collection = factory.file_corpora_repo().create(name="Pilot", slug="pilot", description=None, created_by="admin1")
     config = {"collection_id": collection, "client_id": "client", "root_id": "folder", "schedule": "every 1h"}
     connections = factory.source_connections_repo()
-    connections.create(id="fixture", name="Source", source_type="google_drive", config=config)
+    connections.create(id="fixture", name="Source", source_type="google_drive_documents", config=config)
     access = factory.document_reader_access_repo()
     assert access.reserve_collection("fixture", collection)
     assert access.bind("fixture", "admin1", collection, "subject")
@@ -31,7 +31,7 @@ def source(seeded_app_both, monkeypatch):
         connections.update("fixture", config=config)
         value = json.dumps(
             {
-                "binding": connection_binding("google_drive", config) if bound else "old",
+                "binding": connection_binding("google_drive_documents", config) if bound else "old",
                 "subject": "subject",
                 "credential": {"refresh_token": "fixture", "client_secret": "fixture"},
             }
@@ -53,7 +53,7 @@ def test_scheduler_obeys_opt_in_scope_binding_and_vault_then_deduplicates(source
     reset("every 1h")
     monkeypatch.setattr(dispatch, "available_document_source_types", lambda: [])
     assert dispatch.run_due_document_readers() == zero
-    monkeypatch.setattr(dispatch, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setattr(dispatch, "available_document_source_types", lambda: ["google_drive_documents"])
     client = seeded_app_both["client"]
     route = "/api/admin/document-reader-schedules/run-due"
     denied = client.post(route, headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"})

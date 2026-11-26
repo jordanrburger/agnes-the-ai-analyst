@@ -19,6 +19,7 @@ agnes -> bigquery "Remote views, materialized SQL and passthrough reads under a 
 agnes -> databricks "Warehouse materialization and per-query remote execution"
 agnes -> snowflake "Remote rows and materialized SQL"
 agnes -> claudeAnalytics "Per-user token usage and engagement"
+agnes -> googleDrive "Syncs shared folders and verifies enrolled readers’ document access"
 agnes -> jira "Fetches issues, SLA fields and organizations"
 agnes -> confluenceCloud "Reads pages and attachments under delegated source identities"
 agnes -> domino "Reads Notes documents and attachments under delegated Domino reader identities"

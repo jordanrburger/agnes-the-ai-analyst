@@ -989,6 +989,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _document_source_sync_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no document-source-sync row")
+        return None
+    return "every 5m"
+
+
 def _telemetry_identity_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1597,6 +1609,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "document-source-sync": {
+        "kind": "document-source-sync",
+        "idempotency_key": "document-source-sync",
     },
     "telemetry-identity-watch": {
         "kind": "telemetry-identity-watch",
@@ -2558,6 +2574,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    document_sync_sched = _document_source_sync_schedule()
+    if document_sync_sched is not None:
+        jobs.append(
+            (
+                "document-source-sync",
+                document_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["document-source-sync"],
             )
         )
 

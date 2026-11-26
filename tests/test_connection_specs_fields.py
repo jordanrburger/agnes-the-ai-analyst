@@ -42,7 +42,14 @@ COMPLETE_CONFIGS: dict[str, dict] = {
         "warehouse": "WH_S",
     },
     "sharepoint": {"tenant_id": "tenant-1", "client_id": "client-1"},
-    "google_drive": {"collection_id": "col_docs", "client_id": "client", "root_id": "docs"},
+    "sharepoint_documents": {
+        "collection_id": "col_docs",
+        "sharepoint_connection_id": "sp",
+        "source_scope_id": "approved",
+        "site_host": "example.sharepoint.com",
+        "client_id": "48c9bb16-f9a4-42ca-9640-98894a4f091b",
+    },
+    "google_drive_documents": {"collection_id": "col_docs", "client_id": "client", "root_id": "docs"},
     "confluence": {"collection_id": "col_docs", "site_url": "https://example.atlassian.net", "space_ids": ["17"]},
     "domino": {
         "collection_id": "col_docs",
@@ -55,6 +62,7 @@ COMPLETE_CONFIGS: dict[str, dict] = {
         "body_field": "Body",
     },
     "claude_enterprise": {},
+    "google_drive": {"folder_id": "1AbC_dEf-123", "collection_id": "col_drive"},
 }
 
 
@@ -74,7 +82,7 @@ def test_the_sample_is_exactly_the_declared_required_set(source_type):
     to prevent. Since the sample is minimal by construction, requiring the two
     sets to be EQUAL closes that direction.
     """
-    alternative_scope = {"root_id"} if source_type == "google_drive" else set()
+    alternative_scope = {"root_id"} if source_type == "google_drive_documents" else set()
     assert set(COMPLETE_CONFIGS[source_type]) == set(connection_spec(source_type).required) | alternative_scope
 
 
@@ -193,12 +201,12 @@ class TestResolverUsesDefaultOnlyMatchesTheCode:
 
 
 def test_document_source_scope_accepts_only_supported_coordinates():
-    drive = {**COMPLETE_CONFIGS["google_drive"]}
+    drive = {**COMPLETE_CONFIGS["google_drive_documents"]}
     drive["drive_id"] = drive.pop("root_id")
-    assert validate_connection_config("google_drive", drive) == drive
+    assert validate_connection_config("google_drive_documents", drive) == drive
     del drive["drive_id"]
     with pytest.raises(ValueError, match="root_id"):
-        validate_connection_config("google_drive", drive)
+        validate_connection_config("google_drive_documents", drive)
     conf = {**COMPLETE_CONFIGS["confluence"], "download_hosts": ["Approved.cdn.example.org"]}
     assert validate_connection_config("confluence", conf)["download_hosts"] == ["approved.cdn.example.org"]
     for source_type, field, value in (

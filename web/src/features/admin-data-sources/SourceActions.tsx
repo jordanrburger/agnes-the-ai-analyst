@@ -10,6 +10,7 @@ import type { AdminDataSourcesClient } from './api'
 import { ENFORCEMENT_MODES, refusalText, type EnforcementMode } from './bigquery'
 import { testSharePoint } from './sharepoint'
 import { connectionRefusal, type Confirmations, type SfRefusal } from './snowflake'
+import { driveEditHref } from './googleDrive'
 import { kindLabel } from './model'
 import type { DataSource, SourceConnection } from './types'
 import { humanError } from '../../api/errorMessages'
@@ -80,7 +81,12 @@ const DEFAULT_ONLY_WIZARDS = new Set(['bigquery', 'snowflake', 'databricks'])
 
 export function addTablesHref(source: DataSource): string | null {
   const base = `/admin/data-sources?source=${encodeURIComponent(source.id)}&add=`
-  if (source.source_type === 'sharepoint' || isDocumentSource(source.source_type)) return null
+  if (
+    source.source_type === 'sharepoint' ||
+    source.source_type === 'google_drive' ||
+    isDocumentSource(source.source_type)
+  )
+    return null
   if (source.source_type === 'keboola' && !source.derived)
     return base + encodeURIComponent(`project:${source.id}`)
   if (!source.derived && !source.is_default && DEFAULT_ONLY_WIZARDS.has(source.source_type))
@@ -207,7 +213,9 @@ export function useSourceActions(
           return
         }
         const result = await client.testConnection(id)
-        if (result.ok) {
+        if (result.ok && source?.source_type === 'google_drive') {
+          toast.success(result.detail || 'Connected')
+        } else if (result.ok) {
           const head = result.project_name ? `Connected — ${result.project_name}` : 'Connected'
           toast.success(head, result.wait && result.detail ? { description: result.detail } : {})
         } else {
@@ -421,6 +429,9 @@ export function useSourceActions(
             : [{ label: 'Test connection', onSelect: test, disabled: busy }]),
           ...(source.source_type === 'sharepoint'
             ? [{ label: 'Open fleet view', href: '/admin/extraction' }]
+            : []),
+          ...(source.source_type === 'google_drive'
+            ? [{ label: 'Edit folder and key…', href: driveEditHref(source.id) }]
             : []),
           ...(isKeboola && !source.is_default
             ? [{ label: 'Make default project', onSelect: makeDefault, disabled: busy }]
