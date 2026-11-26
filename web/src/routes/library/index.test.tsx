@@ -162,7 +162,9 @@ beforeEach(() => {
         reason: null,
         offset: 0,
         truncated: false,
-        ...(url.searchParams.get('find') ? { match: { start: 9, end: 55 } } : {}),
+        ...(url.searchParams.get('find') === 'The finance policy covers travel and expenses.'
+          ? { match: { start: 9, end: 55 } }
+          : {}),
       })
     if (url.pathname === '/api/collections/search')
       return json({
@@ -428,6 +430,12 @@ describe('Library page', () => {
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(preview).toHaveFocus())
+    const row = within(found).getByText('The finance policy covers travel and expenses.')
+    await userEvent.click(row)
+    await screen.findByRole('dialog', { name: /Finance_policy_v2/ })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(row.closest('li')).toHaveFocus())
   })
 
   it('keeps files that matched only by name out of the inside-files results', async () => {

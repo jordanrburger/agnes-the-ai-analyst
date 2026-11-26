@@ -3,3 +3,5 @@
 
 ### Fixed
 - Side panels that open straight away now return keyboard focus to what opened them when they close.
+- A file preview opened at a search passage now finds it in HTML files too, and scrolls to a passage that starts at a heading.
+- Closing a file preview opened by clicking a search result returns focus to that result.

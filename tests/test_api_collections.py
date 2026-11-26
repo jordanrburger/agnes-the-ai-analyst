@@ -2804,6 +2804,24 @@ class TestFilePreview:
         assert marked.endswith("applies")
         assert body["offset"] + match["start"] == len(lead)
 
+    def test_find_in_html_falls_back_to_the_indexed_text(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Html")
+        page = b"<html><body><p>Intro.</p><p>The <strong>renewal</strong> fee is due Friday.</p></body></html>"
+        fid = self._upload(seeded_app, cid, "terms.html", page, "text/html")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "The **renewal** fee is due Friday."},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["source"] == "extracted"
+        match = body["match"]
+        assert body["text"][match["start"] : match["end"]] == "The **renewal** fee is due Friday."
+
     def test_find_that_is_not_there_changes_nothing(self, seeded_app):
         cid = self._collection(seeded_app, "Preview Find Miss")
         fid = self._upload(seeded_app, cid, "notes.md", b"short body", "text/markdown")

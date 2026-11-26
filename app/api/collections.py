@@ -3253,12 +3253,14 @@ async def preview_file(
             data = fh.read(_PREVIEW_READ_MAX_BYTES + 1)
         clipped = len(data) > _PREVIEW_READ_MAX_BYTES
         text = data[:_PREVIEW_READ_MAX_BYTES].decode("utf-8", errors="replace")
-        return {
-            **base,
-            "kind": "text",
-            **(await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)),
-            "source": "file",
-        }
+        page = await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)
+        if find and "match" not in page:
+            extracted = await run_in_threadpool(_extracted_text, file_id)
+            if extracted:
+                indexed = await run_in_threadpool(_page_around, extracted, offset, limit, find)
+                if "match" in indexed:
+                    return {**base, "kind": "text", **indexed, "source": "extracted"}
+        return {**base, "kind": "text", **page, "source": "file"}
 
     text = _extracted_text(file_id)
     if text:
