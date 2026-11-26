@@ -1973,6 +1973,7 @@ def delete_connection(
     managed_documents = source_type in DOCUMENT_SOURCE_CONFIGS and use_pg()
     from app.api.admin_sharepoint import _pending_split_merge, _sharepoint_fold_lease
 
+    cleanup_subscriptions = None
     fold_lease = _sharepoint_fold_lease(dry_run=False) if source_type == "sharepoint" else contextlib.nullcontext()
     with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id), fold_lease:
         if managed_documents or source_type == "sharepoint":
@@ -1988,8 +1989,9 @@ def delete_connection(
             mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
         _remove_chat_tools(connection_id)
         if row.get("source_type") == "sharepoint":
-            from src.sharepoint_access.connection_removal import remove_connection_state
+            from src.sharepoint_access.connection_removal import directory_subscription_cleanup, remove_connection_state
 
+            cleanup_subscriptions = directory_subscription_cleanup(row)
             mode_audit.update(remove_connection_state(row))
         if managed_documents:
             document_reader_access_repo().revoke_connection(connection_id)
@@ -2003,6 +2005,8 @@ def delete_connection(
                     document_reader_access_repo().release_closed_collection(connection_id, collection_id)
                 except Exception:
                     logger.warning("Could not release an empty reservation for source %s", connection_id, exc_info=True)
+    if cleanup_subscriptions is not None:
+        cleanup_subscriptions()
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
         user_id=_user.get("id"),

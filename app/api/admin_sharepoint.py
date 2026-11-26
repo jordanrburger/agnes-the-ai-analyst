@@ -489,20 +489,8 @@ class SplitApplyBody(BaseModel):
     per_folder_collections: bool = False
 
 
-#: Config keys :func:`clone_connection` does NOT carry over into a clone —
-#: deliberately a SMALLER set than :data:`SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS`
-#: (which governs a DIFFERENT concern: what the generic connection editor
-#: must preserve across an ordinary edit). ``scopes`` is the confirmed-scope
-#: rows themselves — the whole point of a clone is to hold a DIFFERENT
-#: subset of them. ``extraction`` is the extraction schedule's own
-#: last-run/last-job dispatch bookkeeping — a clone has never run, so
-#: carrying it over would misreport its due-ness to the very first sweep
-#: that looks at it. Every OTHER server-written key (``manual_sites``,
-#: ``webhook_secret``, ``retired_scope_collections``) carries over: under
-#: ``Sites.Selected`` a bookmarked ``manual_sites`` entry is how the clone
-#: resolves the site AT ALL (``/sites`` enumeration 403s), and the other two
-#: are inert bookkeeping until the clone has scopes/subscriptions of its own.
-_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions")
+SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS = ("split_merge", "merged_into")
+_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions", *SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS)
 
 #: Upper bound on ``SplitApplyBody.n`` / the ``split-plan`` preview's ``n``
 #: query param — see :class:`SplitApplyBody`'s own docstring for why.
@@ -585,8 +573,6 @@ def _cloned_base_config(row: Dict[str, Any]) -> Dict[str, Any]:
 #: ``acl_site_group_map`` (2026-09 fix) is the sixth: the SharePoint site
 #: group -> Agnes group(s) mapping :func:`set_acl_site_group_map` writes —
 #: an admin control on the connection card, not the generic editor's form.
-SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS = ("split_merge", "merged_into")
-
 SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
     "scopes",
     "extraction",

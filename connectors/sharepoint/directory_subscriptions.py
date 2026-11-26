@@ -188,6 +188,15 @@ async def ensure_directory_subscriptions(http: AccessHttp, connection_id: str, n
     return outcome
 
 
+async def remove_directory_subscription(http: AccessHttp, subscription_id: str) -> bool:
+    try:
+        await delete_subscription(http, subscription_id)
+    except SharePointGraphError as exc:
+        logger.warning("sharepoint directory subscription %s was not deleted: %s", subscription_id, exc)
+        return False
+    return True
+
+
 async def remove_directory_subscriptions(http: AccessHttp, connection_id: str) -> dict[str, str]:
     from src.repositories import sharepoint_directory_sync_repo
 
@@ -197,10 +206,7 @@ async def remove_directory_subscriptions(http: AccessHttp, connection_id: str) -
         subscription_id = row.get("subscription_id")
         if not subscription_id:
             continue
-        try:
-            await delete_subscription(http, str(subscription_id))
-        except SharePointGraphError as exc:
-            logger.warning("sharepoint directory subscription %s was not deleted: %s", subscription_id, exc)
+        if not await remove_directory_subscription(http, str(subscription_id)):
             outcome[resource] = "failed"
             continue
         repo.clear_subscription(connection_id, resource, str(subscription_id))

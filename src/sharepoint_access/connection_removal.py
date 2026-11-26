@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -10,7 +12,6 @@ def remove_connection_state(connection: dict[str, Any]) -> dict[str, list[str]]:
     from src.repositories import RequiresPostgresBackend
 
     connection_id = str(connection["id"])
-    _remove_directory_subscriptions(connection)
     outcome = _release_collections(connection_id, connection.get("config") or {})
     try:
         purge_connection_state(connection_id)
@@ -19,18 +20,39 @@ def remove_connection_state(connection: dict[str, Any]) -> dict[str, list[str]]:
     return outcome
 
 
-def _remove_directory_subscriptions(connection: dict[str, Any]) -> None:
-    from connectors.sharepoint.directory_subscriptions import remove_for_connection
+def directory_subscription_cleanup(connection: dict[str, Any]) -> Callable[[], None] | None:
+    from connectors.sharepoint.access.walk import access_http
+    from connectors.sharepoint.directory_subscriptions import remove_directory_subscription
+    from connectors.sharepoint.settings import resolve_sharepoint_settings
     from src.repositories import RequiresPostgresBackend, sharepoint_directory_sync_repo
 
+    connection_id = str(connection["id"])
     try:
-        rows = sharepoint_directory_sync_repo().rows(str(connection["id"]))
-        if any(row.get("subscription_id") for row in rows.values()):
-            remove_for_connection(connection)
+        rows = sharepoint_directory_sync_repo().rows(connection_id)
+        subscription_ids = [
+            str(subscription_id) for _, row in sorted(rows.items()) if (subscription_id := row.get("subscription_id"))
+        ]
+        if not subscription_ids:
+            return None
+        settings = resolve_sharepoint_settings(connection)
     except RequiresPostgresBackend:
-        pass
+        return None
     except Exception:
-        logger.exception("sharepoint directory subscriptions of connection %s were not removed", connection["id"])
+        logger.exception("sharepoint directory subscriptions of connection %s were not read", connection_id)
+        return None
+
+    async def remove() -> None:
+        async with access_http(settings) as http:
+            for subscription_id in subscription_ids:
+                await remove_directory_subscription(http, subscription_id)
+
+    def cleanup() -> None:
+        try:
+            asyncio.run(remove())
+        except Exception:
+            logger.exception("sharepoint directory subscriptions of connection %s were not removed", connection_id)
+
+    return cleanup
 
 
 def purge_connection_state(connection_id: str) -> None:

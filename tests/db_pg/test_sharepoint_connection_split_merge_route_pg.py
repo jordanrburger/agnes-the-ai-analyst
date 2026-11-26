@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from threading import Event
 
 import pytest
 import sqlalchemy as sa
@@ -95,12 +98,97 @@ def _put_crawl_state(pg_engine, connection_id: str, payload: dict) -> None:
 
 
 class TestSplitMergeRoute:
-    @pytest.mark.parametrize("endpoint", ["collections/consolidate", "splits/merge"])
-    def test_folds_with_two_worker_connections(self, tmp_path, monkeypatch, pg_engine, endpoint):
+    @pytest.mark.parametrize("method", ["PUT", "DELETE"])
+    def test_source_connection_mutation_with_one_worker_connection(self, tmp_path, monkeypatch, pg_engine, method):
         from src import db_pg
         from src.repositories import source_connections_repo
 
-        monkeypatch.setenv("AGNES_PG_POOL_SIZE", "4")
+        monkeypatch.setenv("AGNES_PG_POOL_SIZE", "3")
+        monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+        monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+        monkeypatch.setattr(db_pg, "_reserved_loop", None)
+
+        async def reserve_for_app_loop():
+            db_pg.reserve_connections_for_running_loop()
+
+        asyncio.run(reserve_for_app_loop())
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        connection_id = _create_connection(client, token)
+        endpoint = f"/api/admin/source-connections/{connection_id}"
+        repo = source_connections_repo()
+        if method == "PUT":
+            result = client.put(
+                endpoint, json={"config": {"tenant_id": "edited", "client_id": "client-1"}}, headers=_auth(token)
+            )
+            assert result.status_code == 200, result.text
+            assert repo.get(connection_id)["config"]["tenant_id"] == "edited"
+        else:
+            result = client.delete(endpoint, headers=_auth(token))
+            assert result.status_code == 204, result.text
+            assert repo.get(connection_id) is None
+
+    def test_connection_delete_releases_fold_lock_before_graph_cleanup(self, tmp_path, monkeypatch, pg_engine):
+        from app import roles
+        from connectors.sharepoint import directory_subscriptions, settings
+        from connectors.sharepoint.access import walk
+        from src.repositories import file_corpora_repo, sharepoint_directory_sync_repo, source_connections_repo
+
+        monkeypatch.setattr(roles, "active_roles", lambda: frozenset(roles.Role))
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        deleting = _create_connection(client, token, name="cleanup-source")
+        editing = _create_connection(client, token, name="other-source")
+        _seed_collection(pg_engine, "col_unshared", "Unshared")
+        _set_scopes(
+            deleting, [_scope(source_scope_id="unshared", collection_id="col_unshared", display_path="Unshared")]
+        )
+        now = datetime.now(timezone.utc)
+        directory = sharepoint_directory_sync_repo()
+        directory.request_read(deleting, ["users"], now)
+        directory.store_subscription(
+            deleting, "users", subscription_id="remote-subscription", expires_at=now, client_state_fp="fingerprint"
+        )
+        started = Event()
+        proceed = Event()
+        removed = []
+
+        @asynccontextmanager
+        async def access_http(_settings):
+            yield object()
+
+        async def delete_subscription(_http, subscription_id):
+            started.set()
+            assert proceed.wait(10)
+            removed.append(subscription_id)
+
+        monkeypatch.setattr(settings, "resolve_sharepoint_settings", lambda _connection: object())
+        monkeypatch.setattr(walk, "access_http", access_http)
+        monkeypatch.setattr(directory_subscriptions, "delete_subscription", delete_subscription)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(client.delete, f"/api/admin/source-connections/{deleting}", headers=_auth(token))
+            try:
+                assert started.wait(10)
+                observed = source_connections_repo().get(deleting)
+                edited = client.put(
+                    f"/api/admin/source-connections/{editing}",
+                    json={"config": {"tenant_id": "other-tenant", "client_id": "client-1"}},
+                    headers=_auth(token),
+                )
+                assert edited.status_code == 200, edited.text
+                assert observed is None
+            finally:
+                proceed.set()
+            deleted = pending.result(timeout=10)
+        assert deleted.status_code == 204, deleted.text
+        assert directory.rows(deleting) == {}
+        assert file_corpora_repo().get("col_unshared", include_deleted=True)["deleted_at"] is not None
+        assert removed == ["remote-subscription"]
+
+    @pytest.mark.parametrize("endpoint", ["collections/consolidate", "splits/merge"])
+    def test_folds_with_one_worker_connection(self, tmp_path, monkeypatch, pg_engine, endpoint):
+        from src import db_pg
+        from src.repositories import source_connections_repo
+
+        monkeypatch.setenv("AGNES_PG_POOL_SIZE", "3")
         monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
         monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
         monkeypatch.setattr(db_pg, "_reserved_loop", None)
@@ -248,6 +336,14 @@ class TestSplitMergeRoute:
                 second = executor.submit(post, second_endpoint, "col_second", second_sibling).result(timeout=5)
                 assert second.status_code == 409, second.text
                 assert second.json()["detail"]["error"] == "sharepoint_merge_in_progress"
+
+                endpoint = f"/api/admin/source-connections/{owner}"
+                for mutation in (
+                    client.put(endpoint, json={"config": {"tenant_id": "tempted"}}, headers=_auth(token)),
+                    client.delete(endpoint, headers=_auth(token)),
+                ):
+                    assert mutation.status_code == 409, mutation.text
+                    assert mutation.json()["detail"] == {"error": "sharepoint_merge_in_progress"}
             success = first.result(timeout=10)
             assert success.status_code == 200, success.text
 
@@ -339,6 +435,36 @@ class TestSplitMergeRoute:
                 "col_destination",
                 "col_destination",
             ]
+
+    def test_cloning_partial_merge_participants_preserves_recovery(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import source_connections_repo
+
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        owner = _create_connection(client, token, name="clone-merge-owner")
+        sibling = _create_connection(client, token, name="clone-merge-sibling")
+        _seed_collection(pg_engine, "col_destination", "Destination")
+        repo = source_connections_repo()
+        connection_settings = [repo.get(source)["config"] for source in (owner, sibling)]
+        progress = {"status": "in_progress", "sibling_ids": [sibling], "target_collection_id": "col_destination"}
+        repo.config_patch(owner, {"split_merge": progress})
+        repo.config_patch(sibling, {"merged_into": {"connection_id": owner}})
+
+        clone_ids = []
+        for name, source in (("owner", owner), ("sibling", sibling)):
+            clone = client.post(f"{BASE}/{source}/clone", json={"name": f"cloned-{name}"}, headers=_auth(token))
+            assert clone.status_code == 201, clone.text
+            clone_ids.append(clone.json()["id"])
+
+        resumed = client.post(
+            f"{BASE}/{owner}/splits/merge",
+            json={"sibling_ids": [sibling], "target": {"collection_id": "col_destination"}, "dry_run": False},
+            headers=_auth(token),
+        )
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["target"]["id"] == "col_destination"
+        assert repo.get(owner)["config"]["split_merge"]["status"] == "done"
+        assert repo.get(sibling)["config"]["merged_into"]["connection_id"] == owner
+        assert [repo.get(clone_id)["config"] for clone_id in clone_ids] == connection_settings
 
     @pytest.mark.parametrize("endpoint", ["collections/consolidate", "splits/merge"])
     def test_reader_managed_destination_blocks_preview_and_execution(self, tmp_path, monkeypatch, pg_engine, endpoint):

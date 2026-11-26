@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from threading import Lock
 from typing import Any, Dict, List
 from uuid import uuid4
 
@@ -44,6 +45,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.document_reader_access_pg import document_reader_collection_lock_key
+
+_FOLD_SESSION = Lock()
 
 
 @contextmanager
@@ -80,8 +83,20 @@ class SharePointCollectionConsolidationPgRepository:
 
     @contextmanager
     def fold_lock(self) -> Iterator[Connection | None]:
-        with self._engine.connect() as conn, _session_lock(conn, "sharepoint-collection-fold") as acquired:
-            yield conn if acquired else None
+        from src.db_pg import create_pg_engine
+
+        if not _FOLD_SESSION.acquire(blocking=False):
+            yield None
+            return
+        try:
+            engine = create_pg_engine(self._engine.url, poolclass=sa.pool.NullPool, connect_args={"connect_timeout": 5})
+            try:
+                with engine.connect() as conn, _session_lock(conn, "sharepoint-collection-fold") as acquired:
+                    yield conn if acquired else None
+            finally:
+                engine.dispose()
+        finally:
+            _FOLD_SESSION.release()
 
     @contextmanager
     def destination_lock(self, conn: Connection, target_id: str) -> Iterator[bool]:
