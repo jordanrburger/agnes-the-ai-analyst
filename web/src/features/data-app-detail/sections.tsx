@@ -73,6 +73,7 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { AgentAccessBlock } from './AgentAccess'
+import { SignalsBlock } from './Signals'
 import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -1454,6 +1455,24 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       meta: 'Which agents can read this app',
       collapsible: 'closed',
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
+    })
+  }
+  if (app.kind === 'hosted' && ctx.agentAccess && !app.is_draft) {
+    sections.push({
+      id: 'signals',
+      icon: <Bell aria-hidden size={16} />,
+      title: 'Signals',
+      meta: 'Which signals from this app reach your Inbox and Home',
+      collapsible: 'closed',
+      body: (
+        <SignalsBlock
+          api={ctx.api}
+          slug={app.slug}
+          appName={app.name}
+          canManage={ctx.canManage}
+          canChat={ctx.canChat}
+        />
+      ),
     })
   }
   if (app.kind === 'hosted') {

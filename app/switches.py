@@ -6216,7 +6216,10 @@ SWITCHES: tuple[Switch, ...] = (
             "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
             "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
             "or one tab of an app, to the left menu, per person, at most 12 (`GET/POST /api/nav-pins` and `DELETE "
-            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). Off: all of them answer "
+            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app signals: an app "
+            "lists kinds of signal in `agnes-config/views.json` and publishes the ones that need a person (`PUT "
+            "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
+            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
             "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
             "every request."
         ),

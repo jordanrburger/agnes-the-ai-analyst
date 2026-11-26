@@ -4113,3 +4113,152 @@ def code_update(
     if body.get("reload") == "restart":
         typer.echo("The draft is restarting.")
     typer.echo("source: server")
+
+
+signals_app = typer.Typer(help="Signals an app reports as needing a person: Inbox items on Home under Needs you.")
+data_apps_app.add_typer(signals_app, name="signals", rich_help_panel=_SECTION_RUN)
+
+
+def _signals_fail(resp, slug: str) -> None:
+    raw = _raw_detail(resp)
+    if resp.status_code == 404 and raw == "agent_data_app_access_disabled":
+        typer.echo(
+            "Agent access to data apps is off on this instance. An admin turns it on in Server settings "
+            "(Agent access to data apps).",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if resp.status_code == 404 and raw == "data_app_not_found":
+        _not_found(slug)
+    if isinstance(raw, dict) and raw.get("error"):
+        message = raw.get("message") or raw["error"]
+        extra = {k: v for k, v in raw.items() if k not in ("error", "message")}
+        typer.echo(f"Failed: {message}" + (f" {json_lib.dumps(extra, default=str)}" if extra else ""), err=True)
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+@signals_app.command("list")
+def signals_list(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List the open signals of an app and which kinds you follow.
+
+    Anyone who can open the app, once an admin has turned on agent access to data apps. The kinds come from the
+    `signals` list in the app's deployed agnes-config/views.json.
+
+    Server-only: signals are kept on the server, so there is no --scope. Text output ends with `source: server`.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/signals")
+    if resp.status_code != 200:
+        _signals_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    if not body.get("declared"):
+        typer.echo("This app declares no kinds of signal (signals in agnes-config/views.json).")
+    following = set(body.get("following") or [])
+    for kind in body.get("kinds") or []:
+        mark = "following" if kind["kind"] in following else "not following"
+        typer.echo(f"kind {kind['kind']}: {kind.get('label')} ({mark})")
+    for signal in body.get("signals") or []:
+        typer.echo(f"[{signal['severity']}] {signal['kind']} {signal['id']}: {signal['title']}")
+    typer.echo("source: server")
+
+
+@signals_app.command("publish")
+def signals_publish(
+    slug: str = typer.Argument(..., help="App slug"),
+    file: str = typer.Option(
+        ..., "--file", "-f", help="JSON file with the signals open right now, a list or {signals: [...]}; - for stdin"
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Publish every signal of an app that needs a person, replacing the open set.
+
+    For the app's owner, an admin or the app's own token. Each signal appears in the Inbox and on Home under
+    Needs you for the owner and for everyone who follows its kind; a signal missing from the file is resolved.
+    A signal is {id, kind, title, body?, severity?, tab?}; its kind must be declared in agnes-config/views.json.
+
+    Server-only: there is no --scope. Text output ends with `source: server`.
+    """
+    import sys
+
+    try:
+        raw = sys.stdin.read() if file == "-" else open(file, encoding="utf-8").read()
+        data = json_lib.loads(raw)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Error: cannot read the signals from {file}: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    signals = data.get("signals") if isinstance(data, dict) else data
+    if not isinstance(signals, list):
+        typer.echo("Error: the file must hold a list of signals or {signals: [...]}.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"/api/data-apps/{slug}/signals", json={"signals": signals})
+    if resp.status_code != 200:
+        _signals_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body['open']} open: {body['added']} added, {body['changed']} changed, {body['resolved']} resolved.")
+    typer.echo("source: server")
+
+
+@signals_app.command("refresh")
+def signals_refresh(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Ask the app for its open signals now.
+
+    Runs the read-only action the app names as its signals source, as the app's owner. For the owner, an admin
+    or the app's own token. Its answer replaces the open signals like `publish` does, and a signal it no longer
+    lists is resolved. The app must be running and declare `signals.source` in agnes-config/views.json.
+
+    Server-only: there is no --scope. Text output ends with `source: server`.
+    """
+    resp = api_post(f"/api/data-apps/{slug}/signals/snapshots", json={})
+    if resp.status_code != 200:
+        _signals_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body['open']} open: {body['added']} added, {body['changed']} changed, {body['resolved']} resolved.")
+    typer.echo("source: server")
+
+
+@signals_app.command("follow")
+def signals_follow(
+    slug: str = typer.Argument(..., help="App slug"),
+    kind: list[str] = typer.Option(
+        [], "--kind", help="A kind to show in your Inbox and on Home; repeat for several", metavar="KIND"
+    ),
+    all_kinds: bool = typer.Option(False, "--all", help="Follow every kind the app declares"),
+    none: bool = typer.Option(False, "--none", help="Stop following every kind"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Choose which kinds of an app's signals reach your Inbox and Home.
+
+    The app's owner follows every kind until they choose; anyone else follows none until they do. Items of a
+    kind you stop following leave your Inbox.
+
+    Server-only: there is no --scope. Text output ends with `source: server`.
+    """
+    if sum([bool(kind), all_kinds, none]) != 1:
+        typer.echo("Error: give --kind (repeatable), --all or --none.", err=True)
+        raise typer.Exit(2)
+    kinds = None if all_kinds else ([] if none else kind)
+    resp = api_put(f"/api/data-apps/{slug}/signals/follow", json={"kinds": kinds})
+    if resp.status_code != 200:
+        _signals_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    following = body.get("following") or []
+    typer.echo("Following: " + (", ".join(following) if following else "nothing"))
+    typer.echo("source: server")
