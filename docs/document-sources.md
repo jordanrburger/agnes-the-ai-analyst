@@ -541,8 +541,9 @@ bounded requests. It reads up to 200 selected pages per PDF in requests of
 at most 50 pages under one six-minute document deadline. Each request
 transfers the same original PDF and its selected page numbers. A missing
 or empty page result, an exceeded limit or an unavailable OCR runtime
-prevents preparation from completing. A managed reader cannot publish a
-new inventory from that refresh. For a fleet pilot,
+prevents preparation from completing. For both staged and ongoing Docling OCR,
+the assembled PDF text must fit within five million characters. If preparation
+fails, a managed reader cannot publish a new inventory from that refresh. For a fleet pilot,
 configure the companion only on the designated pilot instance. Provision
 the approved native bundle read-only and use the matching private Agnes image
 at an immutable digest. A SharePoint crawl also requires the extraction lane.

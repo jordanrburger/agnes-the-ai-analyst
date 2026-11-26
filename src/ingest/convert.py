@@ -1019,6 +1019,7 @@ def convert_to_markdown(
     source_path: str | None = None,
     suffix: str | None = None,
     page_ocr: PageOcr | None = None,
+    require_complete_ocr: bool = False,
 ) -> ConvertResult:
     """Convert one file to markdown.
 
@@ -1116,6 +1117,8 @@ def convert_to_markdown(
     if engine in _IMAGE_DISCLOSURE_ENGINES:
         text, image_count = _disclose_image_placeholders(text)
 
+    if require_complete_ocr and engine == ENGINE_OCR and len(text) > max_chars:
+        raise ConversionError(filename, f"OCR output exceeds {max_chars} characters", engine=ENGINE_OCR)
     return ConvertResult(markdown=_truncate(text, max_chars), engine=engine, rescue=rescue, image_count=image_count)
 
 

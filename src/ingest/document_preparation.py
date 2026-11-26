@@ -52,7 +52,9 @@ def preparation_with_docling() -> DocumentPreparer:
         return recognized
 
     def prepare(path: Path, mime: str, *, source_path: str | None = None) -> ConvertResult:
-        return prepare_document(path, mime, source_path=source_path, page_ocr=cpu_pages)
+        from src.ingest.convert import convert_to_markdown
+
+        return convert_to_markdown(path, mime, source_path=source_path, page_ocr=cpu_pages, require_complete_ocr=True)
 
     return prepare
 

@@ -386,6 +386,29 @@ def test_cpu_preparation_reuses_batch_pages_for_both_originals(staged_pdfs, monk
     ]
 
 
+def test_docling_preparation_rejects_text_that_would_be_truncated(staged_pdfs):
+    from src.ingest.convert import DEFAULT_MAX_CHARS, ENGINE_OCR, ConversionError, convert_to_markdown
+    from src.ingest.docling_batch import staged_batch_pages
+    from src.ingest.docling_ocr import MAX_MARKDOWN_BYTES
+    from src.ingest.document_preparation import preparation_with_docling
+
+    documents, staged, payload = staged_pdfs
+    path = documents[0]
+    markdown = "a" * (DEFAULT_MAX_CHARS + 1)
+    assert len(markdown.encode()) < MAX_MARKDOWN_BYTES
+    payload["items"][0]["pages"][0]["markdown"] = markdown
+    staged.write_text(json.dumps(payload))
+    assert staged_batch_pages(path, (0,)) == {0: markdown}
+
+    with pytest.raises(ConversionError, match=f"OCR output exceeds {DEFAULT_MAX_CHARS} characters") as error:
+        preparation_with_docling()(path, "application/pdf")
+    assert error.value.engine == ENGINE_OCR
+
+    legacy = convert_to_markdown(path, "application/pdf", page_ocr=lambda *_: {0: markdown})
+    assert legacy.engine == ENGINE_OCR
+    assert legacy.markdown.endswith(f"[truncated: output exceeded {DEFAULT_MAX_CHARS} characters]")
+
+
 def test_cpu_preparation_reuses_independent_batches_by_revision_and_pages(staged_pdfs, runtime, monkeypatch):
     from src.ingest.document_preparation import preparation_with_docling
 
