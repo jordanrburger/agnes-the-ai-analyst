@@ -1632,9 +1632,12 @@ An entry may also carry `"reader_filters": ["country"]` and
   refresh, a call that several entries make to the same source and tool with the
   same arguments, under the same reader credential, reaches the upstream once and
   each entry gets its own copy of the answer; every entry still runs its own
-  admission, gate, budget reservation, redaction and audit row. A call that fails
-  or answers with an error is not shared, and nothing is shared between readers
-  or refreshes. View-as sessions
+  admission, gate, budget reservation, redaction and audit row. A call that fails,
+  answers with an error or is over the size limit is not shared, nor is any page
+  of a cursor-paged fetch. One refresh keeps at most `max_fetch_run_bytes` of
+  shared answers; past that, calls go to the upstream unshared. An input built
+  from a shared answer is dated when that answer was fetched. Nothing is shared
+  between readers or refreshes. View-as sessions
   and principals that are not a person are refused, and Ask Agnes reads only
   what the reader's own refresh cached. Publishing with, pinning or switching
   to `shared` answers `409 input_needs_viewer_mode` (a query that gains inputs
