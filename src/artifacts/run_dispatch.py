@@ -97,7 +97,7 @@ class SharedDispatch:
             raise
         fetched_at = datetime.now(UTC)
         try:
-            kept = await asyncio.to_thread(self._keep, key, result)
+            kept = await asyncio.to_thread(self._keep, key, pending, result)
         except Exception:
             kept = _NOT_SHARED
         except BaseException:
@@ -114,13 +114,15 @@ class SharedDispatch:
                 self._waiting.pop(key, None)
         return result
 
-    def _keep(self, key: str, result: Any) -> Any:
+    def _keep(self, key: str, pending: Future, result: Any) -> Any:
         if getattr(result, "is_error", False) or getattr(result, "too_large", False):
             return _NOT_SHARED
         size = _retained_bytes(result)
         with self._lock:
             unkept = self._max_bytes is not None and self._stored + size > self._max_bytes
             if unkept and not self._waiting.get(key):
+                if self._calls.get(key) is pending:
+                    del self._calls[key]
                 return _NOT_SHARED
         return copy.deepcopy(result), size
 

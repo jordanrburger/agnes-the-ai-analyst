@@ -1501,6 +1501,24 @@ def test_an_answer_too_big_to_keep_still_reaches_the_workers_waiting_for_it(monk
     assert len(calls) == 2
 
 
+def test_a_call_arriving_after_the_leader_gives_up_its_answer_sends_its_own_at_once():
+    forward, calls = _client()
+    dispatch = SharedDispatch(_signed_in, max_bytes=1)
+    keep = dispatch._keep
+    late: list = []
+
+    def keep_then_join(key, pending, result):
+        kept = keep(key, pending, result)
+        worker = threading.Thread(target=lambda: late.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data))
+        worker.start()
+        worker.join(5)
+        return kept
+
+    dispatch._keep = keep_then_join
+    first = asyncio.run(_send(dispatch, forward, {"page": 1}))
+    assert len(calls) == 2 and late == [first.data]
+
+
 @pytest.mark.parametrize(
     "refused",
     [
