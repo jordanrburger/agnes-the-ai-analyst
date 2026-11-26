@@ -443,6 +443,7 @@ async def search_collections(
     k: int = 10,
     corpus_id: str | None = None,
     path_prefix: str | None = None,
+    body_only: bool = False,
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -465,6 +466,10 @@ async def search_collections(
     conversation's permanent title. The count is what makes the difference
     checkable, and the hint names the three engine behaviors that make a
     reasonable query miss (see ``src.ingest.retrieval``).
+
+    ``body_only=true`` returns only passages whose text matched: the file-name
+    fallback is skipped, so files matched by name cannot take the ``k`` slots
+    a caller listing content matches needs.
 
     Very large corpora are bounded server-side: candidate selection runs in
     SQL under ``min(knowledge.retrieval.max_candidate_chunks,
@@ -532,7 +537,7 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix)
+        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix, body_only=body_only)
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,
@@ -634,16 +639,26 @@ _SEARCHED_NAMES_SHOWN = 5
 
 
 def _attach_paths(results: list[dict]) -> None:
-    repo = corpus_files_repo()
+    files = corpus_files_repo()
+    corpora = file_corpora_repo()
     paths: dict[str, str | None] = {}
+    slugs: dict[str, str | None] = {}
+    names: dict[str, str | None] = {}
     for hit in results:
         file_id = hit.get("file_id")
-        if not file_id:
-            continue
-        if file_id not in paths:
-            row = repo.get(file_id)
-            paths[file_id] = row.get("path") if row else None
-        hit["path"] = paths[file_id]
+        if file_id:
+            if file_id not in paths:
+                row = files.get(file_id)
+                paths[file_id] = row.get("path") if row else None
+            hit["path"] = paths[file_id]
+        corpus_id = hit.get("corpus_id")
+        if corpus_id:
+            if corpus_id not in slugs:
+                corpus = corpora.get(corpus_id)
+                slugs[corpus_id] = corpus.get("slug") if corpus else None
+                names[corpus_id] = corpus.get("name") if corpus else None
+            hit["collection_slug"] = slugs[corpus_id]
+            hit["collection_name"] = names[corpus_id]
 
 
 def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:
@@ -1123,6 +1138,13 @@ def delete_collection(
 # ---------------------------------------------------------------------------
 
 
+def _delete_file_grants(file_id: str) -> None:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().delete_by_resource(ResourceType.CORPUS_FILE.value, file_id)
+
+
 def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None = None) -> None:
     """Remove a file (and any bundle children) plus their blobs, derived
     tables, chunks, and ``corpus_files`` rows.
@@ -1160,6 +1182,7 @@ def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None
         _schedule_derived_purge(collection_id, r["id"])
         chunks_repo.delete_for_file(r["id"])
         cf_repo.delete(r["id"])
+        _delete_file_grants(r["id"])
 
     # Rows are gone now, so count reflects only survivors. Skip the just-stored
     # replacement blob and any blob another (unrelated) row still references.
@@ -1351,6 +1374,7 @@ def _purge_children_and_content(
         _schedule_derived_purge(collection_id, child["id"])
         chunks_repo.delete_for_file(child["id"])
         cf_repo.delete(child["id"])
+        _delete_file_grants(child["id"])
     for blob in child_blob_paths:
         if cf_repo.count_by_storage_path(collection_id, blob) == 0:
             delete_corpus_file(blob)
@@ -2820,6 +2844,67 @@ def _text_page(text: str, offset: int, limit: int, *, continues_beyond: bool = F
     }
 
 
+_MATCH_LEAD_CHARS = 1500
+_HEADING_LINE = re.compile(r"^#{1,6}\s", re.MULTILINE)
+_FIND_MAX_CHARS = 400
+
+
+_LOCATE_WINDOW_CHARS = 65536
+
+
+def _locate(text: str, find: str | None) -> tuple[int, int] | None:
+    words = re.findall(r"\S+", find or "")
+    if not words:
+        return None
+    first = re.compile(re.escape(words[0]), re.IGNORECASE)
+    pattern = re.compile(r"\s+".join(re.escape(word) for word in words), re.IGNORECASE)
+    for window in range(0, len(text), _LOCATE_WINDOW_CHARS):
+        limit = window + _LOCATE_WINDOW_CHARS
+        for candidate in first.finditer(text, window, limit + len(words[0])):
+            if candidate.start() >= limit:
+                break
+            hit = pattern.match(text, candidate.start())
+            if hit:
+                return hit.start(), hit.end()
+    return None
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _lead_in(text: str, start: int, lead: int) -> int:
+    floor = max(0, start - lead)
+    heading = None
+    for found in _HEADING_LINE.finditer(text, floor, start):
+        heading = found.start()
+    if heading is not None:
+        return heading
+    gap = text.rfind("\n\n", floor, start)
+    if gap >= 0:
+        earlier = text.rfind("\n\n", floor, gap)
+        return (earlier if earlier >= 0 else gap) + 2
+    if floor == 0:
+        return 0
+    line = text.find("\n", floor, start)
+    return line + 1 if line >= 0 else floor
+
+
+def _page_around(text: str, offset: int, limit: int, find: str | None, *, continues_beyond: bool = False) -> dict:
+    found = _locate(text, find)
+    if found is None:
+        return _text_page(text, offset, limit, continues_beyond=continues_beyond)
+    start, end = found
+    offset = _lead_in(text, start, min(_MATCH_LEAD_CHARS, limit // 3))
+    page = _text_page(text, offset, limit, continues_beyond=continues_beyond)
+    shown = page["text"]
+    if start - offset >= len(shown):
+        return page
+    before = _utf16(shown[: start - offset])
+    page["match"] = {"start": before, "end": before + _utf16(shown[start - offset : end - offset])}
+    return page
+
+
 def _document_text_visible(caller: Any, collection_id: str) -> bool:
     """Whether ``caller`` may read a TIERED collection's document TEXT — raw
     bytes, the text preview, and chunk-backed search snippets — as opposed to
@@ -3026,6 +3111,7 @@ async def preview_file(
     file_id: str,
     offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     limit: int = _PREVIEW_MAX_CHARS,
+    find: Annotated[str | None, Query(max_length=_FIND_MAX_CHARS)] = None,
     user=Depends(get_current_user),
 ):
     """What to show for this file, and how — the modal's single fetch.
@@ -3050,6 +3136,11 @@ async def preview_file(
     file: ``total_chars`` counts that window and, when the file continues
     past it, the last page is still ``truncated: true`` with no
     ``next_offset`` — the byte cap is reported, never hidden by paging.
+
+    ``find`` (optional, a search hit's passage) moves the page to where that
+    passage first appears, matching case- and whitespace-insensitively, and
+    adds ``match`` (``start``/``end`` within this page's ``text``). A passage
+    that is not in the text leaves the page exactly as without it.
 
     Deliberately one endpoint for every format: the client should not have to
     know which extensions are streamable, which are text and which are only
@@ -3137,10 +3228,10 @@ async def preview_file(
             return {
                 **base,
                 "kind": "text",
-                **_text_page(media_text, offset, limit),
+                **(await run_in_threadpool(_page_around, media_text, offset, limit, find)),
                 "source": "extracted",
             }
-        page = _text_page(media_text, offset, limit)
+        page = await run_in_threadpool(_page_around, media_text, offset, limit, find)
         return {
             **base,
             "kind": "image" if ext != "pdf" else "pdf",
@@ -3174,7 +3265,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_text_page(text, offset, limit, continues_beyond=clipped),
+            **(await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)),
             "source": "file",
         }
 
@@ -3183,7 +3274,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_text_page(text, offset, limit),
+            **(await run_in_threadpool(_page_around, text, offset, limit, find)),
             "source": "extracted",
         }
 

@@ -148,7 +148,8 @@ Rules, ordered by impact:
 3. START WITH A VERB.
 4. USE SPECIFIC NAMES from this conversation — table, metric, report, file.
 5. IMMEDIATELY ACTIONABLE with the tools you have. No waiting, no vague
-   exploration, nothing whose prerequisite is missing.
+   exploration, nothing whose prerequisite is missing (never offer to request
+   access when a tool said access requests are not set up).
 6. TWO DIFFERENT PATHS FORWARD, not two phrasings of one.
 7. AT MOST TEN WORDS EACH. These render as buttons, not as prose.
 
@@ -286,6 +287,7 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -439,6 +441,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",

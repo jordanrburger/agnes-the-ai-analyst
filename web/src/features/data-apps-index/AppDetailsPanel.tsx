@@ -102,12 +102,14 @@ export function AppDetailsPanel({
   api,
   row,
   canManage,
+  openHref = null,
   onClose,
   onShare,
 }: {
   api: ApiClient
   row: DataAppRow | null
   canManage: boolean
+  openHref?: string | null
   onClose: () => void
   onShare: (row: DataAppRow) => void
 }) {
@@ -169,7 +171,11 @@ export function AppDetailsPanel({
             )}
             {row.reachable && (
               <Button asChild variant="invisible" size="icon">
-                <Link href={row.url} aria-label={`Open ${row.name}`} title="Open">
+                <Link
+                  href={row.url}
+                  aria-label={openHref ? `Open ${row.name} in a new tab` : `Open ${row.name}`}
+                  title={openHref ? 'Open in a new tab' : 'Open'}
+                >
                   <ExternalLink aria-hidden size={ICON} />
                 </Link>
               </Button>
@@ -278,11 +284,18 @@ export function AppDetailsPanel({
           )}
 
           <div style={SECTION_STYLE}>
-            <Button asChild variant="secondary">
-              <AppLink href={`/apps/detail/${row.slug}`}>
-                {canManage && hosted ? 'Open settings page' : 'Open app page'}
-              </AppLink>
-            </Button>
+            {openHref && (
+              <Button asChild variant="primary">
+                <AppLink href={openHref}>Open app</AppLink>
+              </Button>
+            )}
+            {(!openHref || (canManage && hosted)) && (
+              <Button asChild variant="secondary">
+                <AppLink href={`/apps/detail/${row.slug}`}>
+                  {canManage && hosted ? 'Open settings page' : 'Open app page'}
+                </AppLink>
+              </Button>
+            )}
             {canManage && hosted && (
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
                 Logs, deployments, secrets, files and runtime settings are there.

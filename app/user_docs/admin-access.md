@@ -37,6 +37,12 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
+A group name is at most 120 characters and must differ from every other
+group's name by more than letter case: with `Finance` or the built-in
+**Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
+rename. Groups that already share a name apart from case keep working and can
+be renamed apart.
+
 When owned groups are enabled, groups owned by service accounts appear under
 **Service-managed** in the [Access](/admin/access) group list. Open a group
 there to review its members and grants.
@@ -288,8 +294,9 @@ ID or an email), attach an access policy to the table.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
   including someone who should see nothing. For a live BigQuery table,
-  turning on `access_policies.native_preview_enabled` in [Instance
-  settings](/admin/server-config) runs the preview in BigQuery itself,
+  the preview runs in BigQuery itself (turn off
+  `access_policies.native_preview_enabled` in [Instance
+  settings](/admin/server-config) to read the table through the server instead),
   within a size cap checked before it runs, and reports what it cost. The
   row counts per person or group always come back. Sample rows come from a
   small sample of the table, or from a few random days when the table is a
@@ -481,8 +488,8 @@ template and their hooks and tools); marketplace plugins and the workspace
 prompt that are delivered into chats run on the server; whoever has shell or
 database access to the server; the administrators of your identity provider;
 the memory review, which still shows the short quote behind a proposal to a
-curator of its domain (a Content admin who is not a curator sees only how much
-evidence there is, and only a super admin names curators), while the link to
+owner of its domain (a Content admin who is not a domain owner sees only how much
+evidence there is, and only a super admin names domain owners), while the link to
 the full conversation needs Transcript access; destructive actions such as
 stopping someone's run, which return nothing of it; and scripts or command-line MCP sources that were
 registered before the mode was turned on, which keep running. Your operator
@@ -586,7 +593,7 @@ admin: `whoami` in a chat reports `person_is_admin`, and a refusal tells you
 the chat acted without your admin rights rather than that you are not an
 admin.
 
-Where your administrator has turned on admin reads in chat, your own web
+Unless your administrator has turned off admin reads in chat, your own web
 chat reads with your admin rights: its tools and the `agnes` command in the
 chat read admin lists and settings the way your own `agnes` login does, and
 `whoami` reports the chat as admin. Changes that need admin rights, such as

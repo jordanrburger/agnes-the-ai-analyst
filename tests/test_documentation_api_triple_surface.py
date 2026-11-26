@@ -423,6 +423,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/semantic-sources": ("admin semantic source list", "semantic_source_list"),
     "/api/admin/semantic-sources/{source_id}": ("admin semantic source rm", "semantic_source_remove"),
     "/api/admin/semantic-sources/{source_id}/sync": ("admin semantic source sync", "semantic_source_sync"),
+    "/api/admin/semantic-sources/preview": ("admin semantic source preview", "semantic_source_preview"),
     # Taking a source-owned model off the sync path so it can be edited, and
     # handing it back.
     "/api/admin/semantic-models/{model_id}/detach": ("admin semantic detach", "semantic_model_detach"),
@@ -547,6 +548,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
     "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
+    "/api/data-apps/{slug}/signals": ("app signals list", "data_app_signals"),
+    "/api/data-apps/{slug}/signals/follow": ("app signals follow", "data_app_signals_follow"),
+    "/api/data-apps/{slug}/signals/snapshots": ("app signals refresh", "data_app_signals_refresh"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
@@ -3322,6 +3326,43 @@ _EXEMPT: dict[str, str] = {
         "answers an open knowledge question offered under a web chat answer - web chat only; admins answer "
         "questions through /api/memory/open-questions, which the CLI and MCP already reach"
     ),
+    "/api/chat/{chat_id}/decision-offer": (
+        "the decision card under a finished web chat answer - web chat only by design: it must never run in agent, "
+        "API or scheduled conversations, so it has no CLI or MCP surface"
+    ),
+    "/api/decision-offers/{offer_id}": (
+        "reads one of the caller's decision cards for the settle page - web only; answering is the person's own "
+        "click, never an agent's"
+    ),
+    "/api/decision-offers/items/{item_id}": (
+        "opens the decision card for one open item from a link (Claude Code note, the open items list) - web only, "
+        "so settling stays a person's click"
+    ),
+    "/api/decision-offers/{offer_id}/answer": (
+        "answers a decision card - web only and never MCP or CLI: Claude Code auto-allows agnes commands, so a CLI "
+        "answer could be given by the agent instead of the person"
+    ),
+    "/api/decision-offers/{offer_id}/not-sure": ("a person's own answer to a decision card - web only, never an agent's"),
+    "/api/decision-offers/{offer_id}/not-me": ("declines a decision card - web only, a person's own choice"),
+    "/api/decision-offers/{offer_id}/people": (
+        "suggests colleagues for the Ask someone step of a decision card - web only, part of the card"
+    ),
+    "/api/decision-offers/{offer_id}/ask": (
+        "forwards a decision card to a colleague the person picked - web only: a message to another person is "
+        "always the person's own click, never an agent's"
+    ),
+    "/api/decision-offers": (
+        "lists the open items a person may settle - CLI (agnes open-items) and web only, never MCP: the readings are "
+        "colleagues' statements, which must not enter a model's context"
+    ),
+    "/api/decision-offers/stop": (
+        "caller's own choice of whether Agnes shows them decision cards - CLI (agnes open-items off|on) and the card, "
+        "a personal setting, never an agent's"
+    ),
+    "/api/decision-offers/claude-code/shown": (
+        "records that the Claude Code Stop hook showed a decision card - reached by the CLI (agnes open-items shown), "
+        "never MCP: it exists for the hook's limits"
+    ),
     "/api/question-offers/{ask_id}/not-me": (
         "declines an open knowledge question offered under a web chat answer - web chat only, a person's own "
         "choice, never an agent's"
@@ -3504,6 +3545,13 @@ _EXEMPT: dict[str, str] = {
         "owns that is shared and with which groups, the person-side view of "
         "/admin/access rows. Same UI-support reason as the grandfathered "
         "sibling /effective-access: no analyst or agent workflow asks it"
+    ),
+    "/api/admin/users/{user_id}/daily-budget": (
+        "one person's daily AI budget and an admin's top-up for today. CLI: "
+        "`agnes admin user daily-budget`. Deliberately no MCP tool, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md: an agent-invokable call that raises what a person "
+        "may spend today would let a prompt-injected session lift its own cap"
     ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "

@@ -12677,6 +12677,33 @@
         "title": "AnswerCard",
         "type": "object"
       },
+      "AnswerIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reading": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Reading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reading"
+        ],
+        "title": "AnswerIn",
+        "type": "object"
+      },
       "AnswerOut": {
         "properties": {
           "reason": {
@@ -29390,6 +29417,33 @@
         "title": "AskBody",
         "type": "object"
       },
+      "AskIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "user_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "AskIn",
+        "type": "object"
+      },
       "AskOut": {
         "properties": {
           "asked_of": {
@@ -39876,6 +39930,11 @@
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
           },
+          "decision_offers": {
+            "default": false,
+            "title": "Decision Offers",
+            "type": "boolean"
+          },
           "media_upload": {
             "$ref": "#/components/schemas/MediaUpload"
           },
@@ -44723,6 +44782,7 @@
             "enum": [
               "open_question",
               "decision_request",
+              "decision_offer",
               "memory_item",
               "memory_proposal",
               "artifact_decision",
@@ -59934,6 +59994,256 @@
           "source_thread_ids"
         ],
         "title": "DecisionDraft",
+        "type": "object"
+      },
+      "DecisionOfferEnvelope": {
+        "properties": {
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionOfferOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sent_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentTo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "DecisionOfferEnvelope",
+        "type": "object"
+      },
+      "DecisionOfferOut": {
+        "description": "Something the company knowledge has not settled, offered to the caller with the readings to choose from.",
+        "properties": {
+          "asked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who forwarded this to the caller, when someone did.",
+            "title": "Asked By"
+          },
+          "binding": {
+            "default": false,
+            "description": "True when the caller's answer becomes the company answer; otherwise it goes to the people who decide (decision owners, or curators for a fact).",
+            "title": "Binding",
+            "type": "boolean"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "kind": {
+            "enum": [
+              "two_answers",
+              "rule_vs_definition",
+              "not_confirmed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "offer_id": {
+            "title": "Offer Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "settled",
+                  "answered",
+                  "disagreed",
+                  "not_sure",
+                  "asked",
+                  "not_me",
+                  "stopped",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingOut"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "waits_for_review": {
+            "default": false,
+            "title": "Waits For Review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offer_id",
+          "kind",
+          "subject",
+          "question"
+        ],
+        "title": "DecisionOfferOut",
+        "type": "object"
+      },
+      "DecisionOfferRequest": {
+        "properties": {
+          "turn_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id"
+        ],
+        "title": "DecisionOfferRequest",
+        "type": "object"
+      },
+      "DecisionOffersOut": {
+        "properties": {
+          "answered": {
+            "default": 0,
+            "description": "Of those, answered without that right and passed to the people who decide.",
+            "title": "Answered",
+            "type": "integer"
+          },
+          "asked": {
+            "description": "Of those, forwarded to a colleague.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "closed": {
+            "default": 0,
+            "description": "Of those, closed without an answer.",
+            "title": "Closed",
+            "type": "integer"
+          },
+          "disagreed": {
+            "description": "Of those, answered differently from an earlier decision; sent for review.",
+            "title": "Disagreed",
+            "type": "integer"
+          },
+          "median_hours_to_settled": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median hours from the first card on an item to the answer that settled it.",
+            "title": "Median Hours To Settled"
+          },
+          "not_me": {
+            "description": "Of those, the person said it is not for them.",
+            "title": "Not Me",
+            "type": "integer"
+          },
+          "not_sure": {
+            "description": "Of those, the person did not know.",
+            "title": "Not Sure",
+            "type": "integer"
+          },
+          "open": {
+            "description": "Of those, still waiting.",
+            "title": "Open",
+            "type": "integer"
+          },
+          "settled": {
+            "description": "Of those, settled by someone with the right to decide.",
+            "title": "Settled",
+            "type": "integer"
+          },
+          "shown": {
+            "description": "Decision cards shown in the window, in web chat, Claude Code and from links.",
+            "title": "Shown",
+            "type": "integer"
+          },
+          "stopped": {
+            "description": "Of those, the person turned cards off.",
+            "title": "Stopped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shown",
+          "settled",
+          "disagreed",
+          "not_sure",
+          "asked",
+          "not_me",
+          "stopped",
+          "open"
+        ],
+        "title": "DecisionOffersOut",
         "type": "object"
       },
       "DecisionPeopleOut": {
@@ -80967,7 +81277,7 @@
           "asker": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PersonOut"
+                "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
               },
               {
                 "type": "null"
@@ -85545,7 +85855,7 @@
             "type": "string"
           },
           "invited_by": {
-            "$ref": "#/components/schemas/PersonOut"
+            "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
           },
           "message": {
             "anyOf": [
@@ -108453,7 +108763,7 @@
             "type": "string"
           },
           "invited_by": {
-            "$ref": "#/components/schemas/PersonOut"
+            "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
           },
           "message": {
             "anyOf": [
@@ -111463,6 +111773,76 @@
           "messages_copied"
         ],
         "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
+      "OpenItemOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingOut"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "settle_path": {
+            "title": "Settle Path",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "terms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_id",
+          "kind",
+          "subject",
+          "question",
+          "readings",
+          "terms",
+          "settle_path"
+        ],
+        "title": "OpenItemOut",
+        "type": "object"
+      },
+      "OpenItemsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpenItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "weekly_left": {
+            "title": "Weekly Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "weekly_left"
+        ],
+        "title": "OpenItemsOut",
         "type": "object"
       },
       "OpenQuestionAnswerIn": {
@@ -118467,6 +118847,22 @@
         "title": "PeopleGroupRow",
         "type": "object"
       },
+      "PeopleOut": {
+        "properties": {
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/app__api__decision_offers__PersonOut"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "PeopleOut",
+        "type": "object"
+      },
       "PeopleSearchResponse": {
         "properties": {
           "data": {
@@ -119292,41 +119688,6 @@
         "title": "PersonGroupOut",
         "type": "object"
       },
-      "PersonOut": {
-        "properties": {
-          "email": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id"
-        ],
-        "title": "PersonOut",
-        "type": "object"
-      },
       "PersonRef": {
         "properties": {
           "deleted": {
@@ -119947,6 +120308,17 @@
           "days": {
             "title": "Days",
             "type": "integer"
+          },
+          "decision_offers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionOffersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Decision cards shown in the window and what became of them; null while the memory_decision_offers switch is off."
           },
           "embeddings": {
             "$ref": "#/components/schemas/EmbeddingsOut"
@@ -121598,6 +121970,19 @@
           "text"
         ],
         "title": "PostToMainBody",
+        "type": "object"
+      },
+      "PreferenceIn": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "PreferenceIn",
         "type": "object"
       },
       "PreferredLanguage": {
@@ -125851,7 +126236,7 @@
           "asker": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PersonOut"
+                "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
               },
               {
                 "type": "null"
@@ -125912,7 +126297,7 @@
             "type": "string"
           },
           "lender": {
-            "$ref": "#/components/schemas/PersonOut"
+            "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
           },
           "mutating": {
             "default": false,
@@ -126652,6 +127037,29 @@
           "name"
         ],
         "title": "ReachItem",
+        "type": "object"
+      },
+      "ReadingOut": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "statement",
+          "source"
+        ],
+        "title": "ReadingOut",
         "type": "object"
       },
       "ReadingSection": {
@@ -143167,6 +143575,197 @@
         "title": "SemanticOverviewRelationship",
         "type": "object"
       },
+      "SemanticPreviewDataset": {
+        "properties": {
+          "fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "metrics": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticPreviewDataset",
+        "type": "object"
+      },
+      "SemanticPreviewMetric": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reads_datasets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reads Datasets",
+            "type": "array"
+          },
+          "reads_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reads Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticPreviewMetric",
+        "type": "object"
+      },
+      "SemanticPreviewModel": {
+        "properties": {
+          "datasets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "excluded": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Excluded",
+            "type": "object"
+          },
+          "glossary": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "metrics": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relationships": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewRelationship"
+            },
+            "title": "Relationships",
+            "type": "array"
+          },
+          "removed": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Removed",
+            "type": "object"
+          },
+          "selected": {
+            "default": true,
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticPreviewModel",
+        "type": "object"
+      },
+      "SemanticPreviewRelationship": {
+        "properties": {
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "from_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "From Columns",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "to_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "To Columns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "from",
+          "to"
+        ],
+        "title": "SemanticPreviewRelationship",
+        "type": "object"
+      },
       "SemanticQueryValidate": {
         "properties": {
           "expected": {
@@ -143262,6 +143861,54 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "exclude_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Models"
+          },
+          "exclude_objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Objects"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -143269,6 +143916,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "sync_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Hours"
           }
         },
         "required": [
@@ -143276,6 +143934,178 @@
           "name"
         ],
         "title": "SemanticSourceCreate",
+        "type": "object"
+      },
+      "SemanticSourcePreview": {
+        "properties": {
+          "exclude_models": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Models",
+            "type": "array"
+          },
+          "exclude_objects": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "default": {},
+            "title": "Exclude Objects",
+            "type": "object"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
+          "models": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "sync_interval_hours": {
+            "title": "Sync Interval Hours",
+            "type": "integer"
+          },
+          "unreadable_documents": {
+            "default": 0,
+            "title": "Unreadable Documents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sync_interval_hours"
+        ],
+        "title": "SemanticSourcePreview",
+        "type": "object"
+      },
+      "SemanticSourcePreviewRequest": {
+        "properties": {
+          "adapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "exclude_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Models"
+          },
+          "exclude_objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Objects"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "sync_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Hours"
+          }
+        },
+        "title": "SemanticSourcePreviewRequest",
         "type": "object"
       },
       "SemanticSourceProjectionReport": {
@@ -143518,12 +144348,25 @@
             "title": "Invalid",
             "type": "array"
           },
+          "models_detached": {
+            "default": 0,
+            "title": "Models Detached",
+            "type": "integer"
+          },
           "models_pruned": {
             "default": [],
             "items": {
               "type": "string"
             },
             "title": "Models Pruned",
+            "type": "array"
+          },
+          "models_skipped": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Models Skipped",
             "type": "array"
           },
           "models_unchanged": {
@@ -143597,6 +144440,54 @@
             ],
             "title": "Enabled"
           },
+          "exclude_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Models"
+          },
+          "exclude_objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Objects"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
           "name": {
             "anyOf": [
               {
@@ -143607,6 +144498,17 @@
               }
             ],
             "title": "Name"
+          },
+          "sync_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Hours"
           }
         },
         "title": "SemanticSourceUpdate",
@@ -143640,6 +144542,11 @@
           "skipped_not_configured": {
             "default": 0,
             "title": "Skipped Not Configured",
+            "type": "integer"
+          },
+          "skipped_not_due": {
+            "default": 0,
+            "title": "Skipped Not Due",
             "type": "integer"
           },
           "skipped_running": {
@@ -143861,6 +144768,28 @@
           "held"
         ],
         "title": "SensitivityReport",
+        "type": "object"
+      },
+      "SentTo": {
+        "properties": {
+          "channel": {
+            "enum": [
+              "chat",
+              "conversation"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "channel"
+        ],
+        "title": "SentTo",
         "type": "object"
       },
       "SentimentRow": {
@@ -148702,7 +149631,7 @@
           "owner": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PersonOut"
+                "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
               },
               {
                 "type": "null"
@@ -153354,6 +154283,28 @@
         "title": "SheetTab",
         "type": "object"
       },
+      "ShownIn": {
+        "properties": {
+          "item_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "session_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "session_id"
+        ],
+        "title": "ShownIn",
+        "type": "object"
+      },
       "SignalCount": {
         "properties": {
           "requests": {
@@ -153370,6 +154321,60 @@
           "requests"
         ],
         "title": "SignalCount",
+        "type": "object"
+      },
+      "SignalIn": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "id": {
+            "description": "The app's own stable id for the signal; the same id keeps one Inbox item.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "A kind declared under `signals` in `agnes-config/views.json`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "severity": {
+            "default": "warning",
+            "description": "`info`, `warning` or `critical`.",
+            "title": "Severity",
+            "type": "string"
+          },
+          "tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tab declared in `agnes-config/views.json` to open.",
+            "title": "Tab"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "title": "SignalIn",
         "type": "object"
       },
       "SignalVolumeOut": {
@@ -153394,6 +154399,171 @@
           "by_origin"
         ],
         "title": "SignalVolumeOut",
+        "type": "object"
+      },
+      "SignalsFollowBody": {
+        "properties": {
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kinds to show in your Inbox and on Home; null follows every declared kind.",
+            "title": "Kinds"
+          }
+        },
+        "title": "SignalsFollowBody",
+        "type": "object"
+      },
+      "SignalsPublishBody": {
+        "properties": {
+          "signals": {
+            "description": "Every signal that needs a person right now. Open signals missing from it are resolved.",
+            "items": {
+              "$ref": "#/components/schemas/SignalIn"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals"
+        ],
+        "title": "SignalsPublishBody",
+        "type": "object"
+      },
+      "SignalsPublishOut": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "open",
+          "added",
+          "changed",
+          "resolved"
+        ],
+        "title": "SignalsPublishOut",
+        "type": "object"
+      },
+      "SignalsStateOut": {
+        "additionalProperties": true,
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "app_deployed": {
+            "default": false,
+            "description": "Whether the app has a deployed version to start.",
+            "title": "App Deployed",
+            "type": "boolean"
+          },
+          "app_state": {
+            "default": "",
+            "description": "`running`, `sleeping`, `stopped`, `error`, `created` and so on.",
+            "title": "App State",
+            "type": "string"
+          },
+          "can_start": {
+            "default": false,
+            "description": "Whether the caller may deploy or restart the app.",
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "following": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Following",
+            "type": "array"
+          },
+          "follows_all": {
+            "default": false,
+            "title": "Follows All",
+            "type": "boolean"
+          },
+          "kinds": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "last_reported_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the app last reported its signals, whether or not anything changed.",
+            "title": "Last Reported At"
+          },
+          "last_reported_via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`publish` or `refresh`.",
+            "title": "Last Reported Via"
+          },
+          "signals": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "declared"
+        ],
+        "title": "SignalsStateOut",
         "type": "object"
       },
       "SiteIn": {
@@ -173533,6 +174703,167 @@
         "title": "UserActivityRow",
         "type": "object"
       },
+      "UserDailyBudget": {
+        "properties": {
+          "daily_cap_usd": {
+            "description": "The instance's daily AI budget per person; 0 means no budget is set.",
+            "title": "Daily Cap Usd",
+            "type": "number"
+          },
+          "day": {
+            "description": "The UTC day the budget and the top-up apply to.",
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "effective_cap_usd": {
+            "description": "The budget that applies today: the daily budget plus the top-up.",
+            "title": "Effective Cap Usd",
+            "type": "number"
+          },
+          "resets_at": {
+            "description": "Midnight UTC, when today's spend and top-up end.",
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          },
+          "spent_today_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spent so far today; null when it could not be read.",
+            "title": "Spent Today Usd"
+          },
+          "topup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserDailyBudgetTopup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topup_usd": {
+            "description": "What an admin added for today; 0 when nothing was added.",
+            "title": "Topup Usd",
+            "type": "number"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "day",
+          "resets_at",
+          "daily_cap_usd",
+          "topup_usd",
+          "effective_cap_usd",
+          "spent_today_usd"
+        ],
+        "title": "UserDailyBudget",
+        "type": "object"
+      },
+      "UserDailyBudgetTopup": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "number"
+          },
+          "granted_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Email"
+          },
+          "granted_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By User Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "updated_at"
+        ],
+        "title": "UserDailyBudgetTopup",
+        "type": "object"
+      },
+      "UserDailyBudgetTopupRequest": {
+        "properties": {
+          "amount_usd": {
+            "description": "Extra US dollars for the rest of today (UTC).",
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Amount Usd",
+            "type": "number"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The UTC day the caller looked at; a different day than today answers 409 day_changed.",
+            "title": "Day"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "amount_usd"
+        ],
+        "title": "UserDailyBudgetTopupRequest",
+        "type": "object"
+      },
       "UserLookup": {
         "properties": {
           "by": {
@@ -184858,6 +186189,41 @@
         "title": "PersonRefOut",
         "type": "object"
       },
+      "app__api__collaborative_sessions__PersonOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "PersonOut",
+        "type": "object"
+      },
       "app__api__computer_logins__ResultBody": {
         "properties": {
           "error": {
@@ -184973,6 +186339,40 @@
           "user_email"
         ],
         "title": "ExchangeResponse",
+        "type": "object"
+      },
+      "app__api__decision_offers__PersonOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "reason"
+        ],
+        "title": "PersonOut",
         "type": "object"
       },
       "app__api__issues__CommentCreate": {
@@ -185304,7 +186704,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -216142,6 +217542,71 @@
         ]
       }
     },
+    "/api/admin/semantic-sources/preview": {
+      "post": {
+        "operationId": "preview_semantic_source_api_admin_semantic_sources_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticSourcePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourcePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Semantic Source",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
     "/api/admin/semantic-sources/{source_id}": {
       "delete": {
         "operationId": "delete_semantic_source_api_admin_semantic_sources__source_id__delete",
@@ -233509,6 +234974,219 @@
           }
         },
         "summary": "List User Activity",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/users/{user_id}/daily-budget": {
+      "delete": {
+        "description": "Remove the top-up given to one person for today (UTC); their daily AI budget is the instance's again.\nAnswers 204 whether or not a top-up existed; `409 day_changed` when `day` is not today (UTC). Only a person\nmay do it, in the web UI or with their own CLI token: a scheduler, service account, connector or sandbox\ncredential is refused.",
+        "operationId": "remove_daily_budget_topup_api_admin_users__user_id__daily_budget_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The UTC day the caller looked at.",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The UTC day the caller looked at.",
+              "title": "Day"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Daily Budget Topup",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "One person's daily AI budget for today (UTC): the instance's budget per person, the top-up an admin\nadded for today, the budget that applies and what they have spent so far. Agent runs they start count\ntoward the same budget.",
+        "operationId": "get_daily_budget_api_admin_users__user_id__daily_budget_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDailyBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Daily Budget",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Give one person extra AI budget for the rest of today (UTC). The amount replaces any top-up already\ngiven today and ends at midnight UTC; it applies to their next message without a restart.\n`409 daily_budget_off` when the instance sets no daily AI budget, so there is nothing to raise; `409 day_changed`\nwhen `day` is not today (UTC). Only a person may do it, in the web UI or with their own CLI token: a scheduler,\nservice account, connector or sandbox credential is refused.",
+        "operationId": "set_daily_budget_topup_api_admin_users__user_id__daily_budget_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserDailyBudgetTopupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDailyBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Daily Budget Topup",
         "tags": [
           "admin"
         ]
@@ -256066,6 +257744,144 @@
         ]
       }
     },
+    "/api/chat/{chat_id}/decision-offer": {
+      "get": {
+        "description": "The decision card offered in the caller's own web conversation, if one was. Needs `memory_decision_offers`\n(`404 decision_offers_disabled` otherwise).",
+        "operationId": "get_decision_offer_api_chat__chat_id__decision_offer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Decision Offer",
+        "tags": [
+          "decisions"
+        ]
+      },
+      "post": {
+        "description": "After a turn finished in the caller's own web conversation, offer one thing the company knowledge has not\nsettled that the conversation is about, if any: two statements that contradict each other, a team rule that\ndiffers from a definition, or a fact that never passed its check. One card per conversation, counting a question\noffer; three a week per person, counting question asks. Never in shared, channel, private, agent or API\nconversations, never something the caller taught, never to someone who turned cards off.",
+        "operationId": "make_decision_offer_api_chat__chat_id__decision_offer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make Decision Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/chat/{chat_id}/question-offer": {
       "get": {
         "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise).",
@@ -256324,7 +258140,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -256379,6 +258195,16 @@
                 }
               ],
               "title": "Path Prefix"
+            }
+          },
+          {
+            "in": "query",
+            "name": "body_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Body Only",
+              "type": "boolean"
             }
           },
           {
@@ -256970,7 +258796,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/preview": {
       "get": {
-        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
+        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\n``find`` (optional, a search hit's passage) moves the page to where that\npassage first appears, matching case- and whitespace-insensitively, and\nadds ``match`` (``start``/``end`` within this page's ``text``). A passage\nthat is not in the text leaves the page exactly as without it.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
         "operationId": "preview_file_api_collections__collection_id__files__file_id__preview_get",
         "parameters": [
           {
@@ -257010,6 +258836,23 @@
               "default": 20000,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "find",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 400,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Find"
             }
           },
           {
@@ -262309,6 +264152,280 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/signals": {
+      "get": {
+        "operationId": "get_data_app_signals_api_data_apps__slug__signals_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Signals",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "publish_data_app_signals_api_data_apps__slug__signals_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignalsPublishBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsPublishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Data App Signals",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/signals/follow": {
+      "put": {
+        "operationId": "set_data_app_signals_follow_api_data_apps__slug__signals_follow_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignalsFollowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Signals Follow",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/signals/snapshots": {
+      "post": {
+        "operationId": "refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalsPublishOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Data App Signals",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/stop": {
       "post": {
         "operationId": "stop_data_app_api_data_apps__slug__stop_post",
@@ -263701,6 +265818,717 @@
         "summary": "Debug Throw",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/decision-offers": {
+      "get": {
+        "description": "The open items the caller may settle, most recent first, optionally narrowed to a topic. With\n`surface=claude_code` it answers 404 unless `memory_decision_offers_claude_code` is on, and returns nothing to a\nperson who turned cards off; the Claude Code hook caches it.",
+        "operationId": "list_open_items_api_decision_offers_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Topic"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Surface"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenItemsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Open Items",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/claude-code/shown": {
+      "post": {
+        "description": "Record that the Claude Code hook showed an item in a session, so the per-conversation and weekly limits count\nit. Returns nothing when the session already had one or the week's limit is reached.",
+        "operationId": "shown_in_claude_code_api_decision_offers_claude_code_shown_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShownIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shown In Claude Code",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/items/{item_id}": {
+      "post": {
+        "description": "Open the card for one open item the caller may settle, for a link from Claude Code or the open items list.\nThe same card comes back while it is open. `404 item_not_found` when the item is settled, gone or not for the\ncaller.",
+        "operationId": "open_item_offer_api_decision_offers_items__item_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Item Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/stop": {
+      "post": {
+        "description": "Turn decision cards off (or back on) for the caller, in web chat and Claude Code.",
+        "operationId": "stop_offers_api_decision_offers_stop_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Offer Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Offers",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}": {
+      "get": {
+        "description": "One decision card of the caller's, for the settle page. `404 offer_not_found` for someone else's card.",
+        "operationId": "get_offer_api_decision_offers__offer_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/answer": {
+      "post": {
+        "description": "Answer a card with one of its readings. Two answers or a rule against a definition: the first answer records a\ncompany decision in the caller's name; a later different answer is sent to the area's curators. An unconfirmed\nfact: Yes confirms it and No retires it; with review approval it approves or rejects the waiting proposal.\n`409 offer_settled` once answered, `409 item_gone` when the item no longer exists.",
+        "operationId": "answer_offer_api_decision_offers__offer_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/ask": {
+      "post": {
+        "description": "Forward the card to a person the caller picked. They see it under their next Agnes chat answer and in the\nchat app they linked (Slack, Google Chat or Telegram); the Agnes inbox keeps a record. Nothing is sent without\nthis call. `409 item_not_for_person` when the person may not see the item.",
+        "operationId": "ask_offer_api_decision_offers__offer_id__ask_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/not-me": {
+      "post": {
+        "description": "Say the item is not for the caller. It is never offered to them again.",
+        "operationId": "not_me_offer_api_decision_offers__offer_id__not_me_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Not Me Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/not-sure": {
+      "post": {
+        "description": "Say the caller does not know. The item stays open for others.",
+        "operationId": "not_sure_offer_api_decision_offers__offer_id__not_sure_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Not Sure Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/people": {
+      "get": {
+        "description": "Up to three people who may know, each with the reason: the metric's owner, the people who taught the fact,\nthe area's curators, the person whose job covers the topic and their manager.",
+        "operationId": "offer_people_api_decision_offers__offer_id__people_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Offer People",
+        "tags": [
+          "decisions"
         ]
       }
     },
@@ -318141,7 +320969,7 @@
     },
     "/api/v1/conversational-agents": {
       "post": {
-        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\n`check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check\nline in `instructions`; any other value answers `422 invalid_check_before`.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. With `agent_opens_ready` on, the\nconversation opens with the greeting alone (a default one when it is empty). Off, when `instructions`\nalready say what to check before acting (their last line), it opens with the greeting alone and asks\nno setup questions; when only that check is open, the greeting leads the one question.\n`check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check\nline in `instructions`; any other value answers `422 invalid_check_before`.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
         "operationId": "create_from_conversation_api_v1_conversational_agents_post",
         "parameters": [
           {

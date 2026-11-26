@@ -13,7 +13,7 @@ test. They are now one group, split by NOUN:
 
   * ``list`` / ``show`` / ``import`` / ``delete`` / ``detach`` / ``reattach`` /
     ``link-package`` / ``unlink-package``  — the documents
-  * ``source add|list|sync|rm``             — where documents come from
+  * ``source add|list|update|preview|sync|rm`` — where documents come from
   * ``coverage`` / ``coverage tables`` / ``keboola-import`` / ``health`` /
     ``mute`` / ``mutes`` / ``unmute``       — is the layer any good
 
@@ -593,14 +593,186 @@ def sync_source(
     typer.echo(
         f"written {report.get('models_written', 0)}  "
         f"unchanged {report.get('models_unchanged', 0)}  "
+        f"detached {report.get('models_detached', 0)}  "
         f"pruned {len(report.get('models_pruned') or [])}  "
         f"invalid {len(report.get('invalid') or [])}"
     )
+    if report.get("models_detached"):
+        typer.echo("detached models keep your version; the sync only notes whether the source changed.")
+    if report.get("models_skipped"):
+        typer.echo(f"left out by the source's model filter: {', '.join(report['models_skipped'])}")
     if report.get("prune_skipped"):
         typer.echo(f"nothing pruned: {report['prune_skipped']} Stored models were kept.")
     for bad in report.get("invalid") or []:
         errors = bad.get("errors") or []
         typer.echo(f"  skipped a document: {'; '.join(errors)}", err=True)
+
+
+_OBJECT_KINDS = {
+    "dataset": "datasets",
+    "field": "fields",
+    "metric": "metrics",
+    "relationship": "relationships",
+    "term": "glossary",
+}
+
+
+def _object_ref(raw: str) -> tuple[str, str, str]:
+    model, sep, rest = raw.partition(":")
+    kind, sep2, name = rest.partition(":")
+    if not sep or not sep2 or not model or not name or kind not in _OBJECT_KINDS:
+        typer.echo(
+            f"Bad object {raw!r}: use MODEL:KIND:NAME, KIND one of {', '.join(_OBJECT_KINDS)} "
+            "(a field is DATASET.FIELD)",
+            err=True,
+        )
+        raise typer.Exit(2)
+    return model, _OBJECT_KINDS[kind], name
+
+
+def _get_source(source_id: str) -> dict:
+    resp = api_get(f"{_SOURCES_PATH}/{source_id}")
+    if resp.status_code == 404:
+        _source_not_found(source_id)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _object_settings(config: dict, exclude: list[str], restore: list[str]) -> dict:
+    objects: dict = {
+        m: {k: list(v) for k, v in kinds.items()} for m, kinds in (config.get("exclude_objects") or {}).items()
+    }
+    for raw in exclude:
+        model, kind, name = _object_ref(raw)
+        names = objects.setdefault(model, {}).setdefault(kind, [])
+        if name not in names:
+            names.append(name)
+    for raw in restore:
+        model, kind, name = _object_ref(raw)
+        names = objects.get(model, {}).get(kind, [])
+        if name in names:
+            names.remove(name)
+    return objects
+
+
+@source_app.command("update")
+def update_source(
+    source_id: str = typer.Argument(..., help="Semantic source id"),
+    name: str | None = typer.Option(None, "--name", help="New display name"),
+    only: list[str] = typer.Option(
+        [], "--only", help="Sync only this model (repeatable); models added upstream later are not synced"
+    ),
+    all_models: bool = typer.Option(
+        False, "--all-models", help="Sync every upstream model again (clears --only and --exclude)"
+    ),
+    exclude: list[str] = typer.Option([], "--exclude", help="Stop syncing this model and remove it (repeatable)"),
+    restore: list[str] = typer.Option([], "--restore", help="Sync this excluded model again (repeatable)"),
+    exclude_object: list[str] = typer.Option(
+        [],
+        "--exclude-object",
+        help="Leave out MODEL:KIND:NAME, KIND = dataset|field|metric|relationship|term (repeatable)",
+    ),
+    restore_object: list[str] = typer.Option([], "--restore-object", help="Bring back MODEL:KIND:NAME (repeatable)"),
+    interval: int | None = typer.Option(
+        None, "--interval", help="Hours between scheduled syncs: 1, 6, 12, 24 or 168; 0 = manual sync only"
+    ),
+    enable: bool | None = typer.Option(None, "--enable/--disable", help="Include in or exclude from sync"),
+):
+    """Change which models a source syncs, what it leaves out, and how often.
+
+    Also renames, enables or disables it. A model or object a source leaves out is removed on the next sync and stays out.
+    `agnes admin semantic source preview <id>` lists what the source sees upstream.
+    """
+    config = _get_source(source_id).get("config") or {}
+    body: dict = {}
+    if name is not None:
+        body["name"] = name
+    if enable is not None:
+        body["enabled"] = enable
+    if all_models:
+        body["include_models"] = None
+        body["exclude_models"] = []
+    if only:
+        body["include_models"] = list(only)
+    if exclude or restore:
+        current = set(body.get("exclude_models", config.get("exclude_models") or []))
+        body["exclude_models"] = sorted((current | set(exclude)) - set(restore))
+    if exclude_object or restore_object:
+        body["exclude_objects"] = _object_settings(config, exclude_object, restore_object)
+    if interval is not None:
+        body["sync_interval_hours"] = interval
+    if not body:
+        typer.echo("Nothing to change. See --help.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"{_SOURCES_PATH}/{source_id}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Updated {source_id}. The next sync applies it: agnes admin semantic source sync {source_id}")
+
+
+def _object_line(label: str, names: list[str], excluded: set[str]) -> str:
+    shown = [f"{n} (left out)" if n in excluded else n for n in names]
+    return f"    {label}: {', '.join(shown) if shown else '-'}"
+
+
+@source_app.command("preview")
+def preview_source(
+    source_id: str = typer.Argument(..., help="Semantic source id"),
+    detail: bool = typer.Option(False, "--detail", help="List each model's datasets, fields, metrics and terms"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the models a source sees upstream and which of them it syncs.
+
+    Nothing is imported. Server only: the server reads the source with its own
+    stored settings and credentials, and nothing of it is pulled locally."""
+    resp = api_post(f"{_SOURCES_PATH}/preview", json={"source_id": source_id})
+    if resp.status_code == 404:
+        _source_not_found(source_id)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
+        return
+    hours = body.get("sync_interval_hours")
+    typer.echo(f"Sync: {'manual only' if hours == 0 else f'every {hours} h'}")
+    if body.get("include_models") is not None:
+        typer.echo("Only the selected models sync; models added upstream later do not.")
+    models = body.get("models") or []
+    typer.echo(f"Upstream models: {len(models)}")
+    for model in models:
+        mark = "sync" if model.get("selected") else "skip"
+        removed = model.get("removed") or {}
+        dropped = sum(len(v) for v in removed.values())
+        extra = f"  ({dropped} object(s) left out)" if dropped and model.get("selected") else ""
+        typer.echo(
+            f"  [{mark}] {model.get('name')}  {len(model.get('datasets') or [])} datasets  "
+            f"{len(model.get('metrics') or []) + sum(len(d.get('metrics') or []) for d in model.get('datasets') or [])} metrics{extra}"
+        )
+        if not detail:
+            continue
+        for dataset in model.get("datasets") or []:
+            gone = set(removed.get("datasets") or [])
+            fields_gone = {
+                f.split(".", 1)[1] for f in removed.get("fields") or [] if f.startswith(f"{dataset['name']}.")
+            }
+            typer.echo(f"    dataset {dataset['name']}{' (left out)' if dataset['name'] in gone else ''}")
+            typer.echo("  " + _object_line("fields", dataset.get("fields") or [], fields_gone))
+        metrics = [m["name"] for m in model.get("metrics") or []]
+        metrics += [m["name"] for d in model.get("datasets") or [] for m in d.get("metrics") or []]
+        typer.echo(_object_line("metrics", metrics, set(removed.get("metrics") or [])))
+        typer.echo(
+            _object_line(
+                "relationships",
+                [r["name"] for r in model.get("relationships") or []],
+                set(removed.get("relationships") or []),
+            )
+        )
+        typer.echo(_object_line("terms", model.get("glossary") or [], set(removed.get("glossary") or [])))
+    if body.get("unreadable_documents"):
+        typer.echo(f"{body['unreadable_documents']} document(s) could not be read and are not listed.")
+    typer.echo("source: server")
 
 
 def _secret_refused(resp, source_id: str) -> None:

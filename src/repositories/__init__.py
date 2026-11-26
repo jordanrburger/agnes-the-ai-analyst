@@ -255,6 +255,7 @@ __all__ = [
     "memory_checks_repo",
     "memory_open_questions_repo",
     "memory_question_asks_repo",
+    "decision_offers_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
@@ -453,11 +454,13 @@ __all__ = [
     "fast_path_decisions_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "daily_budget_topups_repo",
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
+    "data_app_signals_repo",
     "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
@@ -1146,6 +1149,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_question_asks": {
         PG: ("src.repositories.memory_question_asks_pg", "MemoryQuestionAsksPgRepository"),
     },
+    "decision_offers": {
+        PG: ("src.repositories.decision_offers_pg", "DecisionOffersPgRepository"),
+    },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
     },
@@ -1722,6 +1728,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "nav_pins": {
         PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
     },
+    "data_app_signals": {
+        PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
+    },
     "user_agent_listings": {
         PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
     },
@@ -1730,6 +1739,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "daily_budget_topups": {
+        PG: ("src.repositories.daily_budget_topups_pg", "DailyBudgetTopupsPgRepository"),
     },
     "google_chat_bindings": {
         PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
@@ -2398,6 +2410,10 @@ def memory_open_questions_repo() -> Any:
 
 def memory_question_asks_repo() -> Any:
     return _build("memory_question_asks")
+
+
+def decision_offers_repo() -> Any:
+    return _build("decision_offers")
 
 
 def company_decisions_repo() -> Any:
@@ -3174,6 +3190,10 @@ def nav_pins_repo() -> Any:
     return _build("nav_pins")
 
 
+def data_app_signals_repo() -> Any:
+    return _build("data_app_signals")
+
+
 def user_agent_listings_repo() -> Any:
     return _build("user_agent_listings")
 
@@ -3184,6 +3204,10 @@ def monitoring_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def daily_budget_topups_repo() -> Any:
+    return _build("daily_budget_topups")
 
 
 def google_chat_bindings_repo() -> Any:

@@ -669,7 +669,7 @@ The `quality-report/v1` document (unknown fields are ignored; numbers must be fi
 | `measured_at` | yes | ISO time with a time zone; the newest one wins |
 | `published_at`, `version`, `provisional`, `summary` | no | shown as given |
 | `notices[]` | no | `{severity: info\|warning\|critical, label, text, link}`; the most severe is shown |
-| `components[]` | no | `{label, share, value, max, note, items[]}`, each item `{label, value, max, weight, tag, measured}` |
+| `components[]` | no | `{label, share, value, max, note, items[]}`; `share` is a percentage from 0 to 100 (`60` is 60%, not `0.6`) and a value outside that range answers 422 naming `components.N.share`; each item `{label, value, max, weight, tag, measured}` |
 | `recommendations[]` | no | ranked `{text, impact, where, link, tables}` |
 | `tables[]` | no | `{table_id, score, grade, provisional}`; `table_id` is the registry id of a table in the package |
 | `facts[]`, `findings[]` | no | `{label, value}`; `{text, link}` |
@@ -1604,9 +1604,10 @@ intentionally not exposed through MCP.
 
 ### `/api/admin/users` — User management
 
-With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
+With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` and changing `…/daily-budget` need a super admin when the target is a protected account. `…/daily-budget` reads one person's daily AI budget for today (UTC) and sets or removes an admin's top-up for today (`PUT {amount_usd, reason}`, `DELETE`); the top-up ends at midnight UTC and applies without a restart, `409 daily_budget_off` when the instance sets no daily budget, `409 day_changed` when the optional `day` (body for `PUT`, query for `DELETE`) is not today. Changes need a person's own credential (the web UI or their own CLI token): a scheduler, service account, connector or sandbox credential is refused. CLI: `agnes admin user daily-budget`; no MCP tool.
 
 - /api/admin/users/{user_id}/activity
+- /api/admin/users/{user_id}/daily-budget
 - /api/admin/users/{user_id}/effective-access
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
@@ -8237,6 +8238,7 @@ apply to the model (see *Semantic annotations* below).
 - /api/admin/semantic-sources/{source_id}
 - /api/admin/semantic-sources/{source_id}/secret
 - /api/admin/semantic-sources/{source_id}/sync
+- /api/admin/semantic-sources/preview
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
 - /api/semantic-models/{slug}/objects/{object_id}
@@ -8258,6 +8260,23 @@ would otherwise silently revert the change. `POST
 .../semantic-sources/{id}/sync` fetches and imports one source now; a
 failed fetch imports nothing and is recorded on the source, never mistaken
 for "upstream went empty".
+
+`POST`/`PUT /api/admin/semantic-sources` take four optional fields that choose
+what a source imports and how often: `include_models` (only these model
+names; `null` syncs every model), `exclude_models`, `exclude_objects`
+(`{"<model>": {"datasets": [...], "fields": ["dataset.field"], "metrics":
+[...], "relationships": [...], "glossary": [...]}}`) and `sync_interval_hours`
+(1, 6, 12, 24 or 168; 0 is manual sync only). They are stored in the source's
+`config`, merged into it on `PUT`, and refused with `400
+invalid_model_settings` when malformed. A model or object a source leaves out
+is pruned on its next sync and stays out; the sync report lists
+`models_skipped` and counts detached models in `models_detached`. `POST
+/api/admin/semantic-sources/preview` (`{"source_id": ...}`, or `kind`,
+`adapter` and `config` for a source not saved yet, plus any of the four
+fields) fetches the source's upstream documents without importing them and
+returns each model with its datasets, fields, metrics (with the datasets and
+fields each reads), relationships and glossary terms, whether it is
+`selected`, what is `excluded` and everything that removes (`removed`).
 
 `PUT /api/admin/semantic-sources/{id}/secret` (`{"value": "<token>"}`, `204`)
 stores the git access token of a private-repository `git` source in the
@@ -10630,6 +10649,9 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/query-cost
 - /api/data-apps/{slug}/views — `GET`: the read-only views and tabs the app declares in `agnes-config/views.json` at its deployed version, or `declared: false` with a message when it declares none. Needs the app to be viewable by the caller (and by the agent's owner for an agent session). `404 agent_data_app_access_disabled` while the `agent_data_app_access` switch is off, `409 agent_access_off` / `agent_access_not_ready` unless the app's agent access is on and synced.
 - /api/data-apps/{slug}/views/{view}/read — `POST` `{"parameters": {...}}`: runs one declared view through the `/api/query` path as the principal the caller acts as (a person asking is that person, a schedule runs as the agent's owner; the app's data identity `owner`, `viewer` or `service_account:<id>` decides whose reach applies, always narrowed by the agent's scope). Parameters are typed (`string`, `number`, `date`) and bound, never interpolated. Returns `{app, view, acting_as: {kind, label}, columns, rows, row_count, truncated, row_limit, untrusted_data: true, notice}`; the rows are untrusted data. `422` for an unknown, missing or ill-typed parameter or an invalid declaration, `404 no_views_declared` / `view_not_found`, `409` when the acting identity is unavailable, `501 requires_postgres_backend` for a viewer or service-account app on DuckDB app-state. Audited as `data_app.agent_view_read` (no rows, no SQL). CLI: `agnes app views list <slug>`, `agnes app views read <slug> <view> [--param name=value ...] [--json]`. MCP: `data_app_views_list(slug)`, `data_app_view_read(slug, view, parameters)`; both tools are hidden while the switch is off.
+- /api/data-apps/{slug}/signals — `GET`: `200 {app, declared, kinds: [{kind, label, description}], following, follows_all, signals: [{id, kind, severity, title, body, tab, href, since}]}` for any person who can open the app: the kinds the app declares under `signals` in `agnes-config/views.json`, the kinds the caller follows (the owner follows every kind until they choose) and the signals open now. `PUT` `{signals: [{id, kind, title, body?, severity?, tab?}]}`: the app's own `data-app:<slug>` token, its owner or an admin publishes every signal open right now; a signal missing from the list is resolved, so the call is a full snapshot and repeating it changes nothing. Each new or changed signal becomes one Inbox item of kind `data_app_signal` (it counts under Needs you on Home) for the owner and each follower of its kind, deduplicated by `id`, linking to the app or the declared `tab`. Returns `{app, open, added, changed, resolved}`; `422 signal_kind_unknown | signal_invalid | signal_duplicate | too_many_signals (200) | signal_tab_unknown`, `409 signals_not_declared | signals_unsupported` (a draft or linked app), `501 requires_postgres_backend`. Audited as `data_app.signals_published` (counts only). Rate limit 60/min. CLI: `agnes app signals list|publish`. MCP: `data_app_signals`, `data_app_signals_publish`; both hidden while the switch is off.
+- /api/data-apps/{slug}/signals/snapshots — `POST`: runs the read-only action the app names as `signals.source` in `agnes-config/views.json` as the app's owner and publishes its answer (`{signals: [...]}` or a list) like `PUT .../signals`. The app's own token, its owner or an admin. Returns `{app, open, added, changed, resolved}`; `409 signals_source_not_declared | app_not_running | action_not_read_only`, `502 app_unreachable`, `409 signals_source_failed | signals_source_answer_invalid`. Audited as `data_app.signals_published`. Rate limit 12/min. CLI: `agnes app signals refresh <slug>`. MCP: `data_app_signals_refresh`.
+- /api/data-apps/{slug}/signals/follow — `PUT` `{kinds: [kind] | null}`: sets which declared kinds of the app's signals reach the caller's Inbox and Home (`null` follows every kind, `[]` none); items of kinds dropped leave the Inbox, items of kinds added appear. Returns the same body as `GET .../signals`. Person credentials only. Audited as `data_app.signals_follow_changed`. CLI: `agnes app signals follow <slug> --kind K | --all | --none`. MCP: `data_app_signals_follow`. A person's chat or an agent acting for them may set it (the audit entry names the agent); it changes only that person's own choice.
 - /api/data-apps/{slug}/actions/{action}/call — `POST` `{"parameters": {...}, "require_read_only": false}` (`true` refuses with `409 action_not_read_only` unless the action is declared `read_only`; MCP `data_app_action_read`, CLI `--read-only`; a parameter `oneOf`/`enum` mismatch is `422 invalid_parameter`): calls one action the app declares in `agnes-config/views.json` (`actions` and `identity_headers`), so the app itself writes. Agnes calls the app's container as the person the caller acts for and sets the app's identity headers (a signed `X-Agnes-Viewer` plus the declared `identity_headers`, filled from `{email}`, `{name}`, `{id}`, `{agent}`, `{acting_as}`, and repeated in the assertion's `hdr` claim so the app can verify them), which the caller cannot set; the call carries no data token, and a non-ASCII value is percent-encoded. Parameters are typed and either fill `{parameter}` in the path or are sent as a JSON body (a query string for `DELETE`). Returns `{app, action, acting_as: {kind, label}, status_code, ok, body, truncated, untrusted_data: true, notice}`; `ok` is false when the app answered with an error status, `body` is capped at 64 KiB. `404 action_not_found`, `422` for an unknown, missing or ill-typed parameter, `409 app_waking` (the app was asleep: Agnes starts it and runs the call when it is up in time, otherwise call again after `Retry-After`) or `409 app_not_running` (stopped or failed) or `agent_access_off` / `agent_access_not_ready`, `403 agent_not_allowed` for an agent outside the app's list, `502 app_unreachable`. Audited as `data_app.agent_action_call` (no parameters, no answer). CLI: `agnes app actions call <slug> <action> [--param name=value ...]`. MCP: `data_app_action_call(slug, action, parameters)`; hidden while the switch is off.
 - /api/data-apps/{slug}/ui-commands — `POST` `{"target": "...", "parameters": {...}}`: asks the caller's open view of the app to run one UI target the app declares under `ui` in `agnes-config/views.json`; same gating as an action call (switch, app ready, the caller can open the app, the agent is on the app's list). Waits up to about 15 seconds and answers `{app, target, status, message, result, open_url, untrusted_data, notice}` with `status` `done`, `failed`, `declined`, `no_viewer` (no viewer is polling and none did in the last few seconds, a closed view drops its poll at once; hand `open_url` to the person) or `timeout`. `require_non_destructive: true` refuses a destructive target with `409 ui_target_destructive` (MCP `data_app_ui_step`, CLI `--non-destructive`). `404 ui_target_not_found`, `429 ui_command_queue_full`. Audited as `data_app.agent_ui_command` without its parameters. CLI `agnes app ui run`, MCP `data_app_ui_command`. `GET` `?wait=25` (person only, browser relay): the viewer page long-polls its own pending commands `{commands: [{id, target, kind, description, destructive, parameters, agent}]}`, empty on timeout.
 - /api/data-apps/{slug}/ui-commands/{command_id}/result — `POST` `{"ok": bool, "message": "", "result": ..., "declined": false}`: the viewer page reports what the app did with a command it received; only the person the command is for, `404 ui_command_not_found` for an unknown, expired or foreign id. Browser relay, no CLI or MCP verb.
@@ -12457,6 +12479,66 @@ answered meanwhile.
 - /api/chat/{chat_id}/question-offer
 - /api/question-offers/{ask_id}/answer
 - /api/question-offers/{ask_id}/not-me
+
+### `/api/chat/{chat_id}/decision-offer` and `/api/decision-offers` — decision cards
+
+Behind `memory_decision_offers` (needs `corporate_memory_v2` and
+`company_decisions`); `404 decision_offers_disabled` while off. A card asks the
+caller to settle an open item the company knowledge has not settled: two
+statements that contradict each other (`two_answers`), a memory item that
+counts a defined term differently from its definition (`rule_vs_definition`),
+or a fact that never passed its check (`not_confirmed`). See
+[corporate-memory-v2.md](corporate-memory-v2.md) → *Decision cards*.
+
+`POST /api/chat/{chat_id}/decision-offer` with `{"turn_id": "…"}` after a
+finished turn in the caller's own web conversation offers one item the
+conversation is about, if any; `GET` returns the conversation's card. A
+conversation gets one card, counting a question offer; three a week per
+person, counting question asks. Envelope: `{"offer": {offer_id, item_id, kind,
+subject, question, readings: [{label, statement, source}], turn_id, asked_by,
+note, outcome, reading, waits_for_review, binding} | null, "sent_to": {name,
+channel} | null}`. `binding` is true when the caller's answer becomes the
+company answer. An open card stays the conversation's card; when its item comes
+up in a newer conversation, the card moves there.
+
+`POST /api/decision-offers/{offer_id}/answer` with `{"reading": "A", "note"?}`
+answers it. With decision rights for the item's domain the first answer records
+a company decision in the caller's name (`settled`); without them it is
+`answered` and opens or votes on a decision request routed to the domain's
+decision owners. For an unconfirmed fact a curator of the domain (or an admin)
+settles it (Yes confirms, No retires; with `review` approval the waiting
+proposal is approved or rejected); anyone else's answer is `answered` and goes
+to the curators. A later different answer is `disagreed` and opens a review
+request for the decision (a fact: a note to the curators). `/not-sure` and `/not-me` record
+the caller's answer. `GET /api/decision-offers/{offer_id}/people` suggests up to
+three colleagues with a reason; `POST /api/decision-offers/{offer_id}/ask` with
+`{"user_id", "note"?}` forwards the card: the colleague gets it under their next
+finished web chat answer and in the chat app they linked; `sent_to.channel` is
+`chat` or `conversation`. `GET /api/decision-offers/{offer_id}`
+reads one of the caller's cards; `POST /api/decision-offers/items/{item_id}`
+opens the card for an item from a link. `POST /api/decision-offers/stop` with
+`{"enabled": false|true}` turns cards off or on. Errors: `404 offer_not_found`,
+`404 item_not_found`, `404 person_not_found`, `409 offer_settled`,
+`409 item_gone`, `409 item_not_for_person`, `422 unknown_reading`.
+
+`GET /api/decision-offers[?topic=…][&surface=claude_code]` lists the open
+items the caller may settle with `settle_path` and `terms`, and `weekly_left`.
+With `surface=claude_code` it needs `memory_decision_offers_claude_code`
+(`404 decision_offers_claude_code_disabled`); the Claude Code Stop hook caches
+it. `POST /api/decision-offers/claude-code/shown` with `{"item_id",
+"session_id"}` records that the hook showed an item, so the limits count it.
+
+- /api/chat/{chat_id}/decision-offer
+- /api/decision-offers
+- /api/decision-offers/{offer_id}
+- /api/decision-offers/items/{item_id}
+- /api/decision-offers/{offer_id}/answer
+- /api/decision-offers/{offer_id}/not-sure
+- /api/decision-offers/{offer_id}/not-me
+- /api/decision-offers/{offer_id}/people
+- /api/decision-offers/{offer_id}/ask
+- /api/decision-offers/stop
+- /api/decision-offers/claude-code/shown
 
 ### `/api/memory` — Corporate memory (knowledge base)
 
@@ -15066,7 +15148,7 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 ### `/api/v1/conversational-agents` — an agent creates an agent for the person in chat
 
-`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, greeting?, check_before?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. `greeting` is the sentence the new agent opens its conversation with: when its `instructions` end with the check line, its conversation asks no setup questions and shows the greeting first; when only the check is open, the greeting leads that one question. `check_before` (`writes`, `outside`, `deletes`, `every_step`, as on `POST /api/v1/agent-settings-changes`) sets that check line, replacing any check line in `instructions`; any other value answers `422 invalid_check_before`. The `create_agent_from_conversation` tool adds `undo_available: true` to its result when the agent was just created, for the created-agent card's Undo.
+`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, greeting?, check_before?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. `greeting` is the sentence the new agent opens its conversation with: when its `instructions` end with the check line, its conversation asks no setup questions and shows the greeting first; when only the check is open, the greeting leads that one question. With `agent_opens_ready` on, every new agent's conversation (also one made with `POST /api/v1/agents`) opens with its greeting alone, a default one when it has none, and asks no setup questions. `check_before` (`writes`, `outside`, `deletes`, `every_step`, as on `POST /api/v1/agent-settings-changes`) sets that check line, replacing any check line in `instructions`; any other value answers `422 invalid_check_before`. The `create_agent_from_conversation` tool adds `undo_available: true` to its result when the agent was just created, for the created-agent card's Undo.
 
 `POST /api/v1/conversational-agents/{agent_id}/undo` (the owner's browser session, where the created-agent card offers it) and `POST /api/v1/conversational-agents/{agent_id}/undo-in-chat` (the `agent_creation_undo` tool, the owner's verified live turn in a chat with their own agent; `403 human_turn_required` / `not_your_agent` otherwise) → `200 {agent_id, undone: true}`: the agent is deleted exactly as `DELETE /api/v1/agents/{agent_id}` deletes it, and the Chief of Staff and the default agent are refused as there. Only for a creation made in chat in the last 24 hours, by the agent of the calling chat for `/undo-in-chat` and by any of the owner's agents for `/undo`, otherwise `409 creation_not_undoable`. Only while the agent is untouched: no message from anyone in any conversation with it (the seeded opening does not count), no channel assignment, no computer of its own and no run, otherwise `409 agent_in_use`. The check and the delete hold the agent's lock (`409 change_in_progress`) and its use fence, so a message or run arriving while the undo runs is refused at once (`agent_deleting`; a retry then finds the agent deleted, `agent_deleted`), and one already being written makes the undo answer `409 agent_in_use`. `404 agent_not_found` for an agent the caller does not own. Behind `agent_chat_setup`. No CLI command. Audited as `agent.delete` with `undo_of: agent.create` and `undone_via` (`card` or `chat`); the in-chat undo also records `session_id` and `via_agent_id`.
 

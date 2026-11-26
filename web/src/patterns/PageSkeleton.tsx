@@ -1,6 +1,7 @@
 import { Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { usePaneHost } from './PaneHost'
+import { rememberedShape } from './homeShape'
 import './patterns.css'
 
 export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder' | 'home'
@@ -10,6 +11,7 @@ export interface PageSkeletonProps {
   label?: ReactNode
   single?: boolean
   nav?: boolean
+  classic?: boolean
 }
 
 const ROWS = 6
@@ -99,8 +101,80 @@ function Home() {
   )
 }
 
-function Body({ kind, single }: { kind: PageSkeletonKind; single: boolean }) {
-  if (kind === 'home') return <Home />
+function HomeCard({ rows, tall = false }: { rows: number; tall?: boolean }) {
+  return (
+    <div className="page-skeleton__home-card" data-tall={tall ? '' : undefined}>
+      <Bar slot="heading" height="md" />
+      {Array.from({ length: rows }, (_, row) => (
+        <Bar slot="line" key={row} />
+      ))}
+    </div>
+  )
+}
+
+function HomeClassic() {
+  return (
+    <div className="page-skeleton__home page-skeleton__home--classic" {...rememberedShape()}>
+      <div className="page-skeleton__home-head">
+        <Bar slot="title" height="md" />
+      </div>
+      <div className="page-skeleton__home-ask" />
+      <div className="page-skeleton__home-prompts">
+        {[0, 1, 2].map((prompt) => (
+          <div className="page-skeleton__home-prompt" key={prompt} />
+        ))}
+      </div>
+      <div className="page-skeleton__home-section">
+        <Bar slot="heading" height="md" />
+        <div className="page-skeleton__home-tiles">
+          {[0, 1, 2, 3].map((tile) => (
+            <div className="page-skeleton__home-tile" key={tile} />
+          ))}
+        </div>
+      </div>
+      <div className="page-skeleton__home-grid">
+        <HomeCard rows={2} />
+        <HomeCard rows={4} tall />
+        <HomeCard rows={2} />
+        <HomeCard rows={3} />
+      </div>
+      <div className="page-skeleton__home-start">
+        <div className="page-skeleton__home-section page-skeleton__home-lead">
+          <Bar slot="heading" height="md" />
+          <div className="page-skeleton__home-tiles">
+            {[0, 1, 2, 3].map((tile) => (
+              <div className="page-skeleton__home-tile" key={tile} />
+            ))}
+          </div>
+          <div className="page-skeleton__home-card page-skeleton__home-lead-card">
+            <Bar slot="line" />
+            <Bar slot="line" />
+          </div>
+        </div>
+        <div className="page-skeleton__home-start-head">
+          <Bar slot="heading" height="md" />
+          <Bar slot="line" />
+        </div>
+        <div className="page-skeleton__home-start-tiles">
+          {[0, 1, 2, 3].map((tile) => (
+            <div className="page-skeleton__home-start-tile" key={tile} />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Body({
+  kind,
+  single,
+  classic,
+}: {
+  kind: PageSkeletonKind
+  single: boolean
+  classic: boolean
+}) {
+  if (kind === 'home') return classic ? <HomeClassic /> : <Home />
   if (kind === 'detail' && single)
     return (
       <div className="page-skeleton__main">
@@ -168,12 +242,14 @@ export function PageSkeleton({
   label = 'Loading…',
   single = false,
   nav = false,
+  classic = false,
 }: PageSkeletonProps) {
   const host = usePaneHost()
   return (
     <div
       className="page-skeleton"
       data-kind={kind}
+      data-classic={classic ? '' : undefined}
       data-in-pane={host ? '' : undefined}
       data-page-skeleton
       role="status"
@@ -183,7 +259,7 @@ export function PageSkeleton({
         {nav && <div className="page-skeleton__nav" />}
         <div className={nav ? 'page-skeleton__article' : undefined}>
           {!host && kind !== 'home' && <Header />}
-          <Body kind={kind} single={single} />
+          <Body kind={kind} single={single} classic={classic} />
         </div>
       </div>
     </div>

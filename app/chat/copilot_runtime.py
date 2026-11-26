@@ -582,6 +582,7 @@ class CopilotBridge:
         self.parked: dict[str, dict] = {}
         self.approved_keys: set[str] = set()
         self.resumed_calls: set[str] = set()
+        self.reopened_calls: set[str] = set()
         self.idle_seen = asyncio.Event()
 
     def provider_config(self) -> dict:
@@ -1174,6 +1175,25 @@ class CopilotBridge:
         self.terminal = True
         self.settle()
 
+    async def settle_parked(self, session: Any) -> bool:
+        if not self.parked or self.cause != "awaiting_approval" or session is None or not self.maintenance_pending():
+            return False
+        try:
+            async with asyncio.timeout(_MAINTENANCE_CLEANUP_SECONDS):
+                for entry in self.follow_ups:
+                    if entry["state"] == "steered":
+                        await self.withdraw_follow_up(session, entry)
+                result = await session.rpc.history.cancel_background_compaction()
+            if getattr(result, "cancelled", None) is True:
+                self.diagnostics["maintenance_cancellations"] = min(
+                    100_000, int(self.diagnostics["maintenance_cancellations"]) + 1
+                )
+        except Exception:
+            logging.getLogger(__name__).warning("Copilot compaction of a parked turn was not cancelled", exc_info=True)
+        self.retired = True
+        self.diagnostics["executor_retired"] = 1
+        return True
+
     def resume_parked_call(self, request_id: str) -> dict | None:
         entry = self.parked.get(request_id)
         if entry is None:
@@ -1183,7 +1203,8 @@ class CopilotBridge:
             self.tools[tool_id] = entry.get("tool") or "unknown"
             if entry.get("call_input"):
                 self.call_inputs[tool_id] = entry["call_input"]
-            self.claimed_calls.add(tool_id)
+            if tool_id not in self.reopened_calls:
+                self.claimed_calls.add(tool_id)
             self.resumed_calls.add(tool_id)
             self.emit(
                 {
@@ -1234,6 +1255,7 @@ class CopilotBridge:
                 self.approved_calls.discard(tool_id)
             raise
         self.parked.pop(request_id, None)
+        self.reopened_calls.discard(tool_id)
         self.save_parked()
         if not allowed:
             self.record_denial(req.tool_name, "approval_denied")
@@ -1324,6 +1346,9 @@ class CopilotBridge:
         except Exception:
             logging.getLogger(__name__).warning("Copilot pending approvals could not be listed", exc_info=True)
             self.load_parked(None)
+        self.reopened_calls = {
+            str(entry.get("tool_call_id")) for entry in self.parked.values() if entry.get("tool_call_id")
+        }
         with suppress(Exception):
             tools = await session.rpc.tools.list_pending_requests()
             for item in tools.items:
@@ -3002,6 +3027,7 @@ async def copilot_agent_loop(
                 stopped = asyncio.create_task(stop_signal.stop_requested.wait())
                 interrupted = asyncio.create_task(bridge.maintenance_interrupted.wait())
                 shutdown_requested = False
+                released_early = False
                 try:
                     bridge.mark_turn_phase("sdk_send_begin")
                     if resume is None:
@@ -3010,6 +3036,10 @@ async def copilot_agent_loop(
                         await bridge.resume_approval(session, resume)
                     bridge.mark_turn_phase("sdk_send_returned")
                     while not bridge.finished.is_set() and not bridge.retired:
+                        if not released_early and bridge.terminal and bridge.parked and pending:
+                            released_early = True
+                            if await bridge.settle_parked(session):
+                                break
                         if bridge.terminal and (
                             shutdown_requested
                             or bridge.maintenance_interrupted.is_set()
@@ -3018,7 +3048,8 @@ async def copilot_agent_loop(
                                 and time.monotonic() >= bridge.maintenance_deadline
                             )
                         ):
-                            await bridge.settle_session(session)
+                            if not await bridge.settle_parked(session):
+                                await bridge.settle_session(session)
                             break
                         event = next_frame()
                         waiters = {event, completed, stopped}

@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
+  AppSignals,
   BroadShareConfirmation,
   DataAppCollaborators,
   DataAppDeployment,
@@ -154,6 +155,13 @@ export function dataAppDetailApi(api: ApiClient) {
           body: isDraft ? { mode: 'dev' } : {},
         }),
       ),
+    start: (slug: string, sha: string): Promise<DataAppDeployResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deploy', {
+          params: { path: { slug } },
+          body: { sha },
+        }),
+      ),
     stop: (slug: string): Promise<DataAppStopResult> =>
       unwrap(api.POST('/api/data-apps/{slug}/stop', { params: { path: { slug } } })),
     pushAddress: (slug: string): Promise<DataAppPushAddress> =>
@@ -268,6 +276,33 @@ export function dataAppDetailApi(api: ApiClient) {
           error?: unknown
           response: Response
         }>,
+      ),
+    signals: (slug: string): Promise<AppSignals> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/signals', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{
+          data?: AppSignals
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    setSignalsFollow: (slug: string, kinds: string[] | null): Promise<AppSignals> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/signals/follow', {
+          params: { path: { slug } },
+          body: { kinds },
+        } as never) as unknown as Promise<{
+          data?: AppSignals
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    refreshSignals: (slug: string): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/signals/snapshots', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{ data?: unknown; error?: unknown; response: Response }>,
       ),
     agentAccess: (slug: string): Promise<AgentAccess> =>
       unwrap(

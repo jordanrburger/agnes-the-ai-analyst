@@ -1,7 +1,7 @@
 """search_documents and search_vectors: one index of documents and a vector per document and model
 
-Revision ID: 0669_search_index
-Revises: 0668_issue_connector_thread_url
+Revision ID: 0674_search_index
+Revises: 0673_data_app_signal_reports
 Create Date: 2026-11-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0669_search_index"
-down_revision: str | Sequence[str] | None = "0668_issue_connector_thread_url"
+revision: str = "0674_search_index"
+down_revision: str | Sequence[str] | None = "0673_data_app_signal_reports"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

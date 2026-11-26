@@ -368,6 +368,22 @@ class FastPathHealthOut(BaseModel):
     )
 
 
+class DecisionOffersOut(BaseModel):
+    shown: int = Field(description="Decision cards shown in the window, in web chat, Claude Code and from links.")
+    settled: int = Field(description="Of those, settled by someone with the right to decide.")
+    answered: int = Field(0, description="Of those, answered without that right and passed to the people who decide.")
+    disagreed: int = Field(description="Of those, answered differently from an earlier decision; sent for review.")
+    not_sure: int = Field(description="Of those, the person did not know.")
+    asked: int = Field(description="Of those, forwarded to a colleague.")
+    not_me: int = Field(description="Of those, the person said it is not for them.")
+    stopped: int = Field(description="Of those, the person turned cards off.")
+    closed: int = Field(0, description="Of those, closed without an answer.")
+    open: int = Field(description="Of those, still waiting.")
+    median_hours_to_settled: float | None = Field(
+        None, description="Median hours from the first card on an item to the answer that settled it."
+    )
+
+
 class QuestionAsksHealthOut(BaseModel):
     asked: int = Field(0, description="Inbox asks made in the last 7 days.")
     answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
@@ -442,6 +458,11 @@ class PipelineOut(BaseModel):
         default=None,
         description="Open knowledge questions offered in chat in the window and what became of them; null while "
         "the memory_question_offers switch is off.",
+    )
+    decision_offers: DecisionOffersOut | None = Field(
+        default=None,
+        description="Decision cards shown in the window and what became of them; null while the "
+        "memory_decision_offers switch is off.",
     )
     honest_numbers: bool = Field(
         default=False,

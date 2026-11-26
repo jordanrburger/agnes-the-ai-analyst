@@ -144,6 +144,7 @@ function DashboardRoute() {
         )
       }
       variant={column ? 'column' : undefined}
+      still
       eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
       lead={column ? undefined : <DayLead client={client} home={home} layout={layout} />}
       hero={
@@ -213,6 +214,7 @@ function DashboardRoute() {
             onLayout={change}
             brand={brand}
             onTrack={onTrack}
+            viewer={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
             onAsk={
               bootstrap.user.can_chat !== false
                 ? (text) => setDraft({ text, caret: text.length, at: Date.now() })

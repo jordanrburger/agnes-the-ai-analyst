@@ -154,12 +154,12 @@ be erased or not checked yet, never its scores.
 
 #### When your workspace's export policy is off
 
-When your administrator has turned on *Apply the workspace export policy to
-telemetry*, `"session_content_export": false` also reaches live session
-telemetry. A session started in that workspace is marked private as it starts,
-so the server erases its content and keeps what arrives later without it. Your
-usage still counts, which also keeps you within any telemetry requirement your
-group has. The session gets no analysis and no memory signals.
+When your workspace policy sets `"session_content_export": false`, live
+telemetry marks a session private as it starts. The server erases its content
+and keeps what arrives later without it. Your usage still counts, which also
+keeps you within any telemetry requirement your group has. The session gets no
+analysis and no memory signals. Agnes servers support this policy; `agnes
+update` installs the workspace hook that applies it.
 
 What this does not do:
 
@@ -176,8 +176,8 @@ What this does not do:
   but only once you have trusted the {{ brand }} hooks; until then nothing is
   marked.
 - **It starts with the next session.** A session already running stays as it
-  is; use `/agnes-private` for that one. After your administrator turns this on,
-  your workspace picks it up on its next `agnes update`.
+  is; use `/agnes-private` for that one. The workspace hook is installed or
+  refreshed on the next `agnes update`.
 - **If the server can't be reached when the session starts,** the session is
   still on your private list and `agnes push` and `agnes update` keep telling the
   server. Until one gets through, any content that reached the server stays there.
@@ -375,10 +375,10 @@ admins'. A session you marked private with `/agnes-private` (Codex:
 
 ## Your conversations and shared knowledge
 
-When your admin has turned on corporate memory, session analysis notes the
+When your admin has turned on company memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
-that other analysts draw on, but only after an admin or a domain curator
+that other analysts draw on, but only after an admin or a domain owner
 reviews and approves them; the reviewer sees the short quote from your
 conversation that supports the proposal. Sessions your tools send as live telemetry are
 analysed the same way as uploaded ones. A session marked private with

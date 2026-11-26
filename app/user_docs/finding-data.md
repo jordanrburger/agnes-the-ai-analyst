@@ -17,7 +17,7 @@ Open [Library](/library). It has a tab per kind and opens on the first one that 
 
 Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Tabs you have nothing in are hidden. **Semantic layer**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -89,7 +89,7 @@ When your admin has set up a place for requests, a data package page shows **Req
 
 After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form, and **Open request form** brings it back with your details filled in if you closed the tab. Asking for more tables while one request is open files a request for the new tables only. A request that was turned down shows **Declined** with the note your organization left, and you can ask again. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
 
-In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button.
+In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button. When your admin hasn't set up a place for requests, the card only links the package page; ask the people who manage the data.
 
 ## Table detail pages
 

@@ -950,6 +950,68 @@ async def test_copilot_uncertain_maintenance_never_settles_another_attempt(tmp_p
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_copilot_turn_parked_during_compaction_keeps_its_approval(tmp_path, cancelled):
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "running"}})
+    bridge.parked["request"] = {"key": "remember", "tool_call_id": "call", "call_input": "remember"}
+    bridge.save_parked()
+    follow_up = {"frame": {"turn_id": "next"}, "prompt": "and the totals", "message_id": "queued", "state": "steered"}
+    bridge.follow_ups.append(follow_up)
+    bridge.park("request")
+    assert bridge.terminal and not bridge.finished.is_set()
+    aborted = []
+
+    async def cancel():
+        return SimpleNamespace(cancelled=cancelled)
+
+    async def withdraw_message(request):
+        return SimpleNamespace(removed=request.message_id == "queued")
+
+    async def abort():
+        aborted.append(True)
+
+    session = SimpleNamespace(
+        rpc=SimpleNamespace(
+            history=SimpleNamespace(cancel_background_compaction=cancel),
+            queue=SimpleNamespace(withdraw_message=withdraw_message),
+        ),
+        abort=abort,
+    )
+    assert await bridge.settle_parked(session)
+    assert bridge.retired
+    assert follow_up["state"] == "withdrawn"
+
+    async def stop():
+        pass
+
+    await bridge.retire(SimpleNamespace(stop=stop))
+    assert bridge.finished.is_set()
+    assert "request" in bridge.parked
+    assert aborted == []
+
+    async def pending_requests():
+        return SimpleNamespace(items=[SimpleNamespace(request_id="request", request=None)])
+
+    async def list_pending_requests():
+        return SimpleNamespace(items=[])
+
+    reopened = SimpleNamespace(
+        rpc=SimpleNamespace(
+            permissions=SimpleNamespace(pending_requests=pending_requests),
+            tools=SimpleNamespace(list_pending_requests=list_pending_requests),
+        )
+    )
+    await bridge.reconcile_parked(reopened)
+    bridge.retired = bridge.retirement_ready = False
+    bridge.begin("resume", "claude-haiku-5-5", "low")
+    assert bridge.resume_parked_call("request")
+    assert bridge.resume_parked_call("request")
+    assert await bridge.paired_call("remember") == "call"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("cancel_result", ["confirmed", "matching_event", "unconfirmed"])
 async def test_copilot_stop_cancels_root_idle_maintenance_or_retires(tmp_path, monkeypatch, cancel_result):
     from app.chat import copilot_runtime

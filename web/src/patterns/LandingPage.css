@@ -45,6 +45,11 @@
   animation: landing-rise 0.25s ease-out both;
 }
 
+.landing-page[data-still] > :not(.landing-page__surface),
+.landing-page[data-still] .landing-page__blocks > * {
+  animation: none;
+}
+
 .landing-page__blocks {
   display: flex;
   flex-direction: column;

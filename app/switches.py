@@ -561,6 +561,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_opens_ready",
+        purpose="rollout",
+        issue=8178,
+        introduced="2026-11-24",
+        config_keys=("features", "agent_opens_ready"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
+            "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
+            "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
+            "choices). An agent made in the builder never had that opening and is unchanged. A person who wants a check-before rule says it while creating "
+            "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
+            "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
+            "check-before rule is saved, the agent checks with the person before any write, send or delete. "
+            "A card that waits only because the person never chose an approval level says that Always ask is "
+            "the default. Off: a new agent opens with its setup questions as before."
+        ),
+    ),
+    Switch(
         name="approval_levels",
         purpose="rollout",
         issue=6779,
@@ -957,10 +981,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5288,
         introduced="2026-10-26",
+        default_on_since="2026-11-26",
         config_keys=("access_policies", "native_preview_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1615,10 +1640,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7803,
         introduced="2026-11-19",
+        default_on_since="2026-11-26",
         config_keys=("features", "chat_admin_reads"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2165,6 +2191,50 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_decision_offers",
+        purpose="rollout",
+        issue=8176,
+        introduced="2026-11-24",
+        config_keys=("corporate_memory_v2", "decision_offers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Asks a person in web chat to settle something the company knowledge has not settled, when their "
+            "conversation is about it: two statements that contradict each other, a team rule that differs from "
+            "the definition of a term, or a fact that never passed its check. A card under the finished answer shows "
+            "the readings with a button each, Not sure, Ask someone and Not me. An answer from someone with decision "
+            "rights for the area (a curator, for a fact) settles it; anyone else's answer opens or votes on a "
+            "decision request routed to the people who decide (a fact goes to its curators). Nobody is asked about "
+            "something they taught. Ask someone suggests up to three people and sends only after the person picks "
+            "one; the colleague sees it in their next Agnes conversation and the chat app they linked. At most one "
+            "card per conversation and three per person in seven days, shared with question offers. Needs "
+            "`corporate_memory_v2` and `company_decisions`. Postgres-only. Makes no LLM calls. Off: no cards."
+        ),
+    ),
+    Switch(
+        name="memory_decision_offers_claude_code",
+        purpose="rollout",
+        issue=8176,
+        introduced="2026-11-24",
+        config_keys=("corporate_memory_v2", "decision_offers_claude_code"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brings the decision cards to Claude Code in Agnes workspaces. After Claude answers, a Stop hook "
+            "matches the person's question against their open items on their own computer and shows one note to "
+            "the person, with a link to settle it in Agnes; Claude does not see the note and no prompt text is "
+            "sent. Same limits as web chat. Needs `memory_decision_offers`. Off: the hook prints nothing."
+        ),
+    ),
+    Switch(
         name="memory_question_offers",
         purpose="rollout",
         issue=3258,
@@ -2316,10 +2386,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5762,
         introduced="2026-10-27",
+        default_on_since="2026-11-26",
         config_keys=("features", "semantic_source_vault_token_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3414,10 +3485,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="telemetry_session_download",
         purpose="rollout",
         introduced="2026-10-08",
+        default_on_since="2026-11-26",
         config_keys=("features", "telemetry_session_download"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3435,10 +3507,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5398,
         introduced="2026-10-26",
+        default_on_since="2026-11-26",
         config_keys=("features", "open_counts"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3580,10 +3653,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=4795,
         introduced="2026-10-22",
+        default_on_since="2026-11-26",
         config_keys=("features", "activity_skills"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -4969,10 +5043,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5281,
         introduced="2026-10-22",
+        default_on_since="2026-11-26",
         config_keys=("features", "quiet_telemetry"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5035,10 +5110,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5705,
         introduced="2026-10-27",
+        default_on_since="2026-11-26",
         config_keys=("features", "telemetry_health"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5101,10 +5177,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5625,
         introduced="2026-10-26",
+        default_on_since="2026-11-26",
         config_keys=("features", "agnes_private_everywhere"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5165,10 +5242,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5778,
         introduced="2026-10-27",
+        default_on_since="2026-11-26",
         config_keys=("features", "admin_server_resources"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5418,7 +5496,8 @@ SWITCHES: tuple[Switch, ...] = (
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
             "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
             "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
-            "worker lane, which is on by default. Postgres only. Read on every request."
+            "worker lane; deployments that select worker lanes explicitly must include `ingest` before enabling this. "
+            "Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -5426,10 +5505,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5705,
         introduced="2026-11-05",
+        default_on_since="2026-11-26",
         config_keys=("features", "otlp_grouped_drain"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -6136,7 +6216,10 @@ SWITCHES: tuple[Switch, ...] = (
             "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
             "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
             "or one tab of an app, to the left menu, per person, at most 12 (`GET/POST /api/nav-pins` and `DELETE "
-            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). Off: all of them answer "
+            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app signals: an app "
+            "lists kinds of signal in `agnes-config/views.json` and publishes the ones that need a person (`PUT "
+            "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
+            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
             "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
             "every request."
         ),
@@ -6402,10 +6485,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7801,
         introduced="2026-11-19",
+        default_on_since="2026-11-26",
         config_keys=("features", "diagram_full_screen"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,

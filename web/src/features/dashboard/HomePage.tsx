@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { CtaTile } from '../../patterns/ConnectTile'
@@ -51,6 +51,7 @@ import { InboxMark } from '../notifications/InboxMark'
 import { ALL_ARTIFACTS_HREF } from '../artifacts-filters/rememberedPlace'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { AddTileDialog, Tiles } from './Tiles'
+import { lastHomeShape, useRememberHome } from './lastShape'
 import {
   isDefaultLayout,
   COLUMN_SECTIONS,
@@ -306,10 +307,12 @@ function PickUp({
   client,
   onAsk,
   column = false,
+  hold = false,
 }: {
   client: Client
   onAsk?: (text: string) => void
   column?: boolean
+  hold?: boolean
 }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
@@ -358,7 +361,7 @@ function PickUp({
         />
       </LandingCard>
     )
-  if (items.length === 0 && !artifacts.isPending)
+  if (items.length === 0 && !artifacts.isPending && !hold)
     return (
       <LandingCard
         title="Your artifacts"
@@ -384,7 +387,7 @@ function PickUp({
       <LandingArtifacts
         label="Artifacts you made, last edited first"
         items={items}
-        loading={artifacts.isPending}
+        loading={artifacts.isPending || hold}
       />
     </LandingSection>
   )
@@ -451,6 +454,19 @@ const ASK_TOUR =
   'Give me a quick tour of the data I can explore here, and suggest a good first question.'
 
 export type StartStep = 'ask' | 'calendar' | 'agent' | 'pin' | 'linear'
+
+const START_STEP_KEYS: readonly string[] = ['ask', 'calendar', 'agent', 'pin', 'linear']
+
+const isStartStep = (step: string): step is StartStep => START_STEP_KEYS.includes(step)
+
+const HELD: ReadonlySet<HomeSection> = new Set(['needs', 'today', 'tasks', 'new', 'pickup'])
+
+const held = (key: HomeSection, client: Client) =>
+  key === 'pickup' ? (
+    <PickUp client={client} hold />
+  ) : (
+    <LandingCard title={sectionLabel(key)} loading />
+  )
 
 const START_STEPS = 4
 
@@ -568,6 +584,7 @@ export function HomeBlocks({
   onTrack,
   onAsk,
   brand = 'Agnes',
+  viewer,
 }: {
   client: Client
   home: ReturnType<typeof useHomeSummary>
@@ -580,6 +597,7 @@ export function HomeBlocks({
   onTrack?: (text: string) => void
   onAsk?: (text: string) => void
   brand?: string
+  viewer?: string
 }) {
   const now = useNow()
   const { summary } = home
@@ -590,8 +608,9 @@ export function HomeBlocks({
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
   const [latch, setLatch] = useState<boolean | null>(null)
+  const [remembered] = useState(() => lastHomeShape(viewer))
+  const leadRef = useRef<HTMLDivElement>(null)
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
-  if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
   const runs =
     summary.schedules === undefined || summary.schedules === null
       ? summary.schedules
@@ -719,20 +738,49 @@ export function HomeBlocks({
     (steps.length > 0 || !!numbersEntry) &&
     latch === true &&
     kept.length <= 1
-  if (quiet)
+  const blocked = noData && !isAdmin
+  useRememberHome(
+    editing
+      ? undefined
+      : blocked
+        ? { kind: 'sections' }
+        : quiet
+          ? { kind: 'start', lead: lead.map((item) => item.key), steps }
+          : latch !== null
+            ? { kind: 'sections' }
+            : undefined,
+    leadRef,
+    viewer,
+  )
+  if (blocked) return <NoDataYet askHref={askHref} />
+  const guess = latch === null && !editing ? remembered : undefined
+  const guessed =
+    guess?.kind === 'start' && guess.steps.length > 0 && isDefaultLayout(layout) ? guess : undefined
+  if (quiet || guessed) {
+    const shownLead = guessed
+      ? guessed.lead.flatMap((key) => items.filter((item) => item.key === key))
+      : lead
     return (
       <StartHereArea
         lead={
-          lead.length > 0 ? (
-            <LandingArrange
-              label="Home sections"
-              items={lead.map((item) => ({ ...item, width: 'full' as const }))}
-              memory="home"
-            />
+          shownLead.length > 0 ? (
+            <div ref={leadRef}>
+              <LandingArrange
+                label="Home sections"
+                items={shownLead.map((item) => ({ ...item, width: 'full' as const }))}
+                memory="home"
+              />
+            </div>
           ) : undefined
         }
         client={client}
-        steps={steps}
+        steps={
+          guessed
+            ? guessed.steps
+                .filter(isStartStep)
+                .filter((step) => step !== 'calendar' || meetingGroup)
+            : steps
+        }
         meeting={meetingGroup}
         tasks={tasks}
         brand={brand}
@@ -740,6 +788,15 @@ export function HomeBlocks({
         onTrack={onTrack}
       />
     )
+  }
+  const shown =
+    latch !== null
+      ? items
+      : items.map((item) =>
+          fill[item.key] === 'empty' && HELD.has(item.key)
+            ? { ...item, loading: true, node: held(item.key, client) }
+            : item,
+        )
   if (items.length === 0 && !editing)
     return (
       <p className="landing-quiet">
@@ -750,7 +807,7 @@ export function HomeBlocks({
     <DayPanelProvider client={client}>
       <LandingArrange
         label="Home sections"
-        items={items}
+        items={shown}
         editing={editing}
         memory="home"
         hidden={hidden}

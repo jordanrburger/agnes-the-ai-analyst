@@ -214,8 +214,8 @@ function ItemsRoute() {
         />
       }
       search={{
-        label: 'Search corporate memory',
-        placeholder: 'Search corporate memory',
+        label: 'Search company memory',
+        placeholder: 'Search company memory',
         value: term,
         onChange: setTerm,
         server: true,
@@ -240,7 +240,7 @@ function ItemsRoute() {
         rowKey: (row) => row.id,
         onRowActivate: open,
         messages: {
-          loading: 'Loading corporate memory',
+          loading: 'Loading company memory',
           empty: view === 'active' ? emptyActive : 'No item has been retired.',
           nothingFound: view === 'active' && domainNames.length && !term ? emptyActive : undefined,
           failed:

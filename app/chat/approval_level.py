@@ -263,6 +263,19 @@ def effective_level(user_email: str | None, agent_id: str | None) -> str:
     return capped(level)
 
 
+def level_chosen(user_email: str | None, agent_id: str | None) -> bool:
+    try:
+        user_id = _user_id(user_email)
+        if user_id is None:
+            return False
+        from src.repositories import user_preferences_repo
+
+        return user_preferences_repo().chosen_approval_level(user_id, agent_id) is not None
+    except Exception:
+        logger.debug("approval level: chosen level lookup failed", exc_info=True)
+        return False
+
+
 def raises(before: str | None, after: str | None) -> bool:
     return _rank(after) > _rank(before)
 
@@ -327,6 +340,7 @@ __all__ = [
     "is_critical",
     "is_everyone_target",
     "is_human_turn",
+    "level_chosen",
     "raises",
     "opens_sharing",
     "owns_agent",

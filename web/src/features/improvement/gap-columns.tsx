@@ -49,7 +49,7 @@ export const ROUTED_GAP_COLUMNS: Column<SourceGap>[] = [
   {
     id: 'domain',
     header: 'Domain',
-    headTitle: 'The domain whose curators see the gap',
+    headTitle: 'The domain whose owners see the gap',
     cell: (row) =>
       row.domain ? (
         <>

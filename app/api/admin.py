@@ -6853,12 +6853,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "native_preview_enabled": {
             "kind": "bool",
-            "default": _flag_default("access_policies", "native_preview_enabled", False),
+            "default": _flag_default("access_policies", "native_preview_enabled", True),
             "hint": (
                 "Run the policy previews of a query_mode='remote' BigQuery table on BigQuery "
                 "itself (transpiled body, identity bound as query parameters, dry-run cost "
                 "check first) instead of pulling the table through the local BigQuery "
-                "extension. OFF by default. Takes effect on the next preview."
+                "extension. ON by default. Takes effect on the next preview."
             ),
         },
         "native_preview_max_personas": {
@@ -10732,7 +10732,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.75,
             "hint": (
                 "How much of a domain's wording an open question must cover before a suggested domain reaches the "
-                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+                "domain owners without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
             ),
         },
         "question_domain_margin": {
@@ -10755,8 +10755,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": False,
             "hint": (
-                "Route open questions and memory proposals to their domain's curators and Decision Owners, let "
-                "curators ask the Decision Owners to decide, and send each owner a digest of what waits on them."
+                "Route open questions and memory proposals to their domain owners and Decision Owners, let "
+                "domain owners ask the Decision Owners to decide, and send each owner a digest of what waits on them."
             ),
         },
         "owner_digest_days": {
@@ -10777,8 +10777,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-                "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on."
+                "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on."
             ),
+        },
+        "decision_offers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask a person in web chat to settle what the company knowledge has not settled, under a finished "
+                "answer on its topic. Someone with decision rights settles it; anyone else's answer goes to them."
+            ),
+        },
+        "decision_offers_claude_code": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Show the same decision cards in Claude Code in Agnes workspaces, as a note to the person.",
         },
         "question_offers": {
             "kind": "bool",
@@ -11962,11 +11975,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "admin_server_resources": {
             "kind": "bool",
-            "default": _flag_default("features", "admin_server_resources", False),
+            "default": _flag_default("features", "admin_server_resources", True),
             "hint": (
                 "Show server resources to admins: the data disk, the size of the synced extracts, memory and CPU "
                 "on the /admin dashboard and in `agnes admin resources`, and a Needs fixing row when the data "
-                "disk is at or below twice the disk guard floor. OFF by default: none of these exist."
+                "disk is at or below twice the disk guard floor. ON by default. OFF: none of these exist."
             ),
         },
         "inprocess_llm_runtime_enabled": {
@@ -12005,7 +12018,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "otlp_grouped_drain": {
             "kind": "bool",
-            "default": _flag_default("features", "otlp_grouped_drain", False),
+            "default": _flag_default("features", "otlp_grouped_drain", True),
             "hint": (
                 "Grouped telemetry inbox processing: each ingest worker slot stores up to 32 waiting batches in one "
                 "transaction with a fixed number of statements, with the same sessions, events and owners as one "
@@ -12015,7 +12028,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "quiet_telemetry": {
             "kind": "bool",
-            "default": _flag_default("features", "quiet_telemetry", False),
+            "default": _flag_default("features", "quiet_telemetry", True),
             "hint": (
                 "Quiet telemetry: people with a telemetry token who were active within "
                 "session_telemetry.quiet_after_hours but sent no session telemetry in it are listed on the "
@@ -12046,7 +12059,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "telemetry_health": {
             "kind": "bool",
-            "default": _flag_default("features", "telemetry_health", False),
+            "default": _flag_default("features", "telemetry_health", True),
             "hint": (
                 "Session telemetry health: the Telemetry health admin page, CLI command and MCP tool show whether "
                 "the OTLP receiver refused requests, how close its slots are to the limit, how far the reports are "
@@ -12056,7 +12069,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "activity_skills": {
             "kind": "bool",
-            "default": _flag_default("features", "activity_skills", False),
+            "default": _flag_default("features", "activity_skills", True),
             "hint": (
                 "Add a Skills section to the Activity center leaderboard: the most used skills with their "
                 "author (only skills at least 3 people used), and new and updated skills per week with the top "
@@ -12137,7 +12150,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "open_counts": {
             "kind": "bool",
-            "default": _flag_default("features", "open_counts", False),
+            "default": _flag_default("features", "open_counts", True),
             "hint": (
                 "Count opens of every artifact and hosted app and show the counts to everyone who can see "
                 "the item, and adds an Apps page to the Activity center with opens, different people and last "
@@ -12148,7 +12161,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "telemetry_session_download": {
             "kind": "bool",
-            "default": _flag_default("features", "telemetry_session_download", False),
+            "default": _flag_default("features", "telemetry_session_download", True),
             "hint": (
                 "Offer Download in the Activity center for a session received over telemetry, "
                 "which has no uploaded file. The session is rebuilt as JSONL from its stored "
@@ -12604,10 +12617,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agnes_private_everywhere": {
             "kind": "bool",
-            "default": _flag_default("features", "agnes_private_everywhere", False),
+            "default": _flag_default("features", "agnes_private_everywhere", True),
             "hint": (
                 "Install /agnes-private in the Claude Code user configuration so a session "
-                "can be marked private in any folder. OFF by default: the command stays in "
+                "can be marked private in any folder. ON by default. OFF: the command stays in "
                 "the workspace folder only. The CLI learns the value from the "
                 "X-Agnes-Accepts header on its next agnes update."
             ),
@@ -12699,10 +12712,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "semantic_source_vault_token_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
+            "default": _flag_default("features", "semantic_source_vault_token_enabled", True),
             "hint": (
                 "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
-                "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
+                "source's page or with `agnes admin semantic source set-secret`. ON by default. OFF: only a server "
                 "environment variable named in token_env gives a source a credential."
             ),
         },
@@ -12828,6 +12841,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Connected-service tools an admin marked read-only run without an approval card in chat and "
                 "unattended runs. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "agent_opens_ready": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_opens_ready", False),
+            "hint": (
+                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
+                "before acting. OFF by default. Takes effect on the next request."
             ),
         },
         "approval_levels": {

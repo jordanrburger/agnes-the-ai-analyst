@@ -231,7 +231,7 @@ describe('Knowledge memory list', () => {
     mount('/knowledge/memory')
     expect(await screen.findByText('Nothing in Memory reaches you yet')).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Brain' })
-    expect(within(nav).getByRole('link', { name: 'Definitions' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Semantic layer' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Open Improvement' })).not.toBeInTheDocument()
   })
@@ -272,7 +272,7 @@ describe('Knowledge memory list', () => {
     mount('/knowledge/memory')
     await screen.findByText(FISCAL)
     await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    await screen.findByRole('button', { name: /^Subject/ })
+    await screen.findByRole('button', { name: /^Domain/ })
     expect(screen.queryByRole('button', { name: /^Needs my action/ })).not.toBeInTheDocument()
   })
 
@@ -298,7 +298,7 @@ describe('Knowledge memory panel', () => {
   it('shows a member the statement, source, status and the decision that settles it', async () => {
     mount('/knowledge/memory?sel=m1')
     const panel = await screen.findByRole('dialog', { name: FISCAL })
-    expect(within(panel).getByText('Learned · Finance')).toBeInTheDocument()
+    expect(within(panel).getByText('Company memory · Finance')).toBeInTheDocument()
     expect(within(panel).getByText('Everyone. Agents use it in every answer.')).toBeInTheDocument()
     expect(within(panel).getAllByText('Checked')).toHaveLength(2)
     expect(within(panel).getByText('Something wrong or missing?')).toBeInTheDocument()

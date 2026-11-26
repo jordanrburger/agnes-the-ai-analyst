@@ -35,7 +35,7 @@ choose the right group.
 ## An answer looks wrong
 
 1. **Check the definition.** Many "wrong" numbers come from a different idea
-   of what the metric means. Open [Definitions](/semantic-layer) to see your
+   of what the metric means. Open [Semantic layer](/semantic-layer) to see your
    organization's official metrics and glossary terms. Then ask {{ brand }}
    which definition it used, for example "Which metric definition and which
    tables did you use for that?"

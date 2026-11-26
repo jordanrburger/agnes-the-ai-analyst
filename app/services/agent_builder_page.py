@@ -113,6 +113,10 @@ def daily_spend_limit(app: Any, email: str) -> dict[str, Any] | None:
             spent = chat_manager.daily_spend_usd(repo, email)
         except Exception:
             logger.warning("agents page: daily spend read failed for %s", email, exc_info=True)
+    if email:
+        from app.chat.config import daily_topup_usd
+
+        cap += daily_topup_usd(email)
     if spent is None:
         return {"daily_cap_usd": cap, "spent_today_usd": None, "limit_reached": None, "as_of": None}
     return {

@@ -107,6 +107,7 @@ UNATTENDED = "unattended"
 PAUSES = "pauses"
 WAIT_REASONS = {
     level.ASK_LEVEL: "You chose to approve every change this agent makes, so it waits for you.",
+    level.ASK_DEFAULT: "Your approval level for this agent is Always ask (the default), so it waits for you.",
     level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
     level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
     "without asking.",
@@ -1110,7 +1111,8 @@ def wait_reason(
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
     critical = is_critical(values, current)
-    return level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
+    waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
+    return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:

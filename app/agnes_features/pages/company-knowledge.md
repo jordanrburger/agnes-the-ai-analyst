@@ -38,7 +38,7 @@ Data tells you what happened; knowledge tells you how to read it: "partner reven
 
 ### Remember my preferences
 
-**The chat remembers what you tell it** · Available [chat_user_memory] — The chat can remember a standing preference ("answer in Czech", "amounts in thousands") or what you work on. It saves the note and shows it under the answer, where you can undo or edit it; choose **Ask before saving** to decide on each note. All your notes are on **Settings › Memory**, where you edit, remove or restore them. You can switch memory off for yourself, or start one conversation with **Chat without memory**.
+**The chat remembers what you tell it** · Available [chat_user_memory] — The chat can remember a standing preference ("answer in Czech", "amounts in thousands") or what you work on. It saves the note and shows it under the answer, where you can undo or edit it; choose **Ask before saving** to decide on each note. All your notes are on **Settings › My memory**, where you edit, remove or restore them. You can switch memory off for yourself, or start one conversation with **Chat without memory**.
 
 **Each agent keeps its own notebook** · Available — An agent you build can keep notes between runs. You decide whether it may write them at all, only propose them, or write directly. See [Agents that work for you](/features/agents).
 
@@ -65,7 +65,7 @@ crop: full content area
 caption: Everything the chat remembers about you, in one place.
 ```
 
-**Walkthrough.** You write "show amounts in thousands from now on". Under the answer a line offers **Remember for next time**; you press **Save**. From your next conversation answers use thousands, and the note sits under **Active** on **Settings › Memory**.
+**Walkthrough.** You write "show amounts in thousands from now on". Under the answer a line offers **Remember for next time**; you press **Save**. From your next conversation answers use thousands, and the note sits under **Active** on **Settings › My memory**.
 
 ## Who controls it {#controls}
 

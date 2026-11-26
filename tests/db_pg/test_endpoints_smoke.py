@@ -246,6 +246,8 @@ class TestDataPackageQualityReportSmoke:
         assert c.put(url, json={**doc, "findings": ["plain text"]}, headers=h).status_code == 422
         nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
         assert nan.status_code == 422 and "score" in nan.text
+        share = c.put(url, json={**doc, "components": [{"label": "Docs", "share": 140}]}, headers=h)
+        assert share.status_code == 422 and "share" in share.text
         assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
         from app import switches
         from app.api.stack_views import package_detail_payload
@@ -260,6 +262,14 @@ class TestDataPackageQualityReportSmoke:
         assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}
         assert detail.json()["quality_reports_shown"] is True
         assert package_detail_payload(pkg_id)["quality"]["notice"]["label"] == "Held"
+        readers = c.post("/api/admin/groups", json={"name": "quality-readers"}, headers=h).json()["id"]
+        assert c.post(f"/api/admin/groups/{readers}/members", json={"email": "analyst@test.com"}, headers=h).is_success
+        grant = {"group_id": readers, "resource_type": "data_package", "resource_id": pkg_id}
+        assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 201
+        schema = c.get(f"/api/v2/schema/{table_id}", headers=_analyst_headers(seeded_app_both))
+        assert schema.status_code == 200, schema.text
+        marks = schema.json()["quality"]
+        assert marks[0]["package"]["id"] == pkg_id and marks[0]["table"]["score"]["value"] == 94
         assert c.delete(url, headers=h).status_code == 204
         assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
 
@@ -1771,6 +1781,37 @@ class TestMemoryQuestionOffersSmoke:
         assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)
 
 
+class TestDecisionOffersSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/decision-offers", headers=h).status_code == 404
+        from src.company_decisions import offers
+
+        real = switches.switch_value
+        on = {"corporate_memory_v2", "company_decisions", "memory_decision_offers"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        monkeypatch.setattr(offers, "on", lambda: True)
+        responses = [
+            c.get("/api/decision-offers/do_x", headers=h),
+            c.post("/api/decision-offers/do_x/answer", json={"reading": "A"}, headers=h),
+            c.post("/api/decision-offers/do_x/not-sure", headers=h),
+            c.post("/api/decision-offers/do_x/not-me", headers=h),
+            c.get("/api/decision-offers/do_x/people", headers=h),
+            c.post("/api/decision-offers/do_x/ask", json={"user_id": "nobody"}, headers=h),
+            c.post("/api/decision-offers/items/oi_0000000000000000", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 7, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [404] * 7, [r.text for r in responses]
+        assert c.get("/api/decision-offers", headers=h).json()["items"] == []
+        assert c.post("/api/decision-offers/stop", json={"enabled": False}, headers=h).status_code == 200
+        assert c.get("/api/decision-offers?surface=claude_code", headers=h).status_code == 404
+        assert c.get("/api/chat/nope/decision-offer", headers=h).status_code in (403, 404)
+
+
 class TestMemoryQuestionAsksSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
         from src.corporate_memory import question_routing
@@ -2909,6 +2950,64 @@ class TestAdminRevokeSessionsSmoke:
         assert r.status_code == 200, r.text
         rows, _ = audit_repo().query(action_in=["user.revoke_sessions"])
         assert any(row.get("resource", "").endswith("analyst1") for row in rows), rows
+
+
+class TestAdminDailyBudgetSmoke:
+    def test_topup_raises_todays_cap_and_clears(self, seeded_app_both):
+        from app.chat.config import daily_topup_usd
+        from src.repositories import users_repo
+
+        client = seeded_app_both["client"]
+        path = "/api/admin/users/analyst1/daily-budget"
+        if seeded_app_both["backend"] != "pg":
+            assert client.get(path, headers=_admin_headers(seeded_app_both)).status_code == 501
+            return
+
+        import asyncio
+        import dataclasses
+
+        import pytest
+
+        from app.chat.config import ChatConfig
+        from app.chat.manager import ChatManager, daily_spend_usd, enforce_sender_limits
+        from app.chat.persistence import ChatRepository
+
+        email = users_repo().get_by_id("analyst1")["email"]
+        base = client.get(path, headers=_admin_headers(seeded_app_both))
+        assert base.status_code == 200, base.text
+        cap = base.json()["daily_cap_usd"]
+        assert cap > 0 and base.json()["topup"] is None
+
+        chat_repo = ChatRepository(None)
+        ChatManager._record_daily_spend(email, cap + 5 - daily_spend_usd(chat_repo, email))
+        config = dataclasses.replace(ChatConfig(), daily_anthropic_spend_usd=cap, max_session_tokens=0)
+        with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
+            asyncio.run(enforce_sender_limits(chat_repo, config, email, "chat-x"))
+
+        raised = client.put(
+            path, json={"amount_usd": 30, "reason": "month-end close"}, headers=_admin_headers(seeded_app_both)
+        )
+        assert raised.status_code == 200, raised.text
+        assert raised.json()["effective_cap_usd"] == cap + 30
+        assert raised.json()["topup"]["reason"] == "month-end close"
+        assert daily_topup_usd(email) == 30
+        asyncio.run(enforce_sender_limits(chat_repo, config, email, "chat-x"))
+
+        stale = client.delete(path, params={"day": "2000-01-01"}, headers=_admin_headers(seeded_app_both))
+        assert stale.status_code == 409 and stale.json()["detail"]["code"] == "day_changed", stale.text
+
+        cleared = client.delete(path, headers=_admin_headers(seeded_app_both))
+        assert cleared.status_code == 204, cleared.text
+        assert client.get(path, headers=_admin_headers(seeded_app_both)).json()["topup"] is None
+        assert daily_topup_usd(email) == 0
+
+    def test_topup_denied_for_non_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].put(
+            "/api/admin/users/analyst1/daily-budget",
+            json={"amount_usd": 5},
+            headers=_analyst_headers(seeded_app_both),
+        )
+        assert r.status_code == 403, r.text
 
 
 # ---------------------------------------------------------------------------
@@ -4870,11 +4969,14 @@ class TestAdminDashboardSmoke:
 
         client = seeded_app_both["client"]
         headers = _admin_headers(seeded_app_both)
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: False if name == "admin_server_resources" else real(name)
+        )
         assert client.get("/api/admin/dashboard/resources", headers=headers).status_code == 404
         assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is False
 
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "admin_server_resources" or real(name))
+        monkeypatch.setattr(switches, "switch_value", real)
         invalidate_cache()
         r = client.get("/api/admin/dashboard/resources", headers=headers)
         assert r.status_code == 200, r.text
@@ -6697,6 +6799,10 @@ class TestSemanticLayerSmoke:
         )
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
+        assert (
+            c.post("/api/admin/semantic-sources/preview", json={"source_id": source_id}, headers=h).status_code
+            == 200
+        )
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
     def test_source_secret_set_and_clear(self, seeded_app_both, monkeypatch):
@@ -7096,9 +7202,10 @@ class TestTelemetryIngestAdminSmoke:
 
         s = seeded_app_both
         c = s["client"]
-        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
+        monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "telemetry_health" else real(name))
+        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
+        monkeypatch.setattr(switches, "switch_value", real)
         admin = c.get("/api/admin/telemetry/health?window=1h", headers=_admin_headers(s))
         if s["backend"] == "duckdb":
             assert admin.status_code == 501 and admin.json()["error"] == "requires_postgres_backend", admin.text
@@ -7191,7 +7298,14 @@ class TestNotificationInboxSmoke:
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         counts = count.json()
         assert isinstance(counts.pop("needs_you_new_as_of"), int)
-        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0, "agents_need_you": 0}
+        assert counts == {
+            "count": 0,
+            "needs_you": 0,
+            "needs_you_new": 0,
+            "needs_you_badge": 0,
+            "updates_unread": 0,
+            "agents_need_you": 0,
+        }
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert one.status_code == 404

@@ -1830,6 +1830,10 @@ or not the report shows its document menu:
   the numbers from its last refresh, with their date, until they expire,
   which is at most two refresh periods after that refresh.
 
+The **Connect** link shows once per tool, however many numbers on the report
+need it. When several numbers hit the daily limit, the artifact viewer dates
+that notice from the oldest of them.
+
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their
 date; the document menu says they are from an earlier refresh.
@@ -2045,8 +2049,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default — or on every artifact you can see, where your
-administrator has turned on open counts), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, unless your
+administrator has turned off open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.

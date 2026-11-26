@@ -2734,6 +2734,93 @@ class TestFilePreview:
         assert body["next_offset"] == _PREVIEW_MAX_CHARS
         assert body["total_chars"] == _PREVIEW_MAX_CHARS + 5000
 
+    def test_find_moves_the_page_to_the_passage_and_marks_it(self, seeded_app):
+        from app.api.collections import _PREVIEW_MAX_CHARS
+
+        cid = self._collection(seeded_app, "Preview Find")
+        body_text = ("filler line\n" * 3000) + "The renewal fee is\n  40 000 EUR per year.\n" + ("tail\n" * 50)
+        fid = self._upload(seeded_app, cid, "sow.md", body_text.encode(), "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "the RENEWAL fee is 40 000 eur"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["offset"] > 0
+        assert len(body["text"]) <= _PREVIEW_MAX_CHARS
+        match = body["match"]
+        assert body["text"][match["start"] : match["end"]].startswith("The renewal fee is")
+        assert body["text"][match["start"] : match["end"]].endswith("40 000 EUR")
+        assert match["start"] > 0
+
+    def test_find_counts_the_match_in_utf16_and_respects_a_small_limit(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Emoji")
+        body_text = "Intro 😀😀 line\n" + ("pad\n" * 200) + "The renewal fee is 40 000 EUR.\n"
+        fid = self._upload(seeded_app, cid, "emoji.md", body_text.encode(), "text/markdown")
+
+        def preview(**params):
+            return (
+                seeded_app["client"]
+                .get(
+                    f"/api/collections/{cid}/files/{fid}/preview",
+                    params={"find": "renewal fee is 40 000 EUR", **params},
+                    headers=_auth(seeded_app["admin_token"]),
+                )
+                .json()
+            )
+
+        whole = preview(limit=50_000)
+        units = whole["text"].encode("utf-16-le")
+        match = whole["match"]
+        assert units[match["start"] * 2 : match["end"] * 2].decode("utf-16-le") == "renewal fee is 40 000 EUR"
+
+        small = preview(limit=40)
+        assert small["match"]["start"] <= small["match"]["end"] <= len(small["text"])
+
+    def test_find_highlights_a_passage_whose_spacing_crosses_a_search_window(self, seeded_app):
+        from app.api.collections import _LOCATE_WINDOW_CHARS
+
+        cid = self._collection(seeded_app, "Preview Find Window Edge")
+        lead = "x" * (_LOCATE_WINDOW_CHARS - 20)
+        body_text = lead + "Renewal fee" + " " * 1660 + "applies.\nRenewal fee applies again.\n" + "tail\n" * 50
+        fid = self._upload(seeded_app, cid, "report.txt", body_text.encode(), "text/plain")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "renewal fee applies"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        match = body["match"]
+        marked = body["text"][match["start"] : match["end"]]
+        assert marked.startswith("Renewal fee")
+        assert marked.endswith("applies")
+        assert body["offset"] + match["start"] == len(lead)
+
+    def test_find_that_is_not_there_changes_nothing(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Miss")
+        fid = self._upload(seeded_app, cid, "notes.md", b"short body", "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "nowhere in this file"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["text"] == "short body"
+        assert body["offset"] == 0
+        assert "match" not in body
+
     def test_preview_without_params_is_the_modal_contract(self, seeded_app):
         """The modal sends no query string and must see exactly what it
         always saw — plus the paging fields, which it ignores."""

@@ -141,6 +141,34 @@ beforeEach(() => {
         total: 1,
         hidden: 0,
       })
+    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid')
+      return json({
+        results: [
+          { file_id: 'cf9', filename: 'orchid.pdf', matched_on: 'filename' },
+          {
+            file_id: 'cf8',
+            filename: 'greenhouse.md',
+            path: 'Garden/greenhouse.md',
+            text: 'The orchid shelf needs shade.',
+            matched_on: 'body',
+          },
+        ],
+        searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
+      })
+    if (url.pathname === '/api/collections/search')
+      return json({
+        results: [
+          {
+            file_id: 'cf1',
+            filename: 'Finance_policy_v2.docx',
+            path: 'Policies/Finance/Finance_policy_v2.docx',
+            source_url: 'https://example.com/finance-policy',
+            text: 'The finance policy covers travel and expenses.',
+            matched_on: 'body',
+          },
+        ],
+        searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
+      })
     if (url.pathname === '/api/marketplace/curated/team/weekly-digest')
       return json({
         skills: [
@@ -362,6 +390,26 @@ describe('Library page', () => {
         current: 'page',
       }),
     ).toHaveTextContent(/^All/)
+  })
+
+  it('finds words inside files across the Library, with the folder and a source link', async () => {
+    mount('/library?q=finance')
+    expect(await screen.findByText('Policies › Finance', {}, { timeout: 5000 })).toBeInTheDocument()
+    const found = screen.getByRole('region', { name: 'Found inside files' })
+    expect(within(found).getByText(/Searched Policies, Sales/)).toBeInTheDocument()
+    expect(within(found).getByRole('link', { name: /Finance_policy_v2/ })).toHaveAttribute(
+      'href',
+      'https://example.com/finance-policy',
+    )
+  })
+
+  it('keeps files that matched only by name out of the inside-files results', async () => {
+    mount('/library?q=orchid')
+    const found = () => screen.getByRole('region', { name: 'Found inside files' })
+    await waitFor(() => expect(within(found()).getByText(/greenhouse\.md/)).toBeInTheDocument(), {
+      timeout: 5000,
+    })
+    expect(within(found()).queryByText(/orchid\.pdf/)).not.toBeInTheDocument()
   })
 
   it('arrives on a section and highlights a new row', async () => {

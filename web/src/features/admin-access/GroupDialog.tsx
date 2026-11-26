@@ -14,6 +14,8 @@ import { OWNED_TERM } from './groups'
 import { unitProblem } from './unitGroups'
 import { UnitSource } from './UnitSource'
 
+const GROUP_NAME_MAX_LENGTH = 120
+
 export interface GroupDialogProps {
   open: boolean
   mode: 'create' | 'rename'
@@ -69,6 +71,11 @@ export function GroupDialog({
 
   const save = async () => {
     if (busy || name.trim() === '' || (unitMode && !unit)) return
+    const wanted = name.trim()
+    if (wanted !== initial.name && Array.from(wanted).length > GROUP_NAME_MAX_LENGTH) {
+      setNameError(`A group name is at most ${GROUP_NAME_MAX_LENGTH} characters.`)
+      return
+    }
     setBusy(true)
     setError(undefined)
     setUnitError(undefined)

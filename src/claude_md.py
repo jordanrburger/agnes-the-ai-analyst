@@ -297,6 +297,12 @@ def _quick_choices_enabled() -> bool:
     return bool(switch_value("quick_choices"))
 
 
+def _agent_opens_ready() -> bool:
+    from src.agent_chat_setup.switch import opens_ready
+
+    return opens_ready()
+
+
 def _agent_chat_setup_enabled() -> bool:
     from src.agent_chat_setup.switch import available
 
@@ -558,7 +564,11 @@ def build_claude_md_context(
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
-        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled(), "card_rails": _settings_card_rails()},
+        "agent_chat_setup": {
+            "enabled": _agent_chat_setup_enabled(),
+            "opens_ready": _agent_opens_ready(),
+            "card_rails": _settings_card_rails(),
+        },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),

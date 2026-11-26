@@ -1494,6 +1494,20 @@ def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
+def _decision_offer_readable(offer_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, decision_offers_repo
+
+    try:
+        row = decision_offers_repo().get(offer_id)
+    except RequiresPostgresBackend:
+        return False
+    return row is not None and row["user_id"] == str(user.get("id"))
+
+
+def _decision_item_shaped(item_id: str, _user: dict[str, Any]) -> bool:
+    return re.fullmatch(r"oi_[0-9a-f]{16}", item_id) is not None
+
+
 def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
     from app.api.agent_schedule_proposals import owned_proposal
     from src.repositories import RequiresPostgresBackend
@@ -1654,6 +1668,8 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_company_decision_readable,
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
+    "decision_offer": EntityLookup(exists=_decision_offer_readable, not_found="offer_not_found"),
+    "decision_item": EntityLookup(exists=_decision_item_shaped, not_found="item_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
@@ -1868,7 +1884,7 @@ def page_skeleton(path: str, user_id: str | None = None) -> Markup:
         skeletons = json.loads(PAGE_SKELETON_PATH.read_text(encoding="utf-8"))
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
         if kind == "home" and not _home_focus_enabled(user_id):
-            kind = "page"
+            kind = "home-classic"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")
@@ -2294,6 +2310,7 @@ def build_bootstrap(
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
         "agent_chat_setup": agent_chat_setup_available(),
+        "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),

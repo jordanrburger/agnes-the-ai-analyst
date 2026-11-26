@@ -3011,6 +3011,9 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_source.sync": AuditEvent(
         "semantic_source.sync", "mutation", "A semantic-layer source was manually synced."
     ),
+    "semantic_source.preview": AuditEvent(
+        "semantic_source.preview", "read", "The models a semantic-layer source would import were previewed."
+    ),
     "semantic_model.validate_query": AuditEvent(
         "semantic_model.validate_query",
         "read",
@@ -3519,6 +3522,61 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person said an open knowledge question offered to them in chat is not for them.",
     ),
+    "decision.offer_requested": AuditEvent(
+        "decision.offer_requested",
+        "mutation",
+        "A person's web chat asked, after a finished turn, whether to offer them a decision card on something the company knowledge has not settled; params say whether one was offered.",
+    ),
+    "decision.offer_opened": AuditEvent(
+        "decision.offer_opened",
+        "mutation",
+        "A person opened a decision card for one open item from a link, Claude Code or their list of open items.",
+    ),
+    "decision.offer_answered": AuditEvent(
+        "decision.offer_answered",
+        "mutation",
+        "A person answered a decision card with one of its readings; params name the reading and the outcome (settled or disagreed).",
+    ),
+    "decision.offer_not_sure": AuditEvent(
+        "decision.offer_not_sure",
+        "mutation",
+        "A person said they do not know the answer to a decision card.",
+    ),
+    "decision.offer_not_me": AuditEvent(
+        "decision.offer_not_me",
+        "mutation",
+        "A person said a decision card is not for them.",
+    ),
+    "decision.offer_forwarded": AuditEvent(
+        "decision.offer_forwarded",
+        "mutation",
+        "A person forwarded a decision card to a colleague they picked; the colleague sees it under their next Agnes chat answer and in the chat app they linked, and the inbox keeps a record.",
+    ),
+    "decision.offers_preference": AuditEvent(
+        "decision.offers_preference",
+        "mutation",
+        "A person turned decision cards on or off for themselves.",
+    ),
+    "decision.offer_shown_claude_code": AuditEvent(
+        "decision.offer_shown_claude_code",
+        "mutation",
+        "The Claude Code hook showed a person a decision card in a session.",
+    ),
+    "decision.open_items_read": AuditEvent(
+        "decision.open_items_read",
+        "read",
+        "A person listed the open items they may settle.",
+    ),
+    "decision.offer_read": AuditEvent(
+        "decision.offer_read",
+        "read",
+        "A person read one of their decision cards, with the company statements and colleague notes it compares.",
+    ),
+    "decision.offer_people_read": AuditEvent(
+        "decision.offer_people_read",
+        "read",
+        "A person read the colleagues who may know the answer to one of their decision cards, with each one's name, title and reason.",
+    ),
     "user.question_offers.update": AuditEvent(
         "user.question_offers.update",
         "mutation",
@@ -3897,6 +3955,18 @@ CATALOG: dict[str, AuditEvent] = {
         "Params carry the action name, the status the app answered with, the agent id when an agent "
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
+    ),
+    "data_app.signals_published": AuditEvent(
+        "data_app.signals_published",
+        "mutation",
+        "A hosted data app, or its owner, published the signals that need a person. Params carry the credential "
+        "it came through and the counts of open, added, changed and resolved signals, never their text.",
+    ),
+    "data_app.signals_follow_changed": AuditEvent(
+        "data_app.signals_follow_changed",
+        "mutation",
+        "A person chose which kinds of a hosted data app's signals reach their Inbox and Home. Params carry the "
+        "chosen kinds.",
     ),
     "data_app.agent_ui_command": AuditEvent(
         "data_app.agent_ui_command",
@@ -6331,6 +6401,21 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
         "reason class, never the arguments.",
+    ),
+    "admin.user_daily_budget_read": AuditEvent(
+        "admin.user_daily_budget_read",
+        "read",
+        "An admin read one person's daily AI budget, today's top-up and what they spent today.",
+    ),
+    "user.daily_budget_topup.set": AuditEvent(
+        "user.daily_budget_topup.set",
+        "mutation",
+        "An admin gave one person extra AI budget for the rest of the current UTC day.",
+    ),
+    "user.daily_budget_topup.remove": AuditEvent(
+        "user.daily_budget_topup.remove",
+        "mutation",
+        "An admin removed the extra AI budget given to one person for the current UTC day.",
     ),
 }
 

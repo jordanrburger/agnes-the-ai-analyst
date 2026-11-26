@@ -177,6 +177,10 @@ describe('SemanticSourcesPage', () => {
       adapter: 'native',
       config: { repo_url: 'https://example.com/repo.git', glob: 'semantic/**/*.yaml' },
       enabled: true,
+      include_models: null,
+      exclude_models: [],
+      exclude_objects: {},
+      sync_interval_hours: 6,
     })
   })
 

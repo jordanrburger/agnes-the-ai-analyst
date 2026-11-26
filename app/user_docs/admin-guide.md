@@ -14,7 +14,7 @@ access](/documentation/admin-access).
 ## Start at the admin overview
 
 Open the [admin overview](/admin). It shows what needs your attention now,
-such as failing syncs, items waiting for review, and the corporate memory
+such as failing syncs, items waiting for review, and the company memory
 queues: proposals to review, conflicts, open questions and source gaps. Each
 count opens the queue it counts, and **Checks that couldn't run** opens Review
 filtered to the proposals whose checks errored. It also has a setup
@@ -88,8 +88,8 @@ managed and synced, and appear in analysts' catalogs. That keeps sync time,
 storage and the catalog under control.
 
 Synced copies are stored as files on the instance's data disk. There is no
-per-table or per-source quota: the limit is the free space on that disk. When
-the `admin_server_resources` switch is on, the [admin dashboard](/admin) shows
+per-table or per-source quota: the limit is the free space on that disk. Unless
+the `admin_server_resources` switch is turned off, the [admin dashboard](/admin) shows
 a **Server resources** card with the data disk (used and free), the size of the
 synced copies per source, memory and CPU. The disk is graded the way the
 disk guard grades it, against its free-space floor:
@@ -246,7 +246,8 @@ packages** is on in [Instance settings](/admin/server-config) (off by
 default): you can send reports first, check what was stored with
 `GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
 setting on when you are ready. The document's fields are listed in the
-[API reference](/documentation/api). Reports are stored in Postgres, so on an
+[API reference](/documentation/api); a component's `share` is a percentage
+from 0 to 100 (`60` means 60%), and a value outside that range is refused. Reports are stored in Postgres, so on an
 instance on the DuckDB app-state backend sending or removing a report answers
 501 and package details carry no report.
 
@@ -344,12 +345,29 @@ compute anything, so this step pays off quickly.
   **Remove token** deletes it. This needs the setting "Store semantic source
   git tokens in the vault" to be on. Changing the repository's host or
   deleting the source removes the token.
+- **Choosing what a source syncs.** When you add a source, **Preview models**
+  lists the models it would import without importing anything; **Edit** on a
+  source's row shows the same list for a source you already have. Untick a
+  model to stop syncing it, or open **Choose what to keep** to leave out
+  tables, columns, metrics, relationships or glossary terms of a model you
+  keep. Leaving out a table also leaves out the relationships that join it and
+  the metrics that read it, and the list shows them. Turn off **Also sync
+  models added upstream later** to sync only the models you ticked. What you
+  leave out is removed on the next sync and stays out, and the sync result
+  names the models it left out. The same form sets how often the scheduled
+  sync runs: every hour, every 6 hours (the default), every 12 hours, every
+  day, every week, or only when you click **Sync now** (then signing in with
+  Keboola does not sync it either). Leaving out every table of a model leaves
+  out the model. From the command line:
+  `agnes admin semantic source preview <id>` and `agnes admin semantic source
+  update <id> --exclude <model> --exclude-object <model>:dataset:<table>
+  --interval 24`.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables
   the auto-draft sweep cannot read are covered in [Admin guide: tables the
   auto-draft sweep cannot read](/documentation/admin-semantic-drafter).
-- **What analysts see.** [Definitions](/semantic-layer) is the page
+- **What analysts see.** [Semantic layer](/semantic-layer) is the page
   everyone uses to read metrics, glossary terms and models.
 
 ### Importing metric definitions from YAML (technical)
@@ -954,8 +972,8 @@ size.
 Claude Haiku 5.5 (`claude-haiku-5-5`) is the built-in model for corporate
 memory, chat auto-titles, image transcription, scan OCR, anonymization, fact
 extraction, the store's security review and the AI key check, so enable Haiku
-5.5 in the project's Vertex Model Garden. Corporate memory uses it unless
-**Corporate memory → Memory model** names another model, and until it is
+5.5 in the project's Vertex Model Garden. Company memory uses it unless
+**Company memory → Memory model** names another model, and until it is
 enabled memory runs on the session analysis model and the server log says so.
 
 On Vertex AI the chat command line does its background work, such as reading a
@@ -1014,6 +1032,27 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+### Daily AI budget per person
+
+**Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
+caps what one person may spend on AI in a UTC day, in US dollars. Their chat
+messages and the agent runs they start count toward the same budget; once it is
+spent, their next message is refused until midnight UTC. It is one amount for
+everyone, and a change applies after a restart.
+
+When one person needs more for a day, open their page from [People](/admin/users)
+and choose **Add extra budget** in **AI budget today**. The amount you give is
+added to the daily budget for the rest of the current UTC day, applies to their
+next message without a restart and ends at midnight UTC on its own. Giving an
+amount again the same day replaces the earlier one, and **Remove extra budget**
+(in the same dialog) takes it back. The section shows what they have spent today, the extra amount,
+who gave it and why. With super admin mode on, only a super admin changes the
+budget of a protected account. Every change is in the [Audit log](/admin/activity).
+
+From the command line (technical): `agnes admin user daily-budget show <email>`,
+`agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
+`agnes admin user daily-budget clear <email>`.
 
 ### AI providers in one list
 
@@ -1485,7 +1524,7 @@ or unassigned.
 
 Normally a received batch is processed while the client waits, and when that
 is slow the client gives up and the batch is lost. With the `otlp_store_first`
-switch on in [Instance settings](/admin/server-config), {{ brand }} instead
+switch on (the default; [Instance settings](/admin/server-config)), {{ brand }} instead
 stores each batch first, answers the client at once and processes the batch
 within seconds in the background. The place where a batch waits is the
 telemetry inbox.
@@ -1511,7 +1550,7 @@ telemetry inbox.
 - Turning the switch off sends requests back to processing while the client
   waits; batches still in the inbox are processed anyway, so nothing is
   left behind.
-- With the `otlp_grouped_drain` switch also on, the background worker
+- With the `otlp_grouped_drain` switch also on (the default), the background worker
   processes up to 32 waiting batches at a time instead of one, so it keeps up
   with many more clients. The sessions it stores are the same; a group that
   fails is tried again or processed one batch at a time.
@@ -1521,7 +1560,7 @@ telemetry inbox.
 A person can run `agnes telemetry enable`, see it succeed, and still send
 nothing, for example when the helper that adds their token to Claude Code's
 requests cannot start on their machine. With the `quiet_telemetry` switch on
-in [Instance settings](/admin/server-config), the
+(the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
 Claude Code or Codex session uploaded within it and from whom no telemetry
@@ -1537,7 +1576,7 @@ same. Use the list to ask, not to conclude.
 
 ### Is session telemetry arriving?
 
-With the `telemetry_health` switch on, the menu of the
+With the `telemetry_health` switch on (the default), the menu of the
 [Telemetry](/admin/telemetry) page opens **Telemetry health**: whether the
 receiver refused requests, how close it is to its limit, how far the usage
 reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30
@@ -1702,7 +1741,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
   came from (a chat links to its session transcript for people with Transcript access, which is audited), who decided it, and the checks with what each expects; its
-  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  [Company memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
@@ -1724,10 +1763,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
   merged until you choose to. When your organization has turned on **Route open
-  questions and source gaps to curators**, a question with no domain shows a
+  questions and source gaps to domain owners**, a question with no domain shows a
   **Suggested** domain, taken from the source gaps found in the same
   conversations or from the domain whose description and knowledge match its
-  wording. Only admins see a suggestion: the domain's curators see the question
+  wording. Only admins see a suggestion: the domain owners see the question
   once you confirm it, by picking it in the panel or by selecting rows and
   choosing **Confirm suggested domains**. Questions then sort by how many people asked, then how
   many conversations, then how long they have waited; a row marked **similar**
@@ -1735,7 +1774,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   takes the whole cluster; the panel lists the source gaps that would answer
   the question; and entries that only state that something is missing ("no
   definition exists for …") move to a **Not questions** view, out of the open
-  count and the curators' list. On the Source gaps tab, the **Status** filter
+  count and the domain owners' list. On the Source gaps tab, the **Status** filter
   shows Open, Resolved or Dismissed gaps, most people first. A gap that needs a
   fix at the source has **Resolve**, a knowledge gap keeps **Promote**, and
   every open gap can be dismissed, given a domain (**Set domain…**, or
@@ -1751,7 +1790,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   `merge <id> <id>…`, `resolve <id>` and `dismiss <id>`. With super admin mode on, all of this needs
   Transcript access: an admin without it sees the Open questions tab only when
   they curate a memory domain, and then reads that domain's questions without
-  their conversations and without these actions, as a curator does. An open
+  their conversations and without these actions, as a domain owner does. An open
   knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`
@@ -1879,12 +1918,12 @@ is off nothing is measured. It needs a Postgres-backed instance.
   It also shows how many changed sessions were skipped as unchanged in the
   last 7 days: a session that got new events but would send the model the
   same text as before is recorded without a new AI call, so it costs nothing.
-  Corporate Memory takes a chat conversation's Memory Signals once, and again
+  Company Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
-  that has not changed, its new Memory Signals stay out of Corporate Memory.
+  that has not changed, its new Memory Signals stay out of Company Memory.
   An admin with Transcript access can send them with
   `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`. It runs
-  the same capture Corporate Memory runs on its own and answers `stored`, or
+  the same capture Company Memory runs on its own and answers `stored`, or
   `unchanged` when nothing was written: the capture failed or ran out of time,
   or a newer capture of the conversation came first. Trying again is safe; a
   conversation that has continued since is refused. Memory Signals Corporate
@@ -1995,7 +2034,7 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   were retired, and every admin edit, since the date you pick (a week ago by
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
-  types, memory signals and, with corporate memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
+  types, memory signals and, with company memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
   contains, its conversations count all time, its most typical
   conversations from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with

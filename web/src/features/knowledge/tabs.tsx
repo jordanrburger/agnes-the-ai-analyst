@@ -40,14 +40,14 @@ export type KnowledgePage =
 const PAGE_HEADERS: Record<KnowledgePage, { title: string; subtitle: string }> = {
   all: { title: 'All knowledge', subtitle: 'Every definition, decision and learned item.' },
   topics: { title: 'Topics', subtitle: 'One page per business idea.' },
-  definitions: { title: 'Definitions', subtitle: 'What each metric and term means.' },
+  definitions: { title: 'Semantic layer', subtitle: 'What each metric and term means.' },
   answers: {
-    title: 'Ready answers',
+    title: 'Certified queries',
     subtitle: 'Checked questions agents answer the same way every time.',
   },
   models: { title: 'Semantic models', subtitle: 'How tables turn into metrics.' },
   decisions: { title: 'Decisions', subtitle: 'What was agreed. Agents follow these first.' },
-  memory: { title: 'Learned', subtitle: 'What Agnes picked up from conversations.' },
+  memory: { title: 'Company memory', subtitle: 'What Agnes picked up from conversations.' },
   review: { title: 'Needs review', subtitle: 'What is waiting on you.' },
   map: {
     title: 'Map',
@@ -75,9 +75,9 @@ export const KNOWLEDGE_HEADER = {
 const TABS: readonly { id: KnowledgeTabId; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'topics', label: 'Topics' },
-  { id: 'definitions', label: 'Definitions' },
+  { id: 'definitions', label: 'Semantic layer' },
   { id: 'decisions', label: 'Decisions' },
-  { id: 'memory', label: 'Memory' },
+  { id: 'memory', label: 'Company memory' },
   { id: 'data', label: 'Data' },
   { id: 'documents', label: 'Documents' },
 ]
@@ -138,7 +138,7 @@ export function useKnowledgeViews(active: KnowledgeTabId): IndexViewsModel {
 
 const BACK_TARGETS = {
   decisions: { href: knowledgePath('decisions'), label: 'Decisions' },
-  definitions: { href: knowledgePath('definitions'), label: 'Definitions' },
+  definitions: { href: knowledgePath('definitions'), label: 'Semantic layer' },
   models: { href: `${knowledgePath('definitions')}?kind=Model`, label: 'Semantic models' },
 } as const
 
