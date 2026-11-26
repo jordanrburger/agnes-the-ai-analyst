@@ -42,9 +42,11 @@ the author can hide it under *Menu shortcuts*.
 
 While you read a document's main page, signed in and with access to the
 artifact, select a passage and choose **Similar sections** next to the
-selection. A small window lists up to five other artifacts with a section
-close to the section your passage is in: the artifact's title, which opens it
-in the same tab, the matching heading and the start of its text. Each artifact
+selection. The button is there both on the reading page and in the artifact
+viewer, next to **Comment** and **Copy link**. A small window lists up to five
+other artifacts with a section close to the section your passage is in: the
+artifact's title, which opens it in the same tab (in the viewer, the viewer
+moves to that artifact), the matching heading and the start of its text. Each artifact
 appears once, with its closest section. The window says which of your sections
 was compared; when your selection runs into later sections, the comparison
 starts from the one where it begins.

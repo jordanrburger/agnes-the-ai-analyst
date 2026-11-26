@@ -1405,7 +1405,14 @@ def present_script_tag(share_id: str, *, presentation: str = "available", entry:
     )
 
 
-def review_helper_script_tag(origin: str, *, page_id: str | None = None) -> str:
+def review_helper_script_tag(
+    origin: str,
+    *,
+    page_id: str | None = None,
+    similar_token: str | None = None,
+    share_id: str | None = None,
+    version: int | None = None,
+) -> str:
     """The passage-comment helper for the artifact viewer's frame (``view`` mode).
 
     The same ``review-helper.js`` the review page's frame carries, bound to the
@@ -1414,8 +1421,16 @@ def review_helper_script_tag(origin: str, *, page_id: str | None = None) -> str:
     and the server re-checks every quote before a thread is created.
     """
     page = _html_attr("data-page", page_id) if page_id else ""
+    similar = ""
+    if similar_token and share_id and version is not None and not page_id:
+        similar = (
+            _html_attr("data-similar-token", similar_token)
+            + _html_attr("data-share", share_id)
+            + _html_attr("data-version", str(int(version)))
+        )
     return (
-        f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"{page}></script>'
+        f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"'
+        f"{page}{similar}></script>"
     )
 
 

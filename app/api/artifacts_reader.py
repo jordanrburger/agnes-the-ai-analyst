@@ -3913,7 +3913,15 @@ def version_embed(
     elif mode == "view":
         tail = (
             (_data_tail(ctx, number, version=version) or b"")
-            + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+            + (
+                "\n"
+                + pages.review_helper_script_tag(
+                    parent,
+                    similar_token=_view_similar_token(ctx, number),
+                    share_id=str(ctx.artifact["share_id"]),
+                    version=number,
+                )
+            ).encode("utf-8")
             + _view_frame_tail(ctx, parent)
         )
         if _viewer_reads_as_self(ctx):
@@ -3988,6 +3996,17 @@ def _draft_reader(ctx: ReaderContext) -> str:
     if not ctx.artifact.get("form_responses") or not guests_enabled():
         return ""
     return _reader_identity(ctx)
+
+
+def _view_similar_token(ctx: ReaderContext, number: int) -> str | None:
+    from app.artifacts import similar
+
+    if not _viewer_reads_as_self(ctx) or "nearby" in (ctx.artifact.get("reader_menu_hidden") or []):
+        return None
+    token = similar.token_for(ctx, None, number)
+    if token is None or _is_space_home(ctx):
+        return None
+    return token
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:

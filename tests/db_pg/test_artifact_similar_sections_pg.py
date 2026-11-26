@@ -68,6 +68,7 @@ def world(state_backend, seeded_app_both):
         reader=_reader(client.app, READER),
         admin=_reader(client.app, "admin1"),
         anonymous=_reader(client.app),
+        admin_token=seeded_app_both["admin_token"],
     )
 
 
@@ -154,3 +155,58 @@ def test_the_route_takes_only_a_live_token_for_this_artifact_and_never_a_cookie(
     assert _similar(world.anonymous, share, token).json() == {"error": "access_ended"}
     world.switch(False)
     assert _similar(world.anonymous, share, token).status_code == 404
+
+
+def _view_frame_token(world, number: int, *, admin: str = READER) -> str | None:
+    import json
+    import time
+    import uuid
+
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import embed_code_key
+
+    now = time.time()
+    code = uuid.uuid4().hex
+    ticket = {
+        "artifact_id": world.shared["id"],
+        "share_id": world.shared["share_id"],
+        "number": number,
+        "user_id": READER,
+        "host": HOST,
+        "read_only": True,
+        "purpose": "view",
+        "binding": {
+            "origin": {"k": "session", "iat": int(now) - 5, "exp": int(now) + 3600},
+            "issued_ms": int(now * 1000) - 1,
+            "admin": admin,
+        },
+    }
+    coordination().kv_set(embed_code_key(code), json.dumps(ticket), ttl_s=60)
+    frame = world.anonymous.get(
+        f"/p/{world.shared['share_id']}/v/{number}/embed?c={code}&view=1", headers={"Accept": "text/html"}
+    )
+    assert frame.status_code == 200, frame.text
+    found = _TOKEN.search(frame.text)
+    return unescape(found.group(1)) if found else None
+
+
+def test_the_viewer_frame_offers_similar_sections_only_to_the_reader_on_the_current_version(world):
+    admin = {"Authorization": f"Bearer {world.admin_token}"}
+    patch = {"sections": {"features": {"better_search": True, "artifact_viewer": True}}}
+    assert world.client.post("/api/admin/server-config", json=patch, headers=admin).status_code == 200
+    share = world.shared["share_id"]
+
+    token = _view_frame_token(world, 1)
+    assert token
+    answered = _similar(world.anonymous, share, token)
+    assert answered.status_code == 200, answered.text
+    assert _view_frame_token(world, 1, admin="admin1") is None
+
+    published = world.client.post(
+        f"/api/artifacts/{world.shared['id']}/versions",
+        json={"markdown": f"# Plan\n\n{QUOTE}, revised.\n", "base_version": 1},
+        headers=world.owner,
+    )
+    assert published.status_code == 201, published.text
+    assert _view_frame_token(world, 1) is None
+    assert _view_frame_token(world, 2)
