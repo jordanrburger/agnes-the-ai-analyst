@@ -45,4 +45,23 @@ describe('ErrorPage', () => {
     rerender(<ErrorPage error={base} />)
     expect(container.textContent).not.toContain('req-1')
   })
+
+  it('tells a reader of an artifact it cannot open that a pasted link may have been cut', () => {
+    const { container } = render(
+      <ErrorPage
+        error={{
+          ...base,
+          code: 404,
+          tone: 'gone',
+          reason: { kind: 'artifact_unavailable', share: 'Zz9NoSuchArtifact000000' },
+        }}
+      />,
+    )
+    expect(container.textContent).toContain(
+      'A link copied from a chat or an editor may have lost a trailing _ or -.',
+    )
+    expect(screen.getByRole('link', { name: 'Request access' }).getAttribute('href')).toBe(
+      '/artifacts-access?share=Zz9NoSuchArtifact000000',
+    )
+  })
 })

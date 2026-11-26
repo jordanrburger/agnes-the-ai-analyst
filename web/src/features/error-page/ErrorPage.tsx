@@ -54,7 +54,7 @@ export function ErrorPage({ error, api }: { error: PageError; api?: ApiClient })
   } else if (reason?.kind === 'artifact_unavailable') {
     title = 'You can’t open this artifact'
     message =
-      'It may be private, or it may have been deleted. If someone sent you this link, you can request access.'
+      'It may be private, or it may have been deleted. A link copied from a chat or an editor may have lost a trailing _ or -. If someone sent you this link, you can request access.'
     action = (
       <>
         {linkButton(

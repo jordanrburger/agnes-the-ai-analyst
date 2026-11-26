@@ -74,7 +74,7 @@ RIGHT_REFUSAL_COPY: dict[str, str] = {
 }
 
 _ADMIN_PACKAGE_PATH = re.compile(r"^/admin/data-packages/([\w\-]+)$")
-_ARTIFACT_PATH = re.compile(r"^/artifacts/([A-Za-z0-9_-]{1,128})/?$")
+_ARTIFACT_PATH = re.compile(r"^/artifacts/(?:sheet/)?(?!(?:open|handoff)/?$)([A-Za-z0-9_-]{1,128})/?$")
 
 
 def _readable_package(user: dict, package_id: str) -> dict | None:

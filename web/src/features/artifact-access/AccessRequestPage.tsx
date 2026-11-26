@@ -284,7 +284,11 @@ export function AccessRequestPage({ client, share, email, brand }: AccessRequest
         size="page"
         titleAs="h1"
         title="Request access"
-        message="This page could not be found."
+        message={
+          share === ''
+            ? 'This page could not be found.'
+            : 'This page could not be found. A link copied from a chat or an editor may have lost a trailing _ or -.'
+        }
       />
     )
   }

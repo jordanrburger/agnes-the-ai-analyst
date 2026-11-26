@@ -209,7 +209,11 @@ describe('ArtifactsAccessPage', () => {
   it('shows the not-found view on 404 without any artifact details', async () => {
     handlers.set(MINE, () => json({ detail: { error: 'not_found' } }, 404))
     mount()
-    expect(await screen.findByText('This page could not be found.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'This page could not be found. A link copied from a chat or an editor may have lost a trailing _ or -.',
+      ),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'You need access to this artifact.' })).toBeNull()
   })
 
