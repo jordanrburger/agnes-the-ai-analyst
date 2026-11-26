@@ -109,7 +109,7 @@ def _thread_request_data(row: Mapping[str, Any], responders: Responders, base_ur
     return {
         **_request_data(row, responders),
         **report_context(row),
-        **report_links(row, public_base_url=base_url),
+        **report_links(row, public_base_url=base_url, screenshot_on_its_way=True),
     }
 
 

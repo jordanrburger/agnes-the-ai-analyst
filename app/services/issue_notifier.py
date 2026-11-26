@@ -157,13 +157,16 @@ def _admin_url(row: Mapping[str, Any], base: str) -> str | None:
     return None
 
 
-def report_links(row: Mapping[str, Any], *, public_base_url: str) -> dict[str, str]:
+def report_links(
+    row: Mapping[str, Any], *, public_base_url: str, screenshot_on_its_way: bool = False
+) -> dict[str, str]:
     base = public_base_url.rstrip("/")
     links = {}
     admin_url = _admin_url(row, base)
     if admin_url:
         links["admin_url"] = admin_url
-    if row.get("screenshot_path") and base and not withheld_from_sinks(row):
+    has_screenshot = row.get("screenshot_path") or (screenshot_on_its_way and row.get("screenshot_expected"))
+    if has_screenshot and base and not withheld_from_sinks(row):
         links["screenshot_url"] = _screenshot_url(row, base)
     return links
 
