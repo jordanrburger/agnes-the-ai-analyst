@@ -3343,7 +3343,8 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "package say they should ask the people who manage the data. For a source "
         "refusal or a result read through `agnes query` in Bash: when the output gives "
         "a package page link, call `package_access_offer` in a web chat; when it gives "
-        "none, do not call it and say they should ask the people who manage the data.",
+        "none, do not call it and say they should ask the people who manage the data, "
+        "without claiming which data packages they can see.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]
