@@ -16,7 +16,8 @@
     "0660_query_input_fingerprints",
     "0661_agent_task_outside_origin",
     "0662_artifact_vectors",
-    "0663_chat_admin_changes"
+    "0663_chat_admin_changes",
+    "0664_revoke_orphan_credentials"
   ],
-  "stamp": "0664_settings_change_withdrawn"
+  "stamp": "0665_settings_change_withdrawn"
 }

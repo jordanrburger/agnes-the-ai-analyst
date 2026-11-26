@@ -1863,6 +1863,15 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
         )
         result["response_receipts_error"] = True
     try:
+        from src.artifacts.gc import remove_read_aloud_files
+
+        result.update(remove_read_aloud_files())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: read aloud file cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["read_aloud_error"] = True
+    try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
 
@@ -2296,6 +2305,11 @@ def _run_sharepoint_subtree_sweep(payload: dict) -> dict:
     return {"skipped": "subtree_sweep_retired"}
 
 
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    logger.info("artifact-read-aloud-render job skipped: read aloud is removed")
+    return {"skipped": "read_aloud_removed"}
+
+
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     """``sharepoint-facts-extraction`` — run ONE fact-extraction pass over a
     SharePoint connection's ALREADY-INDEXED corpus, without running a crawl
@@ -2663,12 +2677,6 @@ def dispatch_job(job: dict) -> Any:
         client_kind="scheduler",
     )
     return result
-
-
-def _run_artifact_read_aloud_render(payload: dict) -> dict:
-    from src.artifacts.read_aloud_render import run_render_job
-
-    return run_render_job(payload)
 
 
 def _run_artifact_mention_deliver(payload: dict) -> None:
@@ -3552,15 +3560,6 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
-            name="artifact-read-aloud-render",
-            handler=_run_artifact_read_aloud_render,
-            lane=HEAVY_LANE,
-            lease_seconds=1800,
-            retry_in_seconds=600,
-        )
-    )
-    register_kind(
-        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -4092,6 +4091,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

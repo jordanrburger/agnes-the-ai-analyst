@@ -79,6 +79,12 @@ class TestServerConfigRestartRequiredHonesty:
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
+        refused = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"email": {"from_address": "line1@example.com\r\nBcc: x@example.com"}}},
+            headers=_auth(token),
+        )
+        assert refused.status_code == 422, refused.text
         resp = c.post(
             "/api/admin/server-config",
             json={"sections": {"email": {"from_address": "agnes@example.com"}}},
@@ -93,6 +99,13 @@ class TestServerConfigRestartRequiredHonesty:
         from app.auth._common import smtp_from_address
 
         assert smtp_from_address() == "agnes@example.com"
+
+        overlay = tmp_path / "state" / "instance.yaml"
+        overlay.write_text(overlay.read_text().replace("agnes@example.com", "agnes@[127.0.0.1"))
+        assert smtp_from_address() == "noreply@example.com"
+        exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()
+        assert exported["hidden_invalid_keys"] == ["email.from_address"]
+        assert "from_address" not in exported["sections"].get("email", {})
 
     def test_chat_patch_requires_restart(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

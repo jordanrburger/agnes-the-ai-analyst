@@ -884,6 +884,10 @@ know, `https://<reader address>/p/<share id>`, keeps working.
   in a moment".
 - Add `?lang=en` (any language code) to the readable link or the reader link to
   open a document written in two languages in that language.
+- A reader link ends in a letter or a digit, never in `_` or `-`, because chat
+  apps and editors often leave a trailing `_` or `-` out of a link they make
+  clickable. Older links can still end in one: if a pasted
+  link says it opens nothing for you, compare its end with the original.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
@@ -2292,7 +2296,10 @@ artifact's own bar above it. In a space, **Open map** under **Contents** shows t
 the space over the page; click a document on it to open it.
 Drag the edge of **Contents** or of
 the side panel to make it wider or narrower (or focus the edge and use the arrow
-keys); the width is remembered, and a double click puts it back. While {{ brand }}
+keys); the width is remembered, and a double click puts it back. The document
+always keeps at least 360 pixels, so with the side panel open on a smaller
+screen **Contents** stops widening sooner; close the side panel or narrow it to
+make room. While {{ brand }}
 is restarting, the open document stays as it is, with anything you typed into it;
 a note says {{ brand }} is restarting or cannot be reached and goes away when it is back.
 
