@@ -21,8 +21,10 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db, get_current_user
@@ -1101,7 +1103,7 @@ async def create_group(
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
     repo = user_groups_repo()
-    _reject_taken_name(name)
+    await run_in_threadpool(_reject_taken_name, name)
     if payload.owned:
         _require_owned_groups()
         try:
@@ -1169,12 +1171,18 @@ async def update_group(
         new_name = updates.get("name")
         if new_name:
             if len(new_name) > GROUP_NAME_MAX_LENGTH:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Group name must be at most {GROUP_NAME_MAX_LENGTH} characters",
+                raise RequestValidationError(
+                    [
+                        {
+                            "type": "string_too_long",
+                            "loc": ("body", "name"),
+                            "msg": f"String should have at most {GROUP_NAME_MAX_LENGTH} characters",
+                            "input": None,
+                        }
+                    ]
                 )
             _reject_reserved_name(new_name)
-            _reject_taken_name(new_name, exclude_id=group_id)
+            await run_in_threadpool(_reject_taken_name, new_name, group_id)
         try:
             repo.update(group_id, **updates)
         except SystemGroupProtected:
