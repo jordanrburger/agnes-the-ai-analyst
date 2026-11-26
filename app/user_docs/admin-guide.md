@@ -680,7 +680,7 @@ to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
 The settings history lists changes that were saved. A request that was refused,
-for example one from a person who is not an admin, changed nothing and is not
+for example one from a signed-in person who is not an admin, changed nothing and is not
 listed there; it stays in the [Audit log](/admin/activity) with its status.
 
 Use **Search settings** on the overview or inside an area to find settings by

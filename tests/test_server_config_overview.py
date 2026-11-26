@@ -580,7 +580,7 @@ def test_overview_is_audited_as_a_server_config_read(seeded_app, quiet):
 def _log(action, params, user_id=None):
     from src.repositories import audit_repo
 
-    audit_repo().log(user_id=user_id, action=action, resource="instance.yaml", params=params)
+    return audit_repo().log(user_id=user_id, action=action, resource="instance.yaml", params=params)
 
 
 def _history(seeded_app, **query) -> list[dict]:
@@ -662,11 +662,7 @@ def test_history_card_actions_use_fixed_phrases(seeded_app):
 
 
 def test_history_leaves_out_refused_requests(seeded_app):
-    from src.repositories import audit_repo
-
-    saved = audit_repo().log(
-        user_id=None, action="ai.key.update", resource="instance.yaml", params={"removed": ["api_key"]}
-    )
+    saved = _log("ai.key.update", {"removed": ["api_key"]})
     for _ in range(4):
         _log("ai.key.update", {"status": 403})
     _log("chat.secrets.update", {"status": 403})
