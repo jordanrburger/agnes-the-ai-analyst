@@ -82,26 +82,35 @@ export const searchTerms = (query: string): string[] => [
   ),
 ]
 
-const sentencesOf = (body: string) => body.match(/[^.!?\n]+[.!?]?/g) ?? []
+const sentencesOf = (body: string) =>
+  [...body.matchAll(/[^.!?\n]+[.!?]?/g)].map((match) => ({
+    text: match[0],
+    start: match.index,
+    end: match.index + match[0].length,
+  }))
 
 const focusOf = (body: string, terms: readonly string[]) => {
   const pieces = sentencesOf(body)
   let best = -1
   let bestHits = 0
   pieces.forEach((piece, index) => {
-    const lower = piece.toLowerCase()
+    const lower = piece.text.toLowerCase()
     const hits = terms.filter((term) => lower.includes(term)).length
     if (hits > bestHits) {
       best = index
       bestHits = hits
     }
   })
-  if (best < 0) return { from: body, passage: body }
-  let passage = (pieces[best] ?? '').trim()
-  for (let next = best + 1; passage.length < PASSAGE_MIN_CHARS && next < pieces.length; next += 1)
-    passage = `${passage} ${(pieces[next] ?? '').trim()}`
-  const start = body.indexOf(pieces[best] ?? '')
-  return { from: body.slice(Math.max(0, start)), passage }
+  const first = pieces[best]
+  if (!first) return { from: body, passage: body }
+  let end = first.end
+  for (
+    let next = best + 1;
+    body.slice(first.start, end).trim().length < PASSAGE_MIN_CHARS && next < pieces.length;
+    next += 1
+  )
+    end = pieces[next]?.end ?? end
+  return { from: body.slice(first.start), passage: body.slice(first.start, end).trim() }
 }
 
 const clipped = (raw: string) => {

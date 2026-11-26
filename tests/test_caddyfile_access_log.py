@@ -110,3 +110,25 @@ def test_every_access_log_redacts_the_edge_assertion() -> None:
         "`format filter { wrap json ... }` with "
         "`request>headers>Cf-Access-Jwt-Assertion replace REDACTED`."
     )
+
+
+def _uri_redactions() -> List[Tuple[str, str]]:
+    found: List[Tuple[str, str]] = []
+    for path in _CONFIGS:
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line.startswith("request>uri regexp `"):
+                pattern, replacement = line[len("request>uri regexp `") :].rsplit("` ", 1)
+                found.append((pattern, replacement.replace("${1}", "\\g<1>")))
+    return found
+
+
+def test_access_logs_never_record_a_previewed_passage() -> None:
+    import re
+
+    redactions = _uri_redactions()
+    assert len(redactions) == 3
+    uri = "/api/collections/c1/files/f1/preview?offset=0&find=The+renewal+fee+is+EUR+40.000"
+    for pattern, replacement in redactions:
+        assert re.sub(pattern, replacement, uri) == "/api/collections/c1/files/f1/preview?offset=0&find=REDACTED"
+        assert re.sub(pattern, replacement, "/api/v1/files/shared/tok123?x=1") == "/api/v1/files/shared/REDACTED?x=1"

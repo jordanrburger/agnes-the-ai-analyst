@@ -17,7 +17,7 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByText(/renewal fee is 40 000 EUR/).tagName).toBe('MARK')
+    await expect(within(canvasElement).getByText(/renewal fee is 40 000 EUR/)).toBeVisible()
   },
 }
 

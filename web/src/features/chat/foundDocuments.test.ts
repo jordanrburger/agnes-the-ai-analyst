@@ -53,6 +53,21 @@ describe('found documents', () => {
     expect(document?.passage).not.toContain('Section 38')
   })
 
+  it('lengthens a short passage with the text exactly as the document has it', () => {
+    const [document] = documentsOf({
+      ...search([
+        {
+          file_id: 'f1',
+          corpus_id: 'col_1',
+          filename: 'SOW.md',
+          text: 'The renewal fee is EUR 40.000 per year. Travel is extra.',
+        },
+      ]),
+      args: { query: 'renewal fee' },
+    })
+    expect(document?.passage).toBe('The renewal fee is EUR 40.000 per year. Travel is extra.')
+  })
+
   it('keeps the start of the passage when no search word is in it', () => {
     const [document] = documentsOf(
       search([{ file_id: 'f1', corpus_id: 'c', filename: 'a.md', text: 'Plain text here.' }]),

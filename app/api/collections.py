@@ -2825,12 +2825,20 @@ _HEADING_LINE = re.compile(r"^#{1,6}\s", re.MULTILINE)
 _FIND_MAX_CHARS = 400
 
 
+_LOCATE_WINDOW_CHARS = 65536
+_LOCATE_OVERLAP_CHARS = 4 * _FIND_MAX_CHARS
+
+
 def _locate(text: str, find: str | None) -> tuple[int, int] | None:
     words = re.findall(r"\S+", find or "")
     if not words:
         return None
-    hit = re.search(r"\s+".join(re.escape(word) for word in words), text, re.IGNORECASE)
-    return (hit.start(), hit.end()) if hit else None
+    pattern = re.compile(r"\s+".join(re.escape(word) for word in words), re.IGNORECASE)
+    for window in range(0, len(text), _LOCATE_WINDOW_CHARS):
+        hit = pattern.search(text, window, window + _LOCATE_WINDOW_CHARS + _LOCATE_OVERLAP_CHARS)
+        if hit:
+            return hit.start(), hit.end()
+    return None
 
 
 def _utf16(text: str) -> int:
@@ -3192,10 +3200,10 @@ async def preview_file(
             return {
                 **base,
                 "kind": "text",
-                **_page_around(media_text, offset, limit, find),
+                **(await run_in_threadpool(_page_around, media_text, offset, limit, find)),
                 "source": "extracted",
             }
-        page = _page_around(media_text, offset, limit, find)
+        page = await run_in_threadpool(_page_around, media_text, offset, limit, find)
         return {
             **base,
             "kind": "image" if ext != "pdf" else "pdf",
@@ -3229,7 +3237,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_page_around(text, offset, limit, find, continues_beyond=clipped),
+            **(await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)),
             "source": "file",
         }
 
@@ -3238,7 +3246,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            **_page_around(text, offset, limit, find),
+            **(await run_in_threadpool(_page_around, text, offset, limit, find)),
             "source": "extracted",
         }
 
