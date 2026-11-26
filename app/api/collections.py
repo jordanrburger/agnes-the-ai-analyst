@@ -3058,13 +3058,14 @@ def _join_chunks(texts: list[str]) -> str:
     """
     from src.ingest.chunking import _OVERLAP_CHARS
 
-    out: list[str] = []
+    groups: list[list[str]] = []
+    tail = ""
     for raw in texts:
         text = (raw or "").strip()
         if not text:
             continue
-        if out:
-            prev = out[-1]
+        if groups:
+            prev = tail
             head = text[:_CHUNK_OVERLAP_MIN_MATCH]
             shared = 0
             if len(head) == _CHUNK_OVERLAP_MIN_MATCH:
@@ -3077,10 +3078,12 @@ def _join_chunks(texts: list[str]) -> str:
                         break
                     pos = prev.find(head, pos + 1)
             if shared:
-                out[-1] = prev + text[shared:]
+                groups[-1].append(text[shared:])
+                tail = (tail + text[shared:])[-_OVERLAP_CHARS:]
                 continue
-        out.append(text)
-    return "\n\n".join(out)
+        groups.append([text])
+        tail = text[-_OVERLAP_CHARS:]
+    return "\n\n".join("".join(group) for group in groups)
 
 
 def _extracted_text(file_id: str) -> str:
