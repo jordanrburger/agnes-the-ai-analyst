@@ -22,6 +22,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
+from src.table_profile_owner import profile_owner_ids_by_name
 
 logger = logging.getLogger(__name__)
 
@@ -182,8 +183,8 @@ def get_table_profile(
         raise _access_denied(table_name, user, conn)
     _refuse_materialized_bigquery_profile(table_name, user)
     registry = table_registry_repo()
-    owner = registry.get(table_name) or registry.get_by_name(table_name)
-    owner_id = owner["id"] if owner else None
+    owner = registry.get(table_name)
+    owner_id = owner["id"] if owner else profile_owner_ids_by_name().get(table_name)
     if owner_id and owner_id != table_name and not can_access_table(user, owner_id, conn):
         raise _access_denied(owner_id, user, conn)
     profile = profile_repo().get(owner_id) if owner_id else None
@@ -427,24 +428,24 @@ def refresh_profile(
     target = resolve_local_layout_target(table_name)
     if target is None:
         raise HTTPException(status_code=404, detail=f"No parquet for '{table_name}'")
-    owner = table_registry_repo().get_by_name(table_name)
-    if owner is None:
-        raise HTTPException(status_code=404, detail=f"No registered table named '{table_name}'")
-    if owner["id"] != table_name and not can_access_table(user, owner["id"], conn):
-        raise _access_denied(owner["id"], user, conn)
+    owner_id = profile_owner_ids_by_name().get(table_name)
+    if owner_id is None:
+        raise HTTPException(status_code=404, detail=f"No single registered table is named '{table_name}'")
+    if owner_id != table_name and not can_access_table(user, owner_id, conn):
+        raise _access_denied(owner_id, user, conn)
 
     try:
-        table_info = TableInfo(name=table_name, table_id=owner["id"])
+        table_info = TableInfo(name=table_name, table_id=owner_id)
         profile = profile_table(table_info, target, [], {}, {})
         # Recompute + persist unconditionally — the STORED profile must stay
         # fresh for the admin/no-policy case (app/api/sync.py's own scheduled
         # run does the same, unfiltered, for the same reason). Only the
         # RESPONSE to THIS caller is gated.
-        profile_repo().save(owner["id"], profile)
+        profile_repo().save(owner_id, profile)
         from app.api.v2_catalog import invalidate_for_table
 
-        invalidate_for_table(owner["id"])
-        restricted = _profile_restriction(owner["id"], user, admin_bypass=True)
+        invalidate_for_table(owner_id)
+        restricted = _profile_restriction(owner_id, user, admin_bypass=True)
         if restricted is not None:
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}

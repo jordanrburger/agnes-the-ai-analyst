@@ -49,6 +49,7 @@ from src.scheduler import (
     filter_due_tables,
     is_table_due,
 )
+from src.table_profile_owner import profile_owner_ids_by_name
 from src.sync_state_key import (
     KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
@@ -2566,7 +2567,7 @@ def _run_sync(
             extracts_dir = data_dir / "extracts"
 
             profiles = profile_repo()
-            profile_owner_by_name = {r["name"]: r["id"] for r in table_registry_repo().list_all()}
+            profile_owner_by_name = profile_owner_ids_by_name()
             profiled = 0
             for source_name, table_names in views.items():
                 for table_name in table_names[:10]:  # Limit per sync
