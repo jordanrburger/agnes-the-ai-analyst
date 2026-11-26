@@ -62,7 +62,7 @@ _loaded_once: bool = False
 # `load_instance_config` returns early whenever it is not.
 _last_good_config: dict | None = None
 
-_overlay_cache_fingerprint: tuple[int, int, int] | None = None
+_overlay_cache_fingerprint: tuple[int, int, int, int] | None = None
 
 # ``id(_instance_config)`` at the moment this module itself last built and
 # cached it. The test suite widely relies on
@@ -137,17 +137,12 @@ def _overlay_file(state_dir):
     return state_dir / "instance.yaml"
 
 
-def _overlay_fingerprint(path) -> tuple[int, int, int] | None:
-    """Return the overlay's mtime, size and ctime, or None if stat fails.
-
-    Ctime also detects permission and ownership changes that leave the
-    contents intact. Other processes can observe changes without a reset.
-    """
+def _overlay_fingerprint(path) -> tuple[int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
+    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns, st.st_mode)
 
 
 def _clear_derived_config_caches() -> None:
@@ -315,7 +310,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     return config
 
 
-def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int, int] | None) -> dict | None:
+def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int, int, int] | None) -> dict | None:
     global _instance_config
     with _instance_config_lock:
         cached = _instance_config
@@ -337,7 +332,7 @@ def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int, int]
 
 
 def _publish_instance_config(
-    overlay_path: Any, fingerprint: tuple[int, int, int] | None, generation: int, config: dict, *, good: bool
+    overlay_path: Any, fingerprint: tuple[int, int, int, int] | None, generation: int, config: dict, *, good: bool
 ) -> bool:
     global _instance_config, _loaded_once, _last_good_config
     global _overlay_cache_fingerprint, _last_built_instance_config_id
