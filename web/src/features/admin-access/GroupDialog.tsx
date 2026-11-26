@@ -71,6 +71,11 @@ export function GroupDialog({
 
   const save = async () => {
     if (busy || name.trim() === '' || (unitMode && !unit)) return
+    const wanted = name.trim()
+    if (wanted !== initial.name && Array.from(wanted).length > GROUP_NAME_MAX_LENGTH) {
+      setNameError(`A group name is at most ${GROUP_NAME_MAX_LENGTH} characters.`)
+      return
+    }
     setBusy(true)
     setError(undefined)
     setUnitError(undefined)
@@ -147,7 +152,6 @@ export function GroupDialog({
         <TextInput
           id={nameId}
           value={name}
-          maxLength={GROUP_NAME_MAX_LENGTH}
           disabled={nameLocked}
           onValueChange={(next) => {
             setName(next)
