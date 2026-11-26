@@ -29,7 +29,7 @@ from src.issue_triage import (
     resolve_responder,
     triage_on,
 )
-from src.issue_duplicates import MOVE_DUPLICATE_RECEIVED, REFUSED_HAS_DUPLICATES
+from src.issue_duplicates import REFUSED_HAS_DUPLICATES
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
 logger = logging.getLogger(__name__)
@@ -305,14 +305,13 @@ def _duplicate_refusal(
     repo: Any,
     row: Mapping[str, Any],
     triage: Mapping[str, Any],
-    moves: list[Mapping[str, Any]],
     relink: Mapping[str, Any] | None,
 ) -> str | None:
     if triage.get("state") == "waiting":
         return REFUSED_NOT_TRIAGED
     if row.get("status") == "resolved":
         return REFUSED_RESOLVED
-    if any(m["move"] == MOVE_DUPLICATE_RECEIVED for m in moves):
+    if repo.has_duplicates(str(row["id"])):
         return REFUSED_HAS_DUPLICATES
     if relink is not None and relink["state"] == "sending":
         return REFUSED_RELINK_PENDING
@@ -341,7 +340,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     )
     relink = _relink_view(repo.relink(str(row["id"])))
     refused = relink is not None and relink["state"] == "refused"
-    refusal = _duplicate_refusal(repo, row, triage, moves, relink)
+    refusal = _duplicate_refusal(repo, row, triage, relink)
     reassign_to = reassign_choices(
         rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
     )

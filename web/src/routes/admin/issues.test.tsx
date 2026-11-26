@@ -623,7 +623,13 @@ describe('AdminIssuesPage duplicate mark', () => {
       external_key: 'TRACK-9',
       triage: triage('withdraw_not_available'),
     })
-    await waitFor(() => expect(panel.querySelector('#iss-duplicate-unavailable')).not.toBeNull())
+    await waitFor(() =>
+      expect(
+        within(panel)
+          .getAllByRole('status')
+          .some((s) => s.textContent?.includes('TRACK-9')),
+      ).toBe(true),
+    )
     expect(within(panel).queryByRole('button', { name: 'Mark as duplicate…' })).toBeNull()
   })
 })

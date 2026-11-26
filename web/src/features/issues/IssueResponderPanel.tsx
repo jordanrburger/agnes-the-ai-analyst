@@ -3,7 +3,7 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Button, ButtonInline, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
-import { Note, StatusMark, Timestamp } from '../../patterns'
+import { Note, StateView, StatusMark, Timestamp } from '../../patterns'
 import { useDebounced } from '../library/FolderRows'
 import { issueStatus } from './columns'
 import { ResolveBox } from './IssueAdminPanel'
@@ -13,6 +13,7 @@ import type { IssueDetail } from './types'
 
 const REASSIGN_REASON_MAX_LENGTH = 2000
 const DUPLICATE_REASON_MAX_LENGTH = 700
+export const DUPLICATE_TARGET_QUERY = 'issue-duplicate-target'
 
 type Triage = NonNullable<IssueDetail['triage']>
 
@@ -227,7 +228,7 @@ function MarkDuplicate({
   const number = /^\d+$/.test(typed) ? typed : null
   const settled = useDebounced(number)
   const query = useQuery({
-    queryKey: ['issue-duplicate-target', settled],
+    queryKey: [DUPLICATE_TARGET_QUERY, settled],
     queryFn: () => lookupReport(settled!),
     enabled: open && settled !== null,
     retry: false,
@@ -236,7 +237,7 @@ function MarkDuplicate({
   if (!triage.marks_duplicate) {
     const why = duplicateUnavailable(triage, detail.external_key)
     return why ? (
-      <Note tone="neutral" id="iss-duplicate-unavailable">
+      <Note tone="neutral" id="iss-duplicate-unavailable" role="status">
         {why}
       </Note>
     ) : null
@@ -253,6 +254,8 @@ function MarkDuplicate({
   const problem = targetProblem(detail, number, target)
   const original = problem === undefined ? target?.data : undefined
   const looking = number !== null && !target?.data && !target?.isError
+  const failed =
+    target?.isError === true && !(target.error instanceof ApiError && target.error.status === 404)
   return (
     <div className="tw:flex tw:flex-col tw:gap-2" id="iss-duplicate">
       <Note tone="neutral" id="iss-duplicate-note">
@@ -273,10 +276,22 @@ function MarkDuplicate({
         aria-describedby="iss-duplicate-check"
       />
       <div aria-live="polite" id="iss-duplicate-check">
+        {looking ? <StateView state="loading" message={'Looking up #' + number} /> : null}
+        {failed ? (
+          <StateView
+            state="failed"
+            message={problem}
+            action={
+              <Button type="button" variant="secondary" onClick={() => void query.refetch()}>
+                Try again
+              </Button>
+            }
+          />
+        ) : null}
         {target?.data && target.data.id !== detail.id ? (
           <DuplicateTarget original={target.data} />
         ) : null}
-        {number !== null && problem && !looking ? (
+        {number !== null && problem && !looking && !failed ? (
           <p className="tw:text-sm tw:text-muted-foreground">{problem}</p>
         ) : null}
       </div>

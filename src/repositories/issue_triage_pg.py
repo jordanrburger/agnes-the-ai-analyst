@@ -900,6 +900,15 @@ class IssueTriagePgRepository:
                 ).rowcount
             )
 
+    def has_duplicates(self, issue_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM issue_duplicates WHERE original_id = :id LIMIT 1"), {"id": issue_id}
+                ).first()
+                is not None
+            )
+
     def key_released(self, issue_id: str, key: str) -> bool:
         with self._engine.connect() as conn:
             return (

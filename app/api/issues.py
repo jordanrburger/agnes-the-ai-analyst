@@ -2242,7 +2242,7 @@ async def get_issue(
     from app.services.issue_responders import staff_view
 
     admin = _is_admin(user)
-    triage = staff_view(row, user, is_admin=admin)
+    triage = await run_in_threadpool(staff_view, row, user, is_admin=admin)
     staff = admin or triage is not None
     participants, history = _participants_view(repo, row, user, staff=staff)
     duplicate_of = repo.duplicate_of(row["id"])
