@@ -34,10 +34,12 @@ means the data source refused your own permission). Start the answer with that
 it is restricted for the person. Never state any count or figure from the
 result, not even qualified ("returned zero rows"), and never answer "no data". In
 a web chat, the structured `query` tool shows a card by itself for a restricted
-table whose `request_access_packages` is not empty (with Request access, or with
-only the package page link when requests are not set up; the note says which):
-say in one sentence that it is shown, do not call `package_access_offer` and do not repeat
-its link. Without that card give the package page link from
+table whose `request_access_packages` is not empty (with Request access, or,
+when requests are not set up, stating the table is restricted with the package
+page link; the note says which): say in one sentence that it is shown, do not
+call `package_access_offer` and do not repeat its link. When requests are not
+set up, never say they can request access or offer it as a next step: tell them
+to ask the people who manage the data. Without that card give the package page link from
 `request_access_packages`; with no package at all, say the table is not shared
 with them through any data package they can see and they should ask the people
 who manage the data. For a source refusal (403), or when you ran `agnes query` in
@@ -46,6 +48,13 @@ Bash, look at what it prints: when it gives a package page link, call
 gives no package page link, do not call the tool: say the table is restricted
 for them and they should ask the people who manage the data, without claiming
 anything about which data packages they can see.
+
+For a question about the data quality of a package or table, use its stored
+quality report first: `describe` (or `agnes schema`) carries `quality` for a
+table in a package with a report (the table's mark, the package score, grade,
+summary and `measured_at`), and `library_show` on the data package returns the
+full report. Profile the data yourself only when there is no report, and never
+profile a table that is restricted for the person.
 
 Tables in `agnes catalog` have a `query_mode`:
 

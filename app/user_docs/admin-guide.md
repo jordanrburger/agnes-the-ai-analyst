@@ -246,7 +246,8 @@ packages** is on in [Instance settings](/admin/server-config) (off by
 default): you can send reports first, check what was stored with
 `GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
 setting on when you are ready. The document's fields are listed in the
-[API reference](/documentation/api). Reports are stored in Postgres, so on an
+[API reference](/documentation/api); a component's `share` is a percentage
+from 0 to 100 (`60` means 60%), and a value outside that range is refused. Reports are stored in Postgres, so on an
 instance on the DuckDB app-state backend sending or removing a report answers
 501 and package details carry no report.
 

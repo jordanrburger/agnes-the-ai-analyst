@@ -669,7 +669,7 @@ The `quality-report/v1` document (unknown fields are ignored; numbers must be fi
 | `measured_at` | yes | ISO time with a time zone; the newest one wins |
 | `published_at`, `version`, `provisional`, `summary` | no | shown as given |
 | `notices[]` | no | `{severity: info\|warning\|critical, label, text, link}`; the most severe is shown |
-| `components[]` | no | `{label, share, value, max, note, items[]}`, each item `{label, value, max, weight, tag, measured}` |
+| `components[]` | no | `{label, share, value, max, note, items[]}`; `share` is a percentage from 0 to 100 (`60` is 60%, not `0.6`) and a value outside that range answers 422 naming `components.N.share`; each item `{label, value, max, weight, tag, measured}` |
 | `recommendations[]` | no | ranked `{text, impact, where, link, tables}` |
 | `tables[]` | no | `{table_id, score, grade, provisional}`; `table_id` is the registry id of a table in the package |
 | `facts[]`, `findings[]` | no | `{label, value}`; `{text, link}` |

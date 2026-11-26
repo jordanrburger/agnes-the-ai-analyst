@@ -134,6 +134,17 @@ def reader_packages_of_tables(user: Any, table_ids: Iterable[str], conn: Any = N
         return {}
 
 
+def visible_packages_of_table(user: Any, table_id: str, conn: Any = None) -> list[dict]:
+    from src.repositories import data_packages_repo
+
+    try:
+        visible = _visible_package_ids(user, conn)
+        return [p for p in data_packages_repo().list_packages_of_table(table_id) if p["id"] in visible]
+    except Exception:
+        logger.warning("packages carrying %s could not be resolved", table_id, exc_info=True)
+        return []
+
+
 def _package_url(slug: str) -> str:
     from app.instance_config import get_public_url
 

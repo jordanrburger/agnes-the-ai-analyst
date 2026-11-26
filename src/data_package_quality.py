@@ -85,7 +85,7 @@ class QualityItem(_Model):
 
 class QualityComponent(_Model):
     label: Short
-    share: float | None = None
+    share: float | None = Field(default=None, ge=0, le=100)
     value: float | None = None
     max: float | None = Field(default=None, gt=0)
     note: Short | None = None
@@ -204,3 +204,26 @@ def report_summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
         else None,
         "measured_at": report.get("measured_at"),
     }
+
+
+def table_quality(table_id: str, user: Any, conn: Any = None) -> list[dict[str, Any]]:
+    if not reports_shown():
+        return []
+    from app.services.restricted_tables import visible_packages_of_table
+
+    out = []
+    for pkg in visible_packages_of_table(user, table_id, conn):
+        report = stored_report(pkg["id"])
+        summary = report_summary(report)
+        if not report or not summary:
+            continue
+        mark = next((t for t in report.get("tables") or [] if t.get("table_id") == table_id), None)
+        out.append(
+            {
+                "package": {"id": pkg["id"], "slug": pkg["slug"], "name": pkg["name"]},
+                "table": mark,
+                "report": summary,
+                "detail": f"library_show(kind='data_package', item_id='{pkg['id']}') returns the full report",
+            }
+        )
+    return out
