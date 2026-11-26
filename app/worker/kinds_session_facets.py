@@ -1056,6 +1056,8 @@ def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | No
     if get_memory_config() is None:
         return "memory_off"
     readiness = _chat_readiness([record.thread_id]).get(record.thread_id)
+    if readiness == "never":
+        return "held"
     if readiness != "ready" or record.delivery_readiness == "wait":
         return "not_ready"
     extractor = session_analysis_extractor(cfg["model"], "session_facets")
