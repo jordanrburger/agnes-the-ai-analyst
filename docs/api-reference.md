@@ -4440,7 +4440,7 @@ reasoning as `…/extraction/config`.
 ### `/api/admin/ontology` — Ontology builder (spec 2026-08-27 §13.2)
 
 Admin-only, behind the `facts` feature flag. The guided builder on
-`/admin/ontology` (Goal, Sample, Proposal, Review, Test, Publish) authors the entity/relationship types the fact graph
+`/admin/ontology` (Goal, Sample, Proposal, Review, Test, Publish) authors the entity/relationship types the Knowledge Graph
 extracts against. Everything fills an **unsaved draft**; only `save`
 materializes it — conversation and import never apply on their own.
 

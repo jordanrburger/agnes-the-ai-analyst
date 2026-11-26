@@ -1,9 +1,9 @@
 import { Note } from '../../patterns'
 import { EditableRows, type EditableChoice, type RowValues } from '../../patterns/EditableRows'
 import type { FormPageSection } from '../../patterns/FormPage'
+import { pluralize } from '../../patterns/pluralize'
 import { documentSample, PROPOSAL_DOCUMENTS, type SampleEntry } from './api'
 import type { StepDeps } from './deps'
-import { errorDetail } from './status'
 
 const SUGGESTED_DOCUMENTS = 8
 
@@ -43,7 +43,34 @@ function filePlaceholder(deps: StepDeps, collectionId: string): string {
   return files.files.length === 0 ? 'No files in this collection' : 'Pick a document'
 }
 
-export function sampleSections(deps: StepDeps, rows: SampleRow[]): FormPageSection[] {
+export interface SampleEdits {
+  dirty: boolean
+  onDirtyChange: (dirty: boolean) => void
+}
+
+function replaceConfirm(deps: StepDeps, collectionId: string, unsaved: boolean) {
+  const replaced = documentSample(deps.draft).filter(
+    (entry) => entry.collection_id === collectionId,
+  ).length
+  if (!collectionId || (replaced === 0 && !unsaved)) return null
+  const lost = [
+    replaced
+      ? `Suggesting replaces ${pluralize(replaced, 'document')} from this collection in your sample.`
+      : '',
+    unsaved ? 'Changes to your sample that you have not saved are lost.' : '',
+  ]
+  return {
+    title: 'Replace part of your sample?',
+    body: lost.filter(Boolean).join(' '),
+    label: 'Replace with suggestions',
+  }
+}
+
+export function sampleSections(
+  deps: StepDeps,
+  rows: SampleRow[],
+  edits: SampleEdits,
+): FormPageSection[] {
   const { draft, collections } = deps
   const sample = documentSample(draft)
   const collectionName = (id: string) =>
@@ -74,16 +101,13 @@ export function sampleSections(deps: StepDeps, rows: SampleRow[]): FormPageSecti
       ],
       values: { collection: '' },
       submitLabel: 'Suggest documents',
+      submitConfirm: (values) => replaceConfirm(deps, String(values.collection ?? ''), edits.dirty),
       onSubmit: async (values) => {
         const collection = String(values.collection ?? '')
         if (!collection) throw new Error('Pick a collection first.')
-        try {
-          await deps.write(() => ({
-            suggest_sample: { collection_id: collection, size: SUGGESTED_DOCUMENTS },
-          }))
-        } catch (error) {
-          throw new Error(errorDetail(error, 'Could not suggest documents'), { cause: error })
-        }
+        await deps.write(() => ({
+          suggest_sample: { collection_id: collection, size: SUGGESTED_DOCUMENTS },
+        }))
       },
     },
     {
@@ -142,7 +166,10 @@ export function sampleSections(deps: StepDeps, rows: SampleRow[]): FormPageSecti
           empty="No documents picked yet."
           submitLabel="Save sample"
           busyLabel="Saving…"
-          onDirtyChange={onDirtyChange}
+          onDirtyChange={(dirty) => {
+            onDirtyChange(dirty)
+            edits.onDirtyChange(dirty)
+          }}
           onSubmit={async (entries) => {
             const next = entries.map(({ row, values }) => {
               const collection = cell(values, 'collection')

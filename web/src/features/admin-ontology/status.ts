@@ -1,21 +1,10 @@
+import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import type { PageHeaderStatus } from '../../patterns/PageHeader'
 import type { Draft } from './api'
 
 export const GRAPH_OFF_MESSAGE =
-  'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.'
-
-export function errorDetail(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) {
-    const detail = error.detail as { message?: unknown; error?: unknown } | null | undefined
-    if (detail && typeof detail === 'object') {
-      if (typeof detail.message === 'string') return detail.message
-      if (typeof detail.error === 'string') return detail.error
-    }
-    return error.message || fallback
-  }
-  return error instanceof Error ? error.message : fallback
-}
+  'The ontology builder is part of the Knowledge Graph, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.'
 
 export function draftStatus(draft: Draft): PageHeaderStatus {
   return draft.saved_model_slug
@@ -42,6 +31,6 @@ export function failureMessage(error: unknown): {
   return {
     blocked: false,
     database: false,
-    message: errorDetail(error, 'Failed to load the ontology builder'),
+    message: humanError(error),
   }
 }

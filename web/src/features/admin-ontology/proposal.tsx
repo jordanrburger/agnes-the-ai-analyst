@@ -1,12 +1,13 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction, FactList, Note, StateView } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
+import { ConfirmAction, Note, StateView } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { pluralize } from '../../patterns/pluralize'
 import { documentSample, edgeTypes, nodeTypes, PROPOSAL_DOCUMENTS } from './api'
 import type { StepDeps } from './deps'
 import { exampleOf, typeDescription } from './model'
-import { errorDetail } from './status'
+import { TextRows } from './TextRows'
 
 function ProposeAction({ deps }: { deps: StepDeps }) {
   const { client, draft } = deps
@@ -25,7 +26,7 @@ function ProposeAction({ deps }: { deps: StepDeps }) {
     try {
       await deps.adopt(await client.propose(draft.id, replacing))
     } catch (failure) {
-      setError(errorDetail(failure, 'The proposal failed. Try again.'))
+      setError(humanError(failure))
     } finally {
       setBusy(false)
     }
@@ -61,19 +62,22 @@ function ProposeAction({ deps }: { deps: StepDeps }) {
   )
 }
 
-function proposedFacts(deps: StepDeps) {
+function proposedRows(deps: StepDeps) {
   const rows = (kind: string, defs: Record<string, Record<string, unknown>>) =>
     Object.entries(defs).map(([name, spec]) => {
       const example = exampleOf(spec ?? {})
       return {
         key: `${kind}-${name}`,
-        label: `${name} (${kind})`,
-        value: [
-          typeDescription(spec ?? {}) || 'No description.',
-          example
-            ? `Example from ${example.document}: “${example.quote}”`
-            : 'No example quote from the sample.',
-        ].join(' '),
+        title: `${name} (${kind})`,
+        body: (
+          <>
+            {typeDescription(spec ?? {}) || 'No description.'}
+            <br />
+            {example
+              ? `Example from ${example.document}: “${example.quote}”`
+              : 'No example quote from the sample.'}
+          </>
+        ),
       }
     })
   return [
@@ -83,7 +87,7 @@ function proposedFacts(deps: StepDeps) {
 }
 
 export function proposalSections(deps: StepDeps): FormPageSection[] {
-  const facts = proposedFacts(deps)
+  const rows = proposedRows(deps)
   return [
     {
       id: 'proposal-run',
@@ -97,8 +101,8 @@ export function proposalSections(deps: StepDeps): FormPageSection[] {
       description:
         'An entity type is a kind of thing; a relationship type connects two of them. An example quote is shown only when it was found word for word in a sampled document.',
       body: () =>
-        facts.length ? (
-          <FactList facts={facts} layout="properties" wrapLabels label="Proposed types" />
+        rows.length ? (
+          <TextRows label="Proposed types" rows={rows} />
         ) : (
           <StateView
             state="empty"

@@ -1,10 +1,10 @@
 import { CodeBlock } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
+import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { edgeTypes, nodeTypes } from './api'
 import type { StepDeps } from './deps'
 import { publishable } from './model'
-import { errorDetail } from './status'
 
 export const YAML_FILE_ACCEPT = {
   'application/yaml': ['.yaml', '.yml'],
@@ -25,7 +25,8 @@ export function advancedSection(deps: StepDeps): FormPageSection {
   return {
     id: 'advanced',
     title: 'Advanced',
-    description: 'Import a finished ontology file, or see the draft as it will be published.',
+    description:
+      'Import a finished ontology file, or see the draft’s types as JSON. Publishing turns them into a semantic model and writes a relationship type’s optional evidence rule into its description.',
     collapsible: 'closed',
     fields: [
       { kind: 'code', name: 'yaml', label: 'Paste a finished ontology (YAML)' },
@@ -49,20 +50,27 @@ export function advancedSection(deps: StepDeps): FormPageSection {
     ],
     values: { yaml: '', file: null },
     submitLabel: 'Import into draft',
+    submitConfirm: (values) => {
+      const entities = Object.keys(nodeTypes(draft)).length
+      const relationships = Object.keys(edgeTypes(draft)).length
+      const chosen = String(values.yaml ?? '').trim() !== '' || values.file instanceof File
+      if (!chosen || entities + relationships === 0) return null
+      return {
+        title: 'Replace the draft with the import?',
+        body: `The import replaces ${pluralize(entities, 'entity type')} and ${pluralize(relationships, 'relationship type')} in the draft, including your edits, and may change the ontology name. The published ontology does not change until you publish.`,
+        label: 'Replace with the import',
+      }
+    },
     onSubmit: async (values) => {
       const pasted = String(values.yaml ?? '').trim()
       const file = values.file instanceof File ? values.file : null
       if (!pasted && !file) {
         throw new Error('Paste an ontology YAML or upload a file before importing.')
       }
-      try {
-        const text = pasted || (await (file as File).text())
-        const result = await client.importText(draft.id, text)
-        await deps.adopt(result.draft)
-        toast('Imported into the draft. Review it, then publish.', 'success')
-      } catch (error) {
-        throw new Error(errorDetail(error, 'Import failed'), { cause: error })
-      }
+      const text = pasted || (await (file as File).text())
+      const result = await client.importText(draft.id, text)
+      await deps.adopt(result.draft)
+      toast('Imported into the draft. Review it, then publish.', 'success')
     },
   }
 }

@@ -1,44 +1,44 @@
 import { ButtonInline, Checkbox } from '@keboola/design'
-import { FactList, Note, StateView, type Fact } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
+import { FactList, Note, StateView } from '../../patterns'
 import type { FormField, FormPageSection } from '../../patterns/FormPage'
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 import { toast } from '../../patterns/toast'
 import { documentSample, storedDryRun, type CostEstimate, type DryRun } from './api'
 import type { StepDeps } from './deps'
 import { StepButton } from './StepButton'
-import { errorDetail } from './status'
+import { TextRows, type TextRow } from './TextRows'
 
-export function costText(cost: CostEstimate): string {
+function costValue(cost: CostEstimate): string {
   return cost.estimated_cost_usd === null || cost.estimated_cost_usd === undefined
-    ? 'No estimate: there is no cost history from the last 30 days to base it on.'
-    : `About ${formatUsd(cost.estimated_cost_usd)}, based on the average cost per document on this instance over the last 30 days.`
+    ? 'No estimate'
+    : `About ${formatUsd(cost.estimated_cost_usd)}`
 }
 
-function extractedFacts(result: DryRun): Fact[] {
-  const quoted = (quote?: string | null) => (quote ? `“${quote}”` : '—')
+function extractedRows(result: DryRun): TextRow[] {
+  const quoted = (quote?: string | null) => (quote ? `“${quote}”` : 'No quote.')
   return [
     ...result.facts.map((fact, index) => ({
       key: `fact-${index}`,
-      label: fact.type,
-      value: quoted(fact.quote),
+      title: fact.type,
+      body: quoted(fact.quote),
     })),
     ...result.edges.map((edge, index) => ({
       key: `edge-${index}`,
-      label:
+      title:
         edge.src_type || edge.dst_type
           ? `${edge.type} (${edge.src_type ?? '?'} → ${edge.dst_type ?? '?'})`
           : edge.type,
-      value: quoted(edge.quote),
+      body: quoted(edge.quote),
     })),
   ]
 }
 
-function notCaptured(result: DryRun): Fact[] {
+function notCapturedRows(result: DryRun): TextRow[] {
   return result.not_captured.map((item, index) => ({
     key: `missed-${index}`,
-    label: item.reason || 'Not captured',
-    value: item.sentence,
-    tone: 'warn' as const,
+    title: item.reason || 'Not captured',
+    body: item.sentence,
   }))
 }
 
@@ -65,7 +65,7 @@ function Checklist({ deps }: { deps: StepDeps }) {
         return { dry_run_results: { ...current, answered: on ? [...others, question] : others } }
       })
     } catch (error) {
-      toast(errorDetail(error, 'Could not save the tick'), 'error')
+      toast(humanError(error), 'error')
     }
   }
   return (
@@ -101,14 +101,13 @@ function PriceEstimate({ deps }: { deps: StepDeps }) {
   if (!data) return <StateView state="loading" message="Estimating the price…" />
   return (
     <FactList
-      layout="properties"
       wrapLabels
       facts={[
         {
           label: 'Documents in the sampled collections',
           value: formatNumber(data.in_scope.documents),
         },
-        { label: 'Reading each of them once', value: costText(data.in_scope) },
+        { label: 'Estimated cost of reading them once', value: costValue(data.in_scope) },
       ]}
     />
   )
@@ -130,8 +129,8 @@ export function testSections(deps: StepDeps): FormPageSection[] {
     },
   ]
   if (result) {
-    const facts = extractedFacts(result)
-    const missed = notCaptured(result)
+    const facts = extractedRows(result)
+    const missed = notCapturedRows(result)
     fields.push(
       { kind: 'readonly', name: 'ran-on', label: 'Last dry run', value: result.name },
       {
@@ -139,7 +138,7 @@ export function testSections(deps: StepDeps): FormPageSection[] {
         name: 'facts',
         label: 'Facts & edges',
         value: facts.length ? (
-          <FactList facts={facts} layout="properties" wrapLabels />
+          <TextRows label="Facts and edges" rows={facts} />
         ) : (
           'Nothing extracted.'
         ),
@@ -149,7 +148,7 @@ export function testSections(deps: StepDeps): FormPageSection[] {
         name: 'not-captured',
         label: 'Not captured',
         value: missed.length ? (
-          <FactList facts={missed} layout="properties" wrapLabels />
+          <TextRows label="Not captured" rows={missed} />
         ) : (
           'Everything the model saw had a home in the ontology.'
         ),
@@ -170,14 +169,10 @@ export function testSections(deps: StepDeps): FormPageSection[] {
         if (values.document === '' || !entry) {
           throw new Error('Pick a document from the sample first.')
         }
-        try {
-          const run = await client.dryRun(draft, entry)
-          await deps.write(() => ({
-            dry_run_results: { ...entry, ...run, answered: [] },
-          }))
-        } catch (error) {
-          throw new Error(errorDetail(error, 'Dry run failed'), { cause: error })
-        }
+        const run = await client.dryRun(draft, entry)
+        await deps.write(() => ({
+          dry_run_results: { ...entry, ...run, answered: [] },
+        }))
       },
     },
     {
@@ -190,7 +185,7 @@ export function testSections(deps: StepDeps): FormPageSection[] {
       id: 'test-price',
       title: 'Price estimate',
       description:
-        'What reading documents against this ontology costs, so the price is known before you publish.',
+        'What reading documents against this ontology costs, so the price is known before you publish. The estimate uses the average cost per document on this instance over the last 30 days; with no such history there is none.',
       body: () => <PriceEstimate deps={deps} />,
     },
   ]

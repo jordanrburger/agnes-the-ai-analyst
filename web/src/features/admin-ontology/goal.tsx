@@ -1,10 +1,10 @@
 import { Button } from '@keboola/design'
+import { humanError } from '../../api/errorMessages'
 import { ListRow, StateView } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import type { StepDeps } from './deps'
 import { EXAMPLE_QUESTIONS } from './model'
-import { errorDetail } from './status'
 
 const QUESTION_LIMIT = 20
 
@@ -18,9 +18,35 @@ function addQuestion(deps: StepDeps, question: string) {
 async function reported(action: Promise<unknown>) {
   try {
     await action
+    return true
   } catch (error) {
-    toast(errorDetail(error, 'Could not save the question'), 'error')
+    toast(humanError(error), 'error')
+    return false
   }
+}
+
+async function removeQuestion(deps: StepDeps, question: string) {
+  const index = (deps.draft.questions ?? []).indexOf(question)
+  const removed = await reported(
+    deps.write((draft) => ({
+      questions: (draft.questions ?? []).filter((item) => item !== question),
+    })),
+  )
+  if (!removed) return
+  toast(`Removed the question “${question}”`, 'success', {
+    action: {
+      label: 'Undo',
+      onClick: () =>
+        void reported(
+          deps.write((draft) => {
+            const current = draft.questions ?? []
+            if (current.includes(question)) return { questions: current }
+            const at = Math.max(index, 0)
+            return { questions: [...current.slice(0, at), question, ...current.slice(at)] }
+          }),
+        ),
+    },
+  })
 }
 
 export function goalSections(deps: StepDeps): FormPageSection[] {
@@ -42,16 +68,10 @@ export function goalSections(deps: StepDeps): FormPageSection[] {
                 action={
                   <Button
                     type="button"
-                    variant="invisible"
+                    variant="danger"
                     size="small"
                     aria-label={`Remove question: ${question}`}
-                    onClick={() =>
-                      void reported(
-                        deps.write((draft) => ({
-                          questions: (draft.questions ?? []).filter((item) => item !== question),
-                        })),
-                      )
-                    }
+                    onClick={() => void removeQuestion(deps, question)}
                   >
                     Remove
                   </Button>

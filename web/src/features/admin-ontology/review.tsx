@@ -1,6 +1,7 @@
 import { Button, Checkbox, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
-import { ConfirmAction, DialogShell, FactList, StatusMark } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
+import { ConfirmAction, DialogShell, StatusMark } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
@@ -23,7 +24,7 @@ import {
   type TypeKind,
   type Types,
 } from './model'
-import { errorDetail } from './status'
+import { TextRows } from './TextRows'
 
 const KIND_WORD: Record<TypeKind, string> = {
   entity: 'entity type',
@@ -38,12 +39,12 @@ function changed(types: Types): DraftUpdate {
   return { node_types: types.nodes, edge_types: types.edges, dry_run_results: {} }
 }
 
-async function applyChange(deps: StepDeps, change: (types: Types) => Types, failure: string) {
+async function applyChange(deps: StepDeps, change: (types: Types) => Types) {
   try {
     await deps.write((draft) => changed(change(typesOf(draft))))
     return true
   } catch (error) {
-    toast(errorDetail(error, failure), 'error')
+    toast(humanError(error), 'error')
     return false
   }
 }
@@ -110,16 +111,20 @@ function TypeDialog({
   const [form, setForm] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const set = (patch: Partial<TypeForm>) => setForm((current) => ({ ...current, ...patch }))
+  const [nameError, setNameError] = useState<string>()
+  const set = (patch: Partial<TypeForm>) => {
+    if (patch.name !== undefined) setNameError(undefined)
+    setForm((current) => ({ ...current, ...patch }))
+  }
 
   const submit = async () => {
     const next = form.name.trim()
     if (!next) {
-      setError('Enter a name.')
+      setNameError('Enter a name.')
       return
     }
     if (next !== name && Object.hasOwn(defs, next)) {
-      setError(`There is already a ${KIND_WORD[kind]} called "${next}". Use Merge instead.`)
+      setNameError(`There is already a ${KIND_WORD[kind]} called "${next}". Use Merge instead.`)
       return
     }
     setBusy(true)
@@ -132,19 +137,24 @@ function TypeDialog({
       })
       onClose()
     } catch (failure) {
-      setError(errorDetail(failure, 'Could not save. Try again.'))
+      setError(humanError(failure))
       setBusy(false)
     }
   }
 
-  const text = (key: 'name' | 'attributes' | 'synonyms' | 'src' | 'dst', label: string) => (
-    <FormGroup>
+  const text = (
+    key: 'name' | 'attributes' | 'synonyms' | 'src' | 'dst',
+    label: string,
+    problem?: string,
+  ) => (
+    <FormGroup state={problem ? 'error' : 'default'}>
       <Label htmlFor={`${id}-${key}`}>{label}</Label>
       <TextInput
         id={`${id}-${key}`}
         value={form[key]}
         onValueChange={(value: string) => set({ [key]: value })}
       />
+      {problem && <FormGroup.Error role="alert">{problem}</FormGroup.Error>}
     </FormGroup>
   )
 
@@ -168,7 +178,7 @@ function TypeDialog({
         </>
       }
     >
-      {text('name', 'Name')}
+      {text('name', 'Name', nameError)}
       <FormGroup>
         <Label htmlFor={`${id}-description`}>Description in plain words</Label>
         <Textarea
@@ -214,11 +224,7 @@ function MergeDialog({
   const [busy, setBusy] = useState(false)
   const merge = async () => {
     setBusy(true)
-    const done = await applyChange(
-      deps,
-      (types) => mergeTypes(types, kind, name, into),
-      'Could not merge. Try again.',
-    )
+    const done = await applyChange(deps, (types) => mergeTypes(types, kind, name, into))
     if (done) onClose()
     else setBusy(false)
   }
@@ -252,7 +258,7 @@ function MergeDialog({
   )
 }
 
-function typeFacts(kind: TypeKind, spec: Record<string, unknown>) {
+function typeRows(kind: TypeKind, spec: Record<string, unknown>) {
   const example = exampleOf(spec)
   const values = allowedValues(spec)
   return [
@@ -294,17 +300,13 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
         return kind === 'entity' ? { node_types: next.nodes } : { edge_types: next.edges }
       })
     } catch (error) {
-      toast(errorDetail(error, 'Could not save. Try again.'), 'error')
+      toast(humanError(error), 'error')
     }
   }
 
   const drop = async () => {
     const { removed } = dropType(typesOf(deps.draft), kind, name)
-    const done = await applyChange(
-      deps,
-      (types) => dropType(types, kind, name).types,
-      'Could not drop the type. Try again.',
-    )
+    const done = await applyChange(deps, (types) => dropType(types, kind, name).types)
     if (!done) return
     const dependants = kind === 'entity' ? Object.keys(removed.edges).length : 0
     toast(
@@ -315,12 +317,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
       {
         action: {
           label: 'Undo',
-          onClick: () =>
-            void applyChange(
-              deps,
-              (types) => restoreTypes(types, removed),
-              'Could not restore the type.',
-            ),
+          onClick: () => void applyChange(deps, (types) => restoreTypes(types, removed)),
         },
       },
     )
@@ -328,7 +325,14 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
 
   return (
     <>
-      <FactList facts={typeFacts(kind, spec)} layout="properties" wrapLabels />
+      <TextRows
+        label={`About ${name}`}
+        rows={typeRows(kind, spec).map((row) => ({
+          key: row.label,
+          title: row.label,
+          body: row.value,
+        }))}
+      />
       <div className="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
         <Button
           type="button"
@@ -360,7 +364,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
         </Button>
         <Button
           type="button"
-          variant={accepted ? 'secondary' : 'primary'}
+          variant="secondary"
           aria-label={accepted ? `Mark to review: ${name}` : `Accept ${name}`}
           onClick={() => void setAccepted()}
         >

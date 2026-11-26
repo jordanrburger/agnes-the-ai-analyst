@@ -1,23 +1,37 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { FactList, FactStrip, Note, StateView, type Fact } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
+import { byUrgency, FactStrip, Note, StateView, type NoteItem } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
-import { formatNumber } from '../../patterns/numberFormat'
+import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { AppLink } from '../../patterns/AppLink'
-import { documentSample, edgeTypes, nodeTypes, type Draft, type Impact } from './api'
-import { costText } from './check'
+import {
+  documentSample,
+  edgeTypes,
+  nodeTypes,
+  type CostEstimate,
+  type Draft,
+  type Impact,
+} from './api'
 import type { StepDeps } from './deps'
 import { StepButton } from './StepButton'
 import { unreviewedCount } from './review'
-import { errorDetail } from './status'
+import { TextRows, type TextRow } from './TextRows'
+
+function blockedReason(empty: boolean, renaming: boolean): string | undefined {
+  if (empty) return 'Add at least one type before publishing'
+  return renaming ? 'Save the new name first' : undefined
+}
 
 export function PublishButton({
   draft,
+  renaming,
   onPublish,
 }: {
   draft: Draft
+  renaming: boolean
   onPublish: () => Promise<{ model: Record<string, unknown> }>
 }) {
   const [busy, setBusy] = useState(false)
@@ -31,16 +45,17 @@ export function PublishButton({
         'success',
       )
     } catch (error) {
-      toast(errorDetail(error, 'Publishing failed. Try again.'), 'error')
+      toast(humanError(error), 'error')
     } finally {
       setBusy(false)
     }
   }
+  const reason = blockedReason(empty, renaming)
   return (
     <Button
       type="button"
-      disabled={busy || empty}
-      disabledReason={!busy && empty ? 'Add at least one type before publishing' : undefined}
+      disabled={busy || reason !== undefined}
+      disabledReason={busy ? undefined : reason}
       onClick={() => void publish()}
     >
       {busy ? 'Publishing…' : 'Publish'}
@@ -48,18 +63,26 @@ export function PublishButton({
   )
 }
 
-function impactFacts(impact: Impact): Fact[] {
+function costText(cost: CostEstimate): string {
+  return cost.estimated_cost_usd === null || cost.estimated_cost_usd === undefined
+    ? 'No estimate: there is no cost history from the last 30 days to base it on.'
+    : `About ${formatUsd(cost.estimated_cost_usd)}, based on the average cost per document on this instance over the last 30 days.`
+}
+
+function impactRows(impact: Impact): TextRow[] {
   const read = impact.already_read
   return [
     {
-      label: 'New and changed documents',
-      value: impact.extraction_enabled
+      key: 'new',
+      title: 'New and changed documents',
+      body: impact.extraction_enabled
         ? 'Use the published ontology at once, the next time they are read.'
         : 'Claim extraction is off on this instance (extraction.facts.enabled), so publishing makes no document be read. Once it is on, new and changed documents use the published ontology.',
     },
     {
-      label: 'Documents already read',
-      value: (
+      key: 'read',
+      title: 'Documents already read',
+      body: (
         <>
           Change only when an admin starts a re-read on the source.{' '}
           {!read
@@ -73,19 +96,40 @@ function impactFacts(impact: Impact): Fact[] {
       ),
     },
     {
-      label: 'Search',
-      value: impact.query_map_enabled
+      key: 'search',
+      title: 'Search',
+      body: impact.query_map_enabled
         ? 'The ontology search map is on: the published names reach Collections search at once, without a re-read and at no cost.'
         : 'The ontology search map is off (features.ontology_query_map), so publishing does not change Collections search.',
     },
   ]
 }
 
-export function publishSections(deps: StepDeps, published: string | null): FormPageSection[] {
+function publishNotes(deps: StepDeps, published: string | null): NoteItem[] {
+  const unreviewed = unreviewedCount(deps.draft)
+  const items: NoteItem[] = []
+  if (published) items.push({ id: 'reread', tone: 'neutral', title: published })
+  if (unreviewed > 0) {
+    items.push({
+      id: 'unreviewed',
+      tone: 'warn',
+      title: `${pluralize(unreviewed, 'type')} still to review`,
+      detail: 'Publishing includes every type in the draft.',
+      action: { label: 'Review them', onClick: () => deps.goTo('review') },
+    })
+  }
+  return byUrgency(items)
+}
+
+export function publishSections(
+  deps: StepDeps,
+  published: string | null,
+  onNameEdit: (name: string | null) => void,
+): FormPageSection[] {
   const { draft, impact } = deps
   const entities = Object.keys(nodeTypes(draft)).length
   const relationships = Object.keys(edgeTypes(draft)).length
-  const unreviewed = unreviewedCount(draft)
+  const notes = publishNotes(deps, published)
   return [
     {
       id: 'publish-name',
@@ -105,10 +149,15 @@ export function publishSections(deps: StepDeps, published: string | null): FormP
       revision: draft.updated_at ?? undefined,
       submitLabel: 'Save name',
       disableSubmitUntilDirty: true,
+      onValuesChange: (values) => {
+        const name = String(values.name ?? '').trim()
+        onNameEdit(name === draft.name ? null : name)
+      },
       onSubmit: async (values) => {
         const name = String(values.name ?? '').trim()
         if (!name) throw new Error('Enter a name.')
         await deps.write(() => ({ name }))
+        onNameEdit(null)
       },
     },
     {
@@ -118,13 +167,7 @@ export function publishSections(deps: StepDeps, published: string | null): FormP
         'Publishing is the only step that changes the live ontology. Publishing itself calls no model and re-reads nothing.',
       body: () => (
         <>
-          {published && <Note tone="neutral">{published}</Note>}
-          {unreviewed > 0 && (
-            <Note tone="warn" action={{ label: 'Review them', onClick: () => deps.goTo('review') }}>
-              {pluralize(unreviewed, 'type')} still to review. Publishing includes every type in the
-              draft.
-            </Note>
-          )}
+          {notes.length > 0 && <Note items={notes} />}
           <FactStrip
             label="Freeze summary"
             facts={[
@@ -144,12 +187,7 @@ export function publishSections(deps: StepDeps, published: string | null): FormP
               action={<StepButton kind="secondary" label="Try again" onClick={impact.retry} />}
             />
           ) : impact.data ? (
-            <FactList
-              facts={impactFacts(impact.data)}
-              layout="properties"
-              wrapLabels
-              label="Impact of publishing"
-            />
+            <TextRows label="Impact of publishing" rows={impactRows(impact.data)} />
           ) : (
             <StateView state="loading" message="Working out the impact…" />
           )}

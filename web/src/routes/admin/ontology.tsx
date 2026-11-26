@@ -30,7 +30,7 @@ import { AppLink } from '../../patterns/AppLink'
 import { FormPage, type FormPageSection } from '../../patterns/FormPage'
 
 const SUBTITLE =
-  'Build the list of things and connections the fact graph looks for, from your own documents, in six steps. Your work is saved to the draft as you go; nothing is live until you publish.'
+  'Build the list of things and connections the Knowledge Graph looks for, from your own documents, in six steps. Your work is saved to the draft as you go; nothing is live until you publish.'
 
 const QUERY_KEY = ['admin-ontology'] as const
 
@@ -64,6 +64,14 @@ function AdminOntologyRoute() {
   })
   const { write, adopt } = useDraftWriter(client, QUERY_KEY)
   const [published, setPublished] = useState<string | null>(null)
+  const [nameEdit, setNameEdit] = useState<string | null>(null)
+  const [sampleDirty, setSampleDirty] = useState(false)
+  const [seenStep, setSeenStep] = useState(step)
+  if (seenStep !== step) {
+    setSeenStep(step)
+    setNameEdit(null)
+    setSampleDirty(false)
+  }
 
   const draft = ontology.data?.draft
   const sampleSignature = JSON.stringify(draft ? documentSample(draft) : [])
@@ -131,11 +139,12 @@ function AdminOntologyRoute() {
     }
     const current = {
       goal: () => goalSections(deps),
-      sample: () => sampleSections(deps, rows),
+      sample: () =>
+        sampleSections(deps, rows, { dirty: sampleDirty, onDirtyChange: setSampleDirty }),
       proposal: () => proposalSections(deps),
       review: () => reviewSections(deps),
       test: () => testSections(deps),
-      publish: () => publishSections(deps, published),
+      publish: () => publishSections(deps, published, setNameEdit),
     }[step]()
     return [...current, advancedSection(deps)]
   }
@@ -163,7 +172,11 @@ function AdminOntologyRoute() {
             onClick={() => goTo(following.id)}
           />
         ) : (
-          <PublishButton draft={data.draft} onPublish={() => publish(data.draft.id)} />
+          <PublishButton
+            draft={data.draft}
+            renaming={nameEdit !== null && nameEdit !== data.draft.name}
+            onPublish={() => publish(data.draft.id)}
+          />
         ),
       })}
       notes={(data) => (

@@ -1,8 +1,9 @@
 import { Button } from '@keboola/design'
 import { CircleQuestionMarkIcon } from '@keboola/design/icons'
 import { useState } from 'react'
-import { DialogShell, FactList, IconButton } from '../../patterns'
+import { DialogShell, IconButton } from '../../patterns'
 import { TERMS } from './model'
+import { TextRows } from './TextRows'
 
 export function OntologyHelp() {
   const [open, setOpen] = useState(false)
@@ -27,10 +28,9 @@ export function OntologyHelp() {
           </Button>
         }
       >
-        <FactList
-          facts={TERMS.map((term) => ({ label: term.label, value: term.value }))}
-          layout="properties"
-          wrapLabels
+        <TextRows
+          label="Terms"
+          rows={TERMS.map((term) => ({ key: term.label, title: term.label, body: term.value }))}
         />
       </DialogShell>
     </>

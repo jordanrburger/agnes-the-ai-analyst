@@ -67,5 +67,7 @@ With no such history it says there is no estimate.
 ## Advanced
 
 The collapsed **Advanced** section at the bottom imports a finished ontology file
-(YAML), lists what the import could not place, and shows the draft as it will be
-published.
+(YAML), lists what the import could not place, and shows the draft's types as
+JSON. Publishing turns them into a semantic model and writes a relationship
+type's optional evidence rule into its description. Importing over a draft that
+has types asks first.

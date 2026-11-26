@@ -43,7 +43,7 @@ export const TERMS = [
   {
     label: 'Ontology',
     value:
-      'The shared list of entity types and relationship types, with what is stored about each, that the fact graph looks for.',
+      'The shared list of entity types and relationship types, with what is stored about each, that the graph looks for.',
   },
   {
     label: 'Entity type',
@@ -75,7 +75,7 @@ export const TERMS = [
       'Documents already read never looked for a new type, so finding it means paying the model to read them again, while a new attribute only adds detail to something already found and can usually wait for the next change of a document.',
   },
   {
-    label: 'Fact graph',
+    label: 'Knowledge Graph',
     value:
       'The things and connections found in your documents, each backed by a quote and shown only to people who may read it.',
   },
