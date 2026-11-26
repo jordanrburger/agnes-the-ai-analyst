@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { apiErrorCode, humanError } from '../../api/errorMessages'
+import { humanError } from '../../api/errorMessages'
+import { ApiError } from '../../api/errors'
 import { byUrgency, FactStrip, Note, StateView, type NoteItem } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
@@ -27,7 +28,8 @@ const NAME_ERRORS: Readonly<Record<string, string>> = {
 }
 
 function publishError(error: unknown): string {
-  return NAME_ERRORS[apiErrorCode(error) ?? ''] ?? humanError(error)
+  const detail = error instanceof ApiError ? (error.detail as { code?: unknown } | null) : null
+  return NAME_ERRORS[String(detail?.code)] ?? humanError(error)
 }
 
 function blockedReason(empty: boolean, renaming: boolean): string | undefined {
