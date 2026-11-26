@@ -32,6 +32,13 @@ POLICY_SQL = "SELECT * EXCLUDE (secret) FROM orders WHERE list_contains($user_gr
 _click_app = get_command(_cli_app)
 
 
+def _set_access_requests_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "package_access_requests" else real(name))
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -120,7 +127,7 @@ class TestRowScopePayload:
     def test_restricted_entry_card_follows_packages_and_destination(self, monkeypatch):
         from app.services import package_access_requests, restricted_tables
 
-        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: True)
+        _set_access_requests_switch(monkeypatch, True)
         monkeypatch.setattr(
             restricted_tables, "table_restriction", lambda *a: {"state": "no_access", "hidden_columns": []}
         )
@@ -208,7 +215,7 @@ class TestRestrictedMarkerSwitch:
     def test_marker_is_empty_while_the_switch_is_off(self, monkeypatch):
         from app.services import restricted_tables
 
-        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: False)
+        _set_access_requests_switch(monkeypatch, False)
         monkeypatch.setattr(restricted_tables, "table_restriction", lambda *a: pytest.fail("must not resolve"))
         assert restricted_tables.policy_restricted_tables(["orders"], {"id": "u1"}) == []
 
@@ -520,9 +527,8 @@ class TestV2SampleNoAccess:
         table_registry_repo().set_access_policy("orders", sql=sql, note="n", updated_by="admin")
 
     def test_no_access_table_returns_the_restriction_instead_of_rows(self, policied_orders, monkeypatch):
-        from app.services import restricted_tables
 
-        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: True)
+        _set_access_requests_switch(monkeypatch, True)
         self._set_policy(self.NO_ROWS_POLICY)
         c = policied_orders["client"]
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
@@ -534,9 +540,7 @@ class TestV2SampleNoAccess:
         assert body["row_scope"]["restricted_tables"][0]["card"] in ("request", "link")
 
     def test_switch_off_keeps_the_restriction_without_a_package_claim(self, policied_orders, monkeypatch):
-        from app.services import restricted_tables
-
-        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: False)
+        _set_access_requests_switch(monkeypatch, False)
         self._set_policy(self.NO_ROWS_POLICY)
         c = policied_orders["client"]
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
@@ -545,8 +549,7 @@ class TestV2SampleNoAccess:
         assert r.json()["rows"] == []
         assert [e["state"] for e in scope["restricted_tables"]] == ["no_access"]
         assert "card" not in scope["restricted_tables"][0]
-        assert "not shared with them" not in scope["note"]
-        assert "restricts 'orders' for you" in scope["note"]
+        assert scope["restricted_tables"][0]["request_access_packages"] == []
 
     def test_partial_table_still_returns_its_rows(self, policied_orders):
         self._set_policy(self.MASKED_POLICY)

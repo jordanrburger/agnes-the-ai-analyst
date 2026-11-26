@@ -5,7 +5,7 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set(['query', 'artifact_query', 'c
 
 const LOOKUP_COMMAND = /^\s*agnes\s+(query|snapshot\s+query)\b/
 
-const SAMPLING_COMMAND = /^\s*agnes\s+describe\b/
+const SAMPLING_COMMAND = /^\s*agnes\s+(describe|sample)\b/
 
 const commandOf = (part: ToolPart) =>
   plainToolName(part.tool) === 'Bash' && typeof part.args.command === 'string'
