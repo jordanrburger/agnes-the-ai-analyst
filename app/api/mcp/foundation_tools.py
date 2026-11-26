@@ -16005,7 +16005,7 @@ def register_foundation_tools(
         if r.status_code == 422:
             detail = r.json().get("detail")
             if isinstance(detail, dict) and detail.get("error") == "agent_access_manifest_invalid":
-                return {"app": slug, "synced": False, "status": "needs_description", **detail}
+                return {"app": slug, "synced": False, **detail}
         _raise_for_status_with_detail(r)
         return {**r.json(), "synced": True}
 

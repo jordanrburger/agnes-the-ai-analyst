@@ -1830,7 +1830,7 @@ def data_app_agent_access_sync(slug: str) -> dict:
             and isinstance(detail, dict)
             and detail.get("error") == "agent_access_manifest_invalid"
         ):
-            return {"app": slug, "synced": False, "status": "needs_description", **detail}
+            return {"app": slug, "synced": False, **detail}
         raise ValueError(_mcp_error(f"data_app_agent_access_sync({slug})", exc)) from exc
     return {**body, "synced": True}
 

@@ -286,15 +286,18 @@ def set_agent_access(
     if agents is not UNSET and agents is not None:
         from src.repositories import agents_repo
 
-        ids = list(dict.fromkeys(str(a) for a in agents))
-        missing = [
-            i
-            for i in ids
-            if (agent := agents_repo().get_runnable_by_slug(user_id, i)) is None or agent.get("deleted_at") is not None
-        ]
+        refs = list(dict.fromkeys(str(a) for a in agents))
+        resolved: list[str] = []
+        missing: list[str] = []
+        for ref in refs:
+            agent = agents_repo().get_runnable_by_slug(user_id, ref)
+            if agent is None or agent.get("deleted_at") is not None:
+                missing.append(ref)
+            else:
+                resolved.append(str(agent["id"]))
         if missing:
             raise ViewAccessError("agent_not_found", 422, {"agents": missing})
-        agents = ids
+        agents = list(dict.fromkeys(resolved))
     if agents is not UNSET:
         _repo().set_allowed_agents(str(row["id"]), agents, user_id)
     if enabled is not None:

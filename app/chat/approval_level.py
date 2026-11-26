@@ -26,7 +26,7 @@ _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
-    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/|agent-access",
     re.IGNORECASE,
 )
 _INDIRECTION = re.compile(

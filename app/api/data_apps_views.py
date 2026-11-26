@@ -826,6 +826,12 @@ async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_per
     )
     if not ok:
         raise HTTPException(
-            status_code=422, detail={"error": "agent_access_manifest_invalid", "problems": state["problems"]}
+            status_code=422,
+            detail={
+                "error": "agent_access_manifest_invalid",
+                "status": state["status"],
+                "next_step": state.get("next_step", ""),
+                "problems": state["problems"],
+            },
         )
     return state
