@@ -15,7 +15,7 @@ _real_wait_for_exit = h._wait_for_exit
 
 @pytest.fixture(autouse=True)
 def _staging_process_exited(monkeypatch):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s: "")
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s, started: "")
 
 
 @pytest.fixture(autouse=True)
@@ -172,7 +172,10 @@ def test_main_parses_args_and_empty_rollback_is_none(monkeypatch):
     monkeypatch.setattr(h, "run", _cap)
     rc = h.main(["1234", "w.whl", "0.72.2", "/cfg", ""])
     assert rc == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg", "", "")
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg", "", "", None)
+    assert h.main(["1234:133000000000000000", "w.whl", "0.72.2", "/cfg", ""]) == 0
+    assert seen["args"][0] == 1234
+    assert seen["args"][-1] == 133000000000000000
 
 
 def test_main_passes_install_state_dir(monkeypatch):
@@ -184,9 +187,9 @@ def test_main_passes_install_state_dir(monkeypatch):
 
     monkeypatch.setattr(h, "run", _cap)
     assert h.main(["1234", "w.whl", "0.72.2", "/cfg/profiles/acme", "", "/cfg"]) == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg", "", "")
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg", "", "", None)
     assert h.main(["1234", "w.whl", "0.72.2", "/cfg", "", "/cfg", "relocate", "C:\\py\\python.exe"]) == 0
-    assert seen["args"][-2:] == ("relocate", "C:\\py\\python.exe")
+    assert seen["args"][-3:-1] == ("relocate", "C:\\py\\python.exe")
 
 
 def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
@@ -615,11 +618,8 @@ class _FakeKernel:
         self.handles = {}
         self.waited = []
 
-    def GetCurrentProcess(self):
-        return "helper"
-
     def GetProcessTimes(self, handle, created, *rest):
-        value = 100 if handle == "helper" else self.created.get(self.handles[handle])
+        value = self.created.get(self.handles[handle])
         if value is None:
             return 0
         created._obj.value = value
@@ -653,10 +653,10 @@ def _kernel(monkeypatch, kernel, table=None):
 
 
 def test_wait_holds_until_the_staging_process_exits(monkeypatch):
-    kernel = _FakeKernel({30: 3})
+    kernel = _FakeKernel({30: 3}, created={30: 40})
     _kernel(monkeypatch, kernel)
 
-    assert h._wait_for_exit(30, 60.0) == ""
+    assert h._wait_for_exit(30, 60.0, 40) == ""
     assert kernel.waited == [30, 30, 30, 30]
 
 
@@ -669,11 +669,11 @@ def test_a_staging_process_that_cannot_be_checked_is_not_treated_as_exited(monke
 
 @pytest.mark.parametrize("seen_in_snapshot", [False, True])
 def test_a_reused_pid_counts_as_exited(monkeypatch, seen_in_snapshot):
-    kernel = _FakeKernel({30: 99, 20: 99}, created={30: 500, 20: 50})
-    table = {30: h._Proc(30, 20, 500, "C:\\py\\python.exe", None), 20: h._Proc(20, 1, 50, "agnes.exe", None)}
+    kernel = _FakeKernel({30: 99, 20: 99}, created={30: 5, 20: 1})
+    table = {30: h._Proc(30, 20, 5, "C:\\py\\python.exe", None), 20: h._Proc(20, 1, 1, "agnes.exe", None)}
     _kernel(monkeypatch, kernel, table if seen_in_snapshot else None)
 
-    assert h._wait_for_exit(30, 0.0) == ""
+    assert h._wait_for_exit(30, 0.0, 40) == ""
     assert kernel.waited == []
 
 
@@ -689,7 +689,7 @@ def test_wait_covers_the_launchers_the_staging_process_runs_under(monkeypatch, t
     kernel = _FakeKernel({30: 0, 20: 2, 10: 1, 5: 99}, created={30: 40, 20: 30, 10: 20, 5: 10})
     _kernel(monkeypatch, kernel, table)
 
-    assert h._wait_for_exit(30, 60.0) == ""
+    assert h._wait_for_exit(30, 60.0, 40) == ""
     assert kernel.waited == [30, 20, 20, 20, 10, 10]
 
 

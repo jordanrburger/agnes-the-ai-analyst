@@ -54,8 +54,12 @@ def _wheel(directory, version):
 
 
 def _wait_from_a_later_process(helper, pid, timeout_s):
-    code = f"print(__import__('runpy').run_path({str(helper)!r})['_wait_for_exit']({pid}, {timeout_s}) or 'exited')"
-    return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+    code = (
+        f"helper = __import__('runpy').run_path({str(helper)!r}); "
+        f"print(len(helper['_staging_chain']({pid}, None)), flush=True); "
+        f"print(helper['_wait_for_exit']({pid}, {timeout_s}) or 'exited')"
+    )
+    return subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE, text=True)
 
 
 def _tree(root):
@@ -84,7 +88,9 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
         chain = h._staging_chain(staging, None)
         assert [p.pid for p in chain][::2] == [staging, holder.pid]
         assert [os.path.basename(p.exe).lower() for p in chain] == ["python.exe", "python.exe", "agnes.exe"]
-        assert _wait_from_a_later_process(helper, staging, 1.0) == h._STILL_RUNNING
+        alive = _wait_from_a_later_process(helper, staging, 1.0).communicate(timeout=60)[0].split()
+        assert alive[0] == "3"
+        assert " ".join(alive[1:]) == h._STILL_RUNNING
         before = _tree(venv)
 
         assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == h._DEFERRED_RC
@@ -94,10 +100,12 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
         assert new_wheel.exists()
         assert json.loads((cfg / "upgrade_status.json").read_text())["last_outcome"] == "deferred"
         assert h._installed_version_ok("1.0.0")[0]
+        waiter = _wait_from_a_later_process(helper, staging, 60.0)
+        assert waiter.stdout.readline().strip() == "3"
     finally:
         holder.stdin.close()
 
-    assert _wait_from_a_later_process(helper, staging, 60.0) == "exited"
+    assert waiter.communicate(timeout=120)[0].strip() == "exited"
     assert holder.poll() is not None
     assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == 0
     assert h._installed_version_ok("2.0.0")[0]

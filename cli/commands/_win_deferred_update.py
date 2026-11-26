@@ -312,11 +312,14 @@ def _is_launcher(proc: _Proc) -> bool:
     return name in _VENV_LAUNCHER_NAMES and bool(venv) and os.path.isfile(os.path.join(venv, "pyvenv.cfg"))
 
 
-def _staging_chain(pid: int, not_after: int | None) -> list[_Proc]:
+def _staging_chain(pid: int, started: int | None) -> list[_Proc]:
     table = _process_table(ancestors_of=pid)
-    chain = [table.get(pid) or _Proc(pid, 0, None, None, None)]
-    if chain[0].created is not None and not_after is not None and chain[0].created > not_after:
-        return []
+    root = table.get(pid) or _Proc(pid, 0, None, None, None)
+    if started is not None:
+        if root.created is not None and root.created != started:
+            return []
+        root = root._replace(created=started)
+    chain = [root]
     seen = {pid}
     while (up := table.get(chain[-1].ppid)) is not None and up.pid not in seen:
         if not (_started_after(chain[-1], up) and _is_launcher(up)):
@@ -326,30 +329,34 @@ def _staging_chain(pid: int, not_after: int | None) -> list[_Proc]:
     return chain
 
 
-def _open_staging(k32: Any, proc: _Proc, not_after: int | None) -> tuple[bool, Any]:
+def _open_staging(k32: Any, proc: _Proc) -> tuple[bool, Any]:
     h = k32.OpenProcess(_SYNCHRONIZE | _PROCESS_QUERY_LIMITED_INFORMATION, False, proc.pid)
     if not h:
         return _last_error() == _ERROR_INVALID_PARAMETER, None
     created = _created_at(k32, h)
-    reused = created is not None and (
-        (proc.created is not None and created != proc.created) or (not_after is not None and created > not_after)
-    )
-    if reused:
+    if created is not None and proc.created is not None and created != proc.created:
         k32.CloseHandle(h)
         return True, None
     return False, h
 
 
-def _wait_for_exit(pid: int, timeout_s: float, interval_s: float = 1.0) -> str:
+def own_start_time() -> int | None:
     try:
         k32, _ = _win_api()
-        not_after = _created_at(k32, k32.GetCurrentProcess())
+        return _created_at(k32, k32.GetCurrentProcess())
+    except (OSError, AttributeError):
+        return None
+
+
+def _wait_for_exit(pid: int, timeout_s: float, started: int | None = None, interval_s: float = 1.0) -> str:
+    try:
+        k32, _ = _win_api()
     except (OSError, AttributeError):
         return _UNCHECKED
     end = time.monotonic() + timeout_s
-    for proc in _staging_chain(pid, not_after):
+    for proc in _staging_chain(pid, started):
         while True:
-            gone, h = _open_staging(k32, proc, not_after)
+            gone, h = _open_staging(k32, proc)
             if h:
                 try:
                     left_ms = int(max(0.0, end - time.monotonic()) * 1000)
@@ -883,7 +890,7 @@ def _clear_updating(config_dir: str) -> None:
 def run(parent_pid: int, staged_wheel: str, expected_version: str,
         config_dir: str, rollback_wheel: str | None = None,
         install_state_dir: str | None = None, mode: str = "",
-        python: str = "") -> int:
+        python: str = "", parent_started: int | None = None) -> int:
     """Full deferred-update flow. Returns process exit code (0 success)."""
     state_dir = install_state_dir or config_dir
     _log(config_dir, f"deferred update start: pid={parent_pid} wheel={staged_wheel} "
@@ -898,7 +905,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
         _write_deferred(config_dir, expected_version)
         return _DEFERRED_RC
     try:
-        blocker = _wait_for_exit(parent_pid, _WAIT_TIMEOUT_S)
+        blocker = _wait_for_exit(parent_pid, _WAIT_TIMEOUT_S, parent_started)
         if blocker:
             _log(config_dir, f"deferred after ~{int(_WAIT_TIMEOUT_S)}s: {blocker} (pid {parent_pid}); "
                              "left the install untouched, staged wheel kept")
@@ -1021,7 +1028,8 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) < 4:
         return 64  # usage error
-    parent_pid = int(args[0])
+    pid, _, started = args[0].partition(":")
+    parent_pid = int(pid)
     staged_wheel = args[1]
     expected_version = args[2]
     config_dir = args[3]
@@ -1030,7 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = args[6] if len(args) > 6 else ""
     python = args[7] if len(args) > 7 else ""
     return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel, install_state_dir,
-               mode, python)
+               mode, python, int(started) if started else None)
 
 
 if __name__ == "__main__":
