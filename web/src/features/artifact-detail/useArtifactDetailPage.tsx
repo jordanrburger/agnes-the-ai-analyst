@@ -86,6 +86,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 import { sheetEditorPath } from '../artifact-sheet/api'
 import { isSheetArtifact, sheetEditState } from '../artifact-sheet/sheetArtifact'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -540,8 +541,7 @@ export function useArtifactDetailPage(
   return {
     query: page,
     loading: 'Loading artifact',
-    notFound:
-      'This artifact does not exist, or you cannot open it. A link copied from a chat or an editor may have lost a trailing _ or -.',
+    notFound: `This artifact does not exist, or you cannot open it. ${CUT_LINK_HINT}`,
     failed: (
       <StateView
         state="failed"
