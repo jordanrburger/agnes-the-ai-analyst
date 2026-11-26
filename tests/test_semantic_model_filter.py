@@ -99,9 +99,9 @@ def _root(model):
 @pytest.mark.parametrize("switch_on", [True, False])
 def test_preview_lists_a_root_level_model_only_when_sync_accepts_it(switch_on):
     with patch.object(dv, "ossie_0_3_enabled", lambda: switch_on):
-        described = describe_document(_root(_orders_model("powerbi_model")), model_filter(None))
+        described = describe_document(_root(_orders_model("root_model")), model_filter(None))
 
-    assert [m["name"] for m in described] == (["powerbi_model"] if switch_on else [None])
+    assert [m["name"] for m in described] == (["root_model"] if switch_on else [None])
 
 
 def test_a_0_3_dataset_metric_goes_with_the_bare_column_it_reads():

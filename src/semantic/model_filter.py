@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY
+from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY, expression_dialects
 from src.semantic.projection import _is_agnes_vendor
 
 INCLUDE_KEY = "include_models"
@@ -166,10 +166,7 @@ def _expressions(metric: dict[str, Any]) -> list[str]:
     expression = metric.get("expression")
     if isinstance(expression, str):
         return [expression]
-    if isinstance(expression, dict) and isinstance(expression.get("sql"), str):
-        return [expression["sql"]]
-    dialects = expression.get("dialects") if isinstance(expression, dict) else None
-    return [d["expression"] for d in dialects or [] if isinstance(d, dict) and isinstance(d.get("expression"), str)]
+    return [d["expression"] for d in expression_dialects(expression) if isinstance(d.get("expression"), str)]
 
 
 _PART = r'(?:"([^"]+)"|`([^`]+)`|([A-Za-z_][\w$]*))'

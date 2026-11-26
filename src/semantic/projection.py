@@ -1394,9 +1394,16 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     return report
 
 
+def model_keys(document: dict) -> set[str]:
+    return {_model_key(m) for m in document.get("semantic_model") or [] if isinstance(m, dict)}
+
+
+def models_outside(document: dict, keys: set[str]) -> list[dict]:
+    return [m for m in document.get("semantic_model") or [] if isinstance(m, dict) and _model_key(m) not in keys]
+
+
 def dropped_models(previous: dict, current: dict) -> list[dict]:
-    kept = {_model_key(m) for m in current.get("semantic_model") or [] if isinstance(m, dict)}
-    return [m for m in previous.get("semantic_model") or [] if isinstance(m, dict) and _model_key(m) not in kept]
+    return models_outside(previous, model_keys(current))
 
 
 def prune_dropped_tables(previous: dict, current: dict, *, source: str, source_ref: str | None) -> None:

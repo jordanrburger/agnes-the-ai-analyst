@@ -64,6 +64,8 @@ from src.semantic.projection import (
     ProjectionReport,
     _agnes_payload,
     dropped_models,
+    model_keys,
+    models_outside,
     project_document,
     prune_dropped_tables,
 )
@@ -439,6 +441,12 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
         existing_rows = [m for m in existing_rows if not m.get("source_ref")]
     existing_by_slug = {m["slug"]: m for m in existing_rows}
     holds_detached = any(m.get("sync_mode") == "detached" for m in existing_rows)
+    detached_keys = {
+        key
+        for m in existing_rows
+        if m.get("sync_mode") == "detached" and isinstance(m.get("document_json"), dict)
+        for key in model_keys(m["document_json"])
+    }
     replaced: list[tuple[dict, dict]] = []
 
     keep_slugs: list[str] = []
@@ -592,10 +600,12 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
         prune_orphan_model_grants(src_name, src_ref)
         if filter_changed or holds_detached:
             for document in dropped:
-                prune_projected_model(document, source=src_name, source_ref=src_ref)
+                owned = models_outside(document, detached_keys)
+                if owned:
+                    prune_projected_model({"semantic_model": owned}, source=src_name, source_ref=src_ref)
         if filter_changed:
             for previous, current in replaced:
-                gone = dropped_models(previous, current)
+                gone = models_outside({"semantic_model": dropped_models(previous, current)}, detached_keys)
                 if gone:
                     prune_projected_model({"semantic_model": gone}, source=src_name, source_ref=src_ref)
                 prune_dropped_tables(previous, current, source=src_name, source_ref=src_ref)
@@ -608,7 +618,12 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
 
     if valid_documents:
         projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
-        merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}
+        merged = {
+            "semantic_model": models_outside(
+                {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]},
+                detached_keys,
+            )
+        }
         report.projection = project_document(
             merged,
             source=src_name,
