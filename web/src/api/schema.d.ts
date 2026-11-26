@@ -99333,6 +99333,7 @@ export interface operations {
             query?: {
                 offset?: number;
                 limit?: number;
+                find?: string | null;
             };
             header?: {
                 authorization?: string | null;
