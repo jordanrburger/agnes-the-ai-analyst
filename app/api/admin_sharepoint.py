@@ -225,7 +225,6 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
-    extraction_runs_repo,
     file_corpora_repo,
     resource_grants_repo,
     sharepoint_collection_consolidation_repo,
@@ -235,6 +234,8 @@ from src.repositories import (
     user_groups_repo,
 )
 from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
+from src.sharepoint_access.connection_fold import apply_collection_fold, apply_split_merge
+from src.sharepoint_access.connection_fold import connection_scopes as _scopes
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "sharepoint_wizard"
@@ -711,11 +712,6 @@ async def _annotate_unique_permissions(token: str, drive_id: str, items: List[Di
         logger.warning("sharepoint unique-permissions probe raised; degrading to unknown", exc_info=True)
         flags = {}
     return [{**item, "unique_permissions": flags.get(item["id"])} if item.get("is_folder") else item for item in items]
-
-
-def _scopes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
-    scopes = (row.get("config") or {}).get("scopes")
-    return list(scopes) if isinstance(scopes, list) else []
 
 
 MIRRORED_MODE_RETIRED_MESSAGE = (
@@ -2941,24 +2937,14 @@ def _consolidate_collections(
 
     with _consolidation_target_lease(target_id, fold_connection):
         try:
-            summary = consolidation_repo.consolidate(source_ids=source_ids, target_id=target_id)
+            summary, repointed = apply_collection_fold(
+                family_rows=family_rows, source_ids=source_ids, target_id=target_id
+            )
         except ConsolidationConflict as exc:
             raise HTTPException(
                 status_code=409,
                 detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
             ) from exc
-
-        repointed = 0
-        for r in family_rows:
-            scopes = _scopes(r)
-            changed = False
-            for scope in scopes:
-                if scope.get("collection_id") in source_ids:
-                    scope["collection_id"] = target_id
-                    repointed += 1
-                    changed = True
-            if changed:
-                source_connections_repo().update(r["id"], config={**(r.get("config") or {}), "scopes": scopes})
 
     log_safe(
         user_id=user.get("id"),
@@ -3934,66 +3920,20 @@ def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dic
         )
 
     with _consolidation_target_lease(target_collection_id, fold_connection):
-        now_iso = datetime.now(timezone.utc).isoformat()
-        progress = {
-            "status": "in_progress",
-            "sibling_ids": sibling_ids,
-            "target_collection_id": target_collection_id,
-            "target_name": pending.get("target_name") or body.target.name,
-            "at": now_iso,
-        }
-        previous_config = row.get("config") or {}
-        owner_config = {**previous_config, "split_merge": progress}
-        source_connections_repo().update(connection_id, config=owner_config)
-
-        consolidation_summary: Dict[str, Any] = {}
-        if prospective_source_collection_ids:
-            consolidation_repo = sharepoint_collection_consolidation_repo()
-            try:
-                consolidation_summary = consolidation_repo.consolidate(
-                    source_ids=prospective_source_collection_ids, target_id=target_collection_id
-                )
-            except ConsolidationConflict as exc:
-                source_connections_repo().update(connection_id, config=previous_config)
-                raise HTTPException(
-                    status_code=409,
-                    detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
-                ) from exc
-
-        state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
-
-        extraction_runs_repository = extraction_runs_repo()
-        runs_repointed: Dict[str, int] = {
-            sibling["id"]: extraction_runs_repository.repoint_connection(
-                from_connection_id=sibling["id"], to_connection_id=connection_id
+        try:
+            consolidation_summary, state_diagnostics, runs_repointed = apply_split_merge(
+                owner=row,
+                sibling_rows=sibling_rows,
+                moved_scopes_by_sibling=moved_scopes_by_sibling,
+                source_ids=prospective_source_collection_ids,
+                target_id=target_collection_id,
+                target_name=pending.get("target_name") or body.target.name,
             )
-            for sibling in sibling_rows
-        }
-
-        merged_scopes = list(_scopes(row))
-        for scope in merged_scopes:
-            if scope.get("collection_id") in prospective_source_collection_ids:
-                scope["collection_id"] = target_collection_id
-        for sibling in sibling_rows:
-            for scope in moved_scopes_by_sibling[sibling["id"]]:
-                if scope.get("collection_id") in prospective_source_collection_ids:
-                    scope["collection_id"] = target_collection_id
-                merged_scopes.append(scope)
-
-        routed_config = {**owner_config, "scopes": merged_scopes}
-        source_connections_repo().update(connection_id, config=routed_config)
-
-        for sibling in sibling_rows:
-            sibling_config = {
-                **(sibling.get("config") or {}),
-                "scopes": [],
-                "merged_into": {"connection_id": connection_id, "at": now_iso},
-            }
-            source_connections_repo().update(sibling["id"], config=sibling_config)
-
-        source_connections_repo().config_transform_key(
-            connection_id, "split_merge", lambda current: {**(current or progress), "status": "done"}
-        )
+        except ConsolidationConflict as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
+            ) from exc
 
     per_sibling = [
         {
