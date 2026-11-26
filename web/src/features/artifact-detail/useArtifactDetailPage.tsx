@@ -47,6 +47,8 @@ import { PagesSection } from './PagesSection'
 import { SpaceSection } from './SpaceSection'
 import { SpaceContext } from './SpaceContext'
 import { KnowledgeSection } from './KnowledgeSection'
+import { NearbySection } from './NearbySection'
+import { NEARBY_LIMIT, isNearbyOff, nearbyOn } from '../nearby/nearby'
 import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
@@ -148,6 +150,7 @@ const CONNECTION_SECTIONS = new Set([
   'pd-space',
   'pd-pages',
   'pd-connections-section',
+  'pd-nearby',
   'pd-organization',
 ])
 const OVERVIEW_SECTIONS = new Set([
@@ -182,6 +185,8 @@ const sectionView = (id: string): ArtifactDetailSearch['view'] =>
       : SETTINGS_SECTIONS.has(id)
         ? 'settings'
         : undefined
+const NEARBY_SECTION = 'pd-nearby'
+
 const sectionContainer = (id: string) =>
   (
     {
@@ -341,7 +346,17 @@ export function useArtifactDetailPage(
   const [dataDirty, setDataDirty] = useState(false)
   const [personalOpen, setPersonalOpen] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({})
+  const nearbyEnabled = useMemo(() => nearbyOn(), [])
   const locationHash = useRouterState({ select: (state) => state.location.hash })
+  const nearbyOpen =
+    retainedSectionOpen(sectionOpen, NEARBY_SECTION, window.location.hash.slice(1)) === true
+  const nearby = useQuery({
+    queryKey: KEYS.nearby(artifactId),
+    queryFn: () => client.nearby(artifactId, NEARBY_LIMIT),
+    enabled: nearbyEnabled && nearbyOpen,
+    retry: (count, error) => !isNearbyOff(error) && count < 1,
+  })
+  const nearbyShown = nearbyEnabled && !isNearbyOff(nearby.error)
   const openSection = (anchor: string) => {
     setSectionOpen((current) => ({ ...current, [sectionContainer(anchor)]: true }))
     void navigate({
@@ -1329,6 +1344,29 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        ...(nearbyShown && !can.trashed
+          ? [
+              {
+                id: NEARBY_SECTION,
+                title: 'Nearby artifacts',
+                meta: 'other artifacts that cover a similar topic',
+                collapsible: 'closed' as const,
+                open: nearbyOpen,
+                onOpenChange: (open: boolean) =>
+                  setSectionOpen((current) => ({ ...current, [NEARBY_SECTION]: open })),
+                body: (
+                  <NearbySection
+                    client={client}
+                    artifactId={artifactId}
+                    query={nearby}
+                    active={nearbyOpen}
+                    canEdit={can.manage && !can.trashed}
+                    pageLinks={context.space_reader_enabled === true}
+                  />
+                ),
+              },
+            ]
+          : []),
         ...(artifact.url
           ? [
               {
@@ -1531,7 +1569,7 @@ export function useArtifactDetailPage(
           'pd-decisions',
           'pd-analytics',
         ),
-        connections: select('pd-connections-section', 'pd-pages', 'pd-space'),
+        connections: select('pd-connections-section', NEARBY_SECTION, 'pd-pages', 'pd-space'),
         settings: [
           ...sharingSection,
           ...select('pd-readers').map((section) => ({ ...section, title: 'Reader experience' })),
@@ -1567,7 +1605,9 @@ export function useArtifactDetailPage(
           ...section,
           hidden: view !== activeView,
           collapsible: 'closed' as const,
-          open: retainedSectionOpen(sectionOpen, section.id, window.location.hash.slice(1)),
+          open:
+            section.open ??
+            retainedSectionOpen(sectionOpen, section.id, window.location.hash.slice(1)),
           onOpenChange: (open: boolean) =>
             setSectionOpen((current) => ({ ...current, [section.id]: open })),
         })),
