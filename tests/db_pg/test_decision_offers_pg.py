@@ -264,7 +264,7 @@ def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statemen
     assert offers.answer(card["offer_id"], user=_user("cara"), reading="B")["outcome"] == "answered"
     after = _one(lab, "SELECT id, origin, readings, context FROM decision_requests WHERE id <> :i", i=before[0]["id"])
     assert len(after) == 1 and after[0]["origin"] == "person"
-    assert any(edited.startswith(r["statement"].rstrip("…")) for r in after[0]["readings"] if r["label"] == "B")
+    assert [r["statement"] for r in after[0]["readings"] if r["label"] == "B"] == [edited[:1000]]
     assert f"Full wording of B: {edited}" in after[0]["context"] and len(after[0]["context"]) <= 4000
     assert "B (1): Cara" in after[0]["context"]
     untouched = _one(lab, "SELECT context FROM decision_requests WHERE id = :i", i=before[0]["id"])
