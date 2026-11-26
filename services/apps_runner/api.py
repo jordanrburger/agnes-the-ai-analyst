@@ -359,6 +359,15 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
     return {"status": "started"}
 
 
+_SETTLED_STATES = frozenset({"exited", "created", "dead"})
+_CLEAN_EXIT_CODES = frozenset({0, 143})
+
+
+def _stopped_cleanly(container) -> bool:
+    state = (getattr(container, "attrs", None) or {}).get("State") or {}
+    return container.status == "exited" and not state.get("OOMKilled") and state.get("ExitCode") in _CLEAN_EXIT_CODES
+
+
 @app.post("/apps/{slug}/stop")
 @_docker_errors
 def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header(default=None)):
@@ -375,7 +384,7 @@ def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Head
         return {"status": "purged"}
     if c is None:
         return {"status": "absent"}
-    if payload.get("mode") == "pause":
+    if payload.get("mode") == "pause" and c.status not in _SETTLED_STATES:
         c.pause()
         _safe_report("data_app.container_stop", {"slug": slug, "mode": "pause"})
         return {"status": "paused"}
@@ -391,6 +400,8 @@ def resume(slug: str, x_runner_token: str | None = Header(default=None)):
     c = _container(f"agnes-dataapp-{slug}")
     if c is None:
         raise HTTPException(status_code=404, detail="absent")
+    if c.status in _SETTLED_STATES:
+        raise HTTPException(status_code=409, detail="not_paused")
     c.unpause()
     _safe_report("data_app.container_resume", {"slug": slug})
     return {"status": "running"}
@@ -535,7 +546,10 @@ def status(slug: str, serving: bool = False, x_runner_token: str | None = Header
 
     Any other Docker-reported state (``exited``, ``created``, ``restarting``,
     ``dead``, ...) for a container that still exists is folded into
-    ``"stopped"``; ``ready`` is only ever true for ``"running"``.
+    ``"stopped"``; ``ready`` is only ever true for ``"running"``. A
+    ``"stopped"`` answer also carries ``stopped_cleanly``: Docker reports
+    ``exited`` with exit code 0 or 143 (SIGTERM) and no OOM kill, the way a
+    host or daemon restart leaves an app it shut down.
     """
     _check_token(x_runner_token)
     c = _container(f"agnes-dataapp-{slug}")
@@ -548,6 +562,8 @@ def status(slug: str, serving: bool = False, x_runner_token: str | None = Header
     else:
         state = "stopped"
     result = {"container": state, "ready": _ready(c) if state == "running" else False}
+    if state == "stopped":
+        result["stopped_cleanly"] = _stopped_cleanly(c)
     if serving and state == "running":
         result["serving"] = _serving(c)
     return result

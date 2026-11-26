@@ -117,7 +117,14 @@ from src.data_apps.packages import (
     broad_share_risk,
     declared_package_ids_of,
 )
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.runner_client import (
+    RunnerClient,
+    RunnerError,
+    RunnerUnavailable,
+    comes_back_on_wake,
+    plain_text_line,
+    up_timeout,
+)
 from src.data_apps.service_sharing import bind_confirmation_detail
 from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
@@ -201,7 +208,16 @@ _DEPLOY_RECOVER_AFTER_S = 60
 # the spacing that keeps Docker's restart backoff from reading as a dead app.
 _RECONCILE_PENDING = "reconcile-pending"
 CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
-_GONE_ERROR_DETAILS = frozenset({"container absent while state=running", "container absent", "absent"})
+CONTAINER_STOPPED_DETAIL = "container stopped; the app starts again on its next visit"
+_DOWN_ERROR_DETAILS = frozenset(
+    {
+        "container absent while state=running",
+        "container absent",
+        "absent",
+        "container stopped while state=running",
+        "container stopped",
+    }
+)
 
 # Fallback values for keys instance.yaml's `data_apps:` block may omit —
 # mirrors the documented defaults in config/instance.yaml.example so an
@@ -5093,11 +5109,15 @@ async def purge_trashed_data_apps(
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
 
 
-def _sleep_if_still_gone(repo: Any, app_id: str) -> bool:
+def _down_detail(status: dict) -> str:
+    return CONTAINER_GONE_DETAIL if status.get("container") == "absent" else CONTAINER_STOPPED_DETAIL
+
+
+def _sleep_if_still_down(repo: Any, app_id: str, detail: str) -> bool:
     fresh = repo.get(app_id)
-    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _GONE_ERROR_DETAILS:
+    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _DOWN_ERROR_DETAILS:
         return False
-    repo.set_state(app_id, "sleeping", CONTAINER_GONE_DETAIL)
+    repo.set_state(app_id, "sleeping", detail)
     return True
 
 
@@ -5238,10 +5258,7 @@ async def reap_idle_data_apps(
     # container settles as `exited` and reads "stopped" for good. A single
     # transient restart also reads dead either way, which is why a dead reading
     # still has to be confirmed by a second sweep before `error` is written
-    # (below). The bounded policy also means Docker does not bring a container
-    # back after a daemon or host restart, so a previously-live app settles as
-    # `exited` after a reboot, is reconciled to `error` here, and needs an
-    # explicit redeploy — the ingress proxy wakes only `sleeping` rows.
+    # (below).
     reconciled: list[str] = []
     gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
@@ -5358,9 +5375,9 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
-            if container == "absent":
-                await run_in_threadpool(repo.set_state, row["id"], "sleeping", CONTAINER_GONE_DETAIL)
-                logger.info("reap-idle: %s state=running but its container is gone; put to sleep", row["slug"])
+            if comes_back_on_wake(status):
+                await run_in_threadpool(repo.set_state, row["id"], "sleeping", _down_detail(status))
+                logger.info("reap-idle: %s state=running but container %s; put to sleep", row["slug"], container)
                 gone.append(row["slug"])
                 continue
             await run_in_threadpool(
@@ -5376,7 +5393,7 @@ async def reap_idle_data_apps(
             release_op_lease(row["slug"], holder)
 
     for row in await run_in_threadpool(repo.list, state="error", limit=100000):
-        if row.get("state_detail") not in _GONE_ERROR_DETAILS:
+        if row.get("state_detail") not in _DOWN_ERROR_DETAILS:
             continue
         if row.get("trashed_at") is not None or row.get("last_deploy_at") is None:
             continue
@@ -5385,14 +5402,14 @@ async def reap_idle_data_apps(
         except (RunnerUnavailable, RunnerError) as exc:
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
             continue
-        if status.get("container") != "absent":
+        if not comes_back_on_wake(status):
             continue
         acquired, holder = await run_in_threadpool(try_acquire_op_lease, row["slug"])
         if not acquired:
             continue
         try:
-            if await run_in_threadpool(_sleep_if_still_gone, repo, row["id"]):
-                logger.info("reap-idle: %s was in error because its container was gone; put to sleep", row["slug"])
+            if await run_in_threadpool(_sleep_if_still_down, repo, row["id"], _down_detail(status)):
+                logger.info("reap-idle: %s was in error because its container was down; put to sleep", row["slug"])
                 gone.append(row["slug"])
         finally:
             await run_in_threadpool(release_op_lease, row["slug"], holder)

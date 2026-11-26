@@ -88,7 +88,7 @@ from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
+from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, comes_back_on_wake
 from src.repositories import data_apps_repo
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -449,6 +449,9 @@ async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
     task.add_done_callback(_WAKE_TASKS.discard)
 
 
+_REDEPLOY_ON_RESUME = frozenset({(404, "absent"), (409, "not_paused")})
+
+
 async def _trigger_wake(app_row: dict) -> None:
     """Wake a sleeping app — at most one in-flight runner-mutating
     operation per app at a time, enforced by the ``dataapp:op:{slug}``
@@ -509,7 +512,7 @@ async def _trigger_wake(app_row: dict) -> None:
                 try:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
-                    if isinstance(exc, RunnerError) and exc.status_code == 404 and exc.detail == "absent":
+                    if isinstance(exc, RunnerError) and (exc.status_code, exc.detail) in _REDEPLOY_ON_RESUME:
                         fresh = repo.get(app_row["id"])
                         gone = fresh is not None and fresh["state"] == app_row["state"]
                         return gone
@@ -1148,9 +1151,10 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # Past the grace window a container that still is not listening
             # has stopped being "slow to boot" and become broken.
             try:
-                container = (await run_in_threadpool(_runner().status, slug)).get("container")
+                status = await run_in_threadpool(_runner().status, slug)
             except (RunnerUnavailable, RunnerError):
-                container = None  # runner itself is down — say nothing about the app
+                status = {}
+            container = status.get("container")
             if container == "paused":
                 # Paused is the pause-mode sleep state, not a fault: fall
                 # through to the sleeping branch's wake rather than recording
@@ -1161,7 +1165,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
-            if container == "absent":
+            if comes_back_on_wake(status):
                 await _restart_gone(row)
                 return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
             if container is not None:
