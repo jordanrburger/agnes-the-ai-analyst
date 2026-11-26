@@ -36803,6 +36803,7 @@ export interface components {
             available_document_source_types?: string[];
             can_store_secrets: boolean;
             google_drive_available: boolean;
+            sharepoint_available: boolean;
             sources: components["schemas"]["DataSourceCard"][];
         };
         DatasetDraft: {

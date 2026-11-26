@@ -58753,6 +58753,11 @@
             "title": "Google Drive Available",
             "type": "boolean"
           },
+          "sharepoint_available": {
+            "default": false,
+            "title": "Sharepoint Available",
+            "type": "boolean"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/DataSourceCard"

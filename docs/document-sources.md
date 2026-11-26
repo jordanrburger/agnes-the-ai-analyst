@@ -153,8 +153,9 @@ People read the synced files according to their Collection and file grants in Ag
 
 ## Google Drive with reader access
 
-Enable `google_drive_documents` in `document_sources.available_types` and choose **Google Drive
-with reader access** in **Admin → Data Sources**. The connection has a dedicated destination
+Enable `google_drive_documents` in `document_sources.available_types`, then choose **Add source**
+and select **Google Drive** in **Admin → Data Sources**. If **Connection method** appears, choose
+**Use each reader’s Google account**. The connection has a dedicated destination
 Collection. Each enrolled Google account verifies a complete inventory for its own access to the
 configured folder. The normal worker uses `document-reader-refresh` to publish the verified document
 revisions for that reader. If an inventory is incomplete or lists conflicting revisions or paths for
@@ -371,8 +372,9 @@ the reader scope through publication and every derived read.
 ### Delegated SharePoint pilot
 
 Enable `sharepoint_documents` in the instance's existing `document_sources.available_types`
-setting to offer **SharePoint with reader access** in **Admin → Data Sources**. Select an existing
-SharePoint connection and a confirmed folder scope, and choose a distinct destination Collection.
+setting. In **Admin → Data Sources**, choose **Add source** and select **SharePoint**.
+If **Connection method** appears, choose **Use an existing SharePoint folder**. Select an
+existing SharePoint connection and a confirmed folder scope, and choose a distinct destination Collection.
 You can select an eligible folder from an existing connection while the ordinary SharePoint
 crawler is disabled.
 The existing connection keeps its own crawler, permissions and schedule. The pilot currently

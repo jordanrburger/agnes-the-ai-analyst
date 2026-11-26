@@ -182,7 +182,8 @@ change travels, and what hides a document, is in
    crawls run in the server's extraction service; if a crawl never starts,
    ask whoever runs the server.
 2. **Connect.** On [Data sources](/admin/data-sources) choose **Add
-   source**, then **SharePoint** and **Continue**. Fill in **Tenant ID** and
+   source**, then **SharePoint** and **Continue**. If **Connection method**
+   appears, choose **Connect a SharePoint tenant**. Fill in **Tenant ID** and
    **Client (application) ID**, choose **Upload certificate** under
    **Credential** and paste or upload the certificate and its private key.
    **Server certificate** is listed only when the server's operator has
@@ -418,8 +419,10 @@ A collection another SharePoint connection still uses is left as it is.
 
 ## SharePoint documents pilot
 
-When **SharePoint with reader access** is enabled for your instance, open **Admin → Data Sources → Add source**
-and select that source type. Choose an existing SharePoint connection and one of its eligible folders.
+When **SharePoint with reader access** is enabled for your instance, open
+[Data sources](/admin/data-sources), choose **Add source**, then select **SharePoint**
+and continue. If **Connection method** appears, choose **Use an existing SharePoint folder**.
+Choose an existing SharePoint connection and one of its eligible folders.
 Enter the SharePoint site hostname and the Entra application client ID, then select a separate
 destination collection for the pilot. The ordinary SharePoint connection continues its own crawl.
 When the ordinary SharePoint crawler is disabled, you can still select eligible folders that
