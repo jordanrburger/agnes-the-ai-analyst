@@ -248,6 +248,14 @@ export const takeHomeFiles = (now = Date.now(), slot = DEFAULT_SLOT): Promise<Fi
                 ? record.files.filter((file): file is File => file instanceof File)
                 : []
             resolve(files)
+            const sweep = store.openCursor()
+            sweep.onsuccess = () => {
+              const cursor = sweep.result
+              if (!cursor) return
+              const stored: unknown = cursor.value
+              if (!isRecord(stored) || !isFresh(stored.at, now)) cursor.delete()
+              cursor.continue()
+            }
           }
           read.onerror = () => resolve([])
           tx.oncomplete = () => db.close()
