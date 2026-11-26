@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { CircleSmallIcon } from '@keboola/design/icons'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
@@ -72,6 +72,21 @@ function dotLeft(edge: number | null, column: number, rowDots: number): string {
   return edge === null ? last : `min(${edge + GUTTER_PX + column * DOT_STEP_PX}px, ${last})`
 }
 
+function MarginDot({ top, left, children }: { top: number; left: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const node = box.current
+    if (!node) return
+    node.style.top = `${top}px`
+    node.style.left = left
+  }, [top, left])
+  return (
+    <div ref={box} className="tw:pointer-events-auto tw:absolute">
+      {children}
+    </div>
+  )
+}
+
 export function SourceNoteMargin({
   marks,
   scrollY,
@@ -93,10 +108,10 @@ export function SourceNoteMargin({
         const top = mark.y - LINE_NUDGE_PX
         const inView = top + DOT_PX > 0 && top < viewHeight
         return (
-          <div
+          <MarginDot
             key={`${mark.sid}:${mark.number}`}
-            className="tw:pointer-events-auto tw:absolute"
-            style={{ top, left: dotLeft(edge, mark.column, mark.rowDots) }}
+            top={top}
+            left={dotLeft(edge, mark.column, mark.rowDots)}
           >
             <Button
               variant="invisible"
@@ -114,7 +129,7 @@ export function SourceNoteMargin({
                 className={active === mark.sid ? 'tw:text-primary' : 'tw:text-muted-foreground'}
               />
             </Button>
-          </div>
+          </MarginDot>
         )
       })}
     </>
