@@ -60,13 +60,13 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     from app.auth.session_principal import PRINCIPAL_TYPES, Principal
     from app.resource_types import ResourceType
     from src.audience_classes import text_withheld_collection_ids
-    from src.db_pg import get_engine
     from src.ingest.document_source_config import reviewed_manifest_digest
     from src.repositories import document_reader_access_repo
-    from src.sharepoint_access.scope import merge_params, read_scope_for_request
+    from src.sharepoint_access.scope import read_scope_for_request
 
     scope = read_scope_for_request(principal)
-    managed = set(ids) if managed_only else document_reader_access_repo().reserved_collection_ids().intersection(ids)
+    access = document_reader_access_repo()
+    managed = set(ids) if managed_only else access.reserved_collection_ids().intersection(ids)
     for collection_id in ids:
         if isinstance(principal, PRINCIPAL_TYPES):
             allowed = can_access_session(cast(Principal, principal), ResourceType.COLLECTION.value, collection_id)
@@ -78,25 +78,7 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             raise _Unavailable
     if text_withheld_collection_ids(principal, ids):
         raise _Unavailable
-    readable = scope.readable_files("f")
-    sources = scope.readable_file_sources("s")
-    statement = sa.text(
-        "SELECT c.id, f.id, f.sha256, f.processing_status, f.file_type, f.size_bytes, f.storage_path, "
-        "s.source_url, w.evidence_sha256, COALESCE(octet_length(w.payload), 0), "
-        "f.filename, f.path, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text, "
-        "dsc.connection_id "
-        f"FROM file_corpora c LEFT JOIN {readable.text} ON f.corpus_id = c.id "
-        f"LEFT JOIN {sources.text} ON s.corpus_file_id = f.id AND s.corpus_id = c.id "
-        "LEFT JOIN document_reader_workbooks w ON w.file_id = f.id AND w.prepared_sha256 = f.sha256 "
-        "LEFT JOIN document_source_collections dsc ON dsc.collection_id = c.id "
-        "WHERE c.id = ANY(:ex_ids) AND c.deleted_at IS NULL ORDER BY c.id, f.id LIMIT :ex_limit"
-    )
-    with get_engine().connect() as conn:
-        rows = conn.execute(
-            statement,
-            {**merge_params(readable, sources), "ex_ids": list(ids), "ex_limit": MAX_DOCUMENTS + len(ids) + 1},
-        )
-        records = rows.all()
+    records = access.evidence_manifest(scope, ids, MAX_DOCUMENTS + len(ids) + 1)
     if set(ids) != {r[0] for r in records}:
         raise _Unavailable
     reviewed_digests = {

@@ -272,6 +272,32 @@ class TestConsolidate:
             deleted_at = conn.execute(sa.text("SELECT deleted_at FROM file_corpora WHERE id = 'col_a'")).scalar()
         assert deleted_at is None
 
+    def test_refuses_while_document_reader_reserves_destination_and_after_binding(self, pg_env, repo):
+        from src.repositories import document_reader_access_repo
+        from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
+
+        _seed_collection(pg_env, "col_a")
+        _seed_collection(pg_env, "col_target")
+        _seed_file(pg_env, file_id="fa", corpus_id="col_a", path="plan.md")
+        access = document_reader_access_repo()
+
+        with access.collection_lock("col_target", shared=False) as acquired:
+            assert acquired
+            with pytest.raises(ConsolidationConflict) as busy:
+                repo.consolidate(source_ids=["col_a"], target_id="col_target")
+        assert (busy.value.kind, busy.value.keys) == ("document_source_collections.collection_id", ["col_target"])
+
+        assert access.reserve_collection("reader-managed-source", "col_target")
+        with pytest.raises(ConsolidationConflict) as reserved:
+            repo.consolidate(source_ids=["col_a"], target_id="col_target")
+        assert (reserved.value.kind, reserved.value.keys) == (
+            "document_source_collections.collection_id",
+            ["col_target"],
+        )
+        assert _corpus_ids(pg_env, "corpus_files") == ["col_a"]
+        with pg_env.connect() as conn:
+            assert conn.scalar(sa.text("SELECT deleted_at FROM file_corpora WHERE id = 'col_a'")) is None
+
     def test_refuses_on_a_corpus_file_sources_stable_id_conflict_and_applies_nothing(self, pg_env, repo):
         from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
 

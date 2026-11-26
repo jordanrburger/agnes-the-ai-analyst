@@ -27,6 +27,7 @@ how to decide who can read them. An admin can connect SharePoint by following
   configured readers and their current verification status under **Reader access**.
   Select a reader to refresh or remove their access, or use **Team member**
   to add someone. A refresh schedule also checks the configured readers automatically.
+  During verification, that reader's previous inventory is withheld until the new check succeeds.
   To open documents from the SharePoint pilot, the reader also needs access to the original
   SharePoint collection and a linked Microsoft Entra account.
 

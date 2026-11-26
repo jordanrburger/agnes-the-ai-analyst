@@ -34,6 +34,12 @@ def test_document_reader_setup_queue_refresh_rotation_and_removal(pg_engine, tmp
                 "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_docs', 'docs', 'Docs', 'admin1')"
             )
         )
+    invalid = client.post(
+        "/api/admin/source-connections",
+        json={"name": "Invalid Drive", "source_type": "google_drive_documents", "config": {}},
+        headers=headers,
+    )
+    assert invalid.status_code == 400
     response = client.post(
         "/api/admin/source-connections",
         json={
@@ -48,6 +54,10 @@ def test_document_reader_setup_queue_refresh_rotation_and_removal(pg_engine, tmp
     path = f"/api/admin/source-connections/{conn_id}/document-readers/analyst1"
     admin_path = f"/api/admin/source-connections/{conn_id}"
     roster = admin_path + "/document-readers"
+    assert response.json()["config"] == {"collection_id": "col_docs", "client_id": "client", "root_id": "root"}
+    shared_secret = client.put(admin_path + "/secret", json={"value": "placeholder"}, headers=headers)
+    assert shared_secret.status_code == 422
+    assert shared_secret.json()["detail"] == "document_source_requires_reader_credentials"
     assert client.get(roster, headers=headers).json() == {"items": [], "next_cursor": None}
     assert (
         client.get(
@@ -113,6 +123,7 @@ def test_document_reader_setup_queue_refresh_rotation_and_removal(pg_engine, tmp
     inactive = client.get(roster, headers=headers).json()["items"][0]
     assert inactive["active"] is False and inactive["status"] == "unconfigured"
     catalog.clear()
+    assert client.put(admin_path, json={"config": config}, headers=headers).status_code == 403
     assert client.post(path + "/verification-jobs", headers=headers).status_code == 403
     assert client.delete(path, headers=headers).status_code == 204
     assert not system_secrets_repo().has(key)

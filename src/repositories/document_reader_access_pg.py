@@ -51,6 +51,10 @@ def _can_use_bound_original(user_id: str, collection_id: str | None) -> bool:
         return can_access_collection(user_id, collection_id, admin_sees_all=False)
 
 
+def document_reader_collection_lock_key(collection_id: str) -> str:
+    return f"document-reader-collection:{collection_id}"
+
+
 @dataclass(frozen=True)
 class DocumentReaderRefresh:
     connection_id: str
@@ -89,7 +93,7 @@ class DocumentReaderAccessPgRepository:
         return self._advisory_lock(f"document-reader-refresh:{connection_id}:{user_id}")
 
     def collection_lock(self, collection_id: str, *, shared: bool):
-        return self._advisory_lock(f"document-reader-collection:{collection_id}", shared=shared)
+        return self._advisory_lock(document_reader_collection_lock_key(collection_id), shared=shared)
 
     def connection_lock(self, connection_id: str, *, shared: bool):
         return self._advisory_lock(f"document-reader-connection:{connection_id}", shared=shared)
@@ -539,6 +543,29 @@ class DocumentReaderAccessPgRepository:
             ).rowcount
             if written != 1:
                 raise ValueError("The prepared workbook revision is no longer available")
+
+    def evidence_manifest(self, scope: ReadScope, collection_ids: tuple[str, ...], limit: int) -> list[sa.Row[Any]]:
+        from src.sharepoint_access.scope import merge_params
+
+        readable = scope.readable_files("f")
+        sources = scope.readable_file_sources("s")
+        statement = sa.text(
+            "SELECT c.id, f.id, f.sha256, f.processing_status, f.file_type, f.size_bytes, f.storage_path, "
+            "s.source_url, w.evidence_sha256, COALESCE(octet_length(w.payload), 0), "
+            "f.filename, f.path, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text, "
+            "dsc.connection_id "
+            f"FROM file_corpora c LEFT JOIN {readable.text} ON f.corpus_id = c.id "
+            f"LEFT JOIN {sources.text} ON s.corpus_file_id = f.id AND s.corpus_id = c.id "
+            "LEFT JOIN document_reader_workbooks w ON w.file_id = f.id AND w.prepared_sha256 = f.sha256 "
+            "LEFT JOIN document_source_collections dsc ON dsc.collection_id = c.id "
+            "WHERE c.id = ANY(:ex_ids) AND c.deleted_at IS NULL ORDER BY c.id, f.id LIMIT :ex_limit"
+        )
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    statement, {**merge_params(readable, sources), "ex_ids": list(collection_ids), "ex_limit": limit}
+                )
+            )
 
     def workbook_evidence(
         self, scope: ReadScope, file_id: str, prepared_sha256: str, evidence_sha256: str

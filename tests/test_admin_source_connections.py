@@ -2823,7 +2823,7 @@ class TestSharePointScopesSurviveOrdinaryEdits:
         assert r.json()["config"].get("split") is None
 
 
-def test_managed_document_connection_catalog_gates_setup_and_rejects_shared_credentials(seeded_app):
+def test_managed_document_connection_catalog_does_not_offer_setup_on_duckdb(seeded_app):
     import uuid
 
     client = seeded_app["client"]
@@ -2843,14 +2843,7 @@ def test_managed_document_connection_catalog_gates_setup_and_rejects_shared_cred
     assert select_catalog(["google_drive_documents"]).status_code == 200
     overview = client.get("/api/admin/data-sources/overview", headers=headers)
     assert overview.status_code == 200
-    assert overview.json()["available_document_source_types"] == ["google_drive_documents"]
-    assert client.post(BASE, headers=headers, json={**body, "config": {}}).status_code == 400
-    created = client.post(BASE, headers=headers, json=body)
-    assert created.status_code == 201, created.text
-    path = BASE + "/" + created.json()["id"]
-    assert created.json()["config"] == config
-    rejected = client.put(path + "/secret", headers=headers, json={"value": "placeholder"})
-    assert rejected.status_code == 422 and rejected.json()["detail"] == "document_source_requires_reader_credentials"
+    assert overview.json()["available_document_source_types"] == []
+    rejected = client.post(BASE, headers=headers, json=body)
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "document_sources_require_postgres"
     assert select_catalog([]).status_code == 200
-    assert client.put(path, headers=headers, json={"config": config}).status_code == 403
-    assert client.delete(path, headers=headers).status_code in (200, 204)

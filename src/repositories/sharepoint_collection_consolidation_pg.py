@@ -41,6 +41,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.document_reader_access_pg import document_reader_collection_lock_key
+
 
 class ConsolidationConflict(RuntimeError):
     """Refused: merging ``source_ids`` into ``target_id`` would collide on
@@ -95,7 +97,8 @@ class SharePointCollectionConsolidationPgRepository:
         soft-delete the emptied sources — all in ONE transaction.
 
         Raises :class:`ConsolidationConflict` (transaction rolled back in
-        full, nothing applied) when the merge would collide on
+        full, nothing applied) when a collection is reserved for a document
+        source, its reservation is being changed, or the merge would collide on
         ``corpus_files.path`` or ``corpus_file_sources.(corpus_id,
         source_stable_id)`` — checked BEFORE any row is touched.
 
@@ -103,8 +106,25 @@ class SharePointCollectionConsolidationPgRepository:
         only — the route's response, not a dry run; call :meth:`preview` for
         that).
         """
-        all_ids = [*source_ids, target_id]
+        all_ids = sorted({*source_ids, target_id})
         with self._engine.begin() as conn:
+            for collection_id in all_ids:
+                acquired = conn.scalar(
+                    sa.text("SELECT pg_try_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
+                    {"key": document_reader_collection_lock_key(collection_id)},
+                )
+                if not acquired:
+                    raise ConsolidationConflict("document_source_collections.collection_id", [collection_id])
+            reserved_ids = conn.scalars(
+                sa.text(
+                    "SELECT collection_id FROM document_source_collections "
+                    "WHERE collection_id = ANY(:ids) ORDER BY collection_id LIMIT 20"
+                ),
+                {"ids": all_ids},
+            ).all()
+            if reserved_ids:
+                raise ConsolidationConflict("document_source_collections.collection_id", list(reserved_ids))
+
             live_ids = (
                 conn.execute(
                     sa.text(

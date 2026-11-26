@@ -174,6 +174,8 @@ import hashlib
 import logging
 import re
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import unquote, urlsplit
@@ -223,6 +225,7 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
+    document_reader_access_repo,
     extraction_runs_repo,
     file_corpora_repo,
     resource_grants_repo,
@@ -2588,6 +2591,33 @@ def _foreign_connection_referencing(collection_id: str, *, exclude_connection_id
     return None
 
 
+def _managed_destination_blocking(target_id: str | None) -> list[dict[str, str]]:
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if target_id and (connection_id := reserved_connection_id(target_id)) is not None:
+        return [{"collection_id": target_id, "connection_id": connection_id}]
+    return []
+
+
+@contextmanager
+def _consolidation_target_lease(target_id: str) -> Iterator[None]:
+    with document_reader_access_repo().collection_lock(target_id, shared=True) as acquired:
+        if not acquired:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "consolidation_conflict",
+                    "kind": "document_source_collections.collection_id",
+                    "keys": [target_id],
+                },
+            )
+        if blocking := _managed_destination_blocking(target_id):
+            raise HTTPException(
+                status_code=409, detail={"error": "collection_referenced_by_other_connection", "blocking": blocking}
+            )
+        yield
+
+
 def _split_family_connection_ids(row: Dict[str, Any]) -> List[str]:
     """Every SharePoint connection id belonging to the SAME site split as
     ``row`` — its own id, the split's parent connection id, and every OTHER
@@ -2644,7 +2674,7 @@ def _connection_ids_with_running_crawl(connection_ids: List[str]) -> List[str]:
 
 
 @router.post("/connections/{connection_id}/collections/consolidate")
-async def consolidate_collections(
+def consolidate_collections(
     connection_id: str,
     body: ConsolidateCollectionsBody,
     user: dict = Depends(require_admin),
@@ -2662,7 +2692,7 @@ async def consolidate_collections(
     both_target_collection_id_and_target`` / ``400
     target_required``); an unknown/soft-deleted ``target_collection_id`` is
     ``404 collection_not_found``. ``target_collection_id`` may name ANY
-    live collection — not necessarily one of this connection's own (the
+    live collection without a reader-managed reservation — not necessarily one of this connection's own (the
     same cross-connection sharing bulk-add's ``collection_id`` option
     allows).
 
@@ -2689,7 +2719,8 @@ async def consolidate_collections(
     connection's own scope — the same collection may be intentionally
     shared cross-connection (bulk-add's ``collection_id`` option), and this
     endpoint only ever folds away collections that belong to THIS
-    connection alone. ``409 consolidation_conflict`` (nothing touched, see
+    connection alone. A reader-managed reservation on the destination is
+    reported in the same ``blocking`` list. ``409 consolidation_conflict`` (nothing touched, see
     :class:`~src.repositories.sharepoint_collection_consolidation_pg.
     ConsolidationConflict`) when the merge would collide on
     ``corpus_files.path`` or ``corpus_file_sources.source_stable_id``.
@@ -2787,7 +2818,7 @@ async def consolidate_collections(
     sources_out = [
         {"id": r["id"], "name": r["name"], "slug": r["slug"], "file_count": r["file_count"]} for r in preview_rows
     ]
-    blocking = [
+    blocking = _managed_destination_blocking(body.target_collection_id) + [
         {"collection_id": cid, "connection_id": foreign_id}
         for cid in prospective_sources
         if (foreign_id := _foreign_connection_referencing(cid, exclude_connection_ids=family_connection_ids))
@@ -2859,25 +2890,26 @@ async def consolidate_collections(
     target = corpora.get(target_id)
     source_ids = prospective_sources
 
-    try:
-        summary = consolidation_repo.consolidate(source_ids=source_ids, target_id=target_id)
-    except ConsolidationConflict as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
-        ) from exc
+    with _consolidation_target_lease(target_id):
+        try:
+            summary = consolidation_repo.consolidate(source_ids=source_ids, target_id=target_id)
+        except ConsolidationConflict as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
+            ) from exc
 
-    repointed = 0
-    for r in family_rows:
-        scopes = _scopes(r)
-        changed = False
-        for scope in scopes:
-            if scope.get("collection_id") in source_ids:
-                scope["collection_id"] = target_id
-                repointed += 1
-                changed = True
-        if changed:
-            source_connections_repo().update(r["id"], config={**(r.get("config") or {}), "scopes": scopes})
+        repointed = 0
+        for r in family_rows:
+            scopes = _scopes(r)
+            changed = False
+            for scope in scopes:
+                if scope.get("collection_id") in source_ids:
+                    scope["collection_id"] = target_id
+                    repointed += 1
+                    changed = True
+            if changed:
+                source_connections_repo().update(r["id"], config={**(r.get("config") or {}), "scopes": scopes})
 
     log_safe(
         user_id=user.get("id"),
@@ -3571,7 +3603,7 @@ def _scope_dedupe_key(scope: Dict[str, Any]) -> Tuple[Any, Any]:
 
 
 @router.post("/connections/{connection_id}/splits/merge")
-async def merge_split_connections(
+def merge_split_connections(
     connection_id: str,
     body: SplitMergeBody,
     user: dict = Depends(require_admin),
@@ -3620,7 +3652,8 @@ async def merge_split_connections(
     * ``409 collection_referenced_by_other_connection`` — a scope
       collection being folded is still routed to by a connection OUTSIDE
       this merge group (:func:`_foreign_connection_referencing`), same
-      posture as :func:`consolidate_collections`.
+      posture as :func:`consolidate_collections`. A reader-managed reservation
+      on the destination is reported in the same ``blocking`` list.
     * ``409 consolidation_conflict`` — the collection fold itself would
       collide (duplicate ``corpus_files.path`` / ``corpus_file_sources
       .source_stable_id``), surfaced by the SAME repository consolidate
@@ -3640,7 +3673,8 @@ async def merge_split_connections(
     ``dry_run: false`` performs the real merge, in this order (each step
     individually idempotent, so a retried call after a partial failure
     converges rather than double-applying — see the module's own state-
-    merge repository docstring): mark the target's ``config.split_merge``
+    merge repository docstring): resolve or create the destination collection,
+    mark the target's ``config.split_merge``
     ``in_progress``; fold every involved scope collection into the target
     collection; union every sibling's crawl/facts state onto the target's
     own; re-point every sibling's ``extraction_runs`` history onto the
@@ -3757,7 +3791,7 @@ async def merge_split_connections(
         }
         - ({body.target.collection_id} if body.target.collection_id else set())
     )
-    blocking = [
+    blocking = _managed_destination_blocking(body.target.collection_id) + [
         {"collection_id": cid, "connection_id": foreign_id}
         for cid in prospective_source_collection_ids
         if (foreign_id := _foreign_connection_referencing(cid, exclude_connection_ids=group_ids)) is not None
@@ -3801,15 +3835,6 @@ async def merge_split_connections(
             detail={"error": "collection_referenced_by_other_connection", "blocking": blocking},
         )
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    source_connections_repo().update(
-        connection_id,
-        config={
-            **(row.get("config") or {}),
-            "split_merge": {"status": "in_progress", "sibling_ids": sibling_ids, "at": now_iso},
-        },
-    )
-
     if body.target.collection_id:
         target_collection_id = body.target.collection_id
     else:
@@ -3817,57 +3842,67 @@ async def merge_split_connections(
             name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
-    consolidation_summary: Dict[str, Any] = {}
-    if prospective_source_collection_ids:
-        consolidation_repo = sharepoint_collection_consolidation_repo()
-        try:
-            consolidation_summary = consolidation_repo.consolidate(
-                source_ids=prospective_source_collection_ids, target_id=target_collection_id
-            )
-        except ConsolidationConflict as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
-            ) from exc
-
-    state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
-
-    extraction_runs_repository = extraction_runs_repo()
-    runs_repointed: Dict[str, int] = {
-        sibling["id"]: extraction_runs_repository.repoint_connection(
-            from_connection_id=sibling["id"], to_connection_id=connection_id
-        )
-        for sibling in sibling_rows
-    }
-
-    merged_scopes = list(_scopes(row))
-    for scope in merged_scopes:
-        if scope.get("collection_id") in prospective_source_collection_ids:
-            scope["collection_id"] = target_collection_id
-    for sibling in sibling_rows:
-        for scope in moved_scopes_by_sibling[sibling["id"]]:
-            if scope.get("collection_id") in prospective_source_collection_ids:
-                scope["collection_id"] = target_collection_id
-            merged_scopes.append(scope)
-
-    source_connections_repo().update(
-        connection_id,
-        config={
-            **(row.get("config") or {}),
-            "scopes": merged_scopes,
-            "split_merge": {"status": "done", "sibling_ids": sibling_ids, "at": now_iso},
-        },
-    )
-
-    for sibling in sibling_rows:
+    with _consolidation_target_lease(target_collection_id):
+        now_iso = datetime.now(timezone.utc).isoformat()
         source_connections_repo().update(
-            sibling["id"],
+            connection_id,
             config={
-                **(sibling.get("config") or {}),
-                "scopes": [],
-                "merged_into": {"connection_id": connection_id, "at": now_iso},
+                **(row.get("config") or {}),
+                "split_merge": {"status": "in_progress", "sibling_ids": sibling_ids, "at": now_iso},
             },
         )
+
+        consolidation_summary: Dict[str, Any] = {}
+        if prospective_source_collection_ids:
+            consolidation_repo = sharepoint_collection_consolidation_repo()
+            try:
+                consolidation_summary = consolidation_repo.consolidate(
+                    source_ids=prospective_source_collection_ids, target_id=target_collection_id
+                )
+            except ConsolidationConflict as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"error": "consolidation_conflict", "kind": exc.kind, "keys": exc.keys},
+                ) from exc
+
+        state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
+
+        extraction_runs_repository = extraction_runs_repo()
+        runs_repointed: Dict[str, int] = {
+            sibling["id"]: extraction_runs_repository.repoint_connection(
+                from_connection_id=sibling["id"], to_connection_id=connection_id
+            )
+            for sibling in sibling_rows
+        }
+
+        merged_scopes = list(_scopes(row))
+        for scope in merged_scopes:
+            if scope.get("collection_id") in prospective_source_collection_ids:
+                scope["collection_id"] = target_collection_id
+        for sibling in sibling_rows:
+            for scope in moved_scopes_by_sibling[sibling["id"]]:
+                if scope.get("collection_id") in prospective_source_collection_ids:
+                    scope["collection_id"] = target_collection_id
+                merged_scopes.append(scope)
+
+        source_connections_repo().update(
+            connection_id,
+            config={
+                **(row.get("config") or {}),
+                "scopes": merged_scopes,
+                "split_merge": {"status": "done", "sibling_ids": sibling_ids, "at": now_iso},
+            },
+        )
+
+        for sibling in sibling_rows:
+            source_connections_repo().update(
+                sibling["id"],
+                config={
+                    **(sibling.get("config") or {}),
+                    "scopes": [],
+                    "merged_into": {"connection_id": connection_id, "at": now_iso},
+                },
+            )
 
     per_sibling = [
         {

@@ -10,7 +10,6 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import partial
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
@@ -103,6 +102,7 @@ class _SnapshotProgress:
         stamp = f"{recipe}:table-evidence-v2"
         if recipe == "docling":
             stamp += ":ocr-complete-v1"
+        stamp += ":folder-path-v1"
         if self.reviewed_manifest_sha256 is not None:
             return f"{stamp}:{self.reviewed_manifest_sha256}"
         return stamp
@@ -407,10 +407,13 @@ def _sharepoint_documents(
 
 
 def _project(connection_id: str, user_id: str, document: IncomingDocument) -> IncomingDocument:
+    segments = document.path.split("/")
+    if not all(segments) or "\\" in document.path or "\x00" in document.path:
+        raise ManagedDocumentSyncError("The provider returned an invalid document path")
+    path = "/".join(segment.replace(".", "．") if segment in (".", "..") else segment for segment in segments)
     key = hashlib.sha256(f"{connection_id}\0{user_id}\0{document.stable_id}".encode()).hexdigest()
-    base = PurePosixPath(document.path).name or document.markdown_filename
     markdown_hash = hashlib.sha256(document.markdown.encode()).hexdigest()
-    return replace(document, stable_id=key, path=f"{base}~{key[:16]}", source_sha256=markdown_hash)
+    return replace(document, stable_id=key, path=f"{path}~{key[:16]}", source_sha256=markdown_hash)
 
 
 def _previous_checkpoint(encoded: str | None, collection_id: str) -> _Checkpoint:

@@ -27298,11 +27298,12 @@ def get_data_sources_overview(
     inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
     rows = [*inventory["connections"], *inventory["derived"]]
+    postgres = use_pg()
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
         admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
-        available_document_source_types=available_document_source_types(),
-        google_drive_available=use_pg() and google_drive_dependencies()[0],
+        available_document_source_types=available_document_source_types() if postgres else [],
+        google_drive_available=postgres and google_drive_dependencies()[0],
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

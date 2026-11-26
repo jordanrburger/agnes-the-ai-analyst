@@ -1267,6 +1267,13 @@ def _require_reader_drive_destination(source_type: str | None, config: dict[str,
             raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
 
 
+def _require_document_source_setup(source_type: str) -> None:
+    if source_type not in available_document_source_types():
+        raise HTTPException(status_code=403, detail="document_source_type_unavailable")
+    if not use_pg():
+        raise HTTPException(status_code=409, detail="document_sources_require_postgres")
+
+
 @router.post("", status_code=201, response_model=SourceConnection)
 async def create_connection(
     body: CreateConnectionBody,
@@ -1282,8 +1289,7 @@ async def create_connection(
     :func:`_guard_default_repoint`.
     """
     if body.source_type in DOCUMENT_SOURCE_CONFIGS:
-        if body.source_type not in await run_in_threadpool(available_document_source_types):
-            raise HTTPException(status_code=403, detail="document_source_type_unavailable")
+        await run_in_threadpool(_require_document_source_setup, body.source_type)
         if body.token_env or body.seed_from_instance_credentials or body.is_default:
             raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
     elif body.source_type == "google_drive":
@@ -1492,8 +1498,8 @@ def _update_connection_under_lease(
     _reject_disallowed_token_env(body.token_env)
     _validate_stack_url(body.config, required=False, resolve=False)  # see create_connection
     if existing_row.get("source_type") in DOCUMENT_SOURCE_CONFIGS:
-        if body.config is not None and existing_row["source_type"] not in available_document_source_types():
-            raise HTTPException(status_code=403, detail="document_source_type_unavailable")
+        if body.config is not None:
+            _require_document_source_setup(existing_row["source_type"])
         if body.token_env or body.is_default:
             raise HTTPException(status_code=422, detail="document_source_requires_reader_credentials")
     config = body.config

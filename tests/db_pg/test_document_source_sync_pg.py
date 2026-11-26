@@ -756,6 +756,7 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
 
 def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed, monkeypatch, pg_engine_at_head):
     import json
+    from dataclasses import replace
 
     from cryptography.fernet import Fernet
 
@@ -790,21 +791,22 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     revalidated = []
 
     class Provider:
-        def __init__(self, subject):
+        def __init__(self, subject, progress, profile):
             self.subject = subject
+            self.fingerprint = f"provider-revision-one:{progress.preparation_profile(profile)}"
+            self.cached = progress.previous.reusable().get("shared-name")
 
         def changes(self, cursor):
-            if cursor is None:
-                yield SourceChange("shared-name")
-            else:
-                assert cursor == "upstream-checkpoint"
+            assert cursor in (None, "upstream-checkpoint")
+            if self.cached is None or self.cached.fingerprint != self.fingerprint:
+                yield SourceChange("shared-name", fingerprint=self.fingerprint)
 
         def download(self, stable_id):
             downloaded.append(self.subject)
-            return _doc(stable_id, f"# Projection for {self.subject}")
+            return replace(_doc(stable_id, f"# Projection for {self.subject}"), path=f"ENG/Quarterly/../{stable_id}")
 
         def completed_checkpoint(self):
-            return "upstream-checkpoint", {"shared-name": "provider-revision-one"}
+            return "upstream-checkpoint", {"shared-name": self.fingerprint}
 
         def validate_cached(self, stable_id):
             assert stable_id == "shared-name"
@@ -813,18 +815,53 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     def documents(connection_id, config, secret, progress):
         assert connection_id == "managed"
         assert config.root_id == "folder"
-        yield from managed_document_sync._provider_documents(Provider(secret.subject), progress)
+        yield from managed_document_sync._provider_documents(
+            Provider(secret.subject, progress, config.preparation_profile), progress
+        )
 
     monkeypatch.setattr(managed_document_sync, "_documents", documents)
-    for user in ("u", "other"):
-        assert managed_document_sync.run_document_reader_refresh("managed", user) == {"status": "ready", "indexed": 1}
+    project = managed_document_sync._project
+    profile = managed_document_sync._SnapshotProgress.preparation_profile
+    with monkeypatch.context() as previous_projection:
+        previous_projection.setattr(
+            managed_document_sync,
+            "_project",
+            lambda connection, reader, document: project(connection, reader, replace(document, path="shared-name")),
+        )
+        previous_projection.setattr(
+            managed_document_sync._SnapshotProgress,
+            "preparation_profile",
+            lambda progress, name: profile(progress, name).removesuffix(":folder-path-v1"),
+        )
+        for user in ("u", "other"):
+            assert managed_document_sync.run_document_reader_refresh("managed", user) == {
+                "status": "ready",
+                "indexed": 1,
+            }
     my_file, other_file = indexed
     mine = read_scope_for_request({"id": "u", "email": "u@example.org"})
     assert mine.managed_snapshot_complete(CORPUS_ID)
     assert mine.sp_allows_file(my_file)
     assert not mine.sp_allows_file(other_file)
+    chunks = repos.corpus_chunks_repo()
+    chunks.add_many(
+        [{"corpus_id": CORPUS_ID, "file_id": file_id, "ordinal": 0, "text": "quarterly facts"} for file_id in indexed]
+    )
+    prefix = "ENG/Quarterly/"
+    assert chunks.search_candidates(mine, "quarterly", limit=20, path_prefix=prefix) == []
+    for user in ("u", "other"):
+        assert managed_document_sync.run_document_reader_refresh("managed", user) == {"status": "ready", "indexed": 1}
+    assert indexed == [my_file, other_file]
+    assert all(repos.corpus_files_repo().get(file_id)["path"].startswith(f"{prefix}．．/") for file_id in indexed)
+    assert {row["file_id"] for row in chunks.search_candidates(mine, "quarterly", limit=20, path_prefix=prefix)} == {
+        my_file
+    }
+    assert {
+        row["file_id"] for row in chunks.search_by_filename(mine, ["shared-name"], limit=20, path_prefix=prefix)
+    } == {my_file}
+    assert repo.visible_file_ids("managed", "other") == {other_file}
     assert managed_document_sync.run_document_reader_refresh("managed", "u") == {"status": "ready", "indexed": 1}
-    assert downloaded == ["upstream-u", "upstream-other"]
+    assert downloaded == ["upstream-u", "upstream-other", "upstream-u", "upstream-other"]
     assert revalidated == ["upstream-u"]
     assert repo.visible_file_ids("managed", "u") == {my_file}
 

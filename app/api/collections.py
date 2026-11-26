@@ -1923,6 +1923,14 @@ def _refuse_managed_document_change(collection_id: str) -> None:
         raise HTTPException(status_code=409, detail="collection_source_managed")
 
 
+def _require_uploadable_collection(collection_id: str) -> None:
+    if not file_corpora_repo().get(collection_id):
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    managing = source_managing_connection(collection_id)
+    if managing is not None:
+        _refuse_source_managed(managing)
+
+
 def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> None:
     """Raise the typed 409 for a write into a source-managed collection.
 
@@ -2039,16 +2047,7 @@ async def upload_files(
     otherwise disagree silently (live-verified: a rename recomputing a
     provenance header purged claims that were never re-sent).
     """
-    # Verify the collection exists (grant check already done by the dependency).
-    corpus = file_corpora_repo().get(collection_id)
-    if not corpus:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    # This is an integrity rule, not an access rule (see
-    # `source_managing_connection`).
-    managing = source_managing_connection(collection_id)
-    if managing is not None:
-        _refuse_source_managed(managing)
+    await run_in_threadpool(_require_uploadable_collection, collection_id)
 
     # Positional pairing is only safe when the lists line up 1:1.
     if paths is not None and len(paths) != len(files):
@@ -2118,11 +2117,12 @@ async def upload_files(
     # with a 501 before any file is stored, never partway through a batch.
     # Omitting `source_stable_ids` entirely never touches this repo at all,
     # which is what keeps the plain-`paths` flow byte-identical on DuckDB.
-    sources_repo = corpus_file_sources_repo() if source_stable_ids is not None else None
+    sources_repo = await run_in_threadpool(corpus_file_sources_repo) if source_stable_ids is not None else None
 
-    cf_repo = corpus_files_repo()
-    upload_scope = read_scope_for_request(user)
-    _refuse_unreadable_upload_targets(
+    cf_repo = await run_in_threadpool(corpus_files_repo)
+    upload_scope = await run_in_threadpool(read_scope_for_request, user)
+    await run_in_threadpool(
+        _refuse_unreadable_upload_targets,
         collection_id,
         n_files=len(files),
         paths=paths,
@@ -2132,7 +2132,8 @@ async def upload_files(
         scope=upload_scope,
     )
     if sources_repo is not None:
-        _preflight_source_anchored_batch(
+        await run_in_threadpool(
+            _preflight_source_anchored_batch,
             collection_id,
             n_files=len(files),
             paths=paths,
@@ -2148,7 +2149,7 @@ async def upload_files(
     # for every non-SharePoint (or sharepoint-switch-off) collection.
     from connectors.sharepoint.ingest_gate import source_acl_index_for_collection, source_acl_refusal
 
-    acl_index = source_acl_index_for_collection(collection_id)
+    acl_index = await run_in_threadpool(source_acl_index_for_collection, collection_id)
     if acl_index is not None:
         acl_offenders = []
         for idx in range(len(files)):
@@ -2247,7 +2248,8 @@ async def upload_files(
                 collection_gone = True
                 break
             row, _, claims_purged = upserted
-            results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
+            [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
+            results.append({**file_out, "claims_purged": claims_purged})
             any_rejected = True
 
         else:
@@ -2271,7 +2273,8 @@ async def upload_files(
                     detail={"reason": f"storage_error:{exc.detail}"},
                 )
                 row = cf_repo.get(file_id)
-                results.append({**_files_out([row], upload_scope)[0], "claims_purged": 0})
+                [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
+                results.append({**file_out, "claims_purged": 0})
                 any_rejected = True
                 continue
 
@@ -2299,7 +2302,8 @@ async def upload_files(
                 break
             row, needs_processing, claims_purged = upserted
             file_id = row["id"]
-            results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
+            [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
+            results.append({**file_out, "claims_purged": claims_purged})
             if needs_processing:
                 _to_ingest.append(file_id)
             logger.info(
@@ -3138,7 +3142,7 @@ def _extracted_text(file_id: str) -> str:
 
 
 @router.get("/{collection_id}/files/{file_id}/preview")
-async def preview_file(
+def preview_file(
     collection_id: str,
     file_id: str,
     offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
@@ -3172,12 +3176,9 @@ async def preview_file(
     know which extensions are streamable, which are text and which are only
     previewable once ingestion has run.
     """
-    from starlette.concurrency import run_in_threadpool
-
     from src.chat_channels.guard_rail_gate import gate_data_tool
 
-    await run_in_threadpool(
-        gate_data_tool,
+    gate_data_tool(
         user,
         "collection_file_preview",
         {"collection_id": collection_id},
@@ -3308,7 +3309,7 @@ async def preview_file(
 
 
 @router.get("/{collection_id}/files/{file_id}/raw")
-async def raw_file(
+def raw_file(
     collection_id: str,
     file_id: str,
     download: bool = False,

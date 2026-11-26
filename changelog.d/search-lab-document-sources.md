@@ -21,6 +21,7 @@
 - When enabled, SharePoint documents can be indexed in a separate pilot Collection with access verified against each reader's linked Microsoft Entra account.
 - The SharePoint reader pilot can select confirmed folders from an existing connection while the ordinary crawler is disabled.
 - Interrupted Google Drive and Confluence imports can reuse verified preparations on the next refresh.
+- Reader-scoped document search preserves source folders. SharePoint consolidation refuses Collections reserved for reader-scoped imports.
 - Chat validates a document calculation before offering its private result. Opening the result checks the reader's current access.
 - Access administration excludes reader-specific files from previews and searches for grantable resources.
 - Private document results show the original fields of a combined record identifier.

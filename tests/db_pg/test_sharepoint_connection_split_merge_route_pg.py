@@ -15,6 +15,7 @@ that a repeat call converges.
 
 from __future__ import annotations
 
+import pytest
 import sqlalchemy as sa
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
@@ -90,6 +91,39 @@ def _put_crawl_state(pg_engine, connection_id: str, payload: dict) -> None:
 
 
 class TestSplitMergeRoute:
+    @pytest.mark.parametrize("endpoint", ["collections/consolidate", "splits/merge"])
+    def test_reader_managed_destination_blocks_preview_and_execution(self, tmp_path, monkeypatch, pg_engine, endpoint):
+        from src.repositories import document_reader_access_repo, file_corpora_repo, source_connections_repo
+
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        target = _create_connection(client, token, name="merge-reserved-target")
+        sibling = _create_connection(client, token, name="merge-reserved-sibling")
+        _seed_collection(pg_engine, "col_original", "Original")
+        _seed_collection(pg_engine, "col_reserved", "Reserved")
+        _seed_file(pg_engine, file_id="original-file", corpus_id="col_original", path="plan.md")
+        _set_scopes(target, [_scope(source_scope_id="s-t", collection_id="col_original", display_path="T")])
+        assert document_reader_access_repo().reserve_collection("reader-managed-source", "col_reserved")
+        before = source_connections_repo().get(target)
+        payload = {
+            "collections/consolidate": {"target_collection_id": "col_reserved"},
+            "splits/merge": {"sibling_ids": [sibling], "target": {"collection_id": "col_reserved"}},
+        }[endpoint]
+        route = f"{BASE}/{target}/{endpoint}"
+        expected = [{"collection_id": "col_reserved", "connection_id": "reader-managed-source"}]
+
+        preview = client.post(route, json=payload, headers=_auth(token))
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["blocking"] == expected
+        result = client.post(route, json={**payload, "dry_run": False}, headers=_auth(token))
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"] == {"error": "collection_referenced_by_other_connection", "blocking": expected}
+        assert source_connections_repo().get(target) == before
+        assert file_corpora_repo().get("col_original")["id"] == "col_original"
+        with pg_engine.connect() as connection:
+            assert connection.scalar(sa.text("SELECT corpus_id FROM corpus_files WHERE id = 'original-file'")) == (
+                "col_original"
+            )
+
     def test_404_for_unknown_target(self, tmp_path, monkeypatch, pg_engine):
         client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
         r = client.post(
