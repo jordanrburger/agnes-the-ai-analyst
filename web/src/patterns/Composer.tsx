@@ -58,6 +58,7 @@ export interface ComposerProps {
   hasAttachments?: boolean
   attachments?: ComposerAttachment[]
   onRemoveAttachment?: (id: string) => void
+  glowOnHover?: boolean
 }
 
 export interface ComposerAttachment {
@@ -162,6 +163,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     hasAttachments = false,
     attachments = [],
     onRemoveAttachment,
+    glowOnHover = false,
   },
   ref,
 ) {
@@ -222,7 +224,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       {above ? <div className="composer__above">{above}</div> : null}
       <AiBeam
         active={busy}
-        ready={!busy && !disabled && (focused || hovered || value.length > 0)}
+        ready={!busy && !disabled && (focused || (glowOnHover && hovered) || value.length > 0)}
         radius={withFiles ? 22 : size === 'large' ? 30 : 26}
       >
         <form

@@ -151,6 +151,7 @@ function DashboardRoute() {
             day={daySignals(home, layout)}
             draft={draft}
             preparation={preparation}
+            column={column}
           />
         ) : undefined
       }
@@ -224,11 +225,15 @@ function DashboardRoute() {
               setBefore(null)
               setArranging(false)
             }}
-            onCancel={() => {
-              if (before && JSON.stringify(before) !== JSON.stringify(layout)) update(before)
-              setBefore(null)
-              setArranging(false)
-            }}
+            onCancel={
+              column
+                ? () => {
+                    if (before && JSON.stringify(before) !== JSON.stringify(layout)) update(before)
+                    setBefore(null)
+                    setArranging(false)
+                  }
+                : undefined
+            }
             features={client.features}
             numbers={{ client, brand, onTrack }}
             column={column}

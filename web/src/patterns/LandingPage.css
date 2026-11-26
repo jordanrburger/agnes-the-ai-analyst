@@ -336,15 +336,34 @@
 
 .landing-section__head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 12px;
   min-height: 36px;
+}
+
+.landing-page[data-variant='column'] .landing-section__head {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.landing-page[data-variant='column'] .landing-section__title {
+  white-space: nowrap;
+}
+
+.landing-page[data-variant='column'] .composer--large .composer__input {
+  line-height: 24px;
+}
+
+.landing-page[data-variant='column'] .composer--large :is(.composer__icon, .composer__lead) {
+  margin-bottom: 4px;
+}
+
+.landing-page[data-variant='column'] .composer--large .composer__send {
+  margin-bottom: 6px;
 }
 
 .landing-section__title {
   margin: 0;
-  white-space: nowrap;
   font-family: var(--font-display, inherit);
   font-size: var(--fs-20, 20px);
   line-height: var(--lhr-20);

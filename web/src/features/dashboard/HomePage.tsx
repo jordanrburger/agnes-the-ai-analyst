@@ -302,11 +302,19 @@ function StartWith({
   )
 }
 
-function PickUp({ client, onAsk }: { client: Client; onAsk?: (text: string) => void }) {
+function PickUp({
+  client,
+  onAsk,
+  column = false,
+}: {
+  client: Client
+  onAsk?: (text: string) => void
+  column?: boolean
+}) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
   const link = { label: 'All artifacts', href: ALL_ARTIFACTS_HREF }
-  const noneOwn = artifacts.isSuccess && items.length === 0
+  const noneOwn = column && artifacts.isSuccess && items.length === 0
   const shared = useQuery({
     queryKey: SHARED_ARTIFACTS_KEY,
     queryFn: client.sharedArtifacts,
@@ -362,9 +370,15 @@ function PickUp({ client, onAsk }: { client: Client; onAsk?: (text: string) => v
     <LandingSection
       title="Your artifacts"
       aside={
-        <Button asChild variant="invisible" size="small">
-          <AppLink href={link.href}>{link.label}</AppLink>
-        </Button>
+        column ? (
+          <Button asChild variant="invisible" size="small">
+            <AppLink href={link.href}>{link.label}</AppLink>
+          </Button>
+        ) : (
+          <AppLink href={link.href} className="landing-card__link">
+            {link.label}
+          </AppLink>
+        )
       }
     >
       <LandingArtifacts
@@ -831,7 +845,7 @@ export function HomeColumn({
       />
     ) : null,
     triage: on('triage') && isAdmin ? <WorkspaceSection /> : null,
-    pickup: on('pickup') ? <PickUp client={client} onAsk={onTrack} /> : null,
+    pickup: on('pickup') ? <PickUp client={client} onAsk={onTrack} column /> : null,
   }
   const items = columnOrder(layout).flatMap((key) => {
     const node = blocks[key]
