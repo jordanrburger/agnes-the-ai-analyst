@@ -47,6 +47,7 @@ RETRY_AFTER = timedelta(hours=1)
 PROSE = "prose"
 FALLBACK = "fallback"
 RETIRED = "retired"
+BASE_TITLE = "base_title"
 
 
 def _hash(value: Any) -> str:
@@ -63,7 +64,6 @@ def topic_value(
     conflicts: dict,
     entities: list[Entity],
     findings: list[dict],
-    name: str = "",
 ) -> str:
     rows = sorted(
         [
@@ -75,14 +75,13 @@ def topic_value(
         ]
         for i in items
     )
-    shown: dict[str, Any] = {
-        "items": rows,
-        "conflicts": {key: conflicts[key] for key in sorted(conflicts) if conflicts[key]},
-        "entities": [[e.key, e.name, e.kind, e.url] for e in entities],
-    }
-    if name:
-        shown["name"] = name
-    content = _hash(shown)
+    content = _hash(
+        {
+            "items": rows,
+            "conflicts": {key: conflicts[key] for key in sorted(conflicts) if conflicts[key]},
+            "entities": [[e.key, e.name, e.kind, e.url] for e in entities],
+        }
+    )
     found = _hash(findings) if findings else ""
     return f"{PAGE_FORMAT}|{content}|{found}"
 
@@ -201,6 +200,30 @@ class PageBuilder:
                 self._rewrite(page)
             else:
                 self.counts["deferred"] += 1
+                self._retitle(page)
+        for page in pages:
+            if page.priority is None:
+                self._retitle(page)
+
+    def _retitle(self, page: Page) -> None:
+        artifact_id = page.topic.get("artifact_id")
+        row = self.out.artifact(str(artifact_id)) if artifact_id else None
+        state = self.repo.page_state(str(artifact_id)) if row is not None else None
+        if row is None or state is None or page.reach.everyone:
+            return
+        current = str(row.get("title") or "")
+        record = self.repo.page_record(str(artifact_id), int(state["published_revision"])) or {}
+        base = str(record.get(BASE_TITLE) or "") or current.rpartition(TITLE_SEP)[0] or current
+        wanted = self._page_title(page, base)
+        if wanted == current:
+            return
+        try:
+            self.out.artifacts.update_settings(actor=self.out.actor, artifact_id=str(artifact_id), title=wanted)
+        except ArtifactError:
+            logger.exception("brain pages: could not retitle %s", artifact_id)
+            self.out.failed += 1
+            return
+        self.counts["retitled"] += 1
 
     def _pages(self) -> list[Page]:
         pages: list[Page] = []
@@ -309,7 +332,7 @@ class PageBuilder:
         state = self.repo.page_state(str(artifact_id)) if artifact_id else None
         if state is not None:
             page.findings = self._findings(str(artifact_id), int(state["published_revision"]))
-        page.value = topic_value(page.items, page.conflicts, page.entities, page.findings, self._brain_label(page))
+        page.value = topic_value(page.items, page.conflicts, page.entities, page.findings)
         if state is None or int(state["published_revision"]) != self.out.head(str(artifact_id)):
             page.priority = NEW
             return
@@ -392,7 +415,9 @@ class PageBuilder:
             IN_SHORT: len(checked.in_short),
         }
         stored = page.value + (_fallback_mark(self.now) if layout == FALLBACK else "")
-        title = self._page_title(page, _plain_title(checked.title) or str(topic["title"]))
+        base_title = _plain_title(checked.title) or str(topic["title"])
+        record[BASE_TITLE] = base_title
+        title = self._page_title(page, base_title)
         artifact_id = topic.get("artifact_id")
         if artifact_id:
             state = self.repo.page_state(str(artifact_id))

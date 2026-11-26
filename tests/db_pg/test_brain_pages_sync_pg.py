@@ -1083,12 +1083,15 @@ def test_domain_rename_retitles_its_pages(world):
 
     _sync(world.extractor)
     finance = _topic_by_slug("payroll", everyone=False)["artifact_id"]
-    everyone = _topic_by_slug("revenue")["artifact_id"]
-    company_head = artifacts_repo().get(everyone)["head_version"]
+    heads = {a: artifacts_repo().get(a)["head_version"] for a in (finance, _topic_by_slug("revenue")["artifact_id"])}
+    writes = world.extractor.write_calls
     memory_domains_repo().update("md_finance", name="Accounting")
-    _sync(world.extractor)
+    result = _sync(world.extractor)
     assert artifacts_repo().get(finance)["title"] == "Payroll · Accounting"
-    assert artifacts_repo().get(everyone)["head_version"] == company_head
+    assert result["retitled"] >= 1 and result["rewritten"] == 0
+    assert world.extractor.write_calls == writes
+    assert {a: artifacts_repo().get(a)["head_version"] for a in heads} == heads
+    assert _sync(world.extractor)["retitled"] == 0
 
 
 def test_space_per_reach_is_an_index_grouped_by_area(world):

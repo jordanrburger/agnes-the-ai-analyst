@@ -25,6 +25,7 @@ COUNTS = (
     "too_few",
     "topics",
     "rewritten",
+    "retitled",
     "deferred",
     "unchanged",
     "fallbacks",
