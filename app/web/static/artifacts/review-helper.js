@@ -39,6 +39,13 @@
   var VIEWER = !!script && script.getAttribute("data-mode") === "viewer";
   var PAGE = VIEWER ? String(script.getAttribute("data-page") || "") : "";
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(PAGE)) { PAGE = ""; }
+  var SIMILAR_TOKEN = VIEWER && !PAGE ? String(script.getAttribute("data-similar-token") || "") : "";
+  var SIMILAR_SHARE = String(script.getAttribute("data-share") || "");
+  var SIMILAR_VERSION = String(script.getAttribute("data-version") || "");
+  if (!/^[A-Za-z0-9._-]{1,4096}$/.test(SIMILAR_TOKEN) || !/^[A-Za-z0-9_-]{1,128}$/.test(SIMILAR_SHARE) ||
+      !/^[1-9][0-9]{0,8}$/.test(SIMILAR_VERSION) || typeof window.fetch !== "function") {
+    SIMILAR_TOKEN = "";
+  }
 
   var MAX_EXACT = 2000;
   var MAX_COPY = 100000;
@@ -54,7 +61,14 @@
 
   var style = document.createElement("style");
   style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0;" +
-    "--pub-radius:999px;--pub-hl-edge:212,114,6;--pub-edit:37,99,235}" +
+    "--pub-radius:999px;--pub-hl-edge:212,114,6;--pub-edit:37,99,235;--pub-box:255,255,255;--pub-box-ink:18,20,42;--pub-box-muted:90,96,110;" +
+    "--pub-box-line:226,228,234;--pub-box-link:29,78,216}" +
+    "@media (prefers-color-scheme: dark){:root{--pub-box:28,30,38;--pub-box-ink:236,238,243;" +
+    "--pub-box-muted:160,166,180;--pub-box-line:58,62,74;--pub-box-link:147,197,253}}" +
+    "[data-pub-similar] a:focus-visible,[data-pub-similar] button:focus-visible{" +
+    "outline:2px solid rgb(var(--pub-box-ink))!important;outline-offset:1px!important}" +
+    "[data-pub-similar] a:hover{text-decoration:underline!important}" +
+    "html.agnes-presenting [data-pub-similar]{display:none!important}" +
     "[data-pub-chip] button:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
     "outline-offset:2px!important}" +
     "tspan[" + ATTR + "]{display:inline!important;visibility:inherit!important;font:inherit!important;fill:inherit!important;cursor:pointer;paint-order:stroke;" +
@@ -801,7 +815,7 @@
   var mayUndo = false;
 
   function chipWanted() {
-    return mayComment || mayLink || !!askLabel || quickKeys.length > 0;
+    return mayComment || mayLink || !!askLabel || quickKeys.length > 0 || !!SIMILAR_TOKEN;
   }
 
   function quickList(value) {
@@ -911,6 +925,180 @@
     return document.documentElement.classList.contains("agnes-presenting");
   }
 
+  var SIMILAR_TEXTS = {
+    other_version: "Similar sections are available for the current version only.",
+    not_found: "This passage could not be matched to a section of the document. Try a different selection.",
+    ambiguous: "This passage appears more than once in the document. Select a longer passage.",
+    duplicate_heading: "Another section has the same heading, so this one cannot be compared.",
+    too_short: "Select a longer passage to look for similar sections.",
+    pending: "Similar sections aren't ready for this document yet. Try again in a few minutes.",
+    model_changed: "Similar sections aren't ready for this document yet. Try again in a few minutes.",
+    not_indexable: "This document has no text that can be compared.",
+    deadline: "Looking for similar sections took too long. Try again.",
+    not_configured: "Similar sections aren't available right now.",
+    unavailable: "Similar sections aren't available right now."
+  };
+  var similarBox = null;
+  var similarAsk = 0;
+
+  function similarQuote() {
+    var api = window.AgnesPassage;
+    if (!SIMILAR_TOKEN || !api || typeof api.capture !== "function" || typeof api.selector !== "function") { return ""; }
+    var captured = api.capture(window.getSelection());
+    if (!captured) { return ""; }
+    var spec = api.selector(captured.text, captured.start, captured.end, api.LINK_EXACT);
+    return spec && typeof spec.exact === "string" ? spec.exact : "";
+  }
+
+  function boxNode(tag, css, text) {
+    var node = document.createElement(tag);
+    node.style.cssText = "all:initial;box-sizing:border-box;display:block;" +
+      "font:400 13px/1.4 system-ui,-apple-system,'Segoe UI',sans-serif;color:rgb(var(--pub-box-ink));" + css;
+    if (text) { node.textContent = text; }
+    return node;
+  }
+
+  function closeSimilar() {
+    similarAsk += 1;
+    if (similarBox && similarBox.parentNode) { similarBox.parentNode.removeChild(similarBox); }
+    similarBox = null;
+  }
+
+  function similarSource(source) {
+    if (!source) { return null; }
+    var heading = String(source.heading || "");
+    var leaf = heading ? heading.split(" > ").pop() : "";
+    var text = leaf ? "Compared from the section \u201c" + leaf + "\u201d" : "Compared from the text before the first heading";
+    if (source.spans) { text += ", where your selection starts"; }
+    return boxNode("p", "margin:6px 0 0;color:rgb(var(--pub-box-muted));", text + ".");
+  }
+
+  function showSimilar(status, body, data) {
+    var code = data && typeof data.status === "string" ? data.status : "";
+    if (code !== "ok") {
+      status.textContent = SIMILAR_TEXTS[code] || "Similar sections could not be loaded. Try again.";
+      return;
+    }
+    var source = similarSource(data.source);
+    if (source) { body.appendChild(source); }
+    var rows = Array.isArray(data.data) ? data.data : [];
+    var list = boxNode("ul", "margin:6px 0 0;padding:0;list-style:none;");
+    rows.slice(0, 5).forEach(function (row) {
+      var url = typeof row.url === "string" ? row.url : "";
+      if (!/^\/p\/[A-Za-z0-9_-]{1,128}(?:\/pages\/[A-Za-z0-9_-]{1,128})?$/.test(url)) { return; }
+      var item = boxNode("li", "padding:7px 0;border-top:1px solid rgb(var(--pub-box-line));");
+      var link = boxNode("a", "display:inline;font-weight:600;color:rgb(var(--pub-box-link));cursor:pointer;" +
+        "text-decoration:none;", String(row.title || "Untitled") + (row.page_title ? " \u00b7 " + String(row.page_title) : ""));
+      link.href = url;
+      item.appendChild(link);
+      var heading = String(row.heading || "");
+      if (heading) {
+        item.appendChild(boxNode("p", "margin:2px 0 0;color:rgb(var(--pub-box-muted));", heading.split(" > ").pop()));
+      }
+      var snippet = String(row.snippet || "");
+      if (snippet) {
+        item.appendChild(boxNode("p", "margin:2px 0 0;color:rgb(var(--pub-box-muted));",
+          snippet.length > 160 ? snippet.slice(0, 159) + "\u2026" : snippet));
+      }
+      list.appendChild(item);
+    });
+    var count = list.children.length;
+    if (!count) {
+      status.textContent = "Nothing in other documents is similar enough.";
+      return;
+    }
+    status.textContent = count === 1 ? "1 similar section found." : count + " similar sections found.";
+    body.appendChild(list);
+  }
+
+  function similarRefused(status) {
+    if (status === 404) { return "Similar sections aren't available right now."; }
+    if (status === 429) { return "Too many requests. Try again in a minute."; }
+    if (status === 403) { return "Reload the document to look for similar sections."; }
+    return "Similar sections could not be loaded. Try again.";
+  }
+
+  function openSimilar(exact, rect) {
+    closeSimilar();
+    var ask = similarAsk;
+    var box = boxNode("div", "position:absolute;z-index:2147483647;width:352px;max-width:calc(100vw - 16px);" +
+      "max-height:416px;overflow:auto;padding:12px 14px;border-radius:12px;background:rgb(var(--pub-box));" +
+      "border:1px solid rgb(var(--pub-box-line));box-shadow:0 8px 28px rgba(var(--pub-shade),.22);");
+    box.setAttribute("data-pub-similar", "");
+    box.setAttribute("data-agnes-chrome", "");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", "Similar sections");
+    var head = boxNode("div", "display:flex;align-items:center;justify-content:space-between;gap:8px;");
+    head.appendChild(boxNode("h2", "display:block;margin:0;font-weight:650;font-size:15px;", "Similar sections"));
+    var close = boxNode("button", "display:inline-block;padding:0 6px;font-size:18px;line-height:1;cursor:pointer;" +
+      "background:transparent;", "\u00d7");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close similar sections");
+    close.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSimilar();
+    });
+    head.appendChild(close);
+    box.appendChild(head);
+    var status = boxNode("p", "margin:6px 0 0;color:rgb(var(--pub-box-muted));", "Looking for similar sections\u2026");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    box.appendChild(status);
+    var body = boxNode("div", "");
+    box.appendChild(body);
+    box.addEventListener("mousedown", function (event) {
+      if (event.target && event.target.closest && event.target.closest("a")) { return; }
+      event.preventDefault();
+    });
+    box.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape") { return; }
+      event.preventDefault();
+      event.stopPropagation();
+      closeSimilar();
+    });
+    var viewWidth = document.documentElement.clientWidth;
+    var left = Math.max(8, Math.min(rect.left + window.scrollX, window.scrollX + viewWidth - Math.min(352, viewWidth - 16) - 8));
+    box.style.left = left + "px";
+    box.style.top = rect.bottom + 8 + window.scrollY + "px";
+    document.documentElement.appendChild(box);
+    similarBox = box;
+    close.focus();
+    var call;
+    try {
+      call = fetch("/p/" + encodeURIComponent(SIMILAR_SHARE) + "/similar", {
+        method: "POST",
+        credentials: "omit",
+        cache: "no-store",
+        headers: { "Authorization": "Bearer " + SIMILAR_TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({ quote: exact, revision: parseInt(SIMILAR_VERSION, 10) })
+      });
+    } catch (err) {
+      call = Promise.reject(err);
+    }
+    call.then(function (response) {
+      if (!response.ok) { throw response.status; }
+      return response.json();
+    }).then(function (data) {
+      if (ask !== similarAsk) { return; }
+      showSimilar(status, body, data);
+    }, function (code) {
+      if (ask !== similarAsk) { return; }
+      status.textContent = similarRefused(typeof code === "number" ? code : 0);
+    });
+  }
+
+  if (SIMILAR_TOKEN) {
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && similarBox) { closeSimilar(); }
+    });
+    document.addEventListener("click", function (event) {
+      if (!similarBox || similarBox.contains(event.target)) { return; }
+      if (event.target && event.target.closest && event.target.closest("[data-pub-chip]")) { return; }
+      closeSimilar();
+    });
+  }
+
   var lastQuote = null;
 
   function dropSelection() {
@@ -957,7 +1145,8 @@
     if (!rect || (!rect.width && !rect.height)) { return; }
     var fragment = mayLink ? passageFragment() : "";
     var editAt = selectedRun(selection);
-    if (!mayComment && !fragment && !askLabel && !quickKeys.length && !editAt) { return; }
+    var similarExact = similarQuote();
+    if (!mayComment && !fragment && !askLabel && !quickKeys.length && !editAt && !similarExact) { return; }
     var bar = document.createElement("span");
     bar.setAttribute("data-pub-chip", "");
     bar.setAttribute("data-agnes-chrome", "");
@@ -1003,6 +1192,19 @@
         post(onPage({ type: "pub-passage-link", fragment: fragment }));
       }));
     }
+    if (similarExact) {
+      var similar = chipButton("Similar sections", "Find similar sections in other documents");
+      similar.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        var held = window.getSelection();
+        var anchor = held && held.rangeCount ? held.getRangeAt(0).getBoundingClientRect() : null;
+        if (!anchor || (!anchor.width && !anchor.height)) { anchor = bar.getBoundingClientRect(); }
+        hideChip();
+        openSimilar(similarExact, anchor);
+      });
+      bar.appendChild(similar);
+    }
     var width = bar.offsetWidth || 240;
     var height = bar.offsetHeight || 32;
     var top = (opensUp ? rect.top - height - 8 : rect.bottom + 8) + window.scrollY;
@@ -1026,7 +1228,7 @@
       }, 0);
       return;
     }
-    if (event.target && event.target.closest && event.target.closest("[data-pub-chip]")) { return; }
+    if (event.target && event.target.closest && event.target.closest("[data-pub-chip],[data-pub-similar]")) { return; }
     window.setTimeout(function () {
       var quote = readQuote();
       if (!quote) { return; }

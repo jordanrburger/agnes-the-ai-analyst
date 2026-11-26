@@ -5629,7 +5629,7 @@ calls no API and never names the reader. Top to bottom:
 |---|---|---|
 | Status | "Version {n} · Draft/Final", "Available until {date}", "Reads, time and scroll depth are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
 | Primary | **Copy link** (`copy_link`), **Comment** (`comment`, only for a reader who may comment now) | yes |
-| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`), **Download xlsx** (`xlsx`, only when the version being read is a Sheet), **Nearby artifacts** (`nearby`: the main-origin `/artifacts/{id}?view=connections#pd-nearby`, only on the Home for a signed-in, non-view-as reader with a grant (`effective_level` at least `read`, the level the detail page and `GET /api/artifacts/{id}/nearby` require) while `better_search` is on) | yes |
+| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`), **Download xlsx** (`xlsx`, only when the version being read is a Sheet), **Nearby artifacts** (`nearby`: the main-origin `/artifacts/{id}?view=connections#pd-nearby`, only on the Home for a signed-in, non-view-as reader with a grant (`effective_level` at least `read`, the level the detail page and `GET /api/artifacts/{id}/nearby` require) while `better_search` is on; hiding it also hides **Similar sections**) | yes |
 | AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
 | Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
 
@@ -5673,6 +5673,44 @@ at most 3,900 encoded characters), and `/_handoff` and `POST /p/{s}/unlock` re-v
 (`passage_fragment`: this share id, URL-fragment characters only, a passage envelope at the end,
 bounded) before appending it to their redirect `Location`, then delete it. Scrolling uses the
 matched range's own rectangle, first inside each scrollable ancestor, then the window.
+
+**Similar sections** (switch `better_search`). The selection bar also offers
+**Similar sections** on the Home of an artifact (never on a Page, a Space home,
+in view-as or while presenting) when the menu tag carries `data-similar-token`:
+a purpose-only token (`typ="artsimilar"`, claims `{art, shr, gen, pep, usr, bnd}`,
+an hour, capped by the reader session) minted in `_menu_tail` only under the
+`_nearby_url` gate — a signed-in actor with a binding, not read-only, the switch
+on, `effective_level` at least `read` of the reader without their admin reach
+(`_without_admin`, as everywhere on the reader host) — only when the version served
+is the current head, and not when the author hid `nearby`.
+The button calls `POST /p/{s}/similar` with the JSON body `{quote, revision}` (so the selected text never lands in a URL or an access log) and the token as
+`Authorization: Bearer`, `credentials: "omit"`; the route reads no cookie,
+re-checks the switch (`404` when off), the token's artifact and share id, the
+share generation, the account, the session binding, the password epoch, the
+audience and the reader's `effective_level` on every call, refuses a view-as
+binding, and answers `Origin: null` like the data routes
+(`app/artifacts/data_cors.py`). The section is derived by the server
+(`src/artifacts/nearby_passage.py`), never from DOM headings: the quote is
+matched, letters and digits only and case-folded, against the indexed Markdown
+of the current head with links, emphasis and markup stripped. A `revision` other
+than the head is `other_version`; a quote in several sections is `ambiguous`; a
+quote under a heading path that occurs twice is `duplicate_heading` (Nearby
+compares only the first run of a path); a quote running into later sections is
+compared from the section where it starts (`source.spans`); text before the
+first heading is the `""` section. Results are `nearby.find` at section level
+under `_list_filters` of that reader (again without admin reach), the configured
+minimum score, one row per artifact (its best section), at most five, each
+re-checked with `effective_level` and linked to its reader path; a Page result is
+dropped while the Space reader is off. The source's section state is loaded once and
+handed to `nearby.find` (`source_state`). The quote is matched against the whole
+document as one in-order stream of the section texts (windows of one section joined
+at their overlap, heading names in reading order), and the section is the one where
+the single match starts; a heading path held by more than one section occurrence,
+adjacent or not, is refused. The popup shows plain reader texts per status; the API
+keeps its technical `reason` for other callers. The popup is rendered inside
+the document, so the author's scripts can read the results the reader sees;
+that is accepted for this feature. An `artifact.read` row records each call
+with the result count, never the quote.
 
 With the rollout switch `artifact_comment_flow` on, a count of the Open
 Artifact comments the reader may see (`data-open-comments`, computed by
@@ -9316,7 +9354,7 @@ in `src/artifacts/viewer_authors.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
-  own reader host, for its `/data` routes, its read-only `/head` watch and, on a measured load, its
+  own reader host, for its `/data` routes, its read-only `/head` watch, its `/similar` route and, on a measured load, its
   `/engagement` route; while the switch `artifact_live_cursors` is on, the
   top-level document also names the same host's `wss://` (`ws://` for an http
   origin) source for its live-cursor socket. The documents the main Agnes

@@ -862,10 +862,13 @@ def test_clicking_a_thread_scrolls_the_document_to_its_passage():
 
 def test_review_helper_never_reads_a_credential():
     """It runs in an opaque origin and has nothing to read, and it must not
-    start trying: no cookie access, no storage, no fetch."""
+    start trying: no cookie access, no storage, one credential-free fetch."""
     js = _code(STATIC / "review-helper.js")
-    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest"):
+    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "XMLHttpRequest"):
         assert forbidden not in js, f"review-helper.js must not touch {forbidden}"
+    assert js.count("fetch(") == 1
+    assert 'fetch("/p/" + encodeURIComponent(SIMILAR_SHARE) + "/similar"' in js
+    assert 'credentials: "omit"' in js
 
 
 def test_review_js_validates_messages_and_checks_the_source_window():

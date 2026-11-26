@@ -1620,6 +1620,7 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/data/token": "exempt:noise",
     "POST /_pub/p/{share_id}/engagement": "exempt:noise",
     "POST /_pub/p/{share_id}/presence/ticket": "exempt:noise",
+    "POST /_pub/p/{share_id}/similar": "artifact.read",
     "POST /_pub/p/{share_id}/presence/visibility": "user.artifact_live_cursors.update",
     "POST /_pub/p/{share_id}/presence/choice": "user.artifact_live_cursors.update",
     # Signing out of the reader host ends a session the handoff started, so
@@ -2152,6 +2153,7 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
     "GET /api/notifications/{notification_id}": "exempt:self",

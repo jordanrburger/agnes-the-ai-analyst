@@ -126,6 +126,14 @@ const splitUploads = (text: string) => {
   return { files, rest: kept.join('\n').trim() }
 }
 
+export const withoutWorkingCopy = (text: string) => {
+  const attached = splitAttached(text)
+  const inner = attached?.question ?? text
+  const stripped = splitWorkingCopy(inner)
+  if (stripped === null) return text
+  return attached ? `${text.slice(0, text.length - inner.length)}${stripped}` : stripped
+}
+
 export const userBlocks = (text: string): UserBlocks => {
   const attached = splitAttached(text)
   const afterAttached = attached?.question ?? text

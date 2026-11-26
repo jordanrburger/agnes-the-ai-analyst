@@ -6,7 +6,7 @@ import { StateView } from '../../patterns/StateView'
 import type { FrameTarget } from './model'
 import type { GrantState } from './usePreviewGrant'
 
-const SLEEP_NOTE = 'Opening the app. An app that was asleep starts first, which can take a moment.'
+const SLEEP_NOTE = 'Opening the app…'
 
 function OpenElsewhere({ href }: { href: string }) {
   return (

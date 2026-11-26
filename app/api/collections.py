@@ -435,7 +435,7 @@ def list_collections(
     }
 
 
-def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
+def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: int = 0) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
     Two different diagnoses share one empty ``results``:
@@ -463,7 +463,13 @@ def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
             "then ask an admin to grant a collection."
         )
     scope = "the selected collection" if corpus_id else f"{searched} accessible collection(s)"
-    return (
+    indexing = (
+        f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
+        "searchable yet, so the document may be there: say so briefly and suggest trying again later. "
+        if still_indexing
+        else ""
+    )
+    return indexing + (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "
         "far more often it is the wording. (This cannot speak for anything that "
@@ -663,8 +669,10 @@ async def search_collections(
         return visible_cache[corpus_id]
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
+    await run_in_threadpool(_attach_paths, results)
     turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
+    payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix)
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -693,8 +701,50 @@ async def search_collections(
         payload["candidates_capped"] = True
     if not results:
         payload["searched_collections"] = len(allowed)
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id)
+        syncing = await run_in_threadpool(_collections_first_syncing, allowed)
+        if syncing:
+            payload["still_indexing"] = len(syncing)
+            payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
+        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing))
     return payload
+
+
+_SEARCHED_NAMES_SHOWN = 5
+
+
+def _attach_paths(results: list[dict]) -> None:
+    repo = corpus_files_repo()
+    paths: dict[str, str | None] = {}
+    for hit in results:
+        file_id = hit.get("file_id")
+        if not file_id:
+            continue
+        if file_id not in paths:
+            row = repo.get(file_id)
+            paths[file_id] = row.get("path") if row else None
+        hit["path"] = paths[file_id]
+
+
+def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:
+    wanted = set(corpus_ids)
+    names = sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in wanted)
+    return {
+        "count": len(wanted),
+        "names": names[:_SEARCHED_NAMES_SHOWN],
+        "path_prefix": path_prefix,
+    }
+
+
+def _collections_first_syncing(corpus_ids: list[str]) -> list[str]:
+    repo = corpus_files_repo()
+    counts = repo.status_counts_for_corpora(list(corpus_ids))
+    in_flight = repo.in_flight_counts_for_corpora(list(corpus_ids))
+    syncing = {
+        corpus_id for corpus_id, statuses in counts.items() if not statuses.get("indexed") and in_flight.get(corpus_id)
+    }
+    if not syncing:
+        return []
+    return sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in syncing)
 
 
 def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
