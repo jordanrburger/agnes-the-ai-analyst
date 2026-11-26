@@ -14577,6 +14577,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "disables the quota. Default 50."
             ),
         },
+        "dryrun_reviews_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Per-user cap on new LLM reviews started by the Library "
+                "pre-submit dry-run, per hour. A dry-run of a bundle "
+                "reviewed in the last 15 minutes reuses that verdict and "
+                "does not count. Over the cap the dry-run answers 429 and "
+                "the real upload still gets its own review. 0 disables "
+                "the cap. Default 30."
+            ),
+        },
         "blocked_bundle_ttl_days": {
             "kind": "int",
             "default": 30,

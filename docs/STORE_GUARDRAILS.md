@@ -86,6 +86,11 @@ guardrails:
   # Set to 0 to disable.
   blocked_quota_per_day: 50
 
+  # Per-user cap on new LLM reviews started by the pre-submit dry-run,
+  # per hour. A dry-run that reuses a recent verdict does not count.
+  # Set to 0 to disable.
+  dryrun_reviews_per_hour: 30
+
   # v30: how many days to keep blocked-bundle bytes on disk before
   # the daily TTL job purges them. Submission row + bundle_sha256 +
   # file_size always survive — only the bundle bytes get removed.
@@ -532,11 +537,28 @@ The bundle bytes are extracted to a scratch dir, baked into a throwaway
 plugin tree, checked, and wiped in `finally` — identical lifecycle to the
 `/entities/preview` wizard step.
 
-**Deferred (tracked on #317):** a per-submitter dry-run quota (so the
-endpoint can't be looped to burn unlimited LLM tokens) and
-identical-bundle verdict caching (`bundle_sha256 + review_model` →
-reuse the previous verdict). Until those land, the auth gate plus the
-HTTP-level rate limiter bound abuse. The endpoint is REST-only: it's a
+**What a dry-run review costs.** A dry-run that asks the reviewer the same
+question as one in the last 15 minutes reuses that verdict instead of
+calling the model again; `llm_findings.reused_earlier_review` is then
+`true`. "The same question" is a hash of everything the model would be
+sent: the review prompt and schema, the routed review models, and the
+bundle payload with its submission metadata (type, name, description).
+Any change to the bundle, its name or description, or the review model
+gets a new review. A verdict whose call failed is never reused. The
+verdict is kept in the coordination key/value store
+(`src/store_guardrails/dryrun_review.py`), so it lives in the app process
+by default and in Redis where the instance runs one.
+
+Each user may start `guardrails.dryrun_reviews_per_hour` new reviews per
+hour (default 30, `0` disables the cap); a reused verdict does not count.
+Over the cap the dry-run answers `429` with
+`detail.code = "dryrun_review_rate_limited"` and a `Retry-After` header.
+The upload wizard and the skill builder then skip the pre-review and
+upload, which runs the regular review. Both rules also cover the
+`dry_run` + `include_llm` pre-check of `POST /api/store/entities/from-markdown`.
+
+A real upload (`POST /api/store/entities`) never reads these verdicts: it
+is reviewed by the pipeline above. The endpoint is REST-only: it's a
 web-form helper with no analyst CLI/MCP analogue (the real create
 endpoint carries the triple-surface contract).
 
