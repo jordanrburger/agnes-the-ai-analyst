@@ -264,11 +264,20 @@ def improve_at_once(source: str, thread_id: str, status: Any) -> bool:
 
     if status is not CaptureStatus.STORED or not autopilot_on():
         return False
+    reader = MemoryReader.organisation()
     try:
-        waiting = memory_signals_repo().unconsumed_conversation(
-            source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+        signals = memory_signals_repo()
+        waiting = signals.unconsumed_conversation(
+            source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+        ) and signals.signals_for_conversation(
+            source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
         )
     except Exception:
-        logger.warning("brain autopilot: could not read signals of %s/%s; the hourly run picks them up", source, thread_id, exc_info=True)
+        logger.warning(
+            "brain autopilot: could not read signals of %s/%s; the hourly run picks them up",
+            source,
+            thread_id,
+            exc_info=True,
+        )
         return False
-    return waiting is not None and enqueue_conversation_improvement(source, thread_id)
+    return bool(waiting) and enqueue_conversation_improvement(source, thread_id)
