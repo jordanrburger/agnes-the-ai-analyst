@@ -516,10 +516,9 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
         conflict = file_for_proposal(item.proposal_id)
         if conflict is not None:
             requests = decision_requests_repo()
-            line = f"{_person_name(user)} answered in a conversation with Agnes: {chosen.label}. {chosen.statement}"
             try:
                 requests.vote(str(conflict["id"]), str(user["id"]), "web")
-                context = f"{conflict.get('context') or ''}\n\n{line}".strip()
+                context = _with_tally(str(conflict.get("context") or ""), str(conflict["id"]), user, chosen.label)
                 requests.update_text(str(conflict["id"]), {"context": context[:CONTEXT_MAX]})
             except RequestStateError:
                 logger.warning("decision-offer: answer on %s not recorded", conflict["id"], exc_info=True)
@@ -529,6 +528,31 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
     if note:
         context += f" Their note: “{note}”"
     return str(_file_request(user, item, context=context, origin=ORIGIN_PERSON)["id"])
+
+
+TALLY = "\n\nAnswers in conversations with Agnes:"
+TALLY_NAMES = 8
+
+
+def _with_tally(context: str, request_id: str, user: Mapping[str, Any], label: str) -> str:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    by_label: dict[str, list[str]] = {}
+    answers = [*decision_offers_repo().answers_for(request_id), {"user_id": str(user["id"]), "reading": label}]
+    seen: set[str] = set()
+    for row in answers:
+        if row["user_id"] in seen or not row.get("reading"):
+            continue
+        seen.add(row["user_id"])
+        found = users.get_by_id(row["user_id"]) or {}
+        by_label.setdefault(str(row["reading"]), []).append(str(found.get("name") or found.get("email") or "Someone"))
+    lines = []
+    for reading, names in sorted(by_label.items()):
+        shown = ", ".join(names[:TALLY_NAMES])
+        more = f" and {len(names) - TALLY_NAMES} more" if len(names) > TALLY_NAMES else ""
+        lines.append(f"{reading} ({len(names)}): {shown}{more}")
+    return context.split(TALLY)[0].rstrip() + TALLY + "\n" + "\n".join(lines)
 
 
 def _sees_whole_conflict(item: OpenItem) -> bool:

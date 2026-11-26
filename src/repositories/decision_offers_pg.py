@@ -99,6 +99,16 @@ class DecisionOffersPgRepository:
                     conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
                     conn.commit()
 
+    def answers_for(self, result_ref: str) -> list[dict[str, Any]]:
+        t = self._table
+        stmt = (
+            sa.select(t.c.user_id, t.c.reading)
+            .where(t.c.result_ref == result_ref, t.c.outcome == "answered")
+            .order_by(t.c.outcome_at)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_asks(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
         stmt = (
