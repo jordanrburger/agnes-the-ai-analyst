@@ -60,6 +60,7 @@ import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
 import { DocumentResults, documentSearchText } from './DocumentResults'
 import { withDocumentSearch } from './documentSearch'
+import type { DocumentPreview } from './documentPreview'
 import { chosenFilesContext, type FoundDocument } from './foundDocuments'
 import { referToRow } from './genui/viewState'
 import { notConnectedTarget, tableMarkdown } from './toolText'
@@ -137,6 +138,7 @@ export const AssistantMessage = ({
   chatId,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
@@ -169,6 +171,7 @@ export const AssistantMessage = ({
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome: PinToHome | undefined
@@ -401,6 +404,9 @@ export const AssistantMessage = ({
                   search={extra.search}
                   asked={askedText}
                   onAskAbout={askAboutFiles}
+                  onPreview={documentPreview?.open}
+                  previewing={documentPreview?.current ?? null}
+                  anchor={`${message.id}/${extra.key}`}
                   onResend={suggest?.onResend}
                   disabled={suggest?.disabled}
                   disabledReason={suggest?.disabledReason}
