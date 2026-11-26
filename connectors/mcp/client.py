@@ -1135,10 +1135,9 @@ def _reject_stored_oauth_sign_in(
         written = row.get("updated_at")
         if written is not None and written.tzinfo is None:
             written = written.replace(tzinfo=timezone.utc)
-        if written is not None and written > credential_resolved_at:
+        if written is not None and credential_resolved_at - written <= _REJECT_AFTER_FRESH_TOKEN:
             return
-        settled = written is None or credential_resolved_at - written > _REJECT_AFTER_FRESH_TOKEN
-        if row.get("refresh_token") and settled:
+        if row.get("refresh_token"):
             repo.mark_expired(source_id, caller_user_id, written_before=credential_resolved_at)
         else:
             repo.mark_rejected(source_id, caller_user_id, written_before=credential_resolved_at)
