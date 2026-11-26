@@ -630,6 +630,12 @@
     return false;
   }
 
+  function refreshState() {
+    if (typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:data-refreshing", { detail: { refreshing: !!refreshing } }));
+    }
+  }
+
   function emitProgress(progress) {
     for (var i = 0; i < progressListeners.length; i++) {
       try { progressListeners[i](progress); } catch (ignored) { continue; }
@@ -795,8 +801,12 @@
           });
         });
       });
-      var settle = function () { refreshing = null; };
+      var settle = function () {
+        refreshing = null;
+        refreshState();
+      };
       refreshing.then(settle, settle);
+      refreshState();
       watchProgress(refreshing);
       return refreshing;
     },
@@ -849,6 +859,7 @@
         oldest_refreshed_at: stalest,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
+        refreshing: !!refreshing,
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
         last_error: error,
         truncated: truncated,

@@ -66,6 +66,7 @@ from src.artifacts import (
     certified_entries,
     certified_input_live,
     error_text,
+    fetch_live,
     provenance,
     reader_params,
     result_records,
@@ -98,6 +99,96 @@ def _prefetch_manifest_bytes(store: Any, key: str) -> Future:
         raise
     future.add_done_callback(lambda _: _MANIFEST_READ_SLOTS.release())
     return future
+
+
+VIEWER_RUN_LEASE_PREFIX = "artview-run"
+VIEWER_RUN_LEASE_TIMEOUTS = 2
+VIEWER_RUN_LEASE_MARGIN_S = 30
+VIEWER_RUN_JOIN_TIMEOUTS = 3
+
+
+class _ViewerRunGuard:
+    def __init__(self, cache: Any, name: str, ttl_s: int) -> None:
+        self.cache = cache
+        self.name = name
+        self.ttl_s = ttl_s
+        self.holder = uuid4().hex
+        self.held = False
+        self._stop = threading.Event()
+
+    def claim(self, *, wait_s: float, seen: str | None) -> bool:
+        from app.coordination.base import CoordinationUnavailable
+
+        deadline = fetch_live._clock() + wait_s
+        try:
+            while not self.cache.lease_acquire(self.name, self.holder, ttl_s=self.ttl_s):
+                owner = self.cache.lease_owner(self.name)
+                if owner is not None:
+                    fetch_live._wait_for(self.cache, self.name, owner, deadline)
+                    if self._finished_since(seen):
+                        return False
+                if fetch_live._clock() >= deadline:
+                    return False
+        except CoordinationUnavailable:
+            log.warning("artifacts: viewer refresh %s runs unguarded, coordination is unavailable", self.name)
+            return True
+        self.held = True
+        try:
+            if self._finished_since(seen):
+                self.release()
+                return False
+            threading.Thread(target=self._keep, name="artifact-viewer-run-lease", daemon=True).start()
+        except BaseException:
+            self.release()
+            raise
+        return True
+
+    def last_finished(self) -> str | None:
+        try:
+            raw = self.cache.kv_get(self._finished_key())
+            run = json.loads(raw).get("run") if raw else ""
+        except Exception:
+            log.warning("artifacts: could not read the end of viewer refresh %s", self.name, exc_info=True)
+            return None
+        return run if isinstance(run, str) else None
+
+    def finished(self) -> None:
+        if not self.held:
+            return
+        try:
+            self.cache.kv_set(self._finished_key(), json.dumps({"run": self.holder}), ttl_s=self.ttl_s)
+        except Exception:
+            log.warning("artifacts: could not record the end of viewer refresh %s", self.name, exc_info=True)
+
+    def _finished_key(self) -> str:
+        return f"{self.name}:finished"
+
+    def _finished_since(self, seen: str | None) -> bool:
+        if seen is None:
+            return False
+        current = self.last_finished()
+        return bool(current) and current != seen
+
+    def _keep(self) -> None:
+        from app.coordination.base import CoordinationUnavailable
+
+        while not self._stop.wait(max(1.0, self.ttl_s / 3)):
+            try:
+                if not self.cache.lease_renew(self.name, self.holder, ttl_s=self.ttl_s):
+                    log.warning("artifacts: viewer refresh %s lost its lease before it finished", self.name)
+                    return
+            except CoordinationUnavailable:
+                log.warning("artifacts: viewer refresh %s could not renew its lease", self.name)
+
+    def release(self) -> None:
+        self._stop.set()
+        if not self.held:
+            return
+        try:
+            self.cache.lease_release(self.name, self.holder)
+            self.cache.publish(fetch_live._done_channel(self.name), self.holder)
+        except Exception:
+            log.warning("artifacts: could not announce the end of viewer refresh %s", self.name, exc_info=True)
 
 
 #: Worker job kind Task 4 implements; named here because
@@ -961,7 +1052,13 @@ class LiveDataService:
     @read_fresh
     @_answered_in_fresh_scope
     def refresh_viewer(
-        self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
+        self,
+        artifact: dict,
+        *,
+        viewer: dict,
+        http_request: Any = None,
+        include_fetches: bool = True,
+        join_running: bool = True,
     ) -> Callable[[], dict]:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
@@ -969,7 +1066,6 @@ class LiveDataService:
         self.require_person_session(artifact, viewer, http_request)
         if not self.manifest(artifact).queries:
             raise _no_queries()
-        pid = artifact["id"]
         manifest = self.manifest(artifact)
         fetching = include_fetches and bool(manifest.fetches)
         input_names = certified_input_live.names(manifest)
@@ -979,20 +1075,85 @@ class LiveDataService:
                 403,
                 "this report fetches its numbers with each person's own sign-in, so it needs a signed-in person",
             )
+        guard = None
+        if join_running:
+            fetch_part = fetch_live.current_key_part(self, artifact, manifest, viewer) if fetching else ""
+            guard = _ViewerRunGuard(
+                self.cache,
+                self._viewer_run_lease(artifact, viewer, include_fetches, fetch_part),
+                self._viewer_run_lease_ttl_s(),
+            )
+        seen = guard.last_finished() if guard is not None else None
         pending = self.next_allowed_at(artifact, viewer)
         if pending is not None:
+            return self._viewer_last_answer(artifact, manifest, viewer, pending)
+        if guard is None:
+            return self._run_viewer_refresh(
+                artifact,
+                viewer,
+                manifest,
+                http_request=http_request,
+                include_fetches=include_fetches,
+                fetching=fetching,
+                input_names=input_names,
+                run_started=run_started,
+            )
+        if not guard.claim(wait_s=VIEWER_RUN_JOIN_TIMEOUTS * fetch_live._timeout_s(self), seen=seen):
+            return self._viewer_last_answer(artifact, manifest, viewer, self.next_allowed_at(artifact, viewer))
+        try:
+            answer = self._run_viewer_refresh(
+                artifact,
+                viewer,
+                manifest,
+                http_request=http_request,
+                include_fetches=include_fetches,
+                fetching=fetching,
+                input_names=input_names,
+                run_started=run_started,
+            )
+            guard.finished()
+            return answer
+        finally:
+            guard.release()
 
-            def throttled() -> dict:
-                cached = self._viewer_cached(artifact, viewer) or {}
-                return {
-                    "generation": 0,
-                    "results": self._served_results(artifact, manifest, viewer, cached.get("results") or {}),
-                    "refreshed_at": cached.get("refreshed_at"),
-                    "next_allowed_at": _iso(pending),
-                    "refreshed": False,
-                }
+    def _viewer_last_answer(
+        self, artifact: dict, manifest: Manifest, viewer: dict, next_allowed: datetime | None
+    ) -> Callable[[], dict]:
+        def last() -> dict:
+            cached = self._viewer_cached(artifact, viewer) or {}
+            return {
+                "generation": 0,
+                "results": self._served_results(artifact, manifest, viewer, cached.get("results") or {}),
+                "refreshed_at": cached.get("refreshed_at"),
+                "next_allowed_at": _iso(next_allowed),
+                "refreshed": False,
+            }
 
-            return throttled
+        return last
+
+    def _viewer_run_lease(
+        self, artifact: dict, viewer: dict, include_fetches: bool = True, fetch_part: str = ""
+    ) -> str:
+        kind = "all" if include_fetches else "catalog"
+        key = f"{self._viewer_cache_key(artifact, viewer)}:{kind}:{fetch_part}"
+        return f"{VIEWER_RUN_LEASE_PREFIX}:{hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]}"
+
+    def _viewer_run_lease_ttl_s(self) -> int:
+        return VIEWER_RUN_LEASE_TIMEOUTS * fetch_live._timeout_s(self) + VIEWER_RUN_LEASE_MARGIN_S
+
+    def _run_viewer_refresh(
+        self,
+        artifact: dict,
+        viewer: dict,
+        manifest: Manifest,
+        *,
+        http_request: Any,
+        include_fetches: bool,
+        fetching: bool,
+        input_names: Any,
+        run_started: float,
+    ) -> Callable[[], dict]:
+        pid = artifact["id"]
         groups = self._viewer_group_due(artifact, viewer) if input_names else {}
         due_groups = {name for name, at in groups.items() if at <= datetime.now(UTC)}
         catalog_due = not input_names or "catalog" in due_groups
