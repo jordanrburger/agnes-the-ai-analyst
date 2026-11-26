@@ -35,7 +35,7 @@ read the command, not only the title, before you allow it.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
 answer. Where your admin lets people choose how much agents may do without asking, a card can also
-offer **Allow and stop asking in chats**; see [How much agents may do without asking](/documentation/agent-approvals).
+offer **Allow and switch to Everything except critical**; see [How much agents may do without asking](/documentation/agent-approvals).
 
 A command or call longer than 2,000 characters does not fit on the card. The card then shows only
 its beginning, on the card itself, with a warning that says so. Such a command is never titled

@@ -19,6 +19,7 @@ import type { ApprovalCard, ApprovalChoice, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
 import { QuickPlanCard } from './QuickPlanCard'
 import { useStopAsking } from './useChatApprovalLevel'
+import { APPROVAL_LEVEL_NAMES } from '../me-profile/approvalLevelOptions'
 
 type Status = Parameters<typeof ToolCallApproval>[0]['status']
 
@@ -33,7 +34,7 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
 }
 
 const SESSION_LABEL = 'Allow for this chat'
-const STOP_ASKING_LABEL = 'Allow and stop asking in chats'
+const STOP_ASKING_LABEL = `Allow and switch to ${APPROVAL_LEVEL_NAMES.except_critical}`
 
 const QUICK_PLAN_RECORD: Partial<Record<ApprovalDecision, string>> = {
   allow: `You chose ${PLAN_COPY.approveLabel}`,

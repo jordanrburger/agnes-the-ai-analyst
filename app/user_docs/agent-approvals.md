@@ -52,8 +52,8 @@ The chat box shows your current choice next to the model, for example **Always a
 level there. In a chat with {{ brand }} it changes your default; in a chat with one of your agents it
 changes your choice for that agent only, and **Use my default** goes back to your default.
 
-While you are on **Always ask**, an approval card in a chat also offers **Allow and stop asking in
-chats**. It allows that action and switches you to **Everything except critical** in one click (for
+While you are on **Always ask**, an approval card in a chat also offers **Allow and switch to Everything
+except critical**. It allows that action and switches you to **Everything except critical** in one click (for
 that agent only, in a chat with an agent). Cards for the actions that always ask do not offer it.
 
 ## A different choice for one agent

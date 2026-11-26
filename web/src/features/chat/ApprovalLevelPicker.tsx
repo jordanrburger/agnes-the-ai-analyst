@@ -10,7 +10,7 @@ import {
 import { PickerRow } from './PickerRow'
 import type { ChatApprovalLevel } from './useChatApprovalLevel'
 
-const TITLE = 'Agents may act without asking'
+const TITLE = 'Agent approvals'
 const LOAD_FAILED = 'Your approval level could not be loaded. Reload the page to try again.'
 
 const hintOf = (level: ApprovalLevel) => {
