@@ -204,11 +204,13 @@ def test_conflict_answers_combine_into_one_tally(lab):
     from src.repositories import decision_offers_repo
 
     repo = decision_offers_repo()
-    for user_id, reading, key in (
+    answers = (
         ("ben", "A", "conflict:p1:old"),
+        ("teacher", "B", "conflict:p1:old"),
         ("ben", "B", "conflict:p1:new"),
         ("cara", "A", "conflict:p1:new"),
-    ):
+    )
+    for user_id, reading, key in answers:
         row = repo.record(item_key=key, item_kind="two_answers", subject="s", user_id=user_id, surface="link")
         repo.settle(row["id"], user_id=user_id, outcome="answered", reading=reading, result_ref="drq_1")
     context = offers._with_tally("Decide which holds.", "drq_1", "conflict:p1:new", _user("anna"), "B")

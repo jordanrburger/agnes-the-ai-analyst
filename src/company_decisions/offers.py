@@ -514,7 +514,7 @@ def _answer_request(user: Mapping[str, Any], item: OpenItem, chosen: Any, note: 
         from src.repositories.decision_requests_pg import CONTEXT_MAX, RequestStateError
 
         conflict = file_for_proposal(item.proposal_id)
-        if conflict is not None:
+        if conflict is not None and _shows_card_statements(conflict, item):
             requests = decision_requests_repo()
             try:
                 requests.vote(str(conflict["id"]), str(user["id"]), "web")
@@ -555,6 +555,14 @@ def _with_tally(context: str, request_id: str, item_key: str, user: Mapping[str,
         more = f" and {len(names) - TALLY_NAMES} more" if len(names) > TALLY_NAMES else ""
         lines.append(f"{reading} ({len(names)}): {shown}{more}")
     return context.split(TALLY)[0].rstrip() + TALLY + "\n" + "\n".join(lines)
+
+
+def _shows_card_statements(request: Mapping[str, Any], item: OpenItem) -> bool:
+    from src.company_decisions.memory_conflicts import _clip
+
+    newer = next((r.statement for r in item.readings if r.label == "B"), "")
+    shown = [str(r.get("statement") or "") for r in request.get("readings") or []]
+    return bool(shown) and shown[0] == _clip(newer, 1000)
 
 
 def _sees_whole_conflict(item: OpenItem) -> bool:
