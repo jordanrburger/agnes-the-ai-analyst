@@ -1,4 +1,7 @@
 ### Fixed
+- **Interactive views render at full width again.** Answer text now sits in a chat bubble, and a view inside the
+  text was squeezed into that bubble, so tables fell back to phone cards on desktop. The prose stays in the bubble
+  and each view renders beside it at full width, while it streams in too.
 - **A choice or a sent action in a chat view shows as done on any device.** "Chosen" and "Sent" now come from the
   conversation, not only from this browser, and "Chosen" follows the latest choice when you change your mind.
 - **A message sent from a view carries what is selected at that moment.** It used to describe the selection from
