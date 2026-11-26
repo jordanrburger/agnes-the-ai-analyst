@@ -641,7 +641,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     for backend in ("duck", "pg"):
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text("features:\n  monitored_indicators: true\n")
+        (state / "instance.yaml").write_text("features:\n  monitored_indicators: true\n  chat_user_memory: false\n")
     reset_cache()
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
