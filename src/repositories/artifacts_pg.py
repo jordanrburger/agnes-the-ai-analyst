@@ -1480,6 +1480,7 @@ class ArtifactsPgRepository:
         artifact_ids: Collection[str] | None = None,
         origin: str | None = None,
         brain_ids: Collection[str] = (),
+        with_brain: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -1549,6 +1550,7 @@ class ArtifactsPgRepository:
             artifact_ids=artifact_ids,
             origin=origin,
             brain_ids=brain_ids,
+            with_brain=with_brain,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -2306,6 +2308,7 @@ class ArtifactsPgRepository:
         artifact_ids: Collection[str] | None = None,
         origin: str | None = None,
         brain_ids: Collection[str] = (),
+        with_brain: bool = False,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -2411,7 +2414,7 @@ class ArtifactsPgRepository:
         if origin:
             where += " AND p.origin = :origin"
             params["origin"] = origin
-        else:
+        elif not with_brain:
             where += f" AND p.origin <> '{_BRAIN_ORIGIN}'"
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"

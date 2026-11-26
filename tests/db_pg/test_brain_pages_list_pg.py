@@ -157,3 +157,34 @@ def test_brain_pages_report_the_brain_audience(pages):  # noqa: F811
     assert sharing(finance)["level"] == "groups" and sharing(finance)["groups"] == ["Finance"]
     assert Publisher(sync_tests._brain_actor()).share(finance, NOBODY)
     assert brain_sharing(finance) == {"level": "private"}
+
+
+def test_recently_opened_keeps_readable_brain_pages(pages, monkeypatch):  # noqa: F811
+    from datetime import UTC, datetime
+
+    from src.repositories import artifact_recent_opens_repo
+
+    sync_tests._switches(monkeypatch, artifact_recently_opened=True)
+    finance = str(sync_tests._topic_by_slug("payroll", everyone=False)["artifact_id"])
+    own = _own("reader1")
+    for artifact_id in (pages.everyone, finance, own):
+        assert artifact_recent_opens_repo().record(
+            user_id="reader1", artifact_id=artifact_id, title="Seen", share_id=None, opened_at=datetime.now(UTC)
+        )
+    response = pages.client.get("/api/me/recent-artifacts", headers=pages.headers("reader1"))
+    assert response.status_code == 200, response.text
+    available = {row["artifact_id"]: row["accessible"] for row in response.json()["items"]}
+    assert available[pages.everyone] is True and available[own] is True
+    assert available.get(finance) is not True
+    visible = artifact_recent_opens_repo().page_visible(
+        "reader1",
+        days=30,
+        limit=10,
+        group_ids=[],
+        include_everyone=True,
+        principal_ids=[],
+        principal_agent_id=None,
+        brain_ids=[pages.everyone],
+    )
+    assert pages.everyone in {row["artifact_id"] for row in visible}
+    assert finance not in {row["artifact_id"] for row in visible}

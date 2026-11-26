@@ -215,6 +215,7 @@ class ArtifactRecentOpensPgRepository:
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
             brain_ids=brain_ids,
+            with_brain=True,
         )
         params.update({"uid": user_id, "days": days, "limit": limit})
         where = "r.user_id = :uid AND r.last_opened_at > now() - make_interval(days => CAST(:days AS INTEGER))"

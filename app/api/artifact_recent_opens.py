@@ -215,6 +215,7 @@ def _readable_rows(caller: _Caller, ids: list[str]) -> dict[str, dict]:
         "artifact_ids": ids,
         "limit": len(ids),
         "brain_ids": readable_brain_ids(caller.user),
+        "with_brain": True,
     }
     if caller.scope_ids is not None:
         kwargs["principal_ids"] = caller.scope_ids
