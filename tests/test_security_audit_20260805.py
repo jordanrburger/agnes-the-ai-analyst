@@ -446,6 +446,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "artifact page-link marker: a random nonce in an HTML data attribute, not a SQL identifier",
     ),
     (
+        r'src/artifacts/nearby_explanation\.py:\d+:.*f\'strongest match: "\{',
+        "nearby explanation sentence: section headings quoted for a person to read, not a SQL identifier",
+    ),
+    (
         r'src/artifacts/page_links\.py:\d+:.*f\' title="\{escaped\}"\'',
         "artifact page-link marker: an html.escape(quote=True) title in an HTML attribute, not a SQL identifier",
     ),
