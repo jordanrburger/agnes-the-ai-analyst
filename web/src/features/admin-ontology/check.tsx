@@ -1,19 +1,12 @@
 import { ButtonInline, Checkbox } from '@keboola/design'
-import { humanError } from '../../api/errorMessages'
 import { FactList, Note, StateView } from '../../patterns'
 import type { FormField, FormPageSection } from '../../patterns/FormPage'
-import { formatNumber, formatUsd } from '../../patterns/numberFormat'
-import { toast } from '../../patterns/toast'
-import { documentSample, storedDryRun, type CostEstimate, type DryRun } from './api'
+import { formatNumber } from '../../patterns/numberFormat'
+import { documentSample, estimatedCost, storedDryRun, type DryRun } from './api'
 import type { StepDeps } from './deps'
 import { StepButton } from './StepButton'
 import { TextRows, type TextRow } from './TextRows'
-
-function costValue(cost: CostEstimate): string {
-  return cost.estimated_cost_usd === null || cost.estimated_cost_usd === undefined
-    ? 'No estimate'
-    : `About ${formatUsd(cost.estimated_cost_usd)}`
-}
+import { reported } from './useDraftWriter'
 
 function extractedRows(result: DryRun): TextRow[] {
   const quoted = (quote?: string | null) => (quote ? `“${quote}”` : 'No quote.')
@@ -57,16 +50,14 @@ function Checklist({ deps }: { deps: StepDeps }) {
     )
   }
   const tick = async (question: string, on: boolean) => {
-    try {
-      await deps.write((draft) => {
+    await reported(
+      deps.write((draft) => {
         const current = storedDryRun(draft)
         if (!current) return {}
         const others = current.answered.filter((item) => item !== question)
         return { dry_run_results: { ...current, answered: on ? [...others, question] : others } }
-      })
-    } catch (error) {
-      toast(humanError(error), 'error')
-    }
+      }),
+    )
   }
   return (
     <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
@@ -107,7 +98,10 @@ function PriceEstimate({ deps }: { deps: StepDeps }) {
           label: 'Documents in the sampled collections',
           value: formatNumber(data.in_scope.documents),
         },
-        { label: 'Estimated cost of reading them once', value: costValue(data.in_scope) },
+        {
+          label: 'Estimated cost of reading them once',
+          value: estimatedCost(data.in_scope) ?? 'No estimate',
+        },
       ]}
     />
   )

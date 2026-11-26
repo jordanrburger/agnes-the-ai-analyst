@@ -48,6 +48,7 @@ from scripts.ontology.import_ontology import translate_ontology
 from src.facts.ontology_attrs import format_attribute, resolve_vocabulary_refs
 from src.ingest.document_source_access import reserved_collection_ids, reserved_connection_id
 from src.ontology_proposal import (
+    BUILDER_ONLY_KEYS,
     DOCUMENT_CHARS,
     EXAMPLE_KEY,
     PROPOSE_SCHEMA,
@@ -80,7 +81,6 @@ _DRY_RUN_CHAR_BUDGET = 60_000
 _DRY_RUN_MAX_TOKENS = 4000
 _QUESTION_LIMIT = 20
 _QUESTION_CHARS = 300
-_BUILDER_ONLY_KEYS = (EXAMPLE_KEY, "builder_accepted")
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +420,7 @@ def import_ontology_text(
 
 
 def _publishable_spec(spec: Any) -> Dict[str, Any]:
-    return {key: value for key, value in dict(spec or {}).items() if key not in _BUILDER_ONLY_KEYS}
+    return {key: value for key, value in dict(spec or {}).items() if key not in BUILDER_ONLY_KEYS}
 
 
 def _draft_to_ontology_dict(draft: dict) -> dict:

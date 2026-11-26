@@ -71,7 +71,7 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     already-narrow result set.
     """
     from src.facts.collection_scope import collection_id_of, requires_reader_scope
-    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
+    from src.repositories import corpus_file_sources_repo, source_connections_repo
 
     collection_id = collection_id_of(connection_id)
     if collection_id is not None:
@@ -85,18 +85,22 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     if connection is None or connection.get("source_type") != "sharepoint":
         return 0, 0
 
-    corpus_ids = collection_ids_for(connection)
-    if use_pg() and has_managed_document_collections(set(corpus_ids)):
+    fetch_rows = _candidate_source(connection)
+    if fetch_rows is None:
         return 0, 0
     wanted = {str(d) for d in doc_ids} if doc_ids else None
     since = None if wanted is not None else resolve_extract_since(connection)
-    return count_candidates(
-        connection_id,
-        lambda: corpus_file_sources_repo().pending_extraction_candidates(
-            corpus_ids, **excluded_path_filter(connection)
-        ),
-        wanted=wanted,
-        since=since,
+    return count_candidates(connection_id, fetch_rows, wanted=wanted, since=since)
+
+
+def _candidate_source(connection: Dict[str, Any]) -> Optional[Callable[[], Sequence[Dict[str, Any]]]]:
+    from src.repositories import corpus_file_sources_repo, use_pg
+
+    corpus_ids = collection_ids_for(connection)
+    if use_pg() and has_managed_document_collections(set(corpus_ids)):
+        return None
+    return lambda: corpus_file_sources_repo().pending_extraction_candidates(
+        corpus_ids, **excluded_path_filter(connection)
     )
 
 
@@ -157,19 +161,18 @@ def count_candidates(
 
 def count_read_documents() -> int:
     from connectors.sharepoint.facts_extraction import load_state
-    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
+    from src.repositories import source_connections_repo
 
     read = 0
     for connection in source_connections_repo().list(source_type="sharepoint"):
+        fetch_rows = _candidate_source(connection)
+        if fetch_rows is None:
+            continue
         docs_state: Dict[str, Any] = load_state(str(connection["id"]))["docs"]
         if not docs_state:
             continue
-        corpus_ids = collection_ids_for(connection)
-        if use_pg() and has_managed_document_collections(set(corpus_ids)):
-            continue
         since = resolve_extract_since(connection)
-        rows = corpus_file_sources_repo().pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection))
-        for row in rows:
+        for row in fetch_rows():
             entry = docs_state.get(str(row["file_id"]))
             if (
                 isinstance(entry, dict)

@@ -4,13 +4,14 @@ import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { byUrgency, FactStrip, Note, StateView, type NoteItem } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
-import { formatNumber, formatUsd } from '../../patterns/numberFormat'
+import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { AppLink } from '../../patterns/AppLink'
 import {
   documentSample,
   edgeTypes,
+  estimatedCost,
   nodeTypes,
   type CostEstimate,
   type Draft,
@@ -76,9 +77,10 @@ export function PublishButton({
 }
 
 function costText(cost: CostEstimate): string {
-  return cost.estimated_cost_usd === null || cost.estimated_cost_usd === undefined
+  const estimate = estimatedCost(cost)
+  return estimate === null
     ? 'No estimate: there is no cost history from the last 30 days to base it on.'
-    : `About ${formatUsd(cost.estimated_cost_usd)}, based on the average cost per document on this instance over the last 30 days.`
+    : `${estimate}, based on the average cost per document on this instance over the last 30 days.`
 }
 
 function impactRows(impact: Impact): TextRow[] {

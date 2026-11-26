@@ -1,10 +1,11 @@
 import { Button } from '@keboola/design'
-import { humanError } from '../../api/errorMessages'
-import { ListRow, StateView } from '../../patterns'
+import { StateView } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import type { StepDeps } from './deps'
 import { EXAMPLE_QUESTIONS } from './model'
+import { TextRows } from './TextRows'
+import { reported } from './useDraftWriter'
 
 const QUESTION_LIMIT = 20
 
@@ -13,16 +14,6 @@ function addQuestion(deps: StepDeps, question: string) {
     const current = draft.questions ?? []
     return { questions: current.includes(question) ? current : [...current, question] }
   })
-}
-
-async function reported(action: Promise<unknown>) {
-  try {
-    await action
-    return true
-  } catch (error) {
-    toast(humanError(error), 'error')
-    return false
-  }
 }
 
 async function removeQuestion(deps: StepDeps, question: string) {
@@ -59,27 +50,24 @@ export function goalSections(deps: StepDeps): FormPageSection[] {
       description:
         'Write the questions this ontology has to answer. They decide which types are worth having, and you check the test result against them in step 5. Saved to the draft, free of charge.',
       intro: questions.length ? (
-        <div role="list" aria-label="Saved questions">
-          {questions.map((question) => (
-            <div role="listitem" key={question}>
-              <ListRow
-                interactive={false}
-                title={question}
-                action={
-                  <Button
-                    type="button"
-                    variant="danger"
-                    size="small"
-                    aria-label={`Remove question: ${question}`}
-                    onClick={() => void removeQuestion(deps, question)}
-                  >
-                    Remove
-                  </Button>
-                }
-              />
-            </div>
-          ))}
-        </div>
+        <TextRows
+          label="Saved questions"
+          rows={questions.map((question) => ({
+            key: question,
+            title: question,
+            action: (
+              <Button
+                type="button"
+                variant="danger"
+                size="small"
+                aria-label={`Remove question: ${question}`}
+                onClick={() => void removeQuestion(deps, question)}
+              >
+                Remove
+              </Button>
+            ),
+          }))}
+        />
       ) : (
         <StateView
           state="empty"
@@ -109,38 +97,35 @@ export function goalSections(deps: StepDeps): FormPageSection[] {
       id: 'goal-examples',
       title: 'Example questions',
       body: () => (
-        <div role="list" aria-label="Example questions">
-          {EXAMPLE_QUESTIONS.map((question) => {
+        <TextRows
+          label="Example questions"
+          rows={EXAMPLE_QUESTIONS.map((question) => {
             const added = questions.includes(question)
-            return (
-              <div role="listitem" key={question}>
-                <ListRow
-                  interactive={false}
-                  title={question}
-                  action={
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="small"
-                      aria-label={`Add question: ${question}`}
-                      disabledReason={
-                        added
-                          ? 'Already in your questions'
-                          : full
-                            ? `A draft holds at most ${QUESTION_LIMIT} questions`
-                            : undefined
-                      }
-                      disabled={added || full}
-                      onClick={() => void reported(addQuestion(deps, question))}
-                    >
-                      {added ? 'Added' : 'Add'}
-                    </Button>
+            return {
+              key: question,
+              title: question,
+              action: (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  aria-label={`Add question: ${question}`}
+                  disabledReason={
+                    added
+                      ? 'Already in your questions'
+                      : full
+                        ? `A draft holds at most ${QUESTION_LIMIT} questions`
+                        : undefined
                   }
-                />
-              </div>
-            )
+                  disabled={added || full}
+                  onClick={() => void reported(addQuestion(deps, question))}
+                >
+                  {added ? 'Added' : 'Add'}
+                </Button>
+              ),
+            }
           })}
-        </div>
+        />
       ),
     },
   ]

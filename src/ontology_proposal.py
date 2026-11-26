@@ -19,6 +19,8 @@ DOCUMENT_CHARS = 5_000
 EXAMPLE_MIN_CHARS = 12
 EXAMPLE_MAX_CHARS = 300
 EXAMPLE_KEY = "builder_example"
+ACCEPTED_KEY = "builder_accepted"
+BUILDER_ONLY_KEYS = (EXAMPLE_KEY, ACCEPTED_KEY)
 ATTRIBUTE_TYPES = ("string", "number", "date", "boolean")
 
 PROPOSE_SCHEMA: dict[str, Any] = {

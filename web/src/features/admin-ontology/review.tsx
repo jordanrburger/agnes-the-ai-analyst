@@ -25,6 +25,7 @@ import {
   type Types,
 } from './model'
 import { TextRows } from './TextRows'
+import { reported } from './useDraftWriter'
 
 const KIND_WORD: Record<TypeKind, string> = {
   entity: 'entity type',
@@ -39,14 +40,8 @@ function changed(types: Types): DraftUpdate {
   return { node_types: types.nodes, edge_types: types.edges, dry_run_results: {} }
 }
 
-async function applyChange(deps: StepDeps, change: (types: Types) => Types) {
-  try {
-    await deps.write((draft) => changed(change(typesOf(draft))))
-    return true
-  } catch (error) {
-    toast(humanError(error), 'error')
-    return false
-  }
+function applyChange(deps: StepDeps, change: (types: Types) => Types) {
+  return reported(deps.write((draft) => changed(change(typesOf(draft)))))
 }
 
 interface TypeForm {
@@ -294,22 +289,23 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
   const others = Object.keys(defs).filter((other) => other !== name)
   const accepted = isAccepted(spec)
 
-  const setAccepted = async () => {
-    try {
-      await deps.write((draft) => {
+  const setAccepted = () =>
+    reported(
+      deps.write((draft) => {
         const types = typesOf(draft)
         const current = (kind === 'entity' ? types.nodes : types.edges)[name] ?? {}
         const next = saveType(types, kind, name, name, { ...current, [ACCEPTED_KEY]: !accepted })
         return kind === 'entity' ? { node_types: next.nodes } : { edge_types: next.edges }
-      })
-    } catch (error) {
-      toast(humanError(error), 'error')
-    }
-  }
+      }),
+    )
 
   const drop = async () => {
-    const { removed } = dropType(typesOf(deps.draft), kind, name)
-    const done = await applyChange(deps, (types) => dropType(types, kind, name).types)
+    let removed: Types = { nodes: {}, edges: {} }
+    const done = await applyChange(deps, (types) => {
+      const dropped = dropType(types, kind, name)
+      removed = dropped.removed
+      return dropped.types
+    })
     if (!done) return
     const dependants = kind === 'entity' ? Object.keys(removed.edges).length : 0
     toast(

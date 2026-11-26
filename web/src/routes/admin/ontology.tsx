@@ -33,6 +33,7 @@ const SUBTITLE =
   'Build the list of things and connections the Knowledge Graph looks for, from your own documents, in six steps. Your work is saved to the draft as you go; nothing is live until you publish.'
 
 const QUERY_KEY = ['admin-ontology'] as const
+const IMPACT_STALE_MS = 5 * 60 * 1000
 
 interface OntologySearch {
   step?: StepId
@@ -105,7 +106,8 @@ function AdminOntologyRoute() {
   })
 
   const impact = useQuery({
-    queryKey: [...QUERY_KEY, 'impact', draft?.id, sampleSignature, draft?.saved_model_slug],
+    queryKey: [...QUERY_KEY, 'impact', draft?.id, sampleSignature],
+    staleTime: IMPACT_STALE_MS,
     queryFn: () => client.impact(draft?.id ?? ''),
     enabled: Boolean(draft) && (step === 'test' || step === 'publish'),
   })
@@ -119,7 +121,7 @@ function AdminOntologyRoute() {
     const result = await client.save(draftId)
     const notice = result.reread_notice as { message?: unknown } | null | undefined
     setPublished(typeof notice?.message === 'string' ? notice.message : null)
-    await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+    await queryClient.invalidateQueries({ queryKey: QUERY_KEY, exact: true })
     return result
   }
 

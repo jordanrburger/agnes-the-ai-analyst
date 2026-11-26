@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { formatUsd } from '../../patterns/numberFormat'
 import { publishable } from './model'
 
 export type Draft = components['schemas']['OntologyDraftOut']
@@ -54,6 +55,12 @@ function storeDraftId(id: string) {
   } catch {
     return
   }
+}
+
+export function estimatedCost(cost: CostEstimate): string | null {
+  return cost.estimated_cost_usd === null || cost.estimated_cost_usd === undefined
+    ? null
+    : `About ${formatUsd(cost.estimated_cost_usd)}`
 }
 
 export function nodeTypes(draft: Draft): TypeDefs {

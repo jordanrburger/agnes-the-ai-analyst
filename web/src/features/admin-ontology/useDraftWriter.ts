@@ -1,5 +1,7 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useCallback, useRef } from 'react'
+import { humanError } from '../../api/errorMessages'
+import { toast } from '../../patterns/toast'
 import type { Draft, DraftUpdate, OntologyClient, OntologyData } from './api'
 
 export type Write = (change: (draft: Draft) => DraftUpdate) => Promise<Draft>
@@ -33,4 +35,14 @@ export function useDraftWriter(client: OntologyClient, queryKey: QueryKey) {
   )
 
   return { write, adopt }
+}
+
+export async function reported(action: Promise<unknown>): Promise<boolean> {
+  try {
+    await action
+    return true
+  } catch (error) {
+    toast(humanError(error), 'error')
+    return false
+  }
 }
