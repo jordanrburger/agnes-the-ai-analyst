@@ -131,7 +131,7 @@ A collection you share with a group, or that an admin grants to one, gives that 
 
 The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins; with super admin mode on, only a super admin renames or deletes a collection another person owns. An admin working from a chat, an MCP connector or a default `agnes init` workspace is treated like any other member there: on another person's collection shared with them they get the group's level, and the collection's page offers them no Share or Manage controls. The browser, a regular personal access token or `agnes init --as-admin` keep the admin controls.
 
-Deleting a file or a whole collection takes it out of search at once. Its text, stored copy and the graph facts only it supports are then deleted for good (for a collection, in the background), and cannot be restored.
+Deleting a file or a whole collection takes it out of search at once. Its text and the graph claims taken from it are then deleted for good (for a collection, in the background), and cannot be restored. The stored file goes too, unless another file in the collection uses the same copy; then it stays until that file is deleted.
 
 ## Bringing a SharePoint folder up to date
 

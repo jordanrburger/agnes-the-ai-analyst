@@ -308,7 +308,7 @@ function FileRoute() {
           title={`Delete “${page.filename}”?`}
           body={
             page.collection_single
-              ? `It’s the only file in ${page.collection_name}, so the collection goes too. It stops being searchable immediately, its text, stored copy and the graph facts only it supports are deleted, and this cannot be undone.`
+              ? `It’s the only file in ${page.collection_name}, so the collection goes too. It stops being searchable immediately, its text, stored copy and the graph claims taken from it are deleted, and this cannot be undone.`
               : 'It stops being searchable immediately, and this cannot be undone.'
           }
           confirmLabel="Delete"

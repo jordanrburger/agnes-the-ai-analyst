@@ -697,8 +697,8 @@ def remove_collection(
     """Delete a collection and purge its documents.
 
     The collection leaves the Library at once. Its text, chunks, stored files
-    and the graph facts no other document supports are deleted in the
-    background and cannot be restored.
+    and the graph claims taken from them are deleted in the background and
+    cannot be restored.
 
     Allowed for the owner, or an admin on a full-surface credential (browser
     session, regular personal access token or --as-admin workspace).
