@@ -3601,15 +3601,17 @@ def deployments_rollback(
     )
     if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
         _not_found(slug)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json()
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
+    typer.echo(f"State: {_state_word(body)}  deployed_sha={body.get('deployed_sha', '')}")
     _print_deploy_check(body.get("deploy_check"))
     _print_tables_result(body.get("tables"))
+    if resp.status_code == 202:
+        typer.echo("The app is still starting. Check `agnes app show` to see when it serves.")
 
 
 class _AlertsGroup(TyperGroup):

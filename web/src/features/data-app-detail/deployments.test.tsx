@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../api/client'
 import { canRollBackTo, DeploymentsSection, liveDeploymentId } from './deployments'
+import { DETAIL_QUERY_KEY } from './keys'
 import { DataAppDetailTestProviders } from './testProviders'
 import type { DataAppDeployment, DataAppDetail } from './types'
 
@@ -71,13 +72,16 @@ function fakeApi(rollbackFails = false) {
 const ROLLBACK = '/api/data-apps/{slug}/deployments/{deployment_id}/rollback'
 
 function renderSection(api: ApiClient) {
+  const client = new QueryClient()
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <DataAppDetailTestProviders>
         <DeploymentsSection api={api} app={APP} />
       </DataAppDetailTestProviders>
     </QueryClientProvider>,
   )
+  return { invalidated: () => invalidate.mock.calls.map(([filters]) => filters?.queryKey) }
 }
 
 describe('rollback targets', () => {
@@ -131,7 +135,7 @@ describe('DeploymentsSection', () => {
 
   it('shows why when the rollback is refused, with no second call', async () => {
     const { api, posted } = fakeApi(true)
-    renderSection(api)
+    const { invalidated } = renderSection(api)
     await userEvent.click(await screen.findByRole('button', { name: 'Roll back to bbbbbbb' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(
@@ -139,6 +143,9 @@ describe('DeploymentsSection', () => {
     )
     expect(await within(dialog).findByText(/no longer in the app repository/)).toBeTruthy()
     expect(posted).toEqual([{ path: ROLLBACK, body: { approve: true } }])
+    await waitFor(() =>
+      expect(invalidated()).toEqual(expect.arrayContaining([DETAIL_QUERY_KEY(APP.slug)])),
+    )
   })
 
   it('points a flagged version at the newest approved one instead', async () => {

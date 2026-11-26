@@ -155,17 +155,20 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
       }),
     ])
 
+  const refreshAfterRollback = (deploymentId: string) =>
+    Promise.all([
+      refresh(deploymentId),
+      queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
+    ])
+
   const rollback = useMutation({
     meta: { errorShownInline: true },
     mutationFn: (d: DataAppDeployment) => client.rollback(app.slug, d.id, !isApproved(d)),
     onSuccess: (_data, d) => {
       toast(`Rolling back to ${shortSha(d.sha)}`, 'success')
-      return Promise.all([
-        refresh(d.id),
-        queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
-      ])
+      return refreshAfterRollback(d.id)
     },
-    onError: (_error, d) => refresh(d.id),
+    onError: (_error, d) => refreshAfterRollback(d.id),
   })
   const approve = useMutation({
     mutationFn: (deploymentId: string) => client.approveDeployment(app.slug, deploymentId),
