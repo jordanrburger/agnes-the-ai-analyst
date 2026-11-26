@@ -25,6 +25,6 @@
     (`features.chat_admin_reads`).
 
 ### Fixed
-- **An admin's own web chat lists only the MCP tools it can call.** With admin reads on, the
-  tool list shown to the chat followed the admin's full rights while a tool call did not, so
-  the chat saw tools whose calls were refused.
+- **An admin's own web chat lists MCP tools under the rights a tool call has.** With admin
+  reads on, the tool list shown to the chat followed the admin's full rights while a tool call
+  did not, so the chat saw tools no group grants it.

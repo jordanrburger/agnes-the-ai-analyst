@@ -410,7 +410,7 @@ def _listing_as_a_call_sees_it(user: dict, request: Request) -> list:
 
 
 @router.get("/tools", response_model=list[PassthroughToolDTO])
-async def list_passthrough_tools(
+def list_passthrough_tools(
     request: Request,
     user: dict = Depends(get_current_user),
 ) -> list[PassthroughToolDTO]:
