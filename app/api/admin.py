@@ -13247,7 +13247,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Web chat on the kai-agent provider remembers its user between "
                 "conversations: the agent saves a note automatically, the user can "
-                "undo or edit it, and saved notes load into every later conversation. "
+                "undo or edit it, and saved notes load into that user's own later "
+                "conversations, never a shared one or one started without memory. "
                 "Each user can choose to be asked before a note is saved or turn "
                 "memory off for themselves. ON by default. Requires a Postgres-backed "
                 "instance and agent profiles. Turning it off keeps saved notes and "
