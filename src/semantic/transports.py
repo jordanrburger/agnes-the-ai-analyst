@@ -367,7 +367,6 @@ def import_source(source_id: str) -> ImportReport:
                 "source_ref": src_ref,
                 "safe_prune": bool((source.get("config") or {}).get("safe_prune")),
                 "models_skipped": split.skipped,
-                "document_identities": split.identities,
                 "filter_changed": split.changed,
                 "definitions_filtered": split.definitions_removed,
             },

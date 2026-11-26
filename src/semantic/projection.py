@@ -1394,6 +1394,11 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     return report
 
 
+def dropped_models(previous: dict, current: dict) -> list[dict]:
+    kept = {_model_key(m) for m in current.get("semantic_model") or [] if isinstance(m, dict)}
+    return [m for m in previous.get("semantic_model") or [] if isinstance(m, dict) and _model_key(m) not in kept]
+
+
 def prune_dropped_tables(previous: dict, current: dict, *, source: str, source_ref: str | None) -> None:
     dataset_links = load_dataset_links()
     snapshot = RegistrySnapshot()

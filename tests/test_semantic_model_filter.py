@@ -82,14 +82,13 @@ def test_a_left_out_column_takes_the_metric_that_reads_it(metrics, extensions):
     assert "revenue" in describe_document(text, flt)[0]["removed"]["metrics"]
 
 
-def test_each_model_of_a_multi_model_document_is_chosen_on_its_own_and_keeps_its_identity():
+def test_each_model_of_a_multi_model_document_is_chosen_on_its_own():
     text = _doc(_orders_model("sales"), _orders_model("finance"))
 
     split = split_documents([text], model_filter({"exclude_models": ["sales"]}))
 
     assert split.skipped == ["sales"]
     assert [m["name"] for m in yaml.safe_load(split.kept[0])["semantic_model"]] == ["finance"]
-    assert split.identities == ["sales"]
     assert [m["name"] for m in describe_document(text, model_filter(None))] == ["sales", "finance"]
 
 

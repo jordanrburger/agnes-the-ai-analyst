@@ -292,7 +292,11 @@ each entry of `semantic_model`, or the document root when the model sits there
 (0.3 documents, Power BI). A document that fails validation is never filtered,
 so the importer still sees the failure and holds back its prune. A model whose
 every dataset is left out counts as a left-out model, because a model without
-datasets is not a valid document.
+datasets is not a valid document. A file holding several models is stored as
+one row named after its first model, so leaving out that first model stores
+the file under the next model's name: a new row, and the package and dataset
+links set on the old row have to be set again. The models dropped from a
+rewritten file are pruned from the projection by identity.
 
 A left-out model is treated as a model upstream no longer has: `delete_missing`
 prunes it and its projection (metrics, glossary terms, column descriptions) is

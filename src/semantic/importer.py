@@ -60,7 +60,13 @@ from typing import Any
 
 from src.repositories import resource_grants_repo, semantic_model_repo
 from src.semantic.document_validation import TRANSLATOR_VERSION, validate_document
-from src.semantic.projection import ProjectionReport, _agnes_payload, project_document, prune_dropped_tables
+from src.semantic.projection import (
+    ProjectionReport,
+    _agnes_payload,
+    dropped_models,
+    project_document,
+    prune_dropped_tables,
+)
 from src.semantic.projection import prune_model as prune_projected_model
 from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
@@ -440,12 +446,10 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     valid_model_ids: list[str] = []
 
     validated = [(text, validate_document(text), _content_hash(text)) for text in documents]
-    identities = list(source.get("document_identities") or [])
     named = [
         (index, name)
         for index, (_text, result, _hash) in enumerate(validated)
-        if result.ok
-        and (name := (identities[index] if index < len(identities) else None) or _model_name(result.parsed)) is not None
+        if result.ok and (name := _model_name(result.parsed)) is not None
     ]
     stored_upstreams = stored_upstream_ids(existing_rows)
     incoming_upstreams = upstream_ids(validated[index][1].parsed for index, _name in named)
@@ -591,6 +595,9 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
                 prune_projected_model(document, source=src_name, source_ref=src_ref)
         if filter_changed:
             for previous, current in replaced:
+                gone = dropped_models(previous, current)
+                if gone:
+                    prune_projected_model({"semantic_model": gone}, source=src_name, source_ref=src_ref)
                 prune_dropped_tables(previous, current, source=src_name, source_ref=src_ref)
 
     if report.prune_skipped:

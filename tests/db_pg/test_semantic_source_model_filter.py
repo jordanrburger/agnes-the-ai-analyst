@@ -116,6 +116,40 @@ class TestSourceModelFilter:
         assert "total_profit" in {m["name"] for m in c.get("/api/metrics", headers=h).json()["metrics"]}
         assert c.delete(url, headers=h).status_code == 204
 
+    @pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+    def test_a_model_left_out_of_a_multi_model_file_loses_its_definitions_beside_a_detached_model(
+        self, state_backend, seeded_app_both
+    ):
+        c = seeded_app_both["client"]
+        h = _headers(seeded_app_both)
+        base = yaml.safe_load(_FIXTURE.read_text(encoding="utf-8"))
+        finance = {**base["semantic_model"][0], "name": "retail_finance"}
+        forecast = {**base["semantic_model"][0], "name": "forecast"}
+        documents = [
+            yaml.safe_dump({**base, "semantic_model": [base["semantic_model"][0], finance]}, sort_keys=False),
+            yaml.safe_dump({**base, "semantic_model": [forecast]}, sort_keys=False),
+        ]
+        created = c.post(
+            "/api/admin/semantic-sources",
+            json={"kind": "upload", "name": "multi", "adapter": "native", "config": {"documents": documents}},
+            headers=h,
+        )
+        url = f"/api/admin/semantic-sources/{created.json()['id']}"
+        c.post(f"{url}/sync", headers=h)
+        assert (
+            c.post("/api/admin/semantic-models/forecast/detach", json={"confirm_detach": True}, headers=h).status_code
+            == 200
+        )
+        assert c.put(url, json={"exclude_models": ["retail_finance"]}, headers=h).status_code == 200
+
+        c.post(f"{url}/sync", headers=h)
+
+        ids = {m["id"] for m in c.get("/api/metrics", headers=h).json()["metrics"]}
+        assert not [i for i in ids if "/retail_finance/" in i]
+        assert [i for i in ids if "/tpcds_retail_model/" in i]
+        assert [i for i in ids if "/forecast/" in i]
+        assert c.delete(url, headers=h).status_code == 204
+
     def test_a_model_with_every_table_left_out_is_not_synced(self, seeded_app_both):
         c = seeded_app_both["client"]
         h = _headers(seeded_app_both)

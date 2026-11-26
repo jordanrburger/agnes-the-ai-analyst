@@ -166,6 +166,8 @@ def _expressions(metric: dict[str, Any]) -> list[str]:
     expression = metric.get("expression")
     if isinstance(expression, str):
         return [expression]
+    if isinstance(expression, dict) and isinstance(expression.get("sql"), str):
+        return [expression["sql"]]
     dialects = expression.get("dialects") if isinstance(expression, dict) else None
     return [d["expression"] for d in dialects or [] if isinstance(d, dict) and isinstance(d.get("expression"), str)]
 
@@ -330,7 +332,6 @@ def _definition_count(model: dict[str, Any]) -> int:
 @dataclass
 class SplitResult:
     kept: list[str] = field(default_factory=list)
-    identities: list[str | None] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     changed: bool = False
     definitions_removed: bool = False
@@ -345,7 +346,6 @@ def split_documents(documents: Iterable[str], flt: ModelFilter) -> SplitResult:
         models = document_models(parsed)
         if not models or not validate_document(text).ok:
             result.kept.append(text)
-            result.identities.append(None)
             continue
         changed = False
         survivors = []
@@ -368,13 +368,10 @@ def split_documents(documents: Iterable[str], flt: ModelFilter) -> SplitResult:
             continue
         if not changed:
             result.kept.append(text)
-            result.identities.append(None)
             continue
-        first = _model_name(models[0])
         if parsed is not models[0] or len(models) > 1:
             parsed["semantic_model"] = survivors  # type: ignore[index]
         result.kept.append(yaml.dump(parsed, Dumper=_DUMPER, sort_keys=False, allow_unicode=True))
-        result.identities.append(first if survivors[0] is not models[0] else None)
     return result
 
 
