@@ -30,6 +30,7 @@ COUNTS = (
     "unclassified",
     "limited",
     "closed_gone",
+    "withdrawn",
     "replied_applied",
     "replied_rejected",
     "replied_no_change",
@@ -280,6 +281,17 @@ class Settle:
                 logger.info("brain pages: comment %s cannot be answered (%s); closed it", thread_id, exc.code)
         self.repo.mark_link(thread_id, state="replied")
 
+    def _drop_withdrawn(self, link: dict) -> None:
+        from src.repositories import memory_signals_repo
+
+        thread_id = str(link["thread_id"])
+        signal_ids = [str(row["signal_id"]) for row in self.repo.link_items(thread_id) if row.get("signal_id")]
+        if link.get("signal_id"):
+            signal_ids.append(str(link["signal_id"]))
+        memory_signals_repo().withdraw_unconsumed(signal_ids)
+        self.repo.mark_link(thread_id, state="replied")
+        self.counts["withdrawn"] += 1
+
     def classify(self, link: dict, *, extractor: Any = None) -> None:
         thread_id = str(link["thread_id"])
         artifact_id = str(link["artifact_id"])
@@ -287,6 +299,9 @@ class Settle:
         if thread is None:
             self.repo.set_link_kind(thread_id, comments.NONE, state="replied")
             self.counts["classified_none"] += 1
+            return
+        if comments.withdrawn(thread):
+            self._drop_withdrawn(link)
             return
         resumed = [str(row["item_id"]) for row in self.repo.link_items(thread_id)]
         if resumed:
@@ -595,6 +610,9 @@ class Settle:
         self._count([o.name for _, o in outcomes])
 
     def one(self, link: dict) -> None:
+        if comments.withdrawn(self.threads.get_thread(str(link["thread_id"])) or {}):
+            self._drop_withdrawn(link)
+            return
         kind = link.get("kind")
         if kind == comments.STRUCTURE:
             self._structure(link)

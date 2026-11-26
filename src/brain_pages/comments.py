@@ -71,6 +71,15 @@ def page_items(repo: Any, topic_id: str) -> list[dict]:
     return [dict(item) for item in found if item and item.get("status") == ITEM_ACTIVE]
 
 
+def withdrawn(thread: Mapping[str, Any]) -> bool:
+    author = thread.get("author_user_id")
+    return (
+        thread.get("status") == "dismissed"
+        and author is not None
+        and str(thread.get("status_by") or "") == str(author)
+    )
+
+
 def note_of(thread: Mapping[str, Any]) -> str:
     from src.corporate_memory.item_reports import NOTE_MAX_CHARS
 

@@ -509,6 +509,19 @@ class MemorySignalsPgRepository:
         )
         return result.rowcount > 0
 
+    def withdraw_unconsumed(self, signal_ids: Sequence[str]) -> int:
+        wanted = sorted({str(i) for i in signal_ids})
+        if not wanted:
+            return 0
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(table)
+                .where(table.c.id.in_(wanted), table.c.withdrawn_at.is_(None), table.c.consumed_at.is_(None))
+                .values(withdrawn_at=sa.func.now())
+            )
+        return int(result.rowcount or 0)
+
     def promotion_threads_of(self, user_id: str) -> list[tuple[str, str]]:
         from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
 

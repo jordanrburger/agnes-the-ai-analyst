@@ -426,3 +426,45 @@ def test_statement_comment_by_someone_who_no_longer_receives_it_is_ignored(pages
     assert [(r["item_id"], r["outcome"]) for r in _link_items(thread["id"])] == [(pages.ids["revenue"], "not_received")]
     assert _replies(thread["id"]) == []
     assert pages.enqueued == []
+
+
+def _withdraw(thread: dict, user: str = "reader1") -> None:
+    from src.artifacts.service import service
+
+    service().set_comment_status(
+        actor={"id": user, "email": f"{user}@example.com", "is_admin": False},
+        artifact_id=thread["artifact_id"],
+        thread_id=thread["id"],
+        status="dismissed",
+    )
+
+
+def test_withdrawn_comment_is_not_classified(pages):
+    from src.brain_pages.settle import settle
+
+    thread = _comment(pages, exact="booked monthly", classify=False)
+    _withdraw(thread)
+    calls = len(pages.extractor.classify_prompts)
+    assert settle()["withdrawn"] == 1
+    assert len(pages.extractor.classify_prompts) == calls
+    assert _thread_signals(thread["id"]) == []
+    assert _link(thread["id"])["state"] == "replied"
+
+
+def test_withdrawn_correction_drops_its_pending_signal(pages):
+    from src.brain_pages.settle import settle
+
+    thread = _comment(pages, exact="booked monthly")
+    [signal] = _thread_signals(thread["id"])
+    assert signal["withdrawn_at"] is None
+    _withdraw(thread)
+    assert settle()["withdrawn"] == 1
+    assert _thread_signals(thread["id"])[0]["withdrawn_at"] is not None
+    assert _link(thread["id"])["state"] == "replied"
+
+
+def test_withdrawn_structure_request_is_not_used(pages):
+    thread = _comment(pages, artifact_id=pages.home, body="Pricing should be its own area.")
+    assert _link(thread["id"])["kind"] == "structure"
+    _withdraw(thread)
+    assert _structure_requests() == {}

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from src.brain_pages import load
+from src.brain_pages import comments, load
 from src.brain_pages.audience import EVERYONE_KEY, Audience, audience_tag, brains_of, key_tag
 from src.brain_pages.build import PageBuilder
 from src.brain_pages.naming import HOME_SLUG, is_home
@@ -186,6 +186,8 @@ class Run:
             if link.get("state") != OPEN or tag is None or len(out.get(tag, [])) >= load.MAX_REQUESTS:
                 continue
             thread = artifact_comments_repo().get_thread(str(link["thread_id"])) or {}
+            if comments.withdrawn(thread):
+                continue
             text = " ".join(str(thread.get("body") or "").split())[: load.MAX_REQUEST_CHARS]
             if text:
                 out.setdefault(tag, []).append((str(link["thread_id"]), text))
