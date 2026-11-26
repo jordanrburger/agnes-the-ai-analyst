@@ -42,7 +42,7 @@ Each type has a card with its description, an example quote from your documents,
 - **Merge** folds one type into another. For entity types, the old name becomes
   another name of the remaining type and its relationships move there.
 - **Drop** removes a type, and for an entity type the relationships that used it.
-  **Undo** in the confirmation brings them back.
+  **Undo** in the message that confirms the drop brings them back.
 
 An example quote appears only when it was found word for word in a sampled
 document, and only to people who can read that document.

@@ -337,11 +337,11 @@ def update_draft(
     a conversation proposal, a manual attribute tweak — this is the ONLY
     thing that happens: the draft row changes. Nothing here ever reaches
     ``semantic_models``."""
+    current = ontology_drafts_repo().get(draft_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="draft_not_found")
     sample = body.document_sample
     if body.suggest_sample is not None:
-        current = ontology_drafts_repo().get(draft_id)
-        if current is None:
-            raise HTTPException(status_code=404, detail="draft_not_found")
         chosen = body.suggest_sample.collection_id
         kept = [
             entry
@@ -360,6 +360,10 @@ def update_draft(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="draft_not_found")
+    slug = current.get("saved_model_slug")
+    if slug and not row.get("saved_model_slug") and _draft_to_ontology_dict(row) == _draft_to_ontology_dict(current):
+        _mark_saved(draft_id, slug)
+        row = {**row, "saved_model_slug": slug}
     return _visible_draft(row, scope)
 
 

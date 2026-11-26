@@ -385,3 +385,10 @@ def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_docum
     model = client.get(f"/api/admin/semantic-models/{saved.json()['model']['slug']}", headers=headers).json()
     assert "billing application is owned by" not in model["document"] + saved.json()["report"]
     assert "builder_" not in model["document"] + saved.json()["report"]
+
+    types = client.get(url, headers=headers).json()["node_types"]
+    types["service"]["builder_accepted"] = True
+    accepted = client.put(url, json={"node_types": types}, headers=headers).json()
+    assert accepted["saved_model_slug"] == saved.json()["model"]["slug"]
+    types["service"]["description"] = "A changed description."
+    assert client.put(url, json={"node_types": types}, headers=headers).json()["saved_model_slug"] is None

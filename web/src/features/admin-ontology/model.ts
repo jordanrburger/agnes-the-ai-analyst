@@ -67,12 +67,25 @@ export const TERMS = [
   {
     label: 'Convention',
     value:
-      'A rule written in an imported ontology file that applies to every type, such as how to name things; this page lists it under Import leftovers and does not publish it.',
+      'A rule written in an imported ontology file that applies to every type, such as how to name things; the import report names it, and publishing from this page leaves it out.',
   },
   {
     label: 'Why a new type costs more than a new attribute',
     value:
       'Documents already read never looked for a new type, so finding it means paying the model to read them again, while a new attribute only adds detail to something already found and can usually wait for the next change of a document.',
+  },
+  {
+    label: 'Fact graph',
+    value:
+      'The things and connections found in your documents, each backed by a quote and shown only to people who may read it.',
+  },
+  {
+    label: 'Claim extraction',
+    value: 'The paid step in which the model reads documents against the published ontology.',
+  },
+  {
+    label: 'Semantic model',
+    value: 'The stored form a published ontology takes, listed with the other semantic models.',
   },
   {
     label: 'Sample',

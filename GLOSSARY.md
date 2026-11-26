@@ -166,7 +166,7 @@ A kind of Relationship the Ontology defines, naming which Entity Types it connec
 _Avoid_: Edge type, relation type, predicate
 
 **Convention**:
-A rule written in an ontology file that applies to the whole Ontology, such as how to name things. The builder lists an imported file's conventions as import leftovers and does not publish them.
+A rule written in an ontology file that applies to the whole Ontology, such as how to name things. The builder's import report names an imported file's `conventions` key, and publishing from the builder leaves the rules out.
 _Avoid_: Global rule, policy
 
 **Proposal**:

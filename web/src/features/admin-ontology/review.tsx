@@ -361,7 +361,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
         <Button
           type="button"
           variant={accepted ? 'secondary' : 'primary'}
-          aria-label={accepted ? `Mark ${name} to review` : `Accept ${name}`}
+          aria-label={accepted ? `Mark to review: ${name}` : `Accept ${name}`}
           onClick={() => void setAccepted()}
         >
           {accepted ? 'Mark to review' : 'Accept'}
