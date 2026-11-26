@@ -725,14 +725,18 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
     assert run_dispatch.active() is None
 
 
+CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pages": 2}
+
+
 @pytest.mark.parametrize(
-    ("paging", "upstream_calls"),
-    [({}, 1), ({"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pages": 2}, 2)],
-    ids=["shared", "cursor_paged_unshared"],
+    ("paging", "run_bytes", "upstream_calls"),
+    [({}, None, 1), (CURSOR, None, 2), ({}, 60, 2)],
+    ids=["shared", "cursor_paged_unshared", "past_the_byte_budget_unshared"],
 )
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
-    svc, repos, live, joined, registry, runner, monkeypatch, paging, upstream_calls
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, upstream_calls
 ):
+    from app import instance_config
     from app.services import passthrough_call
     from connectors.mcp.client import ToolCallResult
     from src.artifacts import mcp_fetch
@@ -754,6 +758,11 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
         tool = registry.tools.get(tool_id)
         return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
 
+    if run_bytes is not None:
+        configured = instance_config.artifacts_limits
+        monkeypatch.setattr(
+            instance_config, "artifacts_limits", lambda: {**configured(), "max_fetch_run_bytes": run_bytes}
+        )
     monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
     monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda key, *_a, **_k: charged.append(key) or True)
     monkeypatch.setattr(passthrough_call, "_gate", gate)

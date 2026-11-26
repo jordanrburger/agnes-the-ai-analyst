@@ -16,7 +16,7 @@ Identity = Callable[[dict[str, Any], str], str | None]
 _KEYED = ("caller_user_id", "caller_agent_id", "reader_credential_only", "max_text_bytes")
 _SOURCE_REVISION = ("url", "auth_method", "scope", "enabled", "updated_at")
 _PER_CALLER = frozenset({*_KEYED, "sessions"})
-_TEXT_FIELDS = ("text", "error_text", "error_document")
+_UTF8_MAX = 4
 _NOT_SHARED = object()
 _ACTIVE: contextvars.ContextVar[SharedDispatch | None] = contextvars.ContextVar("artifact_run_dispatch", default=None)
 _PAUSED: contextvars.ContextVar[bool] = contextvars.ContextVar("artifact_run_dispatch_paused", default=False)
@@ -25,16 +25,11 @@ _REUSED: contextvars.ContextVar[list[datetime] | None] = contextvars.ContextVar(
 )
 
 
-def _retained_bytes(result: Any, limit: int | None) -> int:
-    total = sum(len(str(getattr(result, name, "") or "").encode("utf-8")) for name in _TEXT_FIELDS)
-    total += sum(len(getattr(image, "data", "") or "") for image in getattr(result, "images", ()) or ())
-    data = getattr(result, "data", None)
-    if data is not None:
-        for chunk in json.JSONEncoder(default=str).iterencode(data):
-            total += len(chunk.encode("utf-8"))
-            if limit is not None and total > limit:
-                break
-    return total
+def _retained_bytes(result: Any) -> int:
+    size = getattr(result, "response_bytes", None)
+    if not isinstance(size, int) or isinstance(size, bool):
+        size = _UTF8_MAX * len(str(getattr(result, "text", "") or ""))
+    return 2 * size
 
 
 def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
@@ -61,7 +56,7 @@ class SharedDispatch:
             with self._lock:
                 pending = self._calls.get(key)
                 leads = pending is None
-                full = leads and not self._has_room(kwargs.get("max_text_bytes"))
+                full = leads and self._max_bytes is not None and self._stored >= self._max_bytes
                 if leads and not full:
                     pending = Future()
                     pending.set_running_or_notify_cancel()
@@ -113,18 +108,11 @@ class SharedDispatch:
     def _keep(self, result: Any) -> Any:
         if getattr(result, "is_error", False) or getattr(result, "too_large", False):
             return _NOT_SHARED
+        size = _retained_bytes(result)
         with self._lock:
-            room = None if self._max_bytes is None else self._max_bytes - self._stored
-        size = _retained_bytes(result, room)
-        if room is not None and size > room:
-            return _NOT_SHARED
+            if self._max_bytes is not None and self._stored + size > self._max_bytes:
+                return _NOT_SHARED
         return copy.deepcopy(result), size
-
-    def _has_room(self, needed: Any) -> bool:
-        if self._max_bytes is None:
-            return True
-        want = needed if isinstance(needed, int) and not isinstance(needed, bool) and needed > 0 else 1
-        return self._max_bytes - self._stored >= want
 
     def _reserve(self, size: int) -> bool:
         with self._lock:
