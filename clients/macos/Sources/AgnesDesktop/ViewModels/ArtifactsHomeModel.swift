@@ -51,7 +51,6 @@ public final class ArtifactsHomeModel: ObservableObject {
   private var generation = 0
   private var spacesGeneration = 0
   private var nextOffset = 0
-  private var visibleOffset = 0
   private var loadedAt: Date?
   private var loadedProfile: String?
   private var searchDebounce: Task<Void, Never>?
@@ -80,7 +79,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func refreshInBackground() async {
-    guard phase == .loaded, !isRefreshing, !isLoadingMore, visibleOffset <= Self.refreshLimit, let client = client(),
+    guard phase == .loaded, !isRefreshing, !isLoadingMore, let client = client(),
       loadedProfile == client.account.profile
     else { return }
     await reload(keepingRange: true)
@@ -100,7 +99,8 @@ public final class ArtifactsHomeModel: ObservableObject {
     moreFailed = false
     let asked = query
     let wantsShelves = showsShelves
-    let limit = keepingRange ? min(max(Self.pageSize, visibleOffset), Self.refreshLimit) : Self.pageSize
+    let boundary = keepingRange ? rows.last?.id : nil
+    let limit = boundary == nil ? Self.pageSize : min(nextOffset + Self.pageSize, Self.refreshLimit)
     if phase == .loaded, loadedProfile == client.account.profile {
       isRefreshing = true
     } else {
@@ -115,11 +115,10 @@ public final class ArtifactsHomeModel: ObservableObject {
     let shelf = await shelves
     guard current == generation, isCurrent(client) else { return }
     switch listed {
-    case .success(let page):
+    case .success(let page) where boundary == nil || page.rows.contains { $0.id == boundary }:
       rows = page.rows.filter(asked.keeps)
       total = page.total
       nextOffset = page.received
-      visibleOffset = rows.isEmpty ? 0 : page.received
       moreFailed = false
       loadedProfile = client.account.profile
       loadedAt = Date()
@@ -132,6 +131,8 @@ public final class ArtifactsHomeModel: ObservableObject {
       guard !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
       if phase != .loaded || loadedProfile != client.account.profile { phase = .failed(RemoteFailure.of(error)) }
+    case .success:
+      break
     }
     if case .success(let fresh) = facetsResult { facets = fresh }
     if let shelf {
@@ -178,7 +179,6 @@ public final class ArtifactsHomeModel: ObservableObject {
         let fresh = page.rows.filter { asked.keeps($0) && !known.contains($0.id) }
         rows += fresh
         nextOffset = from + page.received
-        if !fresh.isEmpty { visibleOffset = nextOffset }
         total = page.received == 0 ? nextOffset : page.total
         from = nextOffset
         fetched += 1
@@ -302,7 +302,6 @@ public final class ArtifactsHomeModel: ObservableObject {
     rows = []
     total = 0
     nextOffset = 0
-    visibleOffset = 0
     phase = .loading
     moreFailed = false
     recent = []

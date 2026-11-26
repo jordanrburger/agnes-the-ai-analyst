@@ -353,6 +353,10 @@ public final class ArtifactReaderModel: ObservableObject {
       }
     } catch {
       guard running == generation, isCurrent(client), !(error is CancellationError) else { return }
+      if displayed != nil, case .notFound = error as? AgnesRESTError {
+        await load()
+        return
+      }
       onRESTError?(error, client.account.profile)
       phase = .failed(ReaderFailure(RemoteFailure.of(error)))
     }
