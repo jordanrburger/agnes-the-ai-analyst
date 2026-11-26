@@ -20,7 +20,7 @@ public struct AgnesProfileTokenReader: Sendable {
 
   public static func standard(
     environment: [String: String] = ProcessInfo.processInfo.environment,
-    home: URL = FileManager.default.homeDirectoryForCurrentUser
+    home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
   ) -> AgnesProfileTokenReader {
     if let custom = environment[configDirectoryVariable], !custom.isEmpty {
       return AgnesProfileTokenReader(configBase: URL(fileURLWithPath: custom, isDirectory: true))
