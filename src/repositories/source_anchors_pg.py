@@ -54,7 +54,7 @@ class SourceAnchorsPgRepository:
             return _ensure_anchor(conn, corpus_id, kind, source_id, name, source_hash)
 
     def delete_source_anchor(self, *, kind: str, source_id: str) -> bool:
-        from src.repositories import graph_repo
+        from src.repositories import graph_repo, resource_grants_repo
 
         corpus_id = anchor_collection_id(kind)
         with self._engine.begin() as conn:
@@ -65,6 +65,7 @@ class SourceAnchorsPgRepository:
             _retire_old_names(conn, kind, corpus_id, file_id, keep=[source_node_key(kind, source_id)])
             graph_repo()._delete_file_evidence(conn, [file_id])
             conn.execute(sa.text("DELETE FROM corpus_files WHERE id = :id"), {"id": file_id})
+        resource_grants_repo().delete_by_resource("corpus_file", file_id)
         return True
 
     def remove_kind(self, *, kind: str) -> dict[str, Any]:
