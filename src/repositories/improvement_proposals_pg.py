@@ -373,6 +373,9 @@ class ImprovementProposalsPgRepository:
             self._refresh_support(c, proposal_id)
             return self._get(c, proposal_id)
 
+    def lock_live_evidence(self, evidence: Sequence[dict], *, conn: Connection) -> None:
+        _lock_live_promotions(conn, evidence)
+
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
             _lock_live_promotions(c, evidence)

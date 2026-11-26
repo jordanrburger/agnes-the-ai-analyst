@@ -331,30 +331,32 @@ class _Run:
             return [DEFINITIONS_UNREADABLE]
         return self._defined_terms_of(signal)
 
-    def _bring_definition_hold(self, proposal_id: str, signal: dict) -> None:
+    def _bring_definition_hold(self, proposal_id: str, signal: dict, *, conn: Any) -> Callable[[], None] | None:
         hold = self._definition_hold(signal)
         if not hold:
-            return
+            return None
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         payload = proposal.get("payload") or {}
         held = payload.get(DEFINED_TERMS_KEY) or []
         combined = sorted({*held, *hold})
         if combined != held:
-            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined)
+            self.proposals.set_payload_value(proposal_id, DEFINED_TERMS_KEY, combined, conn=conn)
             named = ", ".join(hold)
             reason = f"{payload.get('reason') or ''} Touches agreed definitions ({named}), so a person decides."
-            self.proposals.set_payload_value(proposal_id, "reason", reason.strip())
+            self.proposals.set_payload_value(proposal_id, "reason", reason.strip(), conn=conn)
             if proposal.get("action") == "create":
                 domain_ids = self._without_everyone(list(payload.get("domain_ids") or []))
-                self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids)
+                self.proposals.set_payload_value(proposal_id, "domain_ids", domain_ids, conn=conn)
         offered = payload.get(OWNER_OFFERED_KEY) or []
         offerable = not self.definitions_unreadable and proposal.get("action") in AUTO_ACTIONS
-        if offerable and set(hold) - set(offered):
-            joined = fallback_decision(signal, "")
-            title = str(payload.get("title") or joined.title)
-            statement = str(payload.get("statement") or joined.statement)
-            terms = sorted({*offered, *hold})
-            self._offer_to_metric_owner(replace(joined, title=title, statement=statement), signal, proposal_id, terms)
+        if not offerable or not set(hold) - set(offered):
+            return None
+        joined = fallback_decision(signal, "")
+        title = str(payload.get("title") or joined.title)
+        statement = str(payload.get("statement") or joined.statement)
+        terms = sorted({*offered, *hold})
+        decision = replace(joined, title=title, statement=statement)
+        return lambda: self._offer_to_metric_owner(decision, signal, proposal_id, terms)
 
     def _note_author_outside_groups(self, proposal_id: str) -> None:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
@@ -398,15 +400,20 @@ class _Run:
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         author = self._author_scope(signal)
-        if author.held_reason and not author.team_hint:
-            self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True)
-        self._bring_definition_hold(proposal_id, signal)
+        evidence = [_evidence(signal)]
         try:
-            attach_evidence(proposal_id, [_evidence(signal)])
+            with memory_items_repo().transaction() as conn:
+                self.proposals.lock_live_evidence(evidence, conn=conn)
+                if author.held_reason and not author.team_hint:
+                    self.proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, True, conn=conn)
+                offer = self._bring_definition_hold(proposal_id, signal, conn=conn)
+                attach_evidence(proposal_id, evidence, conn=conn)
         except ValueError as exc:
             if str(exc) != PROPOSAL_NOT_OPEN:
                 raise
             return False
+        if offer is not None:
+            offer()
         if author.outside_listed:
             self._note_author_outside_groups(proposal_id)
         self._hold_outside_team(proposal_id, signal)

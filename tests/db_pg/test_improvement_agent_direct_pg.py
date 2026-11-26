@@ -134,6 +134,28 @@ def test_a_signal_withdrawn_after_its_claim_never_becomes_a_proposal(store):
     assert signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
 
 
+def test_a_withdrawn_signal_leaves_no_scope_hold_on_the_proposal_it_matches(store, monkeypatch):
+    from src.corporate_memory import improvement_agent
+    from src.corporate_memory.knowledge_scope import AuthorScope
+    from src.corporate_memory.policy import SCOPE_HELD_KEY
+
+    signals, proposals = store
+    _capture(signals, "n1", user="u1", thread="s1")
+    [proposal_id] = _run(Scripted(_create()), direct_only=True)["proposal_ids"]
+    late = _capture(signals, "n2", user="u2", thread="s2")
+
+    def held_and_withdrawn(self, signal):
+        signals.withdraw_unconsumed([late["id"]])
+        return AuthorScope(held_reason="several knowledge groups")
+
+    monkeypatch.setattr(improvement_agent._Run, "_author_scope", held_and_withdrawn)
+    stats = _run(Scripted(), direct_only=True)
+    assert stats["proposal_ids"] == []
+    proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
+    assert SCOPE_HELD_KEY not in proposal["payload"]
+    assert [e["thread_id"] for e in proposal["evidence"]] == ["s1"]
+
+
 def test_two_facts_from_one_turn_become_two_proposals(store):
     signals, proposals = store
     _capture(signals, "n1", statement="Our fiscal year starts in July.")
