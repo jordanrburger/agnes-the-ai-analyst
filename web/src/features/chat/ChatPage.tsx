@@ -1015,6 +1015,7 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onResend: (text: string) => session.send(text),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       if (attachments.count > 0) {

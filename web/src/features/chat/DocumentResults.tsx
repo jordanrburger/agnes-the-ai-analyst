@@ -39,8 +39,7 @@ const breakable = (name: string) =>
     </Fragment>
   ))
 
-export const searchAgainMessage = (question: string) =>
-  question.trim() || 'Search my documents again.'
+const SEARCH_AGAIN = 'Search my documents again.'
 
 export const documentSearchText = (search: DocumentSearch) => {
   if (search.outcome) {
@@ -133,19 +132,19 @@ const FoundList = ({
       )}
     </>
   ) : (
-    linked.length > 0 && (
-      <>
-        {(onAskAbout ? documents.length > 1 : linked.length > 1) && (
-          <Button variant="invisible" size="small" onClick={() => setSelecting(true)}>
-            Choose files
-          </Button>
-        )}
+    <>
+      {(onAskAbout ? documents.length > 1 : linked.length > 1) && (
+        <Button variant="invisible" size="small" onClick={() => setSelecting(true)}>
+          Choose files
+        </Button>
+      )}
+      {linked.length > 0 && (
         <Button variant="invisible" size="small" onClick={() => void copyLinks(linked)}>
           <Copy aria-hidden size={13} />
           {pluralWord(linked.length, 'Copy link', `Copy ${linked.length} links`)}
         </Button>
-      </>
-    )
+      )}
+    </>
   )
   return (
     <ChatThingList
@@ -157,7 +156,9 @@ const FoundList = ({
           title={
             selecting
               ? chosen.length === 0
-                ? 'Choose files to copy'
+                ? linked.length > 0
+                  ? 'Choose files to copy'
+                  : 'Choose files'
                 : `${chosen.length} selected`
               : `Found ${pluralize(documents.length, 'file', 'files')}`
           }
@@ -227,15 +228,15 @@ const FoundList = ({
 
 export const DocumentResults = memo(function DocumentResults({
   search,
-  question,
-  onSend,
+  asked,
+  onResend,
   onAskAbout,
   disabled = false,
   disabledReason,
 }: {
   search: DocumentSearch
-  question: string
-  onSend?: (text: string) => void
+  asked: string
+  onResend?: (text: string) => void
   onAskAbout?: (chosen: readonly FoundDocument[]) => void
   disabled?: boolean
   disabledReason?: string
@@ -248,7 +249,7 @@ export const DocumentResults = memo(function DocumentResults({
   if (!search.outcome)
     return <FoundList documents={search.documents} where={where} onAskAbout={onAskAbout} />
   const copy = searchOutcomeCopy(search.outcome)
-  const retry = onSend && retriesSearch(search.outcome)
+  const retry = onResend && retriesSearch(search.outcome)
   return (
     <ChatThingList
       variant="documents"
@@ -271,7 +272,7 @@ export const DocumentResults = memo(function DocumentResults({
               size="small"
               disabled={disabled}
               disabledReason={disabled ? (disabledReason ?? ASK_AGAIN_WAITS) : undefined}
-              onClick={() => onSend(searchAgainMessage(question))}
+              onClick={() => onResend(asked || SEARCH_AGAIN)}
             >
               Search again
             </Button>

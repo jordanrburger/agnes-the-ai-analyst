@@ -19,6 +19,16 @@ export const questionBefore = (items: readonly TranscriptItem[], index: number) 
   return ''
 }
 
+export const askedBefore = (items: readonly TranscriptItem[], index: number) => {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind !== 'message' || item.message.role !== 'user') continue
+    const text = messageText(item.message.parts).trim()
+    if (text) return text
+  }
+  return ''
+}
+
 export const agentBrief = (question: string) =>
   question
     ? `An agent that answers this for me and tells me what changed since last time: ${question}`

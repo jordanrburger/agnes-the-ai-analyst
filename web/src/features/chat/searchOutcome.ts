@@ -29,6 +29,9 @@ const resultText = (result: JsonValue | undefined) => {
 const RETRYABLE =
   /search_unavailable|timed? ?out|timeout|deadline|^\W*5\d\d\b|service unavailable|bad gateway|Error executing tool/i
 
+const REFUSED =
+  /(?:^|\W)(?:400|401|403|404|409|422)\b|forbidden|not found|permission|access denied|unauthori[sz]ed|invalid argument/i
+
 const RANK: Readonly<Record<SearchOutcome['kind'], number>> = {
   failed: 5,
   partial: 4,
@@ -43,7 +46,7 @@ const outcomeOfSearch = (part: ToolPart): SearchOutcome | null => {
     const text = resultText(part.result)
     if (/no_usable_term/.test(text)) return null
     if (/capped_no_match/.test(text)) return { kind: 'partial' }
-    return { kind: 'failed', retry: RETRYABLE.test(text) }
+    return { kind: 'failed', retry: !REFUSED.test(text) && RETRYABLE.test(text) }
   }
   if (part.state !== 'output-available' || part.result === undefined) return null
   const value = unwrapped(part.result)
