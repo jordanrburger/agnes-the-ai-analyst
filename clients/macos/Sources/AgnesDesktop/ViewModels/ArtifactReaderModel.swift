@@ -259,7 +259,8 @@ public final class ArtifactReaderModel: ObservableObject {
     guard servedAttempt != loading else {
       if remintedAttempt != loading {
         remintedAttempt = loading
-        reload()
+        let shown = shownVersion
+        Task { await load(showing: shown) }
       }
       return false
     }
@@ -308,7 +309,7 @@ public final class ArtifactReaderModel: ObservableObject {
     spaceID = nil
   }
 
-  public func load() async {
+  public func load(showing displayed: Int? = nil) async {
     guard let entry = current, let client = client(), client.account.profile == profile else { return }
     generation += 1
     let running = generation
@@ -320,22 +321,26 @@ public final class ArtifactReaderModel: ObservableObject {
     do {
       let resolved = try await Self.resolve(entry.target, client: client)
       guard running == generation, isCurrent(client) else { return }
+      let target =
+        resolved.version == nil && displayed != nil
+        ? ResolvedTarget(id: resolved.id, pageID: resolved.pageID, fragment: resolved.fragment, version: displayed)
+        : resolved
       if resolved.id != previousID { resetDocument() }
       if case .link = entry.target, let index = history.firstIndex(where: { $0.id == entry.id }) {
         history[index].target = .artifact(
           id: resolved.id, pageID: resolved.pageID, fragment: resolved.fragment, version: resolved.version)
       }
-      let loaded = try await Self.fetch(resolved, client: client)
+      let loaded = try await Self.fetch(target, client: client)
       guard running == generation, isCurrent(client) else { return }
       info = loaded.info
       pages = loaded.pages
       noteReaderHost(loaded.info.readerURL, profile: client.account.profile)
-      let outcome = try await Self.outcome(resolved, loaded: loaded, client: client)
+      let outcome = try await Self.outcome(target, loaded: loaded, client: client)
       guard running == generation, isCurrent(client) else { return }
       if let index = history.firstIndex(where: { $0.id == entry.id }), history[index].title == nil {
         history[index].title = loaded.info.title
       }
-      apply(outcome, resolved: resolved, loaded: loaded)
+      apply(outcome, resolved: target, loaded: loaded)
       if lastReported != resolved.id, outcome.reportsOpen {
         lastReported = resolved.id
         Task { [weak self] in

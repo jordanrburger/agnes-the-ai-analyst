@@ -51,6 +51,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   private var generation = 0
   private var spacesGeneration = 0
   private var nextOffset = 0
+  private var visibleOffset = 0
   private var loadedAt: Date?
   private var loadedProfile: String?
   private var searchDebounce: Task<Void, Never>?
@@ -79,7 +80,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   }
 
   public func refreshInBackground() async {
-    guard phase == .loaded, !isRefreshing, !isLoadingMore, nextOffset <= Self.refreshLimit, let client = client(),
+    guard phase == .loaded, !isRefreshing, !isLoadingMore, visibleOffset <= Self.refreshLimit, let client = client(),
       loadedProfile == client.account.profile
     else { return }
     await reload(keepingRange: true)
@@ -99,7 +100,7 @@ public final class ArtifactsHomeModel: ObservableObject {
     moreFailed = false
     let asked = query
     let wantsShelves = showsShelves
-    let limit = keepingRange ? min(max(Self.pageSize, nextOffset), Self.refreshLimit) : Self.pageSize
+    let limit = keepingRange ? min(max(Self.pageSize, visibleOffset), Self.refreshLimit) : Self.pageSize
     if phase == .loaded, loadedProfile == client.account.profile {
       isRefreshing = true
     } else {
@@ -118,6 +119,7 @@ public final class ArtifactsHomeModel: ObservableObject {
       rows = page.rows.filter(asked.keeps)
       total = page.total
       nextOffset = page.received
+      visibleOffset = rows.isEmpty ? 0 : page.received
       moreFailed = false
       loadedProfile = client.account.profile
       loadedAt = Date()
@@ -176,6 +178,7 @@ public final class ArtifactsHomeModel: ObservableObject {
         let fresh = page.rows.filter { asked.keeps($0) && !known.contains($0.id) }
         rows += fresh
         nextOffset = from + page.received
+        if !fresh.isEmpty { visibleOffset = nextOffset }
         total = page.received == 0 ? nextOffset : page.total
         from = nextOffset
         fetched += 1
@@ -299,6 +302,7 @@ public final class ArtifactsHomeModel: ObservableObject {
     rows = []
     total = 0
     nextOffset = 0
+    visibleOffset = 0
     phase = .loading
     moreFailed = false
     recent = []

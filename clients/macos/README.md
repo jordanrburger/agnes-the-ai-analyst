@@ -511,9 +511,11 @@ me keeps only rows sent to you directly, after the server paginated, so a
 page whose rows are all hidden is followed by the next one (up to five pages
 per load) and Load more stays offered while the server has more. With
 Artifacts on screen and no reader open, the 60-second refresh reloads the
-home in the background with the range already loaded, so new artifacts
-appear without losing your place; past 200 loaded rows it skips that refresh
-rather than cut the list. Without a REST account for
+home in the background with the server rows up to the last visible one, so
+new artifacts appear without losing your place; when that range is past 200
+server rows it skips the refresh rather than cut the list. With no visible
+rows (a Sent to me that skipped only group shares) it refreshes the first
+page. Without a REST account for
 the active profile the home shows its failure state instead of loading.
 All Spaces pages through every Space (200 a request) until `total`, with
 its own generation, so a home refresh never orphans its load. A newer
@@ -571,8 +573,9 @@ the Page's or the artifact's head. The app mints an embed code
 token and no cookie of the app. Every load mints a new code, so Reload, Back
 and a Page switch never reuse an expired one. A code is used once: when the
 reader's web view is built again (back to Artifacts from another page) it
-mints a fresh code for the same entry and Page instead of loading the spent
-one. A main-frame answer that is not
+mints a fresh code for the same entry, Page and the version on screen
+instead of loading the spent one; the entry stays unpinned, so a newer head
+still shows the newer-version notice, and only Reload moves to the head. A main-frame answer that is not
 a success shows the failure with Try again. The open is reported with
 `POST /opened` once per artifact you move to. Every 60 seconds the reader
 reads the head again; when it moved past the shown version (and the version
