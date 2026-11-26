@@ -1332,7 +1332,7 @@ def row_scope_payload(
             payload["note"] += (
                 ": say in one sentence that it is shown, do not call package_access_offer and do not repeat its link. "
                 "If you ran this through `agnes query` in Bash, call package_access_offer in a web chat; elsewhere "
-                f"they can ask for access on the package page: {', '.join(urls)}"
+                f"give the package page link: {', '.join(urls)}"
             )
         if by_card["none"]:
             payload["note"] += (

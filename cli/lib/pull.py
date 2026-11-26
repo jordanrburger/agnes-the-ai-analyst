@@ -3340,9 +3340,10 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "when the table has a non-empty `request_access_packages`; then do not "
         "repeat the package link. Otherwise give the package page link, or with no "
         "package say they should ask the people who manage the data. For a source "
-        "refusal or a result read through `agnes query` in Bash, "
-        "call `package_access_offer` in a web chat instead when a package is listed; "
-        "with none, do not call it.",
+        "refusal or a result read through `agnes query` in Bash, follow the printed "
+        "note: when it gives a package page link, call `package_access_offer` in a "
+        "web chat; when it says the table is in no data package they can see, do not "
+        "call it.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

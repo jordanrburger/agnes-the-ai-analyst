@@ -8592,9 +8592,10 @@ def register_foundation_tools(
         refused this person's own permission: say so the same way, give the
         ``request_access_packages`` link, and in a web chat call
         ``package_access_offer`` for it, since no card is shown by itself for a
-        refusal. For ``restricted_tables`` in a web chat a Request access card is
-        shown by itself only for a table whose ``request_access_packages`` is not
-        empty: say in one sentence that it is shown, and do not call
+        refusal. For ``restricted_tables`` in a web chat a card is shown by itself
+        only for a table whose ``request_access_packages`` is not empty (with
+        Request access, or with only the package page link when requests are not
+        set up; the note says which): say in one sentence that it is shown, and do not call
         ``package_access_offer`` or repeat its link. Without that card give the
         package page link; with no package at all, say the table is not shared
         with them through any data package they can see and they should ask the
