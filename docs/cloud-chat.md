@@ -1362,6 +1362,22 @@ refusal. The refusal says so, so the agent can re-spell the path instead of
 concluding its own files are off limits. The relative spellings
 (`ls outputs`, `find ..`) were never matched by this rule and still are not.
 
+**Server policy versus the runner's gate.** The in-sandbox approval card and
+the hook above are conveniences, not a boundary for an admin's write: the relay
+serves every process in the sandbox, so a script the agent starts reaches the
+broker with no card. The sandbox never holds an API credential. The broker
+mints the replay identity per request, and the foundation tools call the API
+with a token only server-side code holds, so every chat request enters the API
+through code the server controls. With the `chat_admin_writes` rollout switch
+on, an admin's write from the person's own web chat is classified by
+`ChatAdminChangeMiddleware` and run, held for a card in the person's browser,
+or refused according to the instance's `chat_admin_policy`, and the broker
+replays an admin-route write on the `main` ticket only for such a chat (the
+`mcp` and `data_apps` tickets still refuse it). Content the chat reads is
+classified at the same broker's model leg, and untrusted content turns `allow`
+into `ask`. See [`RBAC.md`](RBAC.md#admin-rights-in-a-chat) and ADR
+[0019](adr/0019-chat-admin-delegation.md). Kai engine chats are not covered.
+
 The full trust model, the controls behind it, and the known limitations
 are in [`../SECURITY.md`](../SECURITY.md).
 

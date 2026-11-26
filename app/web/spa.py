@@ -57,7 +57,6 @@ from app.instance_config import (
     get_admin_apps_status_marks_enabled,
     get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
-    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_compact_agent_panel_enabled,
@@ -313,6 +312,12 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _chat_admin_writes_available() -> bool:
+    from app.auth.admin_gate import chat_admin_writes_on
+
+    return chat_admin_writes_on()
+
+
 def _collaborative_sessions_available() -> bool:
     from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
 
@@ -398,6 +403,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "chat_admin_writes": _chat_admin_writes_available,
     "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
@@ -1857,12 +1863,14 @@ def read_manifest(path: Path | None = None) -> dict[str, Any] | None:
     return manifest
 
 
-def page_skeleton(path: str) -> Markup:
+def page_skeleton(path: str, user_id: str | None = None) -> Markup:
     try:
         skeletons = json.loads(PAGE_SKELETON_PATH.read_text(encoding="utf-8"))
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
+        if kind == "home" and not _home_focus_enabled(user_id):
+            kind = "page"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")
 
 
@@ -2270,7 +2278,6 @@ def build_bootstrap(
         "knowledge": get_knowledge_enabled(),
         "metric_governance": get_metric_governance_enabled(),
         "company_decisions": company_decisions_available(),
-        "agents_inbox_next": get_agents_inbox_next_enabled(),
         "agent_data_app_access": get_agent_data_app_access_enabled(),
         "data_app_viewer": get_agent_data_app_access_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
@@ -2300,7 +2307,6 @@ def build_bootstrap(
         "artifact_agnes_panel": bool(switch_value("artifact_agnes_panel")),
         "artifact_space_reader": uid is not None and reader_enabled(),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
-        "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
         "unit_groups": bool(switch_value("unit_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
@@ -2308,6 +2314,7 @@ def build_bootstrap(
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "computer_site_link": computer_site_link_enabled(),
+        "better_search": bool(switch_value("better_search")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
@@ -2338,7 +2345,7 @@ def _framed(request: Request) -> bool:
     return embedded_page(request.scope) is not None
 
 
-def _home_features() -> dict[str, bool]:
+def _home_features(user_id: str | None = None) -> dict[str, bool]:
     def safe(check: Callable[[], bool]) -> bool:
         try:
             return bool(check())
@@ -2350,6 +2357,7 @@ def _home_features() -> dict[str, bool]:
         "agents": safe(get_agent_profiles_enabled),
         "guided_add": safe(_home_guided_add_enabled),
         "monitored_indicators": safe(_home_monitoring_enabled),
+        "focus": safe(lambda: _home_focus_enabled(user_id)),
     }
 
 
@@ -2357,6 +2365,25 @@ def _home_guided_add_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("home_numbers_guided_add"))
+
+
+def _home_focus_enabled(user_id: str | None = None) -> bool:
+    from app.instance_config import get_value
+    from app.switches import switch_value
+
+    if not switch_value("home_focus_layout"):
+        return False
+    raw = get_value("features", "home_focus_layout_groups", default=None)
+    items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list | tuple) else []
+    include = {item.strip().lower() for item in items if isinstance(item, str) and item.strip()}
+    if not include:
+        return True
+    if not user_id:
+        return False
+    from src.repositories import user_group_members_repo
+
+    groups = {str(name).lower() for name in user_group_members_repo().list_group_names_for_user(str(user_id))}
+    return bool(include & groups)
 
 
 def _home_monitoring_enabled() -> bool:
@@ -2482,13 +2509,6 @@ def _sheet_engine_version() -> str:
     return ENGINE_VERSION
 
 
-def _read_aloud_enabled() -> bool:
-    from app.switches import switch_value
-    from src.artifacts.read_aloud_engine import available
-
-    return bool(switch_value("artifact_read_aloud")) and available()
-
-
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2501,7 +2521,6 @@ def _artifact_settings() -> dict[str, Any]:
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "sheets": bool(switch_value("artifact_sheets")),
-        "read_aloud": _read_aloud_enabled(),
         "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
@@ -2641,7 +2660,9 @@ def render_shell(
             spa_asset_tags=asset_tags(
                 None if serving_from_dev else read_manifest(), dev_server, ROUTE_CHUNKS.get(route.path)
             ),
-            spa_skeleton=Markup("") if serving_from_dev or not_found or error_page else page_skeleton(route.path),
+            spa_skeleton=Markup("")
+            if serving_from_dev or not_found or error_page
+            else page_skeleton(route.path, (user or {}).get("id")),
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )

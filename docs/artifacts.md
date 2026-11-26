@@ -1583,7 +1583,15 @@ An entry may also carry `"reader_filters": ["country"]` and
   narrowed it is `verified_narrowed`. A result is `lapsed` `data_too_old` 26
   hours after its `data_as_of` (no certification carries its own max age, so
   the check's overdue window is used; a table synced less often than daily will
-  show it). The projection adds `certified_query_slug`,
+  show it). When no row of a reader's answer had a declared input column, the
+  entry is `unverified` `input_column_missing` and its rows stay. The daily
+  check, provenance, truncation and `data_too_old` win over it; it wins over
+  the scope and the version lock. `missing_columns` (`{input: [columns]}`,
+  `null` when none) names them also when another reason wins, never on
+  withheld rows. An explicit null is present, and an answer without rows has no
+  missing column. A refresh answer carries the same verification; the reader
+  manifest, `Agnes.freshness().missing_columns` (`{query, column}`) and the
+  status bar name `<input>.<column>`. The projection adds `certified_query_slug`,
   `certified_query_title`, `certified_by_email` (signed-in readers only),
   `check_health` and `last_check_at`; REST, CLI and MCP return the same object
   and the inspection page shows it. `artifact_certified_query_usage` lists the
@@ -1633,7 +1641,9 @@ An entry may also carry `"reader_filters": ["country"]` and
   the call, compared after it, and compared with the reader's admission on
   every serve, without calling the tool. Any failed, refused or incomplete
   input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*; a failed entry is
+  with the refusal kinds of *Live data from MCP tools*. A throttled input fails at
+  once: a refresh never waits for the source, unlike certify, the daily check and a
+  direct run. A failed entry is
   retried after `min_refresh_interval_s`. In an artifact with such entries a
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never
@@ -2274,7 +2284,7 @@ tool's own name (not the `<source>_<tool>` name a chat sees).
 | `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. With `key_column` it is the path to an object instead. |
 | `key_column` | Optional, `^[a-z][a-z0-9_]{0,63}$`, not a declared column name, and the declared columns plus it at most 64. For tools that answer one entry per name, such as `{"2026-09": {...}, "2026-10": {...}}`: `rows_path` must resolve to a JSON object and each entry is one row, in the answer's order. The entry key lands in this column, first in the table, as a never-NULL `VARCHAR` (`required` does not apply to it); column paths resolve inside the entry value. `{}` is a valid empty result; a list, a scalar or an absent value fails `fetch_not_tabular` (with `missing_rows_are_empty`, an absent or null last key is zero rows); an entry value that is not an object fails `fetch_shape_changed` with its row index. Paging appends each page's entries, page paging ends on a page with fewer entries than the page size, and every entry counts as one row for `dedupe_on` (which may name this column) and `max_fetch_rows`. It joins the fetch digest and the manifest hash only when declared. Keys that contain a dot cannot be addressed. |
 | `missing_rows_are_empty` | Optional, `true` or `false` (default `false`). When `true`, an answer whose last key of `rows_path` is absent or null is zero rows with the declared columns, for tools that drop the list when nothing matches. On such an empty answer an absent `incomplete_path` flag means complete and an absent `has_more_path` ends paging, keeping earlier pages; a flag that is present still applies. A missing parent object or a value that is not a list still fails `fetch_not_tabular`, but a renamed last key is read as zero rows: that is the trade-off of opting in. |
-| `columns` | Required, 1 to 64 `{name, path, type, required?}`; `path` is dotted like every path field: up to 16 segments of 1 to 128 letters, digits, `_`, `-` or inner spaces (`movements.Net New.accounts`), none starting or ending with a space. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
+| `columns` | Required, 1 to 64 `{name, path, type, required?}`; `path` is dotted like every path field: up to 16 segments of 1 to 128 letters, digits, `_`, `-` or inner spaces (`movements.Net New.accounts`), none starting or ending with a space. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP`, `JSON` or `DECIMAL(p,s)` (written without spaces, 1 ≤ p ≤ 38, 0 ≤ s ≤ p). A `DECIMAL(p,s)` value is a decimal string such as `"990691.91"` or a number; a string is kept exactly: more decimals than `s` that are not zero, or more than p − s digits before the decimal point, fail `fetch_type_error`; nothing is rounded. A JSON number is exact only up to 15 significant digits: a longer one fails `fetch_type_error` when it still shows more than 15 digits after parsing, but it can already be rounded before Agnes reads it (`1000000000000000.01` arrives as `1000000000000000.0` and is accepted), so a source should send long amounts as strings. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
 | `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?, total_path?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. `total_path` is the dotted path to the total row count in the answer (GitHub search: `total_count`); when the first page is full, Agnes asks for the pages that count implies in parallel, at most `max_fetch_page_concurrency` at a time, and still keeps their rows in page order. It is only a hint: the first short or empty page in order ends the fetch and later pages are dropped, and when the implied pages are all full Agnes carries on page by page, so a stale count never cuts rows. A count that is present but not a non-negative whole number fails `fetch_shape_changed`; an absent one means page by page. It joins the manifest hash only when declared. |
 | `max_pages` | 1 to `max_fetch_pages`; required with paging, 1 without. Reaching it while more pages exist keeps the rows and marks the fetch incomplete (`page_cap`). |
 | `incomplete_path` | Optional dotted path to a true/false value the upstream sets when its answer is incomplete; true on any page marks the fetch incomplete (`upstream_incomplete`). |
@@ -2342,11 +2352,13 @@ transient: the last valid result is carried forward and marked stale.
 These notices are the reader host's own chrome, not the author's HTML: the
 always-on reader status bar (`status-bar.js`) shows them whatever the
 artifact's `reader_menu` setting, plus `Numbers may be incomplete.` for a
-result whose `completeness.complete` is false and that carries no error. Its **Connect** link is built by Agnes, not taken from the
+result whose `completeness.complete` is false and that carries no error, and
+`<query>: input column <input>.<column> is missing in every row, so this number
+is not verified.` for a certified query's input. Its **Connect** link is built by Agnes, not taken from the
 page: Agnes's own `/settings/connections?source=<source id>`, opened in a new
 tab. The reader menu, when it is on, also says `Some numbers are from an
 earlier refresh.` for a stale result. `Agnes.freshness()` exposes the same
-as `incomplete`, `stale` and `refusals`.
+as `incomplete`, `stale`, `refusals` and `missing_columns`.
 
 **Progress while a run fetches.** A run can take up to `query_timeout_s`, so
 the run that holds the reader's fetch lease records how far it has got in the
@@ -3331,21 +3343,6 @@ Structured output matters: the job asks for JSON matching a small schema,
 so pick `strict` when your server supports JSON-schema-guided decoding,
 else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
-## Read aloud: which text is read
-
-The `artifact-read-aloud-render` job speaks the text a reader sees of one live
-version. It gets it from one render in the render service's isolated browser
-(scripts on, the page's own reader-host embed opened with a single-use
-read-aloud grant, no identity and no data token, egress limited to the reader
-host), which returns the visible text blocks and tables; see
-[`architecture.md` → Render service](architecture.md#render-service), *Read
-aloud*. The author's document runs only there, sandboxed and served under
-`CONTENT_CSP` as for any reader (ART-4); the worker never executes it. Without
-the apps runner, or when the render fails or shows no text, the job reads the
-version's HTML with the Python reader instead, which misses visibility decided
-by scripts or compound selectors. Live data is never read: the audio is shared
-by every reader of the version.
-
 ## Cover images and link previews
 
 Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is
@@ -4178,6 +4175,15 @@ list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list
 `personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
+## Links that open in the iPhone app
+
+`GET /.well-known/apple-app-site-association` on the reader host lets the iPhone app open
+`/p/…` links tapped in other apps. It names the app id from `push.apns.team_id` and
+`push.apns.topic`, read on every request, and answers the host's 404 while they do not form one.
+`app/artifacts/app_links.py` lists the paths and queries that stay in the browser; a new `GET` route
+under `/p/` must be a document view or be listed there (`tests/test_artifacts_app_links.py`). The app
+side: [`clients/ios/README.md`](../clients/ios/README.md#universal-links).
+
 ## Saved copies in the iPhone app
 
 Behind the rollout switch `artifact_offline_copies` (default off), the iPhone app may
@@ -4770,6 +4776,19 @@ read-gated exactly like `GET /api/artifacts/{id}` (a caller who cannot read
 the artifact gets the same `404` as for an unknown share id). A bare token
 could be either (ids and share ids have the same shape), so it is tried as a
 share id and used as the id when that lookup finds nothing.
+
+**Id shape.** An artifact id, a share id and the token after `ds_` in a
+design-system id come from `new_id` (`src/artifacts/ids.py`):
+`secrets.token_urlsafe(18)`, 24 base64url characters, redrawn while it starts
+with `-` (a CLI would read it as an option) or ends with `_` or `-` (chat and
+editor auto-linkers leave a trailing one out of the link). About 3 draws in 64
+are redrawn. Ids minted before this rule keep their trailing character, so
+every not-found message for an id or a link (the CLI hint for
+`artifact_not_found`, the MCP artifact resolver, the reader host's 404 page,
+the SPA's artifact and sheet pages) adds that a link copied from a chat or an
+editor may have lost a trailing `_` or `-`. The words
+are the same for an id that does not exist and one the caller cannot read, so
+the existence non-leak holds.
 
 **Audit.** `artifact.comment.create` (thread id, kind, version, size —
 never the body, quote or title), `artifact.comment.reply`,
@@ -5366,7 +5385,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   from the framed document: `GET /api/artifacts/{id}/data-status?version=N`
   answers, for the person in their own browser session, what the reader host
   would answer their frame for version N (freshness, refusals with a
-  validated `source_id`, a held version with its reason, whether a refresh may
+  validated `source_id`, the missing input columns, a held version with its reason, whether a refresh may
   run, and the state of a refresh under way), built from the same primitives
   in the same order as `GET /p/{s}/data` (`reader_view`, the held check keyed on
   the shown version, no cached state while held). Query errors come back as a
@@ -5610,7 +5629,7 @@ calls no API and never names the reader. Top to bottom:
 |---|---|---|
 | Status | "Version {n} · Draft/Final", "Available until {date}", "Reads, time and scroll depth are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
 | Primary | **Copy link** (`copy_link`), **Comment** (`comment`, only for a reader who may comment now) | yes |
-| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`), **Download xlsx** (`xlsx`, only when the version being read is a Sheet) | yes |
+| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`), **Download xlsx** (`xlsx`, only when the version being read is a Sheet), **Nearby artifacts** (`nearby`: the main-origin `/artifacts/{id}?view=connections#pd-nearby`, only on the Home for a signed-in, non-view-as reader with a grant (`effective_level` at least `read`, the level the detail page and `GET /api/artifacts/{id}/nearby` require) while `better_search` is on; hiding it also hides **Similar sections**) | yes |
 | AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
 | Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
 
@@ -5654,6 +5673,44 @@ at most 3,900 encoded characters), and `/_handoff` and `POST /p/{s}/unlock` re-v
 (`passage_fragment`: this share id, URL-fragment characters only, a passage envelope at the end,
 bounded) before appending it to their redirect `Location`, then delete it. Scrolling uses the
 matched range's own rectangle, first inside each scrollable ancestor, then the window.
+
+**Similar sections** (switch `better_search`). The selection bar also offers
+**Similar sections** on the Home of an artifact (never on a Page, a Space home,
+in view-as or while presenting) when the menu tag carries `data-similar-token`:
+a purpose-only token (`typ="artsimilar"`, claims `{art, shr, gen, pep, usr, bnd}`,
+an hour, capped by the reader session) minted in `_menu_tail` only under the
+`_nearby_url` gate — a signed-in actor with a binding, not read-only, the switch
+on, `effective_level` at least `read` of the reader without their admin reach
+(`_without_admin`, as everywhere on the reader host) — only when the version served
+is the current head, and not when the author hid `nearby`.
+The button calls `POST /p/{s}/similar` with the JSON body `{quote, revision}` (so the selected text never lands in a URL or an access log) and the token as
+`Authorization: Bearer`, `credentials: "omit"`; the route reads no cookie,
+re-checks the switch (`404` when off), the token's artifact and share id, the
+share generation, the account, the session binding, the password epoch, the
+audience and the reader's `effective_level` on every call, refuses a view-as
+binding, and answers `Origin: null` like the data routes
+(`app/artifacts/data_cors.py`). The section is derived by the server
+(`src/artifacts/nearby_passage.py`), never from DOM headings: the quote is
+matched, letters and digits only and case-folded, against the indexed Markdown
+of the current head with links, emphasis and markup stripped. A `revision` other
+than the head is `other_version`; a quote in several sections is `ambiguous`; a
+quote under a heading path that occurs twice is `duplicate_heading` (Nearby
+compares only the first run of a path); a quote running into later sections is
+compared from the section where it starts (`source.spans`); text before the
+first heading is the `""` section. Results are `nearby.find` at section level
+under `_list_filters` of that reader (again without admin reach), the configured
+minimum score, one row per artifact (its best section), at most five, each
+re-checked with `effective_level` and linked to its reader path; a Page result is
+dropped while the Space reader is off. The source's section state is loaded once and
+handed to `nearby.find` (`source_state`). The quote is matched against the whole
+document as one in-order stream of the section texts (windows of one section joined
+at their overlap, heading names in reading order), and the section is the one where
+the single match starts; a heading path held by more than one section occurrence,
+adjacent or not, is refused. The popup shows plain reader texts per status; the API
+keeps its technical `reason` for other callers. The popup is rendered inside
+the document, so the author's scripts can read the results the reader sees;
+that is accepted for this feature. An `artifact.read` row records each call
+with the result count, never the quote.
 
 With the rollout switch `artifact_comment_flow` on, a count of the Open
 Artifact comments the reader may see (`data-open-comments`, computed by
@@ -8176,6 +8233,24 @@ transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). 
   why. **Restore** on that row is all or nothing: it goes through only when
   the dock shows the same artifact version and has nothing staged; otherwise
   the row stays and says what to do.
+- **Nearby artifacts.** While `better_search` is on (`switches.better_search` in the
+  bootstrap) the dock has two tabs, **Document** and **Nearby artifacts**
+  (`web/src/features/chat/NearbyArtifacts.tsx` and `nearby.ts`, rendering the shared
+  `web/src/features/nearby/NearbyResults.tsx`). The Nearby tab is the trusted main-origin
+  chrome, never the framed document: on first open it resolves the docked ref
+  (`GET /api/artifacts/by-share/{share_id}`, else the ref is the id), calls
+  `GET /api/artifacts/{id}/nearby?limit=5` with the reader's own app session, and reads
+  each result's reader URL from `GET /api/artifacts/{id}`; the frame gets no new message
+  or path to the API. The dock frames the home document only (there is no Page embed),
+  so the comparison is always the whole artifact. A result links to its reader URL, plus
+  `/pages/{page_id}` for a Page target, never a heading anchor (duplicate headings would
+  land on the wrong section); without a reader URL it links to `/artifacts/{id}`.
+  `index.status` other than `ok` shows `index.reason`; `ok` with no results shows the
+  empty reason; `404 better_search_disabled` removes the tab. While the Nearby tab is
+  shown the frame stays mounted but drives nothing: the embed player listener is off and
+  `useArtifactDock` ignores selection and `open-numbers` messages. There is no "similar
+  to this section" action at a heading in the reader, because headings exist only inside
+  the sandboxed author document and adding one would mean changing what runs there.
 - **Layout.** The dock is fixed to the right edge. From 1100 px wide it sets
   `--chat-side-panel-w`, so the thread header, transcript, scroll bands and
   composer (absolutely positioned in a live thread) end where the dock
@@ -9279,7 +9354,7 @@ in `src/artifacts/viewer_authors.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
-  own reader host, for its `/data` routes, its read-only `/head` watch and, on a measured load, its
+  own reader host, for its `/data` routes, its read-only `/head` watch, its `/similar` route and, on a measured load, its
   `/engagement` route; while the switch `artifact_live_cursors` is on, the
   top-level document also names the same host's `wss://` (`ws://` for an http
   origin) source for its live-cursor socket. The documents the main Agnes

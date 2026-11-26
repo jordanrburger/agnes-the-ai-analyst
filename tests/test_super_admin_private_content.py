@@ -114,7 +114,7 @@ def test_admin_pass_through_to_a_private_collection_needs_a_super_admin(seeded_a
     collection = file_corpora_repo().create(name="Mine", slug="mine", description=None, created_by="analyst1")
     table_registry_repo().register(id="col_table", name="col_table", source_type="collection", bucket=collection)
     admin, root = {"id": "admin1", "email": "admin@test.com"}, {"id": ROOT_ID, "email": ROOT_EMAIL}
-    assert can_access_collection("admin1", collection) and can_access_table(admin, "col_table")
+    assert not can_access_collection("admin1", collection) and not can_access_table(admin, "col_table")
 
     mode()
     assert not can_access_collection("admin1", collection)
@@ -162,6 +162,73 @@ def test_a_content_admin_cannot_rename_or_delete_another_persons_collection(seed
     assert client.delete(f"/api/collections/{shared}", headers=ROOT).status_code == 204
 
 
+def test_an_admin_with_super_admin_mode_off_does_not_read_another_persons_private_collection(seeded_app):
+    from app.api.collections import _accessible_corpus_ids
+    from src.repositories import file_corpora_repo, resource_grants_repo, user_groups_repo
+
+    client = seeded_app["client"]
+    private = file_corpora_repo().create(name="Private", slug="private", description=None, created_by="analyst1")
+    shared = file_corpora_repo().create(name="Shared", slug="shared", description=None, created_by="analyst1")
+    own = file_corpora_repo().create(name="Own", slug="own", description=None, created_by="admin1")
+    group = user_groups_repo().create(name="Readers", description="test", created_by="test")
+    resource_grants_repo().create(
+        group_id=group["id"], resource_type=ResourceType.COLLECTION.value, resource_id=shared, assigned_by="test"
+    )
+
+    assert client.get(f"/api/collections/{private}", headers=ADMIN).status_code in (403, 404)
+    assert client.get(f"/api/collections/{shared}", headers=ADMIN).status_code == 200
+    assert client.get(f"/api/collections/{own}", headers=ADMIN).status_code == 200
+    assert client.patch(f"/api/collections/{private}", headers=ADMIN, json={"name": "Renamed"}).status_code == 200
+    ids = set(_accessible_corpus_ids({"id": "admin1", "email": "admin@test.com", "credential_surface": "all"}))
+    assert shared in ids and own in ids and private not in ids
+    listed = {row["id"] for row in client.get("/api/collections", headers=ADMIN).json()["items"]}
+    assert private in listed
+
+
+def test_the_rule_for_a_private_collection_holds_in_every_shared_decision(seeded_app):
+    from app.auth.access import accessible_collection_ids, can_user_access_collection
+    from src.rbac import _admin_table_ids, hidden_from_admin
+    from src.repositories import (
+        corpus_files_repo,
+        file_corpora_repo,
+        resource_grants_repo,
+        table_registry_repo,
+        user_groups_repo,
+    )
+
+    client = seeded_app["client"]
+    admin = {"id": "admin1", "email": "admin@test.com", "credential_surface": "all"}
+    private = file_corpora_repo().create(name="Upload", slug="upload", description=None, created_by="analyst1")
+    shared = file_corpora_repo().create(name="Team", slug="team", description=None, created_by="analyst1")
+    group = user_groups_repo().create(name="Readers2", description="test", created_by="test")
+    resource_grants_repo().create(
+        group_id=group["id"], resource_type=ResourceType.COLLECTION.value, resource_id=shared, assigned_by="test"
+    )
+    table_registry_repo().register(
+        id="collection_upload_1", name="collection_upload_1", source_type="collection", bucket=private
+    )
+    table_registry_repo().register(
+        id="collection_team_1", name="collection_team_1", source_type="collection", bucket=shared
+    )
+    file_id = corpus_files_repo().add(
+        corpus_id=private, filename="a.csv", sha256="x", file_type="csv", size_bytes=1, storage_path=None
+    )
+
+    reach = accessible_collection_ids(admin)
+    assert private not in reach and shared in reach
+    assert not can_user_access_collection(admin, private) and can_user_access_collection(admin, shared)
+    assert hidden_from_admin("admin1", ["collection_upload_1", "collection_team_1"]) == {"collection_upload_1"}
+    assert "collection_upload_1" not in (_admin_table_ids("admin1") or [])
+    assert client.get(f"/api/knowledge/artifacts/{private}/download", headers=ADMIN).status_code == 403
+    assert client.get(f"/api/collections/{private}/files/{file_id}/preview", headers=ADMIN).status_code in (403, 404)
+
+    admin_group = user_groups_repo().get_by_name("Admin")
+    resource_grants_repo().create(
+        group_id=admin_group["id"], resource_type=ResourceType.CORPUS_FILE.value, resource_id=file_id, assigned_by="t"
+    )
+    assert client.get(f"/api/collections/{private}/files/{file_id}/preview", headers=ADMIN).status_code != 404
+
+
 def test_a_content_admin_cannot_share_or_grant_another_persons_item_to_themselves(seeded_app, mode):
     from src.repositories import file_corpora_repo, user_groups_repo
 
@@ -169,7 +236,7 @@ def test_a_content_admin_cannot_share_or_grant_another_persons_item_to_themselve
     collection = file_corpora_repo().create(name="Notes", slug="notes", description=None, created_by="analyst1")
     group = user_groups_repo().create(name="Mine", description="test", created_by="test")
     body = {"group_id": group["id"], "resource_type": "collection", "resource_id": collection}
-    assert client.get(f"/api/sharing/collection/{collection}", headers=ADMIN).status_code == 200
+    assert client.get(f"/api/sharing/collection/{collection}", headers=ADMIN).status_code == 404
     mode()
 
     assert client.get(f"/api/sharing/collection/{collection}", headers=ADMIN).status_code == 404
@@ -324,3 +391,32 @@ def test_transcript_derived_usage_columns_are_withheld_from_other_peoples_rows()
         "SELECT array_agg(e) FROM usage_events e",
     ):
         assert transcript_column_refusal(sql) is not None, sql
+
+
+def test_an_admin_with_the_mode_off_cannot_grant_or_share_another_persons_private_collection(seeded_app):
+    from src.repositories import corpus_files_repo, file_corpora_repo, user_groups_repo
+
+    client = seeded_app["client"]
+    private = file_corpora_repo().create(name="Upload3", slug="upload3", description="from a file", created_by="analyst1")
+    group = user_groups_repo().get_by_name("Admin")
+    body = {"group_id": group["id"], "resource_type": "collection", "resource_id": private}
+
+    grant = client.post("/api/admin/grants", headers=ADMIN, json=body)
+    assert grant.status_code == 403 and grant.json()["detail"] == "super_admin_required", grant.text
+    share = client.put(f"/api/sharing/collection/{private}", headers=ADMIN, json={"group_ids": [group["id"]]})
+    assert share.status_code == 404, share.text
+    listed = {row["id"]: row for row in client.get("/api/collections", headers=ADMIN).json()["items"]}
+    assert private in listed and listed[private]["description"] is None
+    file_id = corpus_files_repo().add(
+        corpus_id=private, filename="b.csv", sha256="y", file_type="csv", size_bytes=1, storage_path=None
+    )
+    file_grant = client.post(
+        "/api/admin/grants", headers=ADMIN, json={**body, "resource_type": "corpus_file", "resource_id": file_id}
+    )
+    assert file_grant.status_code == 403 and file_grant.json()["detail"] == "super_admin_required", file_grant.text
+    file_share = client.put(f"/api/sharing/corpus_file/{file_id}", headers=ADMIN, json={"group_ids": [group["id"]]})
+    assert file_share.status_code == 404, file_share.text
+    found = client.get("/api/admin/access/resources/collection/search?q=from a file", headers=ADMIN).json()
+    assert private not in {x["resource_id"] for x in found}
+    by_name = client.get("/api/admin/access/resources/collection/search?q=Upload3", headers=ADMIN).json()
+    assert [x.get("description") for x in by_name if x["resource_id"] == private] in ([], [None], [""])

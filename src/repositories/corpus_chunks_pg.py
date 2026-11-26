@@ -20,7 +20,7 @@ from src.db_pg import exceeded_statement_bound
 from src.search.words import words
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 # Column-pruned SELECT list for the retrieval candidate-set fetch (#2151) —
 # mirrors src/repositories/corpus_chunks.py's ``_SELECT_NO_EMBED``. Never
@@ -69,6 +69,7 @@ _FTS_CONFIG = "simple"
 # in ``src.ingest.retrieval``, which imports THIS module, and a hand-copied
 # second list is the kind of duplication that drifts silently.
 _MAX_FTS_TERMS = 8
+_ANY_TERM_POOL = 64
 
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,23 @@ def _without_stop_words(terms: list[str]) -> list[str]:
     return [t for t in terms if t not in _QUERY_STOP_TOKENS]
 
 
-def _fts_terms(query: str) -> list[str]:
+def _any_term_cap() -> int:
+    from app.instance_config import get_value
+
+    try:
+        return max(1, int(get_value("collections", "search_any_term_max_terms", default=_MAX_FTS_TERMS)))
+    except (TypeError, ValueError):
+        return _MAX_FTS_TERMS
+
+
+def _longest_terms(terms: list[str], cap: int) -> list[str]:
+    if len(terms) <= cap:
+        return terms
+    kept = sorted(sorted(range(len(terms)), key=lambda i: -len(terms[i]))[:cap])
+    return [terms[i] for i in kept]
+
+
+def _fts_terms(query: str, limit: int = _MAX_FTS_TERMS) -> list[str]:
     """Distinct word tokens of ``query``, order-preserving, bounded."""
     seen: set[str] = set()
     out: list[str] = []
@@ -92,7 +109,7 @@ def _fts_terms(query: str) -> list[str]:
         if tok not in seen:
             seen.add(tok)
             out.append(tok)
-        if len(out) >= _MAX_FTS_TERMS:
+        if len(out) >= limit:
             break
     return out
 
@@ -293,7 +310,7 @@ class CorpusChunksPgRepository:
 
     def list_for_corpora(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         *,
         query_terms: list[str] | None = None,
         limit: int | None = None,
@@ -336,7 +353,7 @@ class CorpusChunksPgRepository:
             out.append(d)
         return out
 
-    def count_for_corpora(self, scope: ReadScope) -> int:
+    def count_for_corpora(self, scope: RetrievalScope) -> int:
         """Cheap ``COUNT(*)`` over the chunks the scope can read (#2151). On
         the search path this is consulted only when a stopword-only query
         filled the candidate cap (the ``SearchQueryTooBroad`` message carries
@@ -365,7 +382,7 @@ class CorpusChunksPgRepository:
             row = conn.execute(sa.text(query), params).first()
         return int(row[0]) if row else 0
 
-    def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
+    def list_embeddings_for_ids(self, scope: RetrievalScope, ids: list[str]) -> dict[str, list[float]]:
         """``{chunk_id: embedding}`` for the given ids that HAVE a stored
         vector (#2151) — phase 2 of the retrieval layer's two-phase hybrid
         fetch. An id with no stored embedding (or that does not exist) is
@@ -480,7 +497,7 @@ class CorpusChunksPgRepository:
         return updated
 
     def search_candidates(
-        self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
+        self, scope: RetrievalScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded, server-ranked candidate set for retrieval (P0 OOM fix,
         2026-09).
@@ -666,7 +683,8 @@ class CorpusChunksPgRepository:
             if len(out) >= limit:
                 return out
 
-            terms = _fts_terms(query)
+            cap = _any_term_cap()
+            terms = _fts_terms(query, _ANY_TERM_POOL if cap < _MAX_FTS_TERMS else _MAX_FTS_TERMS)
             if len(terms) < 2:
                 # A single-term query's AND pass IS its any-term pass —
                 # re-running it would return the identical rows.
@@ -674,6 +692,7 @@ class CorpusChunksPgRepository:
             terms = _without_stop_words(terms)
             if not terms:
                 return out
+            terms = _longest_terms(terms, cap)
             top_up = self._any_term_candidates_within_budget(
                 conn,
                 scope,
@@ -691,7 +710,7 @@ class CorpusChunksPgRepository:
     def _any_term_candidates_within_budget(
         self,
         conn: Any,
-        scope: ReadScope,
+        scope: RetrievalScope,
         terms: list[str],
         *,
         limit: int,
@@ -725,7 +744,7 @@ class CorpusChunksPgRepository:
 
     @staticmethod
     def _path_prefix_clause(
-        scope: ReadScope, path_prefix: str | None, *, alias: str, column: str | None = None
+        scope: RetrievalScope, path_prefix: str | None, *, alias: str, column: str | None = None
     ) -> tuple[str, dict[str, Any]]:
         """``(extra WHERE fragment, params)`` narrowing a chunk query to files
         under ``path_prefix`` — ``("", {})`` when no prefix is given.
@@ -759,7 +778,7 @@ class CorpusChunksPgRepository:
     def _any_term_candidates(
         self,
         conn: Any,
-        scope: ReadScope,
+        scope: RetrievalScope,
         terms: list[str],
         *,
         limit: int,
@@ -877,7 +896,7 @@ class CorpusChunksPgRepository:
         return [dict(r, embedding=None) for r in rows]
 
     def search_by_filename(
-        self, scope: ReadScope, terms: list[str], *, limit: int, path_prefix: str | None = None
+        self, scope: RetrievalScope, terms: list[str], *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).

@@ -22,6 +22,7 @@ _HREFS = {
     "semantic_reports": "/admin/semantic-layer?tab=feedback",
     "certification_requests": "/metric-catalog/requests",
     "data_requests": "/admin/improvement/data-requests",
+    "orphaned_agents": "/admin/directory?tab=review",
 }
 
 
@@ -1017,3 +1018,34 @@ def test_open_questions_count_every_undecided_or_reopened_question_past_the_list
     ask(next(q.subject for q in decided if q.status != "open"), "t-new")
     assert count_open_questions() == 2
     assert count_open_questions() == len(list_open_questions(include_decided=False, limit=50))
+
+
+def test_an_orphaned_agent_notification_closes_with_a_distinct_reason_for_each_change(env):
+    env.sql(
+        "INSERT INTO users (id, email, deactivated_at) VALUES "
+        "('deleted_owner', 'deleted@test.com', now()), "
+        "('preview_owner', 'preview@test.com', now()), "
+        "('reactivated_owner', 'reactivated@test.com', now())"
+    )
+    env.sql(
+        "INSERT INTO agents (id, owner_user_id, name, slug) VALUES "
+        "('deleted_agent', 'deleted_owner', 'Deleted', 'deleted'), "
+        "('preview_agent', 'preview_owner', 'Preview', 'preview'), "
+        "('reactivated_agent', 'reactivated_owner', 'Reactivated', 'reactivated')"
+    )
+    env.run()
+
+    resolutions = []
+    for update, params, agent_id in (
+        ("UPDATE agents SET deleted_at = now() WHERE id = :id", {"id": "deleted_agent"}, "deleted_agent"),
+        ("UPDATE agents SET status = 'scratch' WHERE id = :id", {"id": "preview_agent"}, "preview_agent"),
+        ("UPDATE users SET deactivated_at = NULL WHERE id = :id", {"id": "reactivated_owner"}, "reactivated_agent"),
+    ):
+        env.sql(update, **params)
+        env.run()
+        rows = [env.item_row(admin, "orphaned_agents", agent_id) for admin in env.admins]
+        assert all(row["resolved_at"] is not None for row in rows)
+        assert len({row["resolution"] for row in rows}) == 1
+        resolutions.append(rows[0]["resolution"])
+
+    assert len(set(resolutions)) == 3

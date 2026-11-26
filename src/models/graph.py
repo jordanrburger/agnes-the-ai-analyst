@@ -144,6 +144,7 @@ class Claim(Base):
         sa.Index("idx_claims_fact_id", "fact_id"),
         sa.Index("idx_claims_edge_id", "edge_id"),
         sa.Index("idx_claims_corpus_file_id", "corpus_file_id"),
+        sa.Index("idx_claims_file_corpus", "corpus_file_id", "corpus_id"),
         sa.Index("idx_claims_corpus_audience", "corpus_id", "audience"),
         # Functional unique index — Postgres cannot express COALESCE in a
         # plain UNIQUE table constraint (spec §3); backs §7.2's union-mode

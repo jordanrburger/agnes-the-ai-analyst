@@ -245,7 +245,95 @@ def _remember_scenario(message: str) -> list[dict] | None:
     return None
 
 
+_CONNECTION_OFFER_TOOL_NAME = "mcp__host__connection_offer"
+
+
+def _connection_card_scenario(message: str) -> list[dict] | None:
+    if "connectcard" not in (message or "").lower():
+        return None
+    card = {
+        "kind": "request_access",
+        "name": _remember_token(message, "name", "CRM"),
+        "source_id": _remember_token(message, "source", "stub-source"),
+        "session_id": _remember_token(message, "session", "stub-session"),
+    }
+    return _assign_part_ids(
+        [
+            _text("I'll check that connection. "),
+            _tool_call("call_offer", _CONNECTION_OFFER_TOOL_NAME, {"source_id": card["source_id"]}),
+            _tool_output("call_offer", _mcp_envelope({"status": "shown", "connection_card": card})),
+            _text("The card below gets you access."),
+            {"type": "finish"},
+        ]
+    )
+
+
+def _restricted_result(table: str, slug: str, value: int, restricted: bool) -> dict:
+    row_scope: dict[str, Any] = {
+        "policied_tables": [table],
+        "note": "rows are filtered by an access policy",
+    }
+    if restricted:
+        row_scope["restricted_tables"] = [
+            {
+                "table": table,
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"}],
+            }
+        ]
+    return {"columns": ["row_count"], "rows": [[value]], "truncated": False, "row_scope": row_scope}
+
+
+def _restricted_query_scenario(message: str) -> list[dict] | None:
+    if "restrictedquery" not in (message or "").lower():
+        return None
+    table = _remember_token(message, "table", "orders")
+    tables = [table] * (2 if "twice=1" in message else 1)
+    if "table2=" in message:
+        tables.append(_remember_token(message, "table2", table))
+    slug = _remember_token(message, "slug", "orders-pkg")
+    value = int(_remember_token(message, "value", "0"))
+    restricted = _remember_token(message, "restricted", "1") == "1"
+    events: list[dict] = [_text("Checking the table. ")]
+    for index, name in enumerate(tables):
+        call_id = f"call_rq{index}"
+        events.append(_tool_call(call_id, "mcp__agnes__query", {"sql": f"SELECT COUNT(*) AS row_count FROM {name}"}))
+        if "refusal=1" in message:
+            events.append(
+                _tool_error(call_id, "The data source refused your own permission. restricted_by=source: " + name)
+            )
+        else:
+            events.append(_tool_output(call_id, _mcp_envelope(_restricted_result(name, slug, value, restricted))))
+    if "offer=1" in message:
+        offered = _remember_token(message, "offertable", table)
+        events += [
+            _tool_call("call_rqo", "mcp__agnes-foundation__package_access_offer", {"package": slug}),
+            _tool_output(
+                "call_rqo", _mcp_envelope({"status": "shown", "package_access_card": _offer_card(offered, slug)})
+            ),
+        ]
+    events += [_text("That table is restricted for you."), {"type": "finish"}]
+    return _assign_part_ids(events)
+
+
+def _offer_card(table: str, slug: str) -> dict:
+    return {
+        "kind": "request_access",
+        "destination": "url",
+        "package": {"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"},
+        "tables": [{"id": table, "name": table, "state": "no_access", "request": None}],
+    }
+
+
 SCENARIOS: dict[str, list[dict]] = {
+    "hiddenstep": [
+        _text("No, I can't reach Slack yet.\n\n"),
+        _tool_call("call_who", "server_info", {}),
+        _tool_output("call_who", _mcp_envelope({"authenticated": True})),
+        _text("I can ask an admin to share it with you."),
+        {"type": "finish"},
+    ],
     "findfiles": [
         _text("I'll look through your documents. "),
         _tool_call(
@@ -261,6 +349,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f1",
                             "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "path": "00_Customers/Private Equity/Acme/Sales/Acme_Technology_Diligence_SOW_v6_signed.docx",
                             "source_url": "https://example.com/files/acme-sow-v6",
                             "text": "The scope covers technology due diligence of the target's IT organization, infrastructure and security posture.",
                             "confidence": "high",
@@ -269,6 +358,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f1",
                             "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "path": "00_Customers/Private Equity/Acme/Sales/Acme_Technology_Diligence_SOW_v6_signed.docx",
                             "source_url": "https://example.com/files/acme-sow-v6",
                             "text": "Fees are fixed for the two-week engagement.",
                             "confidence": "high",
@@ -277,6 +367,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f2",
                             "filename": "Northwind_ITDD_Proposal_v3.docx",
+                            "path": "00_Customers/Northwind/Proposals/Northwind_ITDD_Proposal_v3.docx",
                             "source_url": "https://example.com/files/northwind-itdd-v3",
                             "text": "A two-week IT due diligence with management interviews and a red-flag report.",
                             "confidence": "high",
@@ -285,6 +376,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f3",
                             "filename": "Globex_SOW_Sell-side_Tech_Assessment.pdf",
+                            "path": "00_Customers/Globex/Final/Globex_SOW_Sell-side_Tech_Assessment.pdf",
                             "source_url": "https://example.com/files/globex-sow",
                             "text": "Sell-side technology assessment, 65-slide deliverable in seven sections.",
                             "confidence": "high",
@@ -293,6 +385,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f4",
                             "filename": "Initech_Diligence_Kickoff.pptx",
+                            "path": "00_Customers/Initech/Delivery/Initech_Diligence_Kickoff.pptx",
                             "source_url": "https://example.com/files/initech-kickoff",
                             "text": "Diligence workplan, week 1 interviews, data room requests.",
                             "confidence": "high",
@@ -301,6 +394,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f5",
                             "filename": "Umbrella_ITDD_SOW_v2.docx",
+                            "path": "00_Customers/Umbrella/Sales/Umbrella_ITDD_SOW_v2.docx",
                             "source_url": "https://example.com/files/umbrella-sow-v2",
                             "text": "Fees for the IT due diligence are fixed at the rate card below.",
                             "confidence": "high",
@@ -309,6 +403,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f6",
                             "filename": "Hooli_Tech_DD_SOW.docx",
+                            "path": "00_Customers/Hooli/Sales/Hooli_Tech_DD_SOW.docx",
                             "source_url": "https://example.com/files/hooli-sow",
                             "text": "Technology due diligence for a carve-out.",
                             "confidence": "high",
@@ -317,6 +412,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f7",
                             "filename": "Stark_DD_rates_2025.xlsx",
+                            "path": "03 Sales/Pricing/Stark_DD_rates_2025.xlsx",
                             "source_url": None,
                             "text": "Diligence rate card by role.",
                             "confidence": "low",
@@ -324,6 +420,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         },
                     ],
                     "retrieval": "hybrid",
+                    "searched_in": {"count": 2, "names": ["00_Customers", "03 Sales"], "path_prefix": None},
                 }
             ),
         ),
@@ -331,6 +428,64 @@ SCENARIOS: dict[str, list[dict]] = {
             "\n\nI found **6 statements of work and proposals** for technology due diligence. "
             "The newest signed one is Acme v6."
         ),
+        {"type": "finish"},
+    ],
+    "searchfailed": [
+        _text("I'll check the CRM and your documents. "),
+        _tool_call("call_crm", "mcp__agnes__crm_search_opportunities", {"query": "Mercury"}),
+        _tool_output("call_crm", _mcp_envelope({"items": [], "total": 0})),
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW", "path_prefix": "Deals/"}),
+        _tool_error(
+            "call_docs",
+            "503 Service Unavailable — Search unavailable. (search_unavailable) hint: Search is "
+            "temporarily unavailable — retry shortly, or narrow with collection_id or a more specific query.",
+        ),
+        _text("\n\nDocument search timed out, so I couldn't check the Deals folder."),
+        {"type": "finish"},
+    ],
+    "searchpartial": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "diligence"}),
+        _tool_error(
+            "call_docs",
+            "422 Unprocessable Entity — Search query too broad. (search_query_too_broad) reason: capped_no_match",
+        ),
+        _text("The search hit its limit before it found a match."),
+        {"type": "finish"},
+    ],
+    "searchnomatch": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW"}),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [],
+                    "retrieval": "hybrid",
+                    "searched_collections": 3,
+                    "searched_in": {"count": 3, "names": ["00_Customers", "03 Sales", "Finance"], "path_prefix": None},
+                    "hint": "Searched 3.",
+                }
+            ),
+        ),
+        _text("No document you can open matches **Mercury SOW**. Try other words, like *MHD*."),
+        {"type": "finish"},
+    ],
+    "searchsyncing": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW"}),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [],
+                    "retrieval": "hybrid",
+                    "searched_collections": 2,
+                    "still_indexing": 1,
+                    "still_indexing_names": ["Deals 2026"],
+                    "searched_in": {"count": 2, "names": ["00_Customers", "Deals 2026"], "path_prefix": None},
+                    "hint": "1 of the searched collection(s) is still on its first sync.",
+                }
+            ),
+        ),
+        _text("Nothing matched yet. One collection is still being indexed for the first time."),
         {"type": "finish"},
     ],
     # The turn shape from #1504: text, a tool, more text, another tool, a
@@ -1010,6 +1165,56 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nThanks, calculating now."),
         {"type": "finish"},
     ],
+    "fouroptions": [
+        _text("Before I write any SQL, I need your decisions on the points below.\n\n"),
+        _tool_call(
+            "call_q4",
+            "AskUserQuestion",
+            {
+                "questions": [
+                    {
+                        "question": "What counts as a small or unknown group in the 'Other' bucket of section 1?",
+                        "header": "Other bucket",
+                        "options": [
+                            {
+                                "label": "Under 10 people/week (Recommended)",
+                                "description": "Instances with fewer than 10 active people in the week fall into 'Other'.",
+                            },
+                            {
+                                "label": "Under 5 people/week",
+                                "description": "A lower threshold keeps more instances named.",
+                            },
+                            {
+                                "label": "Top 8 named, rest Other",
+                                "description": "Rank-based cut: the eight largest instances stay named, the rest go into 'Other'.",
+                            },
+                            {"label": "No Other bucket", "description": "Name every instance, however small."},
+                        ],
+                        "multiSelect": False,
+                    },
+                    {
+                        "question": "How should internal people be identified for the with/without split?",
+                        "header": "Internal split",
+                        "options": [
+                            {
+                                "label": "By email domain (Recommended)",
+                                "description": "Users whose email domain is the company's own are internal; the rest are external.",
+                            },
+                            {
+                                "label": "By instance name",
+                                "description": "Treat specific instances as internal, which needs a list from you.",
+                            },
+                        ],
+                        "multiSelect": False,
+                    },
+                ]
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_q4"},
+        _tool_output("call_q4", {"answers": {}}),
+        _text("\n\nThanks, building the sections now."),
+        {"type": "finish"},
+    ],
     "planexit": [
         _text("Here is my plan.\n\n"),
         _tool_call(
@@ -1210,6 +1415,9 @@ SCENARIOS: dict[str, list[dict]] = {
             "- notconnected: what are my open Linear issues?\n"
             "- askuser: build me a churn report\n"
             "- viewkpi: how did revenue do this month?\n"
+            "- viewcard: the same view with an answer card\n"
+            "- cardonly: an answer card with no view\n"
+            "- vxsources, vxnosources, vxinvalid, vxpartial, vxempty, vxlarge, vxtwoviews, vxslow, vxcutoff, vxsteps: view states\n"
             "```\n"
         ),
         {"type": "finish"},
@@ -1392,17 +1600,6 @@ _VIEW_KPI = {
                         }
                     ],
                 },
-            ],
-        },
-        {
-            "type": "section",
-            "title": "How these were calculated",
-            "summary": "orders table, paid orders only",
-            "blocks": [
-                {
-                    "type": "text",
-                    "text": "Revenue is the sum of `amount_czk` for paid orders in `orders`, grouped by the month of `paid_at`. Average order is revenue divided by orders. The November forecast is a straight line through the last four months, not a model.",
-                }
             ],
         },
     ],
@@ -1684,6 +1881,70 @@ _VIEW_LAUNCH = {
 }
 
 
+_VX_RENEWALS = [
+    {
+        "account": f"{name} {suffix}",
+        "owner": ["Jana", "Tomas", "Petra", "Ondrej"][i % 4],
+        "region": ["CZ", "DE", "US", "PL", "AT"][i % 5],
+        "renews": f"2027-{(i % 6) + 1:02d}-{(i % 27) + 1:02d}",
+        "arr": 12000 + (i * 7919) % 140000,
+        "health": "At risk" if i % 4 == 1 and i < 56 else ("Watch" if i % 7 == 3 else "Healthy"),
+    }
+    for i, (name, suffix) in enumerate(
+        (n, sfx)
+        for sfx in ("Group", "Labs", "Retail", "Logistics")
+        for n in (
+            "Northwind",
+            "Bluebird",
+            "Cedar",
+            "Harbor",
+            "Juniper",
+            "Maple",
+            "Orbit",
+            "Pioneer",
+            "Quartz",
+            "Summit",
+            "Tidal",
+            "Vertex",
+            "Willow",
+            "Zenith",
+            "Alder",
+        )
+    )
+]
+
+_VX_ARR = sum(int(row["arr"]) for row in _VX_RENEWALS)
+_VX_HEALTH = {
+    label: sum(1 for row in _VX_RENEWALS if row["health"] == label) for label in ("At risk", "Watch", "Healthy")
+}
+_VX_RENEWAL_METRICS = [
+    {"label": "Accounts", "value": len(_VX_RENEWALS)},
+    {"label": "ARR", "value": _VX_ARR, "unit": "EUR"},
+    {"label": "At risk", "value": _VX_HEALTH["At risk"], "change": "+3 vs last quarter"},
+    {"label": "Healthy", "value": _VX_HEALTH["Healthy"]},
+    {"label": "Watch", "value": _VX_HEALTH["Watch"]},
+    {"label": "Avg ARR", "value": round(_VX_ARR / len(_VX_RENEWALS)), "unit": "EUR", "basis": "calculated"},
+    {
+        "label": "Churn risk",
+        "value": sum(int(row["arr"]) for row in _VX_RENEWALS if row["health"] == "At risk"),
+        "unit": "EUR",
+        "basis": "estimate",
+    },
+]
+
+_VX_REGION_CONSOLE = "\n".join(
+    [
+        "┏━━━━━━━━┳━━━━━━━━━┓",
+        "┃ region ┃ revenue ┃",
+        "┡━━━━━━━━╇━━━━━━━━━┩",
+        *(
+            f"│ {region:<6} │ {revenue:<7} │"
+            for region, revenue in (("CZ", 471000), ("DE", 318000), ("PL", 90000), ("US", 248000))
+        ),
+        "└────────┴─────────┘",
+    ]
+)
+
 _VIEW_SCENARIOS: dict[str, list[dict]] = {
     "viewweek": [
         _text(
@@ -1700,7 +1961,326 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
             "October was the best month since July. CZ still brings in almost half, and the US is growing fastest.\n\n"
         ),
         *_view_fence(_VIEW_KPI),
-        _text("```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n"),
+        _text(
+            "```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n\n"
+            "```sources\n"
+            "table: orders\n"
+            "assumption: revenue = sum of amount_czk for paid orders, by month paid | origin: definition\n"
+            "assumption: November forecast is a straight line through the last four months | origin: judgment\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "viewcard": [
+        _text("October revenue was 1.42M EUR, up 9% on September. CZ still brings in almost half.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text(
+            "```sources\n"
+            "headline: October revenue was 1.42M EUR, up 9% on September.\n"
+            "kpi: Revenue | 1.42M EUR | ↑ 9% vs September\n"
+            "period: October 2026\n"
+            "compare: September 2026\n"
+            "filter: paid orders only | origin: judgment\n"
+            "table: orders\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "cardonly": [
+        _text("October revenue was 1.42M EUR, up 9% on September. CZ still brings in almost half.\n\n"),
+        _text(
+            "```sources\n"
+            "headline: October revenue was 1.42M EUR, up 9% on September.\n"
+            "kpi: Revenue | 1.42M EUR | ↑ 9% vs September\n"
+            "period: October 2026\n"
+            "compare: September 2026\n"
+            "filter: paid orders only | origin: judgment\n"
+            "table: orders\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "vxsources": [
+        _tool_call(
+            "call_vs1",
+            "Bash",
+            {
+                "command": 'agnes query "SELECT month, SUM(amount_czk) FROM orders JOIN customers USING (customer_id) GROUP BY 1"'
+            },
+        ),
+        _tool_output("call_vs1", {"columns": ["month", "revenue"], "rows": [["2026-10", 1037000]]}),
+        _tool_call("call_vs2", "mcp__agnes__metric_get", {"slug": "revenue/net"}),
+        _tool_output("call_vs2", _mcp_envelope({"slug": "revenue/net", "sql": "SUM(amount_czk)"})),
+        _tool_call("call_vs3", "mcp__agnes__glossary_get", {"term": "active customer"}),
+        _tool_output(
+            "call_vs3", _mcp_envelope({"term": "active customer", "definition": "Ordered in the last 90 days"})
+        ),
+        _tool_call("call_vs4", "mcp__agnes__collections_search", {"query": "pricing policy"}),
+        _tool_output("call_vs4", _mcp_envelope({"hits": [{"name": "Pricing policy 2026.pdf"}]})),
+        _text(
+            "October was the best month since July. Active customers grew faster than revenue, so the average order shrank a little.\n\n"
+            "- The price change in September is in the pricing policy [source: Pricing policy 2026.pdf]\n"
+            "- Refunds are not netted out yet [source: refunds]\n\n"
+        ),
+        *_view_fence(_VIEW_KPI),
+        _text(
+            "```sources\n"
+            "table: orders\n"
+            "table: customers\n"
+            "table: refunds\n"
+            "metric: revenue/net\n"
+            "glossary: active customer\n"
+            "document: Pricing policy 2026.pdf\n"
+            "assumption: paid orders only | origin: user | why: you asked about revenue\n"
+            "assumption: CZ market = shipping country | origin: judgment | why: orders carry no market column\n"
+            "assumption: net revenue excludes VAT | origin: definition\n"
+            "assumption: October data complete as of the 1st | origin: data\n"
+            "assumption: forecast is a straight line\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "vxnosources": [
+        _text("October was the best month since July.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        {"type": "finish"},
+    ],
+    "vxinvalid": [
+        _text("October revenue was 1.42M EUR, up 9% on September.\n\n"),
+        _text('```agnes-view\n{"title": "Revenue", "blocks": [{"type": "metrics", "items": "not a list"}\n```\n\n'),
+        _text(
+            "```sources\n"
+            "headline: October revenue was 1.42M EUR, up 9% on September.\n"
+            "kpi: Revenue | 1.42M EUR | ↑ 9% vs September\n"
+            "period: October 2026\n"
+            "table: orders\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "vxpartial": [
+        _text("Here are the October figures. Two parts of the view were not valid and are left out.\n\n"),
+        *_view_fence(
+            {
+                "title": "October, partly valid",
+                "blocks": [
+                    {
+                        "type": "metrics",
+                        "items": [
+                            {"label": "Revenue", "value": 1037000, "unit": "CZK"},
+                            {"label": "Orders", "value": 4016},
+                        ],
+                    },
+                    {"type": "sparkline", "values": [1, 2, 3]},
+                    {"type": "table", "columns": "wrong", "rows": []},
+                    {"type": "note", "tone": "info", "text": "The rest of the view still works."},
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxempty": [
+        _text("Nothing matched last week: no orders from DE, and the forecast isn't available yet.\n\n"),
+        *_view_fence(
+            {
+                "title": "DE orders, last week",
+                "blocks": [
+                    {
+                        "type": "metrics",
+                        "items": [
+                            {"label": "Orders", "value": 0},
+                            {"label": "Revenue", "value": 0, "unit": "EUR"},
+                            {"label": "Forecast", "value": "—", "basis": "unavailable"},
+                        ],
+                    },
+                    {
+                        "type": "chart",
+                        "kind": "bar",
+                        "title": "Orders by day",
+                        "x": "day",
+                        "series": ["orders"],
+                        "data": [],
+                    },
+                    {
+                        "type": "table",
+                        "title": "Orders",
+                        "search": True,
+                        "columns": [
+                            {"key": "id", "label": "Order"},
+                            {"key": "amount", "label": "Amount", "kind": "number"},
+                        ],
+                        "rows": [],
+                    },
+                    {"type": "checklist", "items": []},
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\nassumption: last week = Mon 16 to Sun 22 Nov | origin: judgment\n```"),
+        {"type": "finish"},
+    ],
+    "vxlarge": [
+        _text("60 accounts renew in the next two quarters, worth 4.66M EUR. 14 are at risk.\n\n"),
+        *_view_fence(
+            {
+                "title": "Renewals, next two quarters",
+                "summary": "60 accounts, 14 at risk",
+                "blocks": [
+                    {
+                        "type": "metrics",
+                        "items": _VX_RENEWAL_METRICS,
+                    },
+                    {
+                        "type": "control",
+                        "id": "health",
+                        "label": "Health",
+                        "kind": "segmented",
+                        "field": "health",
+                        "options": [
+                            {"label": "All", "value": None},
+                            {"label": "At risk", "value": "At risk"},
+                            {"label": "Watch", "value": "Watch"},
+                            {"label": "Healthy", "value": "Healthy"},
+                        ],
+                    },
+                    {
+                        "type": "table",
+                        "search": True,
+                        "sort": {"key": "arr", "dir": "desc"},
+                        "columns": [
+                            {"key": "account", "label": "Account"},
+                            {"key": "owner", "label": "Owner"},
+                            {"key": "region", "label": "Region"},
+                            {"key": "renews", "label": "Renews", "kind": "date"},
+                            {"key": "arr", "label": "ARR (EUR)", "kind": "number"},
+                            {"key": "health", "label": "Health", "kind": "status"},
+                        ],
+                        "rows": _VX_RENEWALS,
+                    },
+                ],
+            }
+        ),
+        _text("```sources\ntable: crm_accounts\ntable: crm_renewals\n```"),
+        {"type": "finish"},
+    ],
+    "vxtwoviews": [
+        _text("Revenue first, then the renewals that matter for it.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text("And the renewals:\n\n"),
+        *_view_fence(_VIEW_RECORDS),
+        _text("```sources\ntable: orders\ntable: crm_renewals\n```"),
+        {"type": "finish"},
+    ],
+    "vxslow": [
+        _text("Pulling October together.\n\n"),
+        _pause(6),
+        _text("```agnes-view\n"),
+        _pause(8),
+        *[
+            _text(part)
+            for part in (
+                json.dumps(_VIEW_KPI, ensure_ascii=False)[i : i + 400]
+                for i in range(0, len(json.dumps(_VIEW_KPI, ensure_ascii=False)), 400)
+            )
+        ],
+        _pause(8),
+        _text("\n```\n\nThat's the month.\n\n"),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxcutoff": [
+        _text("October was the best month since July.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text("Now the breakdown by product line"),
+        {"type": "error", "errorText": "upstream model overloaded"},
+    ],
+    "vxgrouped": [
+        _tool_call(
+            "call_vg1",
+            "Bash",
+            {"command": 'agnes query "SELECT region, SUM(amount_czk) AS revenue FROM orders GROUP BY 1"'},
+        ),
+        _tool_output(
+            "call_vg1",
+            _VX_REGION_CONSOLE,
+        ),
+        _text("Europe brings in most of October's revenue.\n\n"),
+        *_view_fence(
+            {
+                "title": "October revenue by region",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "title": "Europe",
+                        "columns": [
+                            {"key": "region", "label": "Region"},
+                            {"key": "revenue", "label": "Revenue", "kind": "number"},
+                        ],
+                        "rows": [
+                            {"region": "CZ", "revenue": 471000},
+                            {"region": "DE", "revenue": 318000},
+                            {"region": "PL", "revenue": 90000},
+                        ],
+                    },
+                    {
+                        "type": "table",
+                        "title": "Rest of world",
+                        "columns": [
+                            {"key": "region", "label": "Region"},
+                            {"key": "revenue", "label": "Revenue", "kind": "number"},
+                        ],
+                        "rows": [{"region": "US", "revenue": 248000}],
+                    },
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxtopregions": [
+        _tool_call(
+            "call_vp1",
+            "Bash",
+            {"command": 'agnes query "SELECT region, SUM(amount_czk) AS revenue FROM orders GROUP BY 1"'},
+        ),
+        _tool_output(
+            "call_vp1",
+            _VX_REGION_CONSOLE,
+        ),
+        _text("CZ and DE lead October.\n\n"),
+        *_view_fence(
+            {
+                "title": "Top two regions",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "columns": [
+                            {"key": "region", "label": "Region"},
+                            {"key": "revenue", "label": "Revenue", "kind": "number"},
+                        ],
+                        "rows": [{"region": "CZ", "revenue": 471000}, {"region": "DE", "revenue": 318000}],
+                    }
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxsteps": [
+        _tool_call("call_vt1", "Bash", {"command": "agnes catalog --json"}),
+        _tool_output("call_vt1", {"columns": ["id", "rows"], "rows": [["orders", 48211]]}),
+        _tool_call(
+            "call_vt2", "Bash", {"command": 'agnes query "SELECT region, SUM(amount_czk) FROM orders GROUP BY 1"'}
+        ),
+        _tool_output(
+            "call_vt2", {"columns": ["region", "revenue"], "rows": [["CZ", 471000], ["DE", 318000], ["US", 248000]]}
+        ),
+        _text("I checked the catalog and ran the numbers.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text(
+            "```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n\n"
+            "```sources\ntable: orders\nassumption: paid orders only | origin: user\n```"
+        ),
         {"type": "finish"},
     ],
     "viewcompare": [
@@ -1951,6 +2531,12 @@ def _pick_scenario(message: str) -> list[dict]:
     remember_turn = _remember_scenario(message)
     if remember_turn is not None:
         return remember_turn
+    connection_turn = _connection_card_scenario(message)
+    if connection_turn is not None:
+        return connection_turn
+    restricted_turn = _restricted_query_scenario(message)
+    if restricted_turn is not None:
+        return restricted_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:

@@ -38,7 +38,9 @@ no group is invisible to analysts.
 
 Open [Data sources](/admin/data-sources) and choose **+ Add source**. A
 guided flow walks you through four steps: connect, choose tables, bundle
-and share. You can stop after any step and come back later.
+and share. You can stop after any step and come back later. A connection's
+name is plain text of at most 200 characters: line breaks, tabs and
+invisible formatting characters are refused.
 
 If the button is disabled, the page shows a **Vault key not configured**
 notice. Source credentials are stored encrypted, so whoever runs the server
@@ -53,7 +55,7 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
-| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Only offered once **Claude Enterprise usage sync** is switched on in [Instance settings](/admin/server-config). Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -679,6 +681,10 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+The settings history lists changes that were saved. A request that was refused,
+for example one from a signed-in person who is not an admin, changed nothing and is not
+listed there; it stays in the [Audit log](/admin/activity) with its status.
+
 Use **Search settings** on the overview or inside an area to find settings by
 label, key prefix or related words. Search keeps letters and numbers from any
 script; a query with no matching setting shows **Nothing found**. Clear the
@@ -698,6 +704,8 @@ or script value, need an explicit danger confirmation. API clients must send
 the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
+
+**Collections search word limit.** *Words of the any-word Collections pass* sets how many words of a long question the second, any-word pass of a Collections search uses when the all-words pass finds too little. It is 8 by default, which uses the first eight different words of the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest of the first 64 different words instead, which makes a long question cheaper to run on a very large corpus but ignores its shorter words in that pass. Common filler words are left out in both cases. It applies to every search that uses the Collections index, including the documents gathered for monitored indicators, takes effect on the next search and works on Postgres only.
 
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
@@ -1246,8 +1254,8 @@ allow.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
-creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
-or use a full-surface personal access token.
+creates isn't one, so these commands answer `403` with it. Run `agnes auth elevate`
+first, or use a full-surface personal access token.
 
 1. Build a list to review on the server (technical):
    `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
@@ -1601,7 +1609,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   changes a user's setup. It is also where to look for what failed today.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
-  access](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)).
+  access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
   Queries on internal tables record the session and agent identifiers, the
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still
@@ -1733,7 +1741,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   every open gap can be dismissed, given a domain (**Set domain…**, or
   **Confirm suggested domains** for the selected gaps) or merged
   with the look-alike gaps it is marked **similar** to; a merge keeps one gap
-  with the people and conversations of all of them. The **Answers** column
+  with the people and conversations of all of them. With **Merge only source
+  gaps that are all alike** on, a group of similar gaps holds only gaps that
+  are each worded like every other one in it, so two unrelated gaps are never
+  marked similar because each looks like a third. The **Answers** column
   names the open questions the gap would answer. From the CLI: `agnes admin
   memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
   `confirm-domains <id>…` (also under `questions`),

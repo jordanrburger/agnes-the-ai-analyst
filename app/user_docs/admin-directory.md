@@ -253,7 +253,8 @@ agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
 Three **notices** never block: `agent_owner_removed` (a removed person owns
-agents; see Agents without an active owner), `manager_unknown` (a manager
+agents someone built; the default agent, personal agents and builder previews
+do not count, the same as in Agents without an active owner), `manager_unknown` (a manager
 named in the file is neither in the directory nor an account) and, with unit
 groups on, `unit_group_access` (how many people join and leave each unit group
 because of this import).
@@ -595,7 +596,7 @@ carries in the import. Then grant the group access like any other group.
   so you can see who is missing.
 - A service account is never a member, even when it is paired with a person.
 - A unit group can't hold a right only a super admin grants: transcript
-  access, audit log access or memory domain curation. Who is in it is decided
+  access, audit log access, full data access or memory domain curation. Who is in it is decided
   by whoever edits the directory, so such a right would reach people no super
   admin chose. {{ brand }} refuses the grant with `unit_group_protected_right`,
   for super admins too; grant it to a group whose members you choose.

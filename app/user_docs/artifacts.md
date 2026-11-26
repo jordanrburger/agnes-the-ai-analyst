@@ -750,7 +750,7 @@ and the inline **Sharing** section also say who will get the numbers:
   changes nobody sees the data, also the people you add now. Where your admin
   has turned on **Live data decided per person**, a person is not in this list:
   only that person does not see the data, and everyone else keeps it.
-- In **Share** on the open artifact, an admin can then choose **Allow data…** for the people who need data approval,
+- In **Share**, an admin can then choose **Allow data…** for the people who need data approval,
   and who of them when there are several. The dialog lists every table and view the service account reads for this
   artifact; they see everything it reads from them, also when a view behind the
   same name changes later. **Share and allow data** saves it, with an end date if
@@ -763,9 +763,8 @@ and the inline **Sharing** section also say who will get the numbers:
   an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: an admin
-  allows them the data in **Share** on the open artifact, where **Live data
-  decided per person** is on, or
-  adds them to a group the account may serve. A group or Everyone the account may
+  allows them the data in **Share**, where **Live data decided per person** is
+  on, or adds them to a group the account may serve. A group or Everyone the account may
   not serve is still refused, and then nothing is saved. When nothing could be
   saved, **Save** is disabled and says why. If the check fails, choose **Try
   again** or save: saving checks it too.
@@ -885,6 +884,11 @@ know, `https://<reader address>/p/<share id>`, keeps working.
   in a moment".
 - Add `?lang=en` (any language code) to the readable link or the reader link to
   open a document written in two languages in that language.
+- A reader link ends in a letter or a digit, never in `_` or `-`, because chat
+  apps and editors often leave a trailing `_` or `-` out of a link they make
+  clickable. Older links can still end in one: if a pasted
+  link says it opens nothing for you, or the app says you can't open the
+  artifact, compare its end with the original.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
@@ -1745,6 +1749,10 @@ reads inputs from MCP tools works in a report that uses each reader's own
 access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
 who is not signed in to the source sees a link to connect instead of numbers.
 Such a query cannot be used with shared data.
+When a column the query reads is missing in every row the source returned to a
+reader, that reader still sees the number, but it is *Not verified* and the
+report names the column, for example `sales.amount`. Another reader with a full
+answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
@@ -1909,7 +1917,8 @@ with me**, **Recent** and **All on instance**. A link that names a view, such as
 browser only.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
-to a full-surface personal token. A chat agent, an MCP connector and the token
+to a full-surface personal token, such as the one-hour one `agnes auth elevate`
+adds. A chat agent, an MCP connector and the token
 `agnes auth login` stores see artifacts as any other person would, so someone
 else's private artifact is not found there and **All on instance** is refused. A
 chat cannot be opened about an artifact that is not shared with you, even from
@@ -2114,6 +2123,8 @@ channel that has one, enter the header again or remove it. After a URL change,
 **Send test** checks the new receiver. On the command line:
 `agnes artifact channel update NAME --url URL`.
 
+When a watch hands a change to your agent, the run works from titles and text other people wrote. It can read with your access and tell you about the change, but it cannot use your approvals in advance, change settings, write memory, use web access or tools of outside servers, or hand work to another agent.
+
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
@@ -2124,6 +2135,9 @@ own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
+While the artifact's owner is deactivated its webhooks send no notices; they send
+again once the account is active or the artifact has a new owner. **Send test**
+still sends.
 
 To reuse a channel you already set up on your watches page, your agent or a URL,
 select **Use a saved watch channel** in the same section instead of pasting the URL
@@ -2286,7 +2300,10 @@ artifact's own bar above it. In a space, **Open map** under **Contents** shows t
 the space over the page; click a document on it to open it.
 Drag the edge of **Contents** or of
 the side panel to make it wider or narrower (or focus the edge and use the arrow
-keys); the width is remembered, and a double click puts it back. While {{ brand }}
+keys); the width is remembered, and a double click puts it back. The document
+always keeps at least 360 pixels, so with the side panel open on a smaller
+screen **Contents** stops widening sooner; close the side panel or narrow it to
+make room. While {{ brand }}
 is restarting, the open document stays as it is, with anything you typed into it;
 a note says {{ brand }} is restarting or cannot be reached and goes away when it is back.
 

@@ -44,7 +44,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
@@ -81,7 +80,6 @@ from app.api.artifacts_models import (
     ArtifactReviewResponse,
     ArtifactReviewTrashRequest,
     ArtifactReviewTrashResponse,
-    ArtifactReadAloudPlan,
     ArtifactSummarySuggestion,
     ArtifactTagsResponse,
     ArtifactTagsUpdateResponse,
@@ -621,7 +619,7 @@ def _list_filters(
         if pub_access.admin_level_narrowed(user):
             raise HTTPException(
                 status_code=403,
-                detail={"error": "admin_required", "message": pub_access.NARROWED_ADMIN_MESSAGE},
+                detail={"error": "admin_required", "message": pub_access.narrowed_admin_message(user)},
             )
         raise HTTPException(
             status_code=403,
@@ -2163,148 +2161,6 @@ def export_markdown(
     response = PlainTextResponse(body, media_type=content_type)
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
     response.headers["x-artifact-markdown-source"] = kind
-    return response
-
-
-def _read_aloud_version(pub: dict, level: Any, version: int | None, svc: Any) -> int:
-    from src.artifacts.code_review import as_seen_at
-    from src.artifacts.errors import NotFound
-
-    seen = as_seen_at(pub, level)
-    held = seen.get("head_version") != pub.get("head_version")
-    if version is None:
-        version = seen.get("head_version")
-    if version is None or (held and version > int(seen["head_version"])):
-        raise _translate(NotFound("no such version"))
-    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
-        raise _translate(NotFound(f"no such version: v{version}"))
-    return int(version)
-
-
-def _read_aloud_on() -> None:
-    from app.switches import switch_value
-    from src.artifacts.read_aloud_engine import available
-
-    if not switch_value("artifact_read_aloud"):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "artifact_read_aloud_disabled", "message": "Reading artifacts aloud is turned off."},
-        )
-    if not available():
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "read_aloud_engine_missing", "message": "This instance has no voice engine installed."},
-        )
-
-
-def _read_aloud_voice(pub_id: str, number: int, lang: str | None, voice_id: str | None) -> Any:
-    from src.artifacts import read_aloud
-
-    chosen = read_aloud.voice(voice_id) if voice_id else None
-    if chosen is not None and (lang is None or chosen.language == lang):
-        return chosen
-    if lang:
-        return read_aloud.default_voice(lang)
-    pointer = read_aloud.read_default(pub_id, number) or {}
-    return read_aloud.voice(pointer.get("voice"))
-
-
-@router.get("/{artifact_id}/read-aloud", response_model=ArtifactReadAloudPlan)
-def read_aloud_plan(
-    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
-    lang: str | None = Query(default=None, pattern=r"^[a-z]{2,3}$"),
-    voice: str | None = Query(default=None, pattern=r"^[a-z]{2}-[a-z0-9-]{1,40}$"),
-    ctx: Any = Depends(_require_read),
-    svc: Any = Depends(_service),
-) -> dict:
-    """How a version is read aloud: its language, voice and which audio parts are ready.
-
-    Audio is made ahead of time by a background job when a version is
-    published, and on first request otherwise; while it is being made the
-    status is ``preparing`` and ``ready`` lists the parts already playable.
-    ``lang`` or ``voice`` pick another reading; the head version when
-    ``version`` is omitted. ``404 artifact_read_aloud_disabled`` when the
-    switch is off, ``409 read_aloud_engine_missing`` without a voice engine.
-    """
-    from src.artifacts import read_aloud
-    from src.artifacts.read_aloud_render import enqueue_render
-
-    _read_aloud_on()
-    _user, pub, level = ctx
-    number = _read_aloud_version(pub, level, version, svc)
-    chosen = _read_aloud_voice(pub["id"], number, lang, voice)
-    pointer = read_aloud.read_default(pub["id"], number) or {}
-    manifest = read_aloud.read_manifest(pub["id"], number, chosen.id) if chosen else None
-    stalled = (
-        chosen is not None
-        and manifest is not None
-        and manifest.get("status") == "preparing"
-        and time.time() - read_aloud.last_progress(pub["id"], number, chosen.id, manifest) > read_aloud.STALLED_AFTER_S
-    )
-    current = read_aloud.text_current(manifest)
-    if manifest is None or manifest.get("status") == "failed" or stalled or "marks" not in manifest or not current:
-        enqueue_render(pub["id"], number, chosen.id if chosen and (lang or voice) else None)
-    view = read_aloud.manifest_view(manifest if current else None)
-    read_aloud.touch(pub["id"], number)
-    language = chosen.language if chosen else pointer.get("language")
-    return {
-        "version": number,
-        "language": language or "",
-        "detected_language": pointer.get("language") or language or "",
-        "voice": chosen.id if chosen else None,
-        "languages": read_aloud.languages(),
-        "status": view["status"],
-        "chunks": len(view["texts"]),
-        "texts": view["texts"],
-        "ready": view["ready"],
-        "truncated": view["truncated"],
-        "marks": view["marks"],
-    }
-
-
-@router.get(
-    "/{artifact_id}/read-aloud/{index}",
-    response_class=Response,
-    responses={200: {"content": {"audio/mpeg": {}}}},
-)
-def read_aloud_audio(
-    index: int = PathParam(ge=0, le=10_000),
-    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
-    voice: str = Query(pattern=r"^[a-z]{2}-[a-z0-9-]{1,40}$"),
-    ctx: Any = Depends(_require_read),
-    svc: Any = Depends(_service),
-) -> Response:
-    """One part of a version read aloud, as MP3, once the background job has made it.
-
-    ``404 part_not_ready`` while the part is still being made (the plan says
-    which are ready), ``404 no_such_part`` past the last part. The response is
-    never cached by the browser, so a reader who loses access cannot replay it.
-    """
-    from app.file_response import DisconnectAwareFileResponse
-    from src.artifacts import read_aloud
-
-    _read_aloud_on()
-    _user, pub, level = ctx
-    number = _read_aloud_version(pub, level, version, svc)
-    chosen = read_aloud.voice(voice)
-    manifest = read_aloud.read_manifest(pub["id"], number, chosen.id) if chosen else None
-    texts = (manifest or {}).get("texts") or []
-    if manifest is not None and index >= len(texts):
-        raise HTTPException(status_code=404, detail={"error": "no_such_part", "message": "No such part."})
-    ready = (manifest or {}).get("ready") or []
-    path = read_aloud.part_path(pub["id"], number, chosen.id, index) if chosen else None
-    if (
-        path is None
-        or not read_aloud.text_current(manifest)
-        or index >= len(ready)
-        or not ready[index]
-        or not path.is_file()
-    ):
-        raise HTTPException(
-            status_code=404, detail={"error": "part_not_ready", "message": "This part is still being prepared."}
-        )
-    response = DisconnectAwareFileResponse(path, media_type="audio/mpeg")
-    response.headers["cache-control"] = "private, no-store"
     return response
 
 

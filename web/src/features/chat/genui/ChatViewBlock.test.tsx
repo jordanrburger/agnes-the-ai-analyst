@@ -72,6 +72,74 @@ describe('ChatViewBlock', () => {
     expect(screen.getAllByRole('button', { name: 'Chosen Data app' }).length).toBeGreaterThan(0)
   })
 
+  it('shows the choice already sent in the conversation on any device', () => {
+    show(
+      source([
+        {
+          type: 'compare',
+          id: 'host',
+          options: [
+            { id: 'a', name: 'Artifact' },
+            { id: 'b', name: 'Data app' },
+          ],
+          choose: { label: 'Go with {choice}', prompt: 'Use {choice} for the dashboard.' },
+        },
+        {
+          type: 'actions',
+          items: [{ kind: 'ask', label: 'Plan it', prompt: 'Plan the rollout.' }],
+        },
+      ]),
+      { replied: 'Use Data app for the dashboard.\u0000Use Artifact for the dashboard.' },
+    )
+    expect(screen.getAllByRole('button', { name: 'Chosen Artifact' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Choose Data app' }).length).toBeGreaterThan(0)
+  })
+
+  it('fills a follow-up with the choice made in the conversation', async () => {
+    const onAsk = show(
+      source([
+        {
+          type: 'compare',
+          id: 'host',
+          options: [
+            { id: 'a', name: 'Artifact' },
+            { id: 'b', name: 'Data app' },
+          ],
+          choose: { label: 'Go with {choice}', prompt: 'Use {choice} for the dashboard.' },
+        },
+        {
+          type: 'actions',
+          items: [{ kind: 'ask', label: 'Plan it', prompt: 'Plan the {host} rollout.' }],
+        },
+      ]),
+      { replied: 'Use Data app for the dashboard.' },
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Plan it' }))
+    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('Plan the Data app rollout.'))
+  })
+
+  it('sends each choice without repeating the pick as context', async () => {
+    const onAsk = show(
+      source([
+        {
+          type: 'compare',
+          id: 'host',
+          options: [
+            { id: 'a', name: 'Artifact' },
+            { id: 'b', name: 'Data app' },
+          ],
+          choose: { label: 'Go with {choice}', prompt: 'Use {choice} for the dashboard.' },
+        },
+      ]),
+    )
+    await userEvent.click(screen.getAllByRole('button', { name: 'Choose Data app' })[0]!)
+    await userEvent.click(screen.getAllByRole('button', { name: 'Choose Artifact' })[0]!)
+    expect(onAsk.mock.calls.map((call) => call[0])).toEqual([
+      'Use Data app for the dashboard.',
+      'Use Artifact for the dashboard.',
+    ])
+  })
+
   it('narrows a table with a control and says how many rows match', async () => {
     show(
       source([
@@ -120,11 +188,30 @@ describe('ChatViewBlock', () => {
     expect(screen.getByText("This part of the answer couldn't be drawn.")).toBeInTheDocument()
   })
 
+  it('shows an empty table without search or export', () => {
+    show(
+      source([
+        {
+          type: 'table',
+          title: 'Orders',
+          search: true,
+          columns: [{ key: 'id', label: 'Order' }],
+          rows: [],
+        },
+      ]),
+    )
+    expect(screen.getByRole('region', { name: 'Orders' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /expand/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy rows' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download CSV' })).not.toBeInTheDocument()
+  })
+
   it('tells the reader when part of a view was left out', () => {
     show(
       source([
         { type: 'note', text: 'Kept' },
-        { type: 'metrics', items: [] },
+        { type: 'metrics', items: 'not a list' },
       ]),
     )
     expect(screen.getByText('Kept')).toBeInTheDocument()

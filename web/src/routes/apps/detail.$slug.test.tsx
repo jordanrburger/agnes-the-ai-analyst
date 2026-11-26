@@ -94,7 +94,7 @@ function mount(
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PILOT,
     routes: [{ path: '/apps/detail/{slug}', spa: true }],
-    switches: { plugins_destination: false, agents_inbox_next: false },
+    switches: { plugins_destination: false },
     ...bootstrapOverrides,
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))

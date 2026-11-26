@@ -14,7 +14,6 @@ import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { useScrollToHash } from './scrollToHash'
-import { runReadingOn } from './runReading'
 import { useTableEdgeCue } from './tableEdgeCue'
 import type { QueryLike } from './IndexPage'
 import {
@@ -272,7 +271,7 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
     [outline, layout],
   )
   const body = useRef<HTMLDivElement>(null)
-  useTableEdgeCue(body, source, runReadingOn())
+  useTableEdgeCue(body, source)
   return (
     <div ref={body} className={`prose-view__body prose-view__body--${layout}`}>
       <Markdown

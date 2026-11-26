@@ -53,6 +53,7 @@ export function KnowledgeSection({
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.graph(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.links(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.nearby(artifactId) })
   }
   const add = useMutation({
     mutationFn: (target: string) => client.addRelated(artifactId, target),

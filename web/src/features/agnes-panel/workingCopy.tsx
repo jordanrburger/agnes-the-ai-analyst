@@ -105,19 +105,22 @@ export function changeWords(text: number | null, formatting: number): string | n
 }
 
 const LISTED = 5
-const LINE_MAX = 60
+const PART_MAX = 40
 
 const clip = (text: string) => {
   const flat = text.split(/\s+/).filter(Boolean).join(' ')
-  return flat.length <= LINE_MAX ? flat : `${flat.slice(0, LINE_MAX - 1).trimEnd()}\u2026`
+  if (flat.length <= PART_MAX) return flat
+  const cut = flat.slice(0, PART_MAX)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > PART_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}\u2026`
 }
 
 export function changeLines(copy: WorkingCopy): string[] {
   const { text, formatting } = changesOf(copy)
   const lines = (copy.changes?.items ?? []).slice(0, LISTED).map((item) => {
-    if (!item.old) return clip(`Added \u201c${item.new}\u201d`)
-    if (!item.new) return clip(`Removed \u201c${item.old}\u201d`)
-    return clip(`Changed \u201c${item.old}\u201d to \u201c${item.new}\u201d`)
+    if (!item.old) return `Added \u201c${clip(item.new)}\u201d`
+    if (!item.new) return `Removed \u201c${clip(item.old)}\u201d`
+    return `Changed \u201c${clip(item.old)}\u201d to \u201c${clip(item.new)}\u201d`
   })
   const more = Math.max(0, text - lines.length)
   if (more) lines.push(`and ${more} more`)
@@ -160,6 +163,7 @@ export interface WorkingCopyToolsProps {
   changeCount?: number | null
   editor?: CopyEditor | null
   pending?: string | null
+  onlyYou?: boolean
 }
 
 export function useWorkingCopyTools({
@@ -174,6 +178,7 @@ export function useWorkingCopyTools({
   changeCount = null,
   editor = null,
   pending = null,
+  onlyYou = false,
 }: WorkingCopyToolsProps) {
   const [confirm, setConfirm] = useState<'publish' | 'discard' | 'stale' | null>(null)
   const publish = useMutation({
@@ -269,7 +274,7 @@ export function useWorkingCopyTools({
         open={confirm === 'publish'}
         tone="primary"
         title={`Publish v${next}?`}
-        body={`Readers will see v${next} with your changes.${counted ? ` ${counted} since v${copy.base_version}.` : ''}`}
+        body={`${onlyYou ? `Only you can open this page, so nobody else sees v${next} until you share it.` : `Readers will see v${next} with your changes.`}${counted ? ` ${counted} since v${copy.base_version}.` : ''}`}
         confirmLabel={publishLabel}
         busyLabel="Publishing…"
         busy={publish.isPending}
@@ -289,7 +294,7 @@ export function useWorkingCopyTools({
       <ConfirmAction
         open={confirm === 'discard'}
         title="Discard unpublished changes?"
-        body={`${counted ? `${counted} since v${copy.base_version} will be lost.` : `Unpublished changes since v${copy.base_version} will be lost.`} Readers keep seeing v${readersSee(copy)}.`}
+        body={`${counted ? `${counted} since v${copy.base_version} will be lost.` : `Unpublished changes since v${copy.base_version} will be lost.`} ${onlyYou ? `The page goes back to v${readersSee(copy)}.` : `Readers keep seeing v${readersSee(copy)}.`}`}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}
@@ -297,7 +302,15 @@ export function useWorkingCopyTools({
         confirmDisabledReason={pending ?? undefined}
         onCancel={() => setConfirm(null)}
         onConfirm={() => discard.mutate()}
-      />
+      >
+        {listed.length > 0 && (
+          <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+            {listed.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        )}
+      </ConfirmAction>
       <DialogShell
         open={confirm === 'stale'}
         title={`v${head} was published while you were editing`}
@@ -404,6 +417,32 @@ export function effectiveRevision(copy: WorkingCopy): number {
   return at
 }
 
+export function turnFates(
+  copy: WorkingCopy | null,
+  outcome: { published: number } | 'discarded',
+): Record<string, string> {
+  const fates: Record<string, string> = {}
+  for (const turn of copy?.turns ?? []) {
+    if (!turn.turn_id) continue
+    const undone = undoneBy(copy!, turn)
+    fates[turn.turn_id] =
+      outcome === 'discarded'
+        ? undone
+          ? 'Undone'
+          : 'Discarded'
+        : undone
+          ? 'Undone · not published'
+          : `Published in v${outcome.published}`
+  }
+  return fates
+}
+
+function changeLabel(copy: WorkingCopy, turn: WorkingCopyTurn): string {
+  const summary = copy.revisions.find((r) => r.revision === turn.after_revision)?.summary ?? ''
+  const said = summary.replace(SAVED_PRIVATELY, '').trim().replace(/\.$/, '')
+  return said && said.length <= 90 ? said : 'Changed'
+}
+
 export const OWN_EDITS = 'You changed the page after this. Undo your own edits first.'
 export const NEWER_FIRST = 'Undo the newer change first.'
 export const SAME_TEXT = 'Undo the newer change first. It edits the same text.'
@@ -435,6 +474,7 @@ export function AnswerEdits({
   onRestored,
   hold,
   past = false,
+  fate,
 }: {
   answer: AskAnswer
   copy: WorkingCopy | null
@@ -443,6 +483,7 @@ export function AnswerEdits({
   onRestored: () => void
   hold?: (work: (revision: number) => Promise<unknown>) => Promise<unknown>
   past?: boolean
+  fate?: string
 }) {
   const turn = copy?.turns.find((t) => t.turn_id === answer.turnId)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -482,15 +523,17 @@ export function AnswerEdits({
     },
   })
   if (!turn)
-    return past && SAVED_PRIVATELY.test(answer.text) ? (
-      <p className="ask-answer__note">Already published or discarded</p>
+    return fate ? (
+      <p className="ask-answer__note">{fate}</p>
+    ) : past && SAVED_PRIVATELY.test(answer.text) ? (
+      <p className="ask-answer__note">Published or discarded</p>
     ) : null
   if (!copy) return null
   if (undoneBy(copy, turn)) return <p className="ask-answer__note">Undone</p>
   const reason = undoBlocked(copy, turn, brand)
   return (
     <div className="ask-answer__edits" role="group" aria-label="This change">
-      <span className="ask-answer__note">Changed</span>
+      <span className="ask-answer__note">{changeLabel(copy, turn)}</span>
       <Button
         type="button"
         variant="secondary"

@@ -550,7 +550,7 @@ def copy_duckdb_to_pg(
     # them from both the success and failure buckets. main() inspects
     # ``tables_failed`` to refuse the flip; skipped entries are
     # informational and surface separately as ``tables_skipped``.
-    ok = [r for r in reports if "error" not in r and not r.get("skipped")]
+    ok = [r for r in reports if "error" not in r and not r.get("skipped") and not r.get("not_copied")]
     err = [r for r in reports if "error" in r]
     skipped = [r for r in reports if r.get("skipped")]
     return {
@@ -559,6 +559,9 @@ def copy_duckdb_to_pg(
         "target_rows_reset": reset_discarded,
         "tables_failed": [{"table": r["table"], "error": str(r["error"])} for r in err],
         "tables_skipped": [{"table": r["table"], "reason": r.get("reason", "")} for r in skipped],
+        "tables_not_copied": [
+            {"table": r["table"], "reason": r.get("reason", "")} for r in reports if r.get("not_copied")
+        ],
         "audit_pii_scrub": scrub_summary,
     }
 
@@ -926,6 +929,7 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
     import sqlalchemy as sa
 
     from scripts.migrate_duckdb_to_pg.notes import NOTE_MOVE_TABLES
+    from scripts.migrate_duckdb_to_pg.tasks import NOT_COPIED_TABLES
     from src.db_pg import Base
     from src.sql_ident import quote_ident
 
@@ -961,6 +965,8 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
                     f"(or the connection lacks SELECT on it). Migration cannot "
                     f"complete safely. Underlying error: {exc!s}"
                 ) from exc
+            if table in NOT_COPIED_TABLES:
+                continue
             if src_count != tgt_count:
                 diffs.append(
                     {

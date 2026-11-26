@@ -934,7 +934,7 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   margin: 32px 40px;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 939px), (max-width: 1023px) and (max-height: 479px) and (pointer: coarse) {
   :where(#agnes-spa) .agent-detail > .state-panel {
     margin: 20px;
   }
@@ -5699,6 +5699,128 @@ button.resource-chip:active {
   height: 19px;
 }
 
+.page-skeleton__home {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1120px;
+  margin: 44px auto 0;
+}
+
+.page-skeleton__home::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -40px 0 auto;
+  height: 640px;
+  border-radius: var(--ds-radius-card, 16px);
+  background:
+    radial-gradient(
+      60% 70% at 15% 10%,
+      color-mix(in srgb, var(--ds-ai-blue) 22%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 60% at 85% 20%,
+      color-mix(in srgb, var(--ds-ai-violet) 18%, transparent),
+      transparent 70%
+    );
+  -webkit-mask-image: linear-gradient(to bottom, var(--ds-mask) 50%, transparent);
+  mask-image: linear-gradient(to bottom, var(--ds-mask) 50%, transparent);
+  pointer-events: none;
+}
+
+.page-skeleton__home .page-skeleton__title {
+  width: min(520px, 80%);
+  height: 52px;
+}
+
+.page-skeleton__date {
+  display: flex;
+  width: 110px;
+  height: 18px;
+}
+
+.page-skeleton__home-ask {
+  height: 64px;
+  border: 1px solid var(--ds-border);
+  border-radius: 32px;
+  background: var(--ds-surface);
+}
+
+.page-skeleton__home-chips {
+  display: flex;
+  gap: 8px;
+  margin-top: -6px;
+}
+
+.page-skeleton__home-chip {
+  width: 220px;
+  height: 32px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+}
+
+.page-skeleton__home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.page-skeleton__home-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.page-skeleton__home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.page-skeleton__home-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.page-skeleton__home-tile {
+  height: 238px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+}
+
+.page-skeleton__home-tile[data-lane='needs'] {
+  height: 260px;
+}
+
+.page-skeleton__home-tile[data-lane='side'] {
+  height: 122px;
+}
+
+@media (max-width: 720px) {
+  .page-skeleton__home-lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page-skeleton__home-side {
+    display: none;
+  }
+
+  .page-skeleton__home-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page-skeleton__home-chip:nth-child(n + 2) {
+    display: none;
+  }
+}
+
 .page-skeleton__prose {
   display: flex;
   flex-direction: column;
@@ -7414,6 +7536,60 @@ button.resource-chip:active {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--list-row-clamp, 2);
   overflow-wrap: anywhere;
+}
+
+.list-row__byline {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lh-12, 16px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-row:has(.list-row__byline) .list-row__main {
+  align-items: flex-start;
+}
+
+.list-row:has(.list-row__byline) .list-row__title {
+  font-weight: var(--fw-600, 600);
+}
+
+.list-row:has(.list-row__byline) .list-row__note {
+  margin-top: 2px;
+  color: var(--ds-text-secondary);
+}
+
+.list-row:has(.list-row__byline) .list-row__note-text {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.list-row[data-action]:not([data-action-reveal]):has(.list-row__byline) {
+  display: flex;
+  align-items: center;
+}
+
+.list-row[data-action]:not([data-action-reveal]):has(.list-row__byline) .list-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.list-row[data-action]:not([data-action-reveal]):has(.list-row__byline) .list-row__action {
+  position: static;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: var(--list-row-inset);
+}
+
+.list-row[data-action]:has(.list-row__byline)
+  :is(.list-row__title, .list-row__sub, .list-row__note) {
+  padding-inline-end: 0;
 }
 
 .list-row[data-strong] .list-row__title {

@@ -9,6 +9,7 @@ import type { components } from '../../api/schema'
 import { FactList, PersonAvatar, Timestamp, ViewerPage, type Fact } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { artifactAccessApi, KEYS } from './api'
+import { CUT_LINK_HINT } from './cutLink'
 
 type AccessContext = components['schemas']['AccessRequestContext']
 type Mine = components['schemas']['AccessRequestMine']
@@ -284,7 +285,11 @@ export function AccessRequestPage({ client, share, email, brand }: AccessRequest
         size="page"
         titleAs="h1"
         title="Request access"
-        message="This page could not be found."
+        message={
+          share === ''
+            ? 'This page could not be found.'
+            : `This page could not be found. ${CUT_LINK_HINT}`
+        }
       />
     )
   }

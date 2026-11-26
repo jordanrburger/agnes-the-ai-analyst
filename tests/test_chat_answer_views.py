@@ -1,8 +1,9 @@
 import json
+import re
 from pathlib import Path
 
-from app.chat.answer_views import view_markdown, views_to_markdown
-from app.chat.reply_cards import Chart, Fields, Heading, Table, build_reply_card
+from app.chat.answer_views import has_view, shows_figures, view_markdown, views_to_markdown
+from app.chat.reply_cards import Chart, Fields, Heading, Note, Table, build_reply_card
 
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 
@@ -60,12 +61,51 @@ def test_a_view_becomes_native_card_elements_for_slack_and_teams():
     chart = next(e for e in card.elements if isinstance(e, Chart))
     assert {s.name for s in chart.series} == {"CZ", "DE"}
     assert "agnes-view" not in repr(card.elements)
+    assert shows_figures(f"Lead.\n\n{_fence(KPI)}")
+    assert not shows_figures(f"Lead.\n\n{_fence({'blocks': [{'type': 'checklist', 'items': [{'label': 'Send'}]}]})}")
+    method = build_reply_card(
+        f"October was strong.\n\n{_fence(KPI)}\n\n```sources\ntable: orders\nassumption: paid orders only | origin: user\n```"
+    )
+    assert any(isinstance(e, Note) and "paid orders only" in e.text for e in method.elements)
+    assert has_view(f"Lead.\n\n{_fence(KPI)}")
+    assert not has_view("Mentions agnes-view in prose only.")
+    assert not has_view('Lead.\n\n```agnes-view\n{"blocks": "not a list"\n```')
 
 
 def test_controls_and_actions_have_no_text_form():
     markdown = view_markdown(json.dumps(KPI))
     assert "Region" not in markdown
     assert "Why?" not in markdown
+
+
+def test_terminal_text_leaves_charts_and_their_empty_tabs_out():
+    view = {
+        "blocks": [
+            {
+                "type": "tabs",
+                "tabs": [
+                    {"label": "Trend", "blocks": [KPI["blocks"][2]]},
+                    {"label": "Rows", "blocks": [KPI["blocks"][3]]},
+                ],
+            }
+        ]
+    }
+    assert "```flint" in view_markdown(json.dumps(view))
+    terminal = view_markdown(json.dumps(view), charts=False)
+    assert "flint" not in terminal
+    assert "Trend" not in terminal
+    assert "**Rows**" in terminal
+    alone = view_markdown(json.dumps({"blocks": [KPI["blocks"][2]]}), charts=False)
+    assert "flint" not in alone
+    assert "| month |" in alone
+    many = {
+        "blocks": [
+            {"type": "chart", "kind": "line", "x": "d", "series": ["n"], "data": [{"d": i, "n": i} for i in range(60)]}
+        ]
+    }
+    capped = view_markdown(json.dumps(many), charts=False).splitlines()
+    assert len([line for line in capped if line.startswith("| ")]) == 52
+    assert re.findall(r"\d+", capped[-1]) == ["10"]
 
 
 def test_compare_checklist_and_schedule_read_as_text():
@@ -115,7 +155,9 @@ def test_views_guidance_only_reaches_the_model_with_the_switch_on(monkeypatch):
     md = views_rails()
     assert "## Interactive views" in md
     assert "```agnes-view" in md
-    assert "A direct question with a short answer never gets a view." in md
+    assert "takes precedence" in md
+    assert "Stay in prose only for a definition" in md
+    assert "**Before you send**" in md
     assert "**Only real values.**" in md
     assert "**Buttons do what they say.**" in md
     assert "[Your view of “…”: …]" in md

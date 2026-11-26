@@ -766,7 +766,8 @@ export function MintTokenDialog({
           onValueChange={(value) => {
             const next = value as TokenKind
             setKind(next)
-            if (next === 'telemetry' && !name.trim()) setName(`telemetry · ${label}`)
+            if (next === 'telemetry' && !name.trim())
+              setName(Array.from(`telemetry · ${label}`).slice(0, 200).join(''))
           }}
         />
       </FormGroup>

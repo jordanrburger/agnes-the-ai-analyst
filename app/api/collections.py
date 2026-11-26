@@ -74,7 +74,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sharepoint_access import turn_marks
-from src.sharepoint_access.scope import ReadScope, read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_management, read_scope_for_request
 from src.source_links import source_urls_for_files
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
@@ -405,11 +405,12 @@ def _accessible_corpus_ids(user) -> list[str]:
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.
     """
+    from app.auth.super_admin import private_collection_ids_of_others
+
     allowed = read_scope_for_request(user).accessible_collection_ids
     rows = file_corpora_repo().list_all()
-    if allowed is None:
-        return [r["id"] for r in rows]
-    return [r["id"] for r in rows if r["id"] in allowed]
+    withheld = private_collection_ids_of_others(user, rows)
+    return [r["id"] for r in rows if (allowed is None or r["id"] in allowed) and r["id"] not in withheld]
 
 
 @router.get("", response_model=CollectionListOut)
@@ -417,14 +418,24 @@ def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
-    reader = read_scope_for_request(user)
+    reader = read_scope_for_management(user)
     allowed = reader.accessible_collection_ids
+    from app.auth.super_admin import withheld_collection_ids
+
+    withheld = withheld_collection_ids(user)
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
     sources = collection_sources(reader)
-    return {"items": [_collection_out(r, sources.get(r["id"])) for r in rows]}
+    return {
+        "items": [
+            {**_collection_out(r, sources.get(r["id"])), "description": None}
+            if r["id"] in withheld
+            else _collection_out(r, sources.get(r["id"]))
+            for r in rows
+        ]
+    }
 
 
-def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
+def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: int = 0) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
     Two different diagnoses share one empty ``results``:
@@ -452,7 +463,13 @@ def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
             "then ask an admin to grant a collection."
         )
     scope = "the selected collection" if corpus_id else f"{searched} accessible collection(s)"
-    return (
+    indexing = (
+        f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
+        "searchable yet, so the document may be there: say so briefly and suggest trying again later. "
+        if still_indexing
+        else ""
+    )
+    return indexing + (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "
         "far more often it is the wording. (This cannot speak for anything that "
@@ -652,8 +669,10 @@ async def search_collections(
         return visible_cache[corpus_id]
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
+    await run_in_threadpool(_attach_paths, results)
     turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
+    payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix)
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -682,8 +701,50 @@ async def search_collections(
         payload["candidates_capped"] = True
     if not results:
         payload["searched_collections"] = len(allowed)
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id)
+        syncing = await run_in_threadpool(_collections_first_syncing, allowed)
+        if syncing:
+            payload["still_indexing"] = len(syncing)
+            payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
+        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing))
     return payload
+
+
+_SEARCHED_NAMES_SHOWN = 5
+
+
+def _attach_paths(results: list[dict]) -> None:
+    repo = corpus_files_repo()
+    paths: dict[str, str | None] = {}
+    for hit in results:
+        file_id = hit.get("file_id")
+        if not file_id:
+            continue
+        if file_id not in paths:
+            row = repo.get(file_id)
+            paths[file_id] = row.get("path") if row else None
+        hit["path"] = paths[file_id]
+
+
+def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:
+    wanted = set(corpus_ids)
+    names = sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in wanted)
+    return {
+        "count": len(wanted),
+        "names": names[:_SEARCHED_NAMES_SHOWN],
+        "path_prefix": path_prefix,
+    }
+
+
+def _collections_first_syncing(corpus_ids: list[str]) -> list[str]:
+    repo = corpus_files_repo()
+    counts = repo.status_counts_for_corpora(list(corpus_ids))
+    in_flight = repo.in_flight_counts_for_corpora(list(corpus_ids))
+    syncing = {
+        corpus_id for corpus_id, statuses in counts.items() if not statuses.get("indexed") and in_flight.get(corpus_id)
+    }
+    if not syncing:
+        return []
+    return sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in syncing)
 
 
 def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
@@ -1283,6 +1344,16 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
         return 0
 
 
+def _restore_status_after_failed_purge(file_id: str, previous: dict) -> None:
+    cf_repo = corpus_files_repo()
+    current = cf_repo.get(file_id) or {}
+    if current.get("processing_status") != "pending":
+        return
+    cf_repo.set_status(
+        file_id, status=previous.get("processing_status") or "pending", detail=previous.get("processing_detail")
+    )
+
+
 def _purge_children_and_content(
     collection_id: str, row: dict, *, new_filename: str, defer_row_purge: bool = False
 ) -> int:
@@ -1563,9 +1634,14 @@ def _upsert_corpus_file(
             # purge, and only on the branch that actually purges — an
             # unchanged-content resync stays a no-op.
             _refuse_reingest_of_policied_file(collection_id, file_id)
-            claims_purged = _purge_children_and_content(
-                collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
-            )
+            cf_repo.set_status(file_id, status="pending")
+            try:
+                claims_purged = _purge_children_and_content(
+                    collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
+                )
+            except Exception:
+                _restore_status_after_failed_purge(file_id, existing)
+                raise
         cf_repo.update_in_place(
             file_id,
             filename=filename,
@@ -2711,8 +2787,12 @@ def reingest_file(
             raise HTTPException(status_code=409, detail="reingest_in_progress")
         _refuse_reingest_of_policied_file(collection_id, file_id)
         if role_enabled(Role.WORKER):
-            _purge_derived_tabular_row_for_file(collection_id, file_id)
             mark_reingest_requested(file_id, row.get("processing_detail"))
+            try:
+                _purge_derived_tabular_row_for_file(collection_id, file_id)
+            except Exception:
+                _restore_status_after_failed_purge(file_id, row)
+                raise
 
             from src.ingest.runner import ingest_file
 

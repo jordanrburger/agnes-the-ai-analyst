@@ -18,7 +18,7 @@ VIEW = CatalogView(
 )
 
 
-def _principal(*, admin=False, views=("orders", "passthrough_t"), internal=(), paths=None):
+def _principal(*, admin=False, views=("orders", "passthrough_t"), internal=(), paths=None, not_ready=None):
     paths = paths or {}
 
     def source(catalog, schema, name):
@@ -29,6 +29,7 @@ def _principal(*, admin=False, views=("orders", "passthrough_t"), internal=(), p
         readable_views=frozenset(views),
         internal_readable=lambda name: name in internal,
         source_path_refusal=source,
+        not_ready_message=not_ready,
     )
 
 
@@ -55,6 +56,17 @@ def test_unknown_looks_like_ungranted_for_non_admin():
     unknown = _check("SELECT * FROM does_not_exist")
     ungranted = _check("SELECT * FROM secret")
     assert unknown.code == ungranted.code == "sql_reference_not_allowed"
+
+
+@pytest.mark.parametrize(
+    ("sql", "admin"),
+    [("SELECT * FROM does_not_exist", False), ("SELECT * FROM secret", False), ("SELECT * FROM does_not_exist", True)],
+)
+def test_table_being_rebuilt_is_not_ready_rather_than_denied(sql, admin):
+    refusal = _check(sql, admin=admin, not_ready=lambda name: f"{name} is not ready to query yet")
+    assert (refusal.code, refusal.status) == ("sql_table_not_ready", 400)
+    assert refusal_to_http(refusal).detail == f"{refusal.subject} is not ready to query yet"
+    assert _check(sql, admin=admin, not_ready=lambda name: None).code != "sql_table_not_ready"
 
 
 def test_unknown_for_admin_is_not_found():

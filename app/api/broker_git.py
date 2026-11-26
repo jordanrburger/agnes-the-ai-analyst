@@ -50,6 +50,7 @@ from starlette.background import BackgroundTask
 from src import github_app
 from src.agent_credentials import BINDING_GIT, GITHUB_APP_CONFIG_KEY, repo_allowed
 from src.audit_helpers import log_safe
+from src.source_access.outside_text import session_id_is_outside_text
 from src.repositories import chat_session_repo
 
 logger = logging.getLogger(__name__)
@@ -250,6 +251,18 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
     name, service = _parse_target(host, owner, repo, path, request.method, request.query_params.get("service"))
     action = _ACTION_FOR_SERVICE[service]
     repo_full = f"{owner}/{name}"
+    if service == _RECEIVE_PACK and await asyncio.to_thread(session_id_is_outside_text, row.get("session_id")):
+        await asyncio.to_thread(
+            _audit,
+            action,
+            user_id=None,
+            agent_id=None,
+            host=host,
+            repo=repo_full,
+            result="denied",
+            reason="outside_text_run",
+        )
+        raise HTTPException(status_code=403, detail="outside_text_run")
 
     try:
         access = await asyncio.to_thread(_resolve_git_access, row, host, owner, name)

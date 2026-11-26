@@ -45,7 +45,16 @@ def test_status_json_shape_when_signed_in(monkeypatch):
         },
     )
     body = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
-    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at", "profile", "server"}
+    assert set(body) == {
+        "signed_in",
+        "credential",
+        "account_id",
+        "instance_id",
+        "expires_at",
+        "profile",
+        "server",
+        "elevation",
+    }
     assert body["profile"] == "default"
     assert body["signed_in"] is True
 

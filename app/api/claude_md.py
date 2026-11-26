@@ -54,7 +54,7 @@ _VALIDATION_STUB_CONTEXT = {
     "data_app_agent_access": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},
-    "agent_chat_setup": {"enabled": True, "opens_ready": True},
+    "agent_chat_setup": {"enabled": True, "opens_ready": True, "card_rails": ""},
     "chief_of_staff": {"enabled": True},
     "collections": {
         "entries": [

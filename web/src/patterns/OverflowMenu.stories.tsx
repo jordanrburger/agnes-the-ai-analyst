@@ -176,25 +176,6 @@ export const GroupedWithDescriptions: Story = {
   },
 }
 
-export const ChoiceGroup: Story = {
-  parameters: {
-    docs: {
-      description: {
-        story:
-          'A group of choices that apply at once: `checked` makes each item a radio item, read as checked or not, with the check mark on the chosen one. Picking an item applies it; the menu shows the new choice the next time it opens.',
-      },
-    },
-  },
-  args: {
-    label: 'Reading settings',
-    items: [
-      { label: '0.75×', heading: 'Speed', checked: false, keepFocus: true, onSelect: fn() },
-      { label: '1×', checked: true, keepFocus: true, onSelect: fn() },
-      { label: '1.5×', checked: false, keepFocus: true, onSelect: fn() },
-    ],
-  },
-}
-
 export const FindInASubmenu: Story = {
   parameters: {
     docs: {

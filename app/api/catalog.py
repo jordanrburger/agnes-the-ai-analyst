@@ -22,6 +22,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
+from src.table_profile_owner import profile_owner_ids_by_name
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,7 @@ def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
     )
 
 
-def _profile_restriction(table_name: str, user: dict) -> dict | None:
+def _profile_restriction(table_name: str, user: dict, *, admin_bypass: bool = False) -> dict | None:
     """Table access policies (§11's "sharper leak"): a stored profile's
     min/max/sample_values/top_values are row CONTENT, computed from the
     physical table at sync/refresh time — independent of any policy
@@ -142,22 +143,23 @@ def _profile_restriction(table_name: str, user: dict) -> dict | None:
     if not row or not row.get("access_policy_sql"):
         return None
 
-    from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
+    if admin_bypass:
+        from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
 
-    try:
-        relation = policied_relation(row["id"], user)
-    except (PolicyIdentityUnresolvable, PolicyError):
-        relation = None
+        try:
+            relation = policied_relation(row["id"], user)
+        except (PolicyIdentityUnresolvable, PolicyError):
+            relation = None
 
-    if relation is not None and not relation.policied:
-        return None
+        if relation is not None and not relation.policied:
+            return None
 
     return {
         "table_id": row["id"],
         "policy_restricted": True,
         "message": (
             "this table has an access policy attached; per-column profile statistics "
-            "(min/max/sample values/top values) are withheld for non-admin callers"
+            "(min/max/sample values/top values) are withheld for every caller"
         ),
     }
 
@@ -176,13 +178,14 @@ def get_table_profile(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Get profiler data for a specific table."""
-    # Check table-level access
-    if not can_access_table(user, table_name, conn):
-        raise _access_denied(table_name, user, conn)
-    _refuse_materialized_bigquery_profile(table_name, user)
-    repo = profile_repo()
-    profile = repo.get(table_name)
-    if not profile:
+    owner = table_registry_repo().get(table_name)
+    owner_id = owner["id"] if owner else profile_owner_ids_by_name().get(table_name)
+    subject = owner_id or table_name
+    if not can_access_table(user, subject, conn):
+        raise _access_denied(subject, user, conn)
+    _refuse_materialized_bigquery_profile(subject, user)
+    profile = profile_repo().get(owner_id) if owner_id else None
+    if not profile or not owner_id:
         # Fallback: try loading from profiles.json on disk
         profiles_path = _get_data_dir() / "src_data" / "metadata" / "profiles.json"
         if profiles_path.exists():
@@ -194,7 +197,7 @@ def get_table_profile(
             except Exception:
                 pass
         raise HTTPException(status_code=404, detail=f"Profile not found for '{table_name}'")
-    return _profile_restriction(table_name, user) or profile
+    return _profile_restriction(owner_id, user) or profile
 
 
 @router.get("/tables", response_model=CatalogTablesResponse)
@@ -390,10 +393,11 @@ def refresh_profile(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Re-generate profile for a table on demand."""
-    # Check table-level access
-    if not can_access_table(user, table_name, conn):
-        raise _access_denied(table_name, user, conn)
-    _refuse_materialized_bigquery_profile(table_name, user)
+    owner_id = profile_owner_ids_by_name().get(table_name)
+    subject = owner_id or table_name
+    if not can_access_table(user, subject, conn):
+        raise _access_denied(subject, user, conn)
+    _refuse_materialized_bigquery_profile(subject, user)
     from app.utils import resolve_local_layout_target
     from src.profiler import TableInfo, profile_table
 
@@ -422,20 +426,21 @@ def refresh_profile(
     target = resolve_local_layout_target(table_name)
     if target is None:
         raise HTTPException(status_code=404, detail=f"No parquet for '{table_name}'")
+    if owner_id is None:
+        raise HTTPException(status_code=404, detail=f"No single registered table is named '{table_name}'")
 
     try:
-        table_info = TableInfo(name=table_name, table_id=table_name)
+        table_info = TableInfo(name=table_name, table_id=owner_id)
         profile = profile_table(table_info, target, [], {}, {})
         # Recompute + persist unconditionally — the STORED profile must stay
         # fresh for the admin/no-policy case (app/api/sync.py's own scheduled
         # run does the same, unfiltered, for the same reason). Only the
         # RESPONSE to THIS caller is gated.
-        profile_repo().save(table_name, profile)
+        profile_repo().save(owner_id, profile)
         from app.api.v2_catalog import invalidate_for_table
 
-        registry_row = table_registry_repo().get(table_name) or table_registry_repo().get_by_name(table_name)
-        invalidate_for_table(registry_row["id"] if registry_row else table_name)
-        restricted = _profile_restriction(table_name, user)
+        invalidate_for_table(owner_id)
+        restricted = _profile_restriction(owner_id, user, admin_bypass=True)
         if restricted is not None:
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}
