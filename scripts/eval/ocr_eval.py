@@ -774,13 +774,17 @@ def engine_tesseract(corpus: Path, item: dict, lang: str) -> str:
     return done.stdout
 
 
+class CliFailed(Exception):
+    pass
+
+
 def agnes_cli(*args: str, tries: int = 3) -> str:
     for attempt in range(1, tries + 1):
         done = subprocess.run(["agnes", *args], capture_output=True, text=True)
         if done.returncode == 0:
             return done.stdout
         if attempt == tries:
-            raise SystemExit(f"agnes {' '.join(args[:2])} failed: {(done.stderr or done.stdout).strip()[-400:]}")
+            raise CliFailed(f"agnes {' '.join(args[:2])} failed: {(done.stderr or done.stdout).strip()[-400:]}")
         time.sleep(5 * attempt)
     return ""
 
@@ -799,19 +803,24 @@ def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 60
     for item in items:
         name = item.get("file") or f"{item['id']}.pdf"
         names[name] = item["id"]
+    refused: set[str] = set()
     for name in names:
-        agnes_cli("collections", "upload", collection, str(corpus / name))
+        try:
+            agnes_cli("collections", "upload", collection, str(corpus / name))
+        except CliFailed as exc:
+            print(f"{name}: {exc}", file=sys.stderr)
+            refused.add(name)
     deadline = time.time() + wait_s
     files: list[dict] = []
     while time.time() < deadline:
         shown = json.loads(agnes_cli("collections", "show", collection, "--limit", "200", "--json"))
         files = shown["files"]
-        if len(files) >= len(names) and all(
+        if len(files) >= len(names) - len(refused) and all(
             f["processing_status"] in ("indexed", "rejected", "needs_review") for f in files
         ):
             break
         time.sleep(10)
-    out: dict[str, str] = {}
+    out: dict[str, str] = {names[name]: "" for name in refused}
     for entry in files:
         name = entry.get("filename") or entry.get("name") or entry.get("original_name")
         item_id = names.get(name)
@@ -851,6 +860,9 @@ def run(corpus: Path, engine: str, out: Path, lang: str, match: str, resume: boo
     manifest = load_manifest(corpus)
     manifest["items"] = [i for i in manifest["items"] if re.search(match, i["id"])]
     out.mkdir(parents=True, exist_ok=True)
+    if not resume:
+        for item in manifest["items"]:
+            (out / f"{item['id']}.txt").unlink(missing_ok=True)
     if engine == "instance":
         todo = [i for i in manifest["items"] if not (resume and (out / f"{i['id']}.txt").is_file())]
         for item_id, text in engine_instance(corpus, todo, batch).items():
@@ -901,7 +913,10 @@ def main() -> int:
         print(f"{len(manifest['items'])} pages in {args.out}")
         return 0
     if args.cmd == "run":
-        return run(args.corpus, args.engine, args.out, args.lang, args.match, args.resume, args.batch)
+        try:
+            return run(args.corpus, args.engine, args.out, args.lang, args.match, args.resume, args.batch)
+        except CliFailed as exc:
+            raise SystemExit(str(exc))
     return score(args.corpus, args.hyp, args.json)
 
 
