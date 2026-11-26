@@ -337,6 +337,7 @@ def test_a_thread_request_waits_for_a_promised_screenshot_and_its_answer_request
     body = {"title": "Charts blank", "expect_screenshot": True}
     shot, late = (client.post("/api/issues", json=body, headers=env["analyst"]).json() for _ in range(2))
     with _engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET created_at = now() + interval '1 hour'"))
         conn.execute(
             sa.text(
                 "INSERT INTO issue_answer_holds (issue_id, connector_id, state, answer_by) "
@@ -365,7 +366,7 @@ def test_a_thread_request_waits_for_a_promised_screenshot_and_its_answer_request
 
     with _engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE issue_reports SET created_at = created_at - make_interval(secs => :s) WHERE id = :i"),
+            sa.text("UPDATE issue_reports SET created_at = now() - make_interval(secs => :s) WHERE id = :i"),
             {"s": SCREENSHOT_WAIT_SECONDS, "i": late["id"]},
         )
     (event,), _cursor = _read(env, cursor)
