@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -167,23 +165,14 @@ def test_push_refuses_foreign_workspace(iso, monkeypatch):
     assert uploads == []
 
 
-def test_main_renders_mismatch(iso):
-    ws = _ws(iso["tmp"] / "ws", "acme")
-    import os
+def test_main_renders_mismatch(iso, monkeypatch, capsys):
+    from tests._cli import run_agnes_main
 
-    env = {k: v for k, v in os.environ.items() if k not in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_SERVER")}
-    env.update({"HOME": str(iso["home"]), "AGNES_CONFIG_DIR": str(iso["cfg"]), "AGNES_NO_UPDATE_CHECK": "1"})
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    ws = _ws(iso["tmp"] / "ws", "acme")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
     (iso["cfg"] / "config.yaml").write_text(f"server: {DEFAULT}\nworkspace_root: {ws}\n", encoding="utf-8")
     (iso["cfg"] / "token.json").write_text('{"access_token": "t", "email": "a@x"}', encoding="utf-8")
-    r = subprocess.run(
-        [sys.executable, "-m", "cli.main", "push", "--quiet"],
-        cwd=iso["plain"],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert r.returncode == 2
-    assert r.stderr.startswith(f"error: workspace {ws} is bound to CLI profile 'acme'")
-    assert "agnes --profile acme <command>" in r.stderr
+    code, _out, err = run_agnes_main(monkeypatch, capsys, "push", "--quiet")
+    assert code == 2
+    assert err.startswith(f"error: workspace {ws} is bound to CLI profile 'acme'")
+    assert "agnes --profile acme <command>" in err
