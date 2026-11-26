@@ -1080,7 +1080,8 @@ helper runs the queries for that reader once before resolving. Calls for the
 same name while a read is in flight share it, so a name is read once before and
 once after that refresh, and the `<agnes-*>` components read their rows again
 only when an `onData` announce carries changed data (a query's refresh time,
-error, generation or completeness), not on a status-only announce. In `shared` mode
+error, generation or completeness), not on a status-only announce, which re-reads
+only a panel whose last read failed. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself

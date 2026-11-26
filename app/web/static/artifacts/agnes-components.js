@@ -443,7 +443,7 @@
       });
       return stable;
     });
-    return JSON.stringify([state.mode || null, state.held || null, !!state.numbers, queries]);
+    return JSON.stringify([state.mode || null, state.held || null, !!state.numbers, !!state.disconnected, queries]);
   }
 
   function subscribe() {
@@ -455,7 +455,13 @@
       var next = fingerprint(freshness);
       var changed = next !== dataFingerprint;
       dataFingerprint = next;
-      if (initial || !changed) { return; }
+      if (initial) { return; }
+      if (!changed) {
+        registry.slice().forEach(function (el) {
+          if (el._results && el._results.some(function (result) { return !result.ok; })) { el.update(); }
+        });
+        return;
+      }
       inflight = new Map();
       refreshAll();
     });

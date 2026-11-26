@@ -223,7 +223,7 @@ const scenarios = {
     routes = {
       'GET /': [manifest('2026-11-26T17:35:55Z', 5)],
       'GET /a': [[200, {columns: ['value'], rows: [[1]]}]],
-      'GET /b': [[200, {columns: ['value'], rows: [[2]]}]],
+      'GET /b': [[503, {detail: 'busy'}], [200, {columns: ['value'], rows: [[2]]}]],
       'POST /refresh': [[200, {refreshed: false}]],
     };
     const defined = loadComponents();
@@ -539,8 +539,8 @@ def test_parallel_cold_panels_share_one_refresh():
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}
-    assert announced["unchanged"] == {"a": 1, "b": 1}
-    assert announced["changed"] == {"a": 2, "b": 2}
+    assert announced["unchanged"] == {"a": 1, "b": 2}
+    assert announced["changed"] == {"a": 2, "b": 3}
 
 
 def test_the_token_is_renewed_before_it_expires():

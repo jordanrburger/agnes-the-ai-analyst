@@ -671,11 +671,22 @@
     schedule();
   }
 
+  function copyBody(body) {
+    if (!body || typeof body !== "object") { return body; }
+    var copy = {};
+    Object.keys(body).forEach(function (key) { copy[key] = body[key]; });
+    if (Array.isArray(body.columns)) { copy.columns = body.columns.slice(); }
+    if (Array.isArray(body.rows)) {
+      copy.rows = body.rows.map(function (row) { return Array.isArray(row) ? row.slice() : row; });
+    }
+    return copy;
+  }
+
   function readRows(name) {
     var shared = rowReads[name];
-    if (shared && shared.cache === cache) { return shared.promise; }
+    if (shared && shared.cache === cache && shared.manifest === manifest) { return shared.promise.then(copyBody); }
     var promise = call("/" + encodeURIComponent(name), { method: "GET" });
-    var entry = { cache: cache, promise: promise };
+    var entry = { cache: cache, manifest: manifest, promise: promise };
     rowReads[name] = entry;
     var release = function () {
       if (rowReads[name] === entry) { delete rowReads[name]; }
