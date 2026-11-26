@@ -35,6 +35,9 @@ def test_a_changed_document_loses_its_vectors_and_an_unchanged_one_keeps_them(pg
     ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha text"), _doc("b", "beta text")])
     repo.set_vectors("bge-m3", [(ids["a"], [1.0, 0.0]), (ids["b"], [0.0, 1.0])])
 
+    other = repo.upsert_documents("collection_chunk", [_doc("a", "alpha text")])
+    repo.set_vectors("bge-m3", [(other["a"], [1.0, 0.0])])
+
     again = repo.upsert_documents("note_chunk", [_doc("a", "alpha text"), _doc("b", "beta changed")])
 
     assert again == ids
@@ -46,6 +49,14 @@ def test_a_changed_document_loses_its_vectors_and_an_unchanged_one_keeps_them(pg
     assert repo.has_missing_embeddings("bge-m3") is True
     repo.set_vectors("bge-m3", [(ids["b"], [0.0, 1.0])])
     assert repo.has_missing_embeddings("bge-m3") is False
+
+    repo.upsert_documents("note_chunk", [_doc("a", "alpha rewritten")])
+    assert repo.known_hashes("collection_chunk", ["a"]) == {"a": hashlib.sha256(b"alpha text").hexdigest()}
+    assert repo.has_missing_embeddings("bge-m3") is True
+    assert repo.documents_missing("bge-m3", 10) == [(ids["a"], "alpha rewritten")]
+    assert repo.delete_documents("note_chunk", ["a"]) == 1
+    assert repo.known_hashes("collection_chunk", ["a"]) != {}
+    assert len(repo.vector_candidates("bge-m3", [1.0, 0.0], OwnerRefScope({"collection_chunk": None}), 5)) == 1
 
 
 def test_models_are_rows_and_a_deleted_document_takes_its_vectors(pg_app):
@@ -118,3 +129,50 @@ def test_vector_candidates_are_ranked_by_cosine_for_the_model_asked(two_owners):
     assert [r["owner_ref"] for r in rows] == ["owner-a", "owner-b"]
     assert rows[0]["score"] > rows[1]["score"]
     assert two_owners.vector_candidates("bge-small", [1.0, 0.0], everyone, 5) == []
+
+
+def test_a_scope_with_nothing_readable_selects_no_rows_in_sql(two_owners, pg_app):
+    import sqlalchemy as sa
+
+    readable = OwnerRefScope({}).readable_documents("d")
+
+    with pg_app.connect() as conn:
+        assert conn.execute(sa.text(f"SELECT count(*) FROM {readable.text}"), readable.params).scalar() == 0
+
+
+@pytest.mark.parametrize("path", ["word", "vector"])
+def test_an_empty_kind_next_to_a_readable_one_stays_empty(two_owners, path):
+    scope = OwnerRefScope({"note_chunk": frozenset(), "artifact_section": frozenset({"owner-a"})})
+
+    assert scope.reaches_nothing is False
+    if path == "word":
+        rows = two_owners.word_candidates("budget", scope, 50)
+    else:
+        rows = two_owners.vector_candidates("bge-m3", [1.0, 0.0], scope, 50)
+    assert [(r["kind"], r["owner_ref"]) for r in rows] == [("artifact_section", "owner-a")]
+
+
+def test_an_upsert_moves_the_owner_keeps_metadata_and_the_last_duplicate_wins(pg_app):
+    repo = search_index_repo()
+    repo.upsert_documents("note_chunk", [_doc("a", "budget plan", "owner-a", metadata={"path": "x.md"})])
+
+    repo.upsert_documents(
+        "note_chunk",
+        [_doc("a", "budget plan", "owner-b", metadata={"path": "y.md"}), _doc("a", "budget plan", "owner-c")],
+    )
+
+    only_b = OwnerRefScope({"note_chunk": frozenset({"owner-b"})})
+    only_c = OwnerRefScope({"note_chunk": frozenset({"owner-c"})})
+    assert repo.word_candidates("budget", only_b, 5) == []
+    rows = repo.word_candidates("budget", only_c, 5)
+    assert [r["owner_ref"] for r in rows] == ["owner-c"]
+    repo.upsert_documents("note_chunk", [_doc("a", "budget plan", "owner-c", metadata={"path": "z.md"})])
+    assert repo.word_candidates("budget", only_c, 5)[0]["metadata"] == {"path": "z.md"}
+
+
+def test_a_blank_query_and_the_limit_hold(two_owners):
+    everyone = OwnerRefScope({k: None for k in KINDS})
+
+    assert two_owners.word_candidates("   ", everyone, 5) == []
+    assert len(two_owners.word_candidates("budget", everyone, 2)) == 2
+    assert len(two_owners.vector_candidates("bge-m3", [1.0, 0.0], everyone, 2)) == 2
