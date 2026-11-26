@@ -127,7 +127,7 @@ from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
-from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow
+from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -612,6 +612,7 @@ __all__ = [
     "DataAppCollaborator",
     "DataAppSignal",
     "DataAppSignalFollow",
+    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",

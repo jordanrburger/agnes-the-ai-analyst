@@ -526,6 +526,7 @@ _DATA_APP_ALLOWED_SUBTREES = (
 _DATA_APP_ALLOWED_PATTERNS = (
     re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),
     re.compile(r"^/api/data-apps/[^/]+/files(?:/.+)?$"),
+    re.compile(r"^/api/data-apps/[^/]+/signals$"),
 )
 
 

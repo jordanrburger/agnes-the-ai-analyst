@@ -44,3 +44,13 @@ class DataAppSignalFollow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
     )
+
+
+class DataAppSignalReport(Base):
+    __tablename__ = "data_app_signal_reports"
+
+    app_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
+    reported_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
+    )
+    via: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="publish")
