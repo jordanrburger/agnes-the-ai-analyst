@@ -1,4 +1,5 @@
 import { pluralize } from '../../patterns/pluralize'
+import { SHARING_LABEL } from '../../patterns/sharing'
 
 export interface AccessChipInput {
   visibility: 'private' | 'shared' | 'workspace' | string
@@ -19,10 +20,10 @@ export interface AccessChip {
 }
 
 function whoText(app: AccessChipInput): string {
-  if (app.visibility === 'workspace') return 'Everyone'
-  if (app.visibility === 'shared') return 'Groups'
-  if (app.isOwner) return 'Only you'
-  return app.canManage ? 'Owner only' : `Only ${app.ownerName}`
+  if (app.visibility === 'workspace') return SHARING_LABEL.everyone
+  if (app.visibility === 'shared') return SHARING_LABEL.groups
+  if (app.isOwner || app.canManage) return SHARING_LABEL.private
+  return `Only ${app.ownerName}`
 }
 
 function dataText(app: AccessChipInput): string {

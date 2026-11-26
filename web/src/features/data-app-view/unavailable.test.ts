@@ -86,7 +86,7 @@ describe('ownerLabel', () => {
 
 describe('externalHost', () => {
   it('returns the readable host of a linked app', () => {
-    expect(externalHost('https://www.app.powerbi.com/groups/x')).toBe('app.powerbi.com')
+    expect(externalHost('https://www.reports.example.com/groups/x')).toBe('reports.example.com')
     expect(externalHost('not a url')).toBeNull()
   })
 })

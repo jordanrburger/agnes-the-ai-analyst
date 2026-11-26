@@ -262,6 +262,7 @@ function DataAppViewRoute() {
   const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
   const start = useMutation({
     mutationFn: () => client.start(slug, app?.deployed_sha ?? ''),
+    meta: { success: { inPlace: true } },
     onSuccess: () => query.refetch(),
     onError: (error: unknown) => toast.error(humanError(error)),
   })

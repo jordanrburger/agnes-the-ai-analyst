@@ -1,5 +1,6 @@
 import { Checkbox, Link, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
+import { AppLink } from '../../patterns/AppLink'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -169,7 +170,7 @@ export function useDataAppHeaderActions(
   const opensInAgnes = inAgnesView && app.kind === 'hosted' && !app.is_draft
   const openInAgnesButton = opensInAgnes ? (
     <IconButton asChild variant="primary" label={`Open ${app.name} inside Agnes`}>
-      <Link href={`/apps/view/${encodeURIComponent(app.slug)}`}>Open</Link>
+      <AppLink href={`/apps/view/${encodeURIComponent(app.slug)}`}>Open</AppLink>
     </IconButton>
   ) : undefined
   const newTabItems: OverflowMenuItem[] =
