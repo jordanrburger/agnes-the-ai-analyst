@@ -611,10 +611,11 @@ class IssueConnectorsPgRepository:
                     "LEFT JOIN issue_triage t ON t.issue_id = h.issue_id "
                     "LEFT JOIN issue_connector_links l ON l.issue_id = h.issue_id AND l.connector_id = :c "
                     "WHERE h.connector_id = :c AND h.state = 'answering' "
-                    f"AND NOT {_awaiting_screenshot('h.connector_id', 'h.issue_id')} "
+                    "AND NOT EXISTS (SELECT 1 FROM issue_connector_events t WHERE t.connector_id = h.connector_id "
+                    "AND t.issue_id = h.issue_id AND t.kind = 'thread.requested' AND t.position IS NULL) "
                     "ORDER BY h.answer_by, h.issue_id LIMIT :n"
                 ),
-                {"c": connector_id, "n": limit, "screenshot_wait": SCREENSHOT_WAIT_SECONDS},
+                {"c": connector_id, "n": limit},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -697,18 +698,12 @@ def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any
 _SEQUENCER_LOCK = "issue_connector_events:sequencer"
 
 
-def _awaiting_screenshot(connector: str, issue: str) -> str:
-    return (
-        "EXISTS (SELECT 1 FROM issue_connector_events t JOIN issue_reports s ON s.id = t.issue_id "
-        f"WHERE t.connector_id = {connector} AND t.issue_id = {issue} AND t.kind = 'thread.requested' "
-        "AND t.position IS NULL AND s.screenshot_expected AND s.screenshot_path IS NULL "
-        "AND s.created_at > now() - make_interval(secs => :screenshot_wait))"
-    )
-
-
 _SEQUENCEABLE = (
     "FROM issue_connector_events e WHERE e.position IS NULL "
-    f"AND NOT {_awaiting_screenshot('e.connector_id', 'e.issue_id')}"
+    "AND NOT EXISTS (SELECT 1 FROM issue_connector_events t JOIN issue_reports s ON s.id = t.issue_id "
+    "WHERE t.connector_id = e.connector_id AND t.issue_id = e.issue_id AND t.kind = 'thread.requested' "
+    "AND t.position IS NULL AND s.screenshot_expected AND s.screenshot_path IS NULL "
+    "AND s.created_at > now() - make_interval(secs => :screenshot_wait))"
 )
 
 _LIVE_REQUEST = (
