@@ -266,15 +266,15 @@ class TestAHumanCanTellWhichKindOfHitItIs:
         assert [(r["filename"], r["matched_on"]) for r in hits] == [("operations.md", "body")]
 
     def test_a_body_only_search_is_not_cut_short_by_names(self, e2e_env):
-        import os
-
         from app import instance_config
-        from src.ingest.retrieval import search_with_meta
+        from app.secrets import _state_dir
+        from src.ingest.retrieval import _max_candidate_chunks, search_with_meta
 
-        state = Path(os.environ["DATA_DIR"]) / "state"
+        state = Path(_state_dir())
         state.mkdir(parents=True, exist_ok=True)
         (state / "instance.yaml").write_text("knowledge:\n  retrieval:\n    max_candidate_chunks: 3\n")
         instance_config.reset_cache()
+        assert _max_candidate_chunks() == 3
         cid = _seed("body-only-cap", "invoice-archive.md", [{"ordinal": i, "text": "alpha bravo"} for i in range(6)])
         meta = search_with_meta(collection_scope([cid]), "invoice", body_only=True)
         assert meta["results"] == []
