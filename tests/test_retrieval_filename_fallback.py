@@ -265,12 +265,18 @@ class TestAHumanCanTellWhichKindOfHitItIs:
         hits = search_with_meta(collection_scope([named, body]), "quarterly risk", body_only=True)["results"]
         assert [(r["filename"], r["matched_on"]) for r in hits] == [("operations.md", "body")]
 
-    def test_a_body_only_search_is_not_cut_short_by_names(self, e2e_env, monkeypatch):
-        import src.ingest.retrieval as retrieval
+    def test_a_body_only_search_is_not_cut_short_by_names(self, e2e_env):
+        import os
 
-        monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 3)
+        from app import instance_config
+        from src.ingest.retrieval import search_with_meta
+
+        state = Path(os.environ["DATA_DIR"]) / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text("knowledge:\n  retrieval:\n    max_candidate_chunks: 3\n")
+        instance_config.reset_cache()
         cid = _seed("body-only-cap", "invoice-archive.md", [{"ordinal": i, "text": "alpha bravo"} for i in range(6)])
-        meta = retrieval.search_with_meta(collection_scope([cid]), "invoice", body_only=True)
+        meta = search_with_meta(collection_scope([cid]), "invoice", body_only=True)
         assert meta["results"] == []
         assert meta["truncated"] is False
 
