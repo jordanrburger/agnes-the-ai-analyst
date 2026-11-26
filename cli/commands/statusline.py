@@ -589,7 +589,8 @@ def _session_start_context(workspace: Path) -> Optional[str]:
     ]
     for step in problems:
         rejected = " (the server rejected the sign-in)" if _is_auth_failure(step) else ""
-        lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}")
+        now = " (the stored token, checked now)" if step.get("live") else ""
+        lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}{now}")
     if auth:
         if sa_hint:
             lines.append(f"Fix: this is a service account, so {sa_hint}, then run `agnes update`.")
@@ -615,8 +616,6 @@ def _with_live_token_state(problems: list[dict]) -> list[dict]:
 
     A report that said "renew-soon, 1 day left" on Monday is wrong about a
     session opened on Wednesday — the token is dead and nothing syncs.
-    While the token is still inside its renewal window, the time left is
-    re-read too, so a countdown in hours or minutes does not stand still.
     The stored token decides; without one the report stands."""
     try:
         from cli.config import base_token, get_token
@@ -634,10 +633,12 @@ def _with_live_token_state(problems: list[dict]) -> list[dict]:
     if left > 0:
         current = format_status_line(token)
         return [
-            {**s, "detail": current} if s.get("stage") == "token" and s.get("status") == "renew-soon" else s
+            {**s, "detail": current, "live": True}
+            if s.get("stage") == "token" and s.get("status") == "renew-soon"
+            else s
             for s in problems
         ]
-    live = {"stage": "token", "status": "expired", "detail": format_status_line(token)}
+    live = {"stage": "token", "status": "expired", "detail": format_status_line(token), "live": True}
     return [live, *(s for s in problems if s.get("stage") != "token")]
 
 
