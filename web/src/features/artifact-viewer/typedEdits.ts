@@ -153,7 +153,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
         )
         for (const span of outline.data) {
           const same = span.truncated
-            ? span.chars === old.length && old.startsWith(span.text)
+            ? span.chars === [...old].length && old.startsWith(span.text)
             : span.text === old
           if (same) ids.push(span.id)
         }

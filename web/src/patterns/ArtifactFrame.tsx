@@ -121,18 +121,30 @@ export function ArtifactFrame({
     if (adoptedKey.current === loadKey) return
     let cancelled = false
     if (keep.current && retry === 0) {
+      const reload = () => {
+        if (cancelled) return
+        setNext(null)
+        setSrc(null)
+        setState('loading')
+        loadRef
+          .current()
+          .then((url) => {
+            if (cancelled) return
+            if (url) setSrc(url)
+            else setState('failed')
+          })
+          .catch(() => {
+            if (!cancelled) setState('failed')
+          })
+      }
       loadRef
         .current()
         .then((url) => {
           if (cancelled) return
-          setNext(url)
-          if (!url) setState('failed')
+          if (url) setNext(url)
+          else reload()
         })
-        .catch(() => {
-          if (cancelled) return
-          setNext(null)
-          setState('failed')
-        })
+        .catch(reload)
       return () => {
         cancelled = true
       }
