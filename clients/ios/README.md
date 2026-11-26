@@ -155,10 +155,6 @@ App/
       OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
       OfflineFallback.swift         one open of the screen: the 4 s wait, the saved copy, late answers and denials
       OfflineReader.swift           the locked-down reader: scheme handler, layers, link gate, replay
-    Passages/
-      PassageText.swift             quotes, anchors and their places in the rendered text (the rules of review-helper.js and passage.js)
-      PassageScript.swift           the script in its own content world and the checks of everything it returns
-      PassageReader.swift           selection, marks, taps and Show in text of one loaded document
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
@@ -864,6 +860,12 @@ starts 24 points or more from the screen's edge, and saves once at the end past 
 that has expired at launch.
 
 ## Passages in the reader
+
+`PassageText`, `PassageScript` and `PassageReader` live in `AgnesCore` (`clients/macos/Sources/AgnesCore/Passages/`),
+shared with the Mac app's reader; each app keeps its own touch, click and menu handling. `PassageText` holds quotes,
+anchors and their places in the rendered text (the rules of `review-helper.js` and `passage.js`), `PassageScript` the
+script in its own content world and the checks of everything it returns, `PassageReader` the selection, marks, taps
+and Show in text of one loaded document.
 
 `PassageScript` runs in the content world `agnes-passages`, which the artifact's script cannot reach: it has its own
 globals and built-ins, and DOM getters are taken from the prototypes so a named form field cannot replace them. The

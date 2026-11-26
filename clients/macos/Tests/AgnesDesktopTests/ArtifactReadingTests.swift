@@ -157,4 +157,26 @@ final class ArtifactReadingTests: XCTestCase {
         first, ReaderCommentsTarget(account: other, artifactID: "a", pageID: nil, version: 1)))
     XCTAssertFalse(ReaderCommentsModel.sameDocument(first, nil))
   }
+
+  func testAPassageThreadKeepsItsWholeAnchor() throws {
+    let raw: JSONValue = .object([
+      "id": .string("t"), "kind": .string("passage"),
+      "selector": .object(["exact": .string("Costs fall"), "prefix": .string("In spring "), "suffix": .string(".")]),
+    ])
+    let thread = try XCTUnwrap(RemoteCommentThread.decode(raw))
+    XCTAssertEqual(thread.anchor, PassageAnchor(exact: "Costs fall", prefix: "In spring ", suffix: "."))
+    XCTAssertNil(try XCTUnwrap(RemoteCommentThread.decode(.object(["id": .string("d")]))).anchor)
+  }
+
+  func testAPassageCommentFitsOnlyTheDocumentPageAndVersionItWasSelectedIn() throws {
+    let account = AgnesAccount(
+      profile: "default", origin: try InstanceOrigin.parse("https://agnes.example.com").get(), email: nil)
+    let selected = ReaderCommentsTarget(account: account, artifactID: "a", pageID: "p", version: 3)
+    let passage = ReaderPassageComment(anchor: PassageAnchor(exact: "Costs fall"), target: selected)
+    XCTAssertTrue(passage.fits(selected))
+    XCTAssertFalse(passage.fits(ReaderCommentsTarget(account: account, artifactID: "a", pageID: "p", version: 4)))
+    XCTAssertFalse(passage.fits(ReaderCommentsTarget(account: account, artifactID: "a", pageID: nil, version: 3)))
+    XCTAssertFalse(passage.fits(ReaderCommentsTarget(account: account, artifactID: "b", pageID: "p", version: 3)))
+    XCTAssertFalse(passage.fits(nil))
+  }
 }

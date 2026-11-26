@@ -118,6 +118,7 @@ public final class ArtifactReaderModel: ObservableObject {
   @Published public private(set) var spaceNextOffset: Int?
   @Published public private(set) var spaceLoadingMore = false
   @Published public var showsComments = false
+  public let passages = PassageReader()
 
   public var clientProvider: (@MainActor () -> AgnesRESTClient?)?
   public var onRESTError: (@MainActor (Error, String) -> Void)?

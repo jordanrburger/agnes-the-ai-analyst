@@ -70,9 +70,16 @@ extension AgnesRESTClient {
     return listing
   }
 
-  public func postComment(artifactID: String, version: Int, pageID: String?, body: String) async throws {
+  public func postComment(
+    artifactID: String, version: Int, pageID: String?, body: String, selector: PassageAnchor? = nil
+  ) async throws {
     var fields: [String: JSONValue] = ["body": .string(body), "version": .number(Double(version))]
     if let pageID { fields["page_id"] = .string(pageID) }
+    if let selector {
+      fields["selector"] = .object([
+        "exact": .string(selector.exact), "prefix": .string(selector.prefix), "suffix": .string(selector.suffix),
+      ])
+    }
     _ = try await post(Self.commentsPath(artifactID), body: .object(fields))
   }
 
