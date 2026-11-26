@@ -355,7 +355,9 @@ compute anything, so this step pays off quickly.
   leave out is removed on the next sync and stays out, and the sync result
   names the models it left out. The same form sets how often the scheduled
   sync runs: every hour, every 6 hours (the default), every 12 hours, every
-  day, every week, or only when you click **Sync now**. From the command line:
+  day, every week, or only when you click **Sync now** (then signing in with
+  Keboola does not sync it either). Leaving out every table of a model leaves
+  out the model. From the command line:
   `agnes admin semantic source preview <id>` and `agnes admin semantic source
   update <id> --exclude <model> --exclude-object <model>:dataset:<table>
   --interval 24`.

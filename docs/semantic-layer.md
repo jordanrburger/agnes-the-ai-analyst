@@ -263,7 +263,10 @@ Every registered source — regardless of kind — is also synced automatically 
 set by `SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL` (default 1 h) and syncs
 each source only when it is due: `config.sync_interval_hours` (1, 6, 12, 24 or
 168; default 6) after its last successful sync, or at once after a failed or
-skipped one. `0` means the sweep never syncs it and only a manual sync does. A
+skipped one. `0` means the sweep never syncs it and only a manual sync does;
+the Keboola sync started by a sign-in also leaves such a source alone
+(`sync_semantic_layer(skip_manual_only=True)`), while an admin's explicit
+Keboola refresh still syncs it. A
 source that is not due is reported as `skipped_not_due` with the time of its
 next sync, and its row is left as it was. One failing
 source never stops the sweep over the rest; each source's own
@@ -284,21 +287,33 @@ A source imports every model its upstream holds unless its config narrows it
 
 The filter runs on the fetched documents before the importer sees them, in both
 writers of a Keboola source's rows: `import_source` and the Keboola
-login-triggered sync (`_sync_one_source`). A left-out model is therefore
-treated as a model upstream no longer has: `delete_missing` prunes it and the
-projection drops its metrics, glossary terms and column descriptions. The
-full-wipe guard (`safe_prune`) does not hold back that prune when the filter
-removed every model, because the empty batch is the admin's choice, not an
-upstream answering with nothing. A detached model the filter leaves out keeps
-its row and is not marked missing.
+login-triggered sync (`_sync_one_source`). It reads every model of a document:
+each entry of `semantic_model`, or the document root when the model sits there
+(0.3 documents, Power BI). A document that fails validation is never filtered,
+so the importer still sees the failure and holds back its prune. A model whose
+every dataset is left out counts as a left-out model, because a model without
+datasets is not a valid document.
+
+A left-out model is treated as a model upstream no longer has: `delete_missing`
+prunes it and its projection (metrics, glossary terms, column descriptions) is
+pruned by identity (`projection.prune_model`). A dataset left out of a kept
+model also drops its column descriptions (`projection.prune_dropped_tables`).
+The full-wipe guard (`safe_prune`) does not hold back a prune when the filter
+itself removed metrics or glossary terms, because then the upstream answered
+with them and the empty category is the admin's choice. While the scope holds a
+detached model, the projection prune is narrowed to the models it carries, so a
+detached model keeps its edited definitions whether or not the filter leaves
+it out; a detached model the filter leaves out is not marked missing either.
 
 A left-out object is removed from the model's document, which is then dumped
 back to YAML and stored like any other content change. A left-out dataset also
 removes the relationships that join it and the metrics that read it: a metric
 reads a dataset when an expression in any dialect names it as `dataset.` or its
-Agnes extension binds it to the dataset's `source`. A left-out field removes
-the relationships that join on it and the metrics that read it as
-`dataset.field`. `POST /api/admin/semantic-sources/preview` returns each
+Agnes extension binds it (`dataset` or `table`) to the dataset's `source`. A
+left-out field removes the relationships that join on it and the metrics that
+read it as `dataset.field`, or by its bare name when the metric is bound to that
+dataset. Metrics kept in the Agnes extension because their dialect is unknown
+are described and filtered like the others. `POST /api/admin/semantic-sources/preview` returns each
 model's objects with the datasets and fields each metric reads, so the admin
 page shows what an exclusion takes along before it is saved.
 

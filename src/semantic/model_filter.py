@@ -1,36 +1,16 @@
-"""Which of a source's upstream models a sync imports, and how often the sweep syncs it.
-
-Both settings live in the source's ``config`` beside the transport keys, are
-written through ``POST``/``PUT /api/admin/semantic-sources`` as top-level fields,
-and are stripped before the config reaches an adapter.
-
-``include_models``: when set, only these model names are imported.
-``exclude_models``: these model names are never imported.
-A model a filter leaves out is treated like a model upstream no longer has: the
-sync prunes it, so it stays gone.
-
-``exclude_objects``: per model name, the datasets, fields (``dataset.field``),
-metrics, relationships and glossary terms left out of the stored document. A
-left-out dataset takes the relationships that join it and the metrics that read
-it along; a left-out field takes the relationships that join on it and the
-metrics that read it as ``dataset.field``.
-
-``sync_interval_hours``: how often the scheduled sweep syncs the source; ``0``
-means only a manual sync runs it. Unset means :data:`DEFAULT_SYNC_INTERVAL_HOURS`.
-"""
-
 from __future__ import annotations
 
 import copy
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import yaml
 
+from src.semantic.dialect import UNKNOWN_DIALECT_METRICS_KEY
 from src.semantic.projection import _agnes_payload, _is_agnes_vendor
 
 INCLUDE_KEY = "include_models"
@@ -113,19 +93,60 @@ def _parse(text: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _first_model(parsed: dict[str, Any] | None) -> dict[str, Any] | None:
-    models = (parsed or {}).get("semantic_model")
-    if not isinstance(models, list) or not models or not isinstance(models[0], dict):
-        return None
-    return models[0]
+def document_models(parsed: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(parsed, dict):
+        return []
+    models = parsed.get("semantic_model")
+    if isinstance(models, list):
+        return [model for model in models if isinstance(model, dict)]
+    if "semantic_model" not in parsed and isinstance(parsed.get("datasets"), list):
+        return [parsed]
+    return []
 
 
-def document_model_name(text: str) -> str | None:
-    name = (_first_model(_parse(text)) or {}).get("name")
+def _model_name(model: dict[str, Any]) -> str | None:
+    name = model.get("name")
     return name if isinstance(name, str) and name else None
 
 
+def _agnes_data(ext: Any) -> tuple[dict[str, Any], bool] | None:
+    if not isinstance(ext, dict) or not _is_agnes_vendor(ext.get("vendor_name")):
+        return None
+    raw = ext.get("data")
+    if isinstance(raw, dict):
+        return raw, False
+    data = _safe_json(raw)
+    return (data, True) if data else None
+
+
+def _agnes_entries(model: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for ext in model.get("custom_extensions") or []:
+        found = _agnes_data(ext)
+        stored = found[0].get(key) if found else None
+        if isinstance(stored, list):
+            entries.extend(entry for entry in stored if isinstance(entry, dict))
+    return entries
+
+
+def _drop_agnes_entries(model: dict[str, Any], key: str, drop: Callable[[dict[str, Any]], bool]) -> None:
+    for ext in model.get("custom_extensions") or []:
+        found = _agnes_data(ext)
+        if found is None:
+            continue
+        data, encoded = found
+        entries = data.get(key)
+        if not isinstance(entries, list):
+            continue
+        kept = [entry for entry in entries if not (isinstance(entry, dict) and drop(entry))]
+        if len(kept) != len(entries):
+            data[key] = kept
+            ext["data"] = json.dumps(data, sort_keys=True) if encoded else data
+
+
 def _expressions(metric: dict[str, Any]) -> list[str]:
+    if isinstance(metric.get("sql"), str):
+        return [metric["sql"]]
     expression = metric.get("expression")
     if isinstance(expression, str):
         return [expression]
@@ -135,20 +156,64 @@ def _expressions(metric: dict[str, Any]) -> list[str]:
 
 _PART = r'(?:"([^"]+)"|`([^`]+)`|([A-Za-z_][\w$]*))'
 _QUALIFIED = re.compile(r"(?<![\w.\"`])" + _PART + r"\s*\.\s*" + _PART)
+_STRING = re.compile(r"'(?:[^']|'')*'")
+_IDENTIFIER = re.compile(r'"([^"]+)"|`([^`]+)`|(?<![\w$.])([A-Za-z_][\w$]*)(?!\s*\()')
 
 
-def metric_refs(metric: dict[str, Any], source_to_dataset: dict[str, str]) -> tuple[set[str], set[tuple[str, str]]]:
+@dataclass(frozen=True)
+class _Datasets:
+    by_source: dict[str, str]
+    by_name: dict[str, str]
+    fields: dict[str, frozenset[str]]
+
+
+def _dataset_index(datasets: list[dict[str, Any]]) -> _Datasets:
+    named = [d for d in datasets if d.get("name")]
+    return _Datasets(
+        by_source={d["source"]: str(d["name"]) for d in named if isinstance(d.get("source"), str)},
+        by_name={str(d["name"]).casefold(): str(d["name"]) for d in named},
+        fields={
+            str(d["name"]).casefold(): frozenset(
+                str(f["name"]).casefold() for f in d.get("fields") or [] if isinstance(f, dict) and f.get("name")
+            )
+            for d in named
+        },
+    )
+
+
+def _bound_dataset(metric: dict[str, Any], index: _Datasets) -> str | None:
+    payload = _agnes_payload(metric)
+    for key in ("dataset", "table"):
+        bound = payload.get(key) or metric.get(key)
+        if not isinstance(bound, str) or not bound:
+            continue
+        if bound in index.by_source:
+            return index.by_source[bound].casefold()
+        if bound.casefold() in index.by_name:
+            return bound.casefold()
+    return None
+
+
+def metric_refs(metric: dict[str, Any], index: _Datasets) -> tuple[set[str], set[tuple[str, str]]]:
     datasets: set[str] = set()
     fields: set[tuple[str, str]] = set()
+    bound = _bound_dataset(metric, index)
+    if bound is not None:
+        datasets.add(bound)
     for text in _expressions(metric):
+        text = _STRING.sub(" ", text)
         for match in _QUALIFIED.finditer(text):
             dataset = next(group for group in match.groups()[:3] if group is not None)
             column = next(group for group in match.groups()[3:] if group is not None)
             datasets.add(dataset.casefold())
             fields.add((dataset.casefold(), column.casefold()))
-    bound = _agnes_payload(metric).get("dataset")
-    if isinstance(bound, str) and bound in source_to_dataset:
-        datasets.add(source_to_dataset[bound].casefold())
+        if bound is None:
+            continue
+        columns = index.fields.get(bound, frozenset())
+        for match in _IDENTIFIER.finditer(_QUALIFIED.sub(" ", text)):
+            word = next(group for group in match.groups() if group is not None).casefold()
+            if word in columns:
+                fields.add((bound, word))
     return datasets, fields
 
 
@@ -156,11 +221,11 @@ def metric_refs(metric: dict[str, Any], source_to_dataset: dict[str, str]) -> tu
 class _Cut:
     datasets: set[str]
     fields: set[tuple[str, str]]
-    source_to_dataset: dict[str, str]
+    index: _Datasets
 
 
 def _metric_cut(metric: dict[str, Any], cut: _Cut) -> bool:
-    datasets, fields = metric_refs(metric, cut.source_to_dataset)
+    datasets, fields = metric_refs(metric, cut.index)
     if datasets & {name.casefold() for name in cut.datasets}:
         return True
     return bool(fields & {(ds.casefold(), col.casefold()) for ds, col in cut.fields})
@@ -174,32 +239,6 @@ def _relationship_cut(rel: dict[str, Any], cut: _Cut) -> bool:
     return any(pair in cut.fields for pair in pairs)
 
 
-def _source_map(datasets: list[dict[str, Any]]) -> dict[str, str]:
-    return {d["source"]: str(d.get("name")) for d in datasets if isinstance(d.get("source"), str) and d.get("name")}
-
-
-def _prune_glossary(model: dict[str, Any], terms: frozenset[str]) -> list[str]:
-    removed: list[str] = []
-    if not terms:
-        return removed
-    for ext in model.get("custom_extensions") or []:
-        if not isinstance(ext, dict) or not _is_agnes_vendor(ext.get("vendor_name")):
-            continue
-        try:
-            data = json.loads(ext.get("data") or "")
-        except (TypeError, ValueError):
-            continue
-        glossary = data.get("glossary") if isinstance(data, dict) else None
-        if not isinstance(glossary, list):
-            continue
-        kept = [g for g in glossary if not (isinstance(g, dict) and g.get("term") in terms)]
-        if len(kept) != len(glossary):
-            removed.extend(str(g.get("term")) for g in glossary if isinstance(g, dict) and g.get("term") in terms)
-            data["glossary"] = kept
-            ext["data"] = json.dumps(data, sort_keys=True)
-    return removed
-
-
 def prune_model(model: dict[str, Any], excluded: dict[str, frozenset[str]]) -> dict[str, list[str]]:
     datasets_out = excluded.get("datasets", frozenset())
     fields_out = excluded.get("fields", frozenset())
@@ -207,7 +246,7 @@ def prune_model(model: dict[str, Any], excluded: dict[str, frozenset[str]]) -> d
     cut = _Cut(
         datasets={str(d["name"]) for d in datasets if d.get("name") in datasets_out},
         fields=set(),
-        source_to_dataset=_source_map(datasets),
+        index=_dataset_index(datasets),
     )
     removed: dict[str, list[str]] = {kind: [] for kind in OBJECT_KINDS}
     kept_datasets = []
@@ -227,19 +266,18 @@ def prune_model(model: dict[str, Any], excluded: dict[str, frozenset[str]]) -> d
 
     metrics_out = excluded.get("metrics", frozenset())
 
-    def keep_metric(metric: Any) -> bool:
-        if not isinstance(metric, dict):
-            return True
+    def cut_metric(metric: dict[str, Any]) -> bool:
         if metric.get("name") in metrics_out or _metric_cut(metric, cut):
             removed["metrics"].append(str(metric.get("name")))
-            return False
-        return True
+            return True
+        return False
 
     if isinstance(model.get("metrics"), list):
-        model["metrics"] = [m for m in model["metrics"] if keep_metric(m)]
+        model["metrics"] = [m for m in model["metrics"] if not (isinstance(m, dict) and cut_metric(m))]
     for dataset in kept_datasets:
         if isinstance(dataset.get("metrics"), list):
-            dataset["metrics"] = [m for m in dataset["metrics"] if keep_metric(m)]
+            dataset["metrics"] = [m for m in dataset["metrics"] if not (isinstance(m, dict) and cut_metric(m))]
+    _drop_agnes_entries(model, UNKNOWN_DIALECT_METRICS_KEY, cut_metric)
 
     relationships_out = excluded.get("relationships", frozenset())
     if isinstance(model.get("relationships"), list):
@@ -251,34 +289,69 @@ def prune_model(model: dict[str, Any], excluded: dict[str, frozenset[str]]) -> d
             kept_relationships.append(rel)
         model["relationships"] = kept_relationships
 
-    removed["glossary"] = _prune_glossary(model, excluded.get("glossary", frozenset()))
+    terms_out = excluded.get("glossary", frozenset())
+
+    def cut_term(entry: dict[str, Any]) -> bool:
+        if entry.get("term") in terms_out:
+            removed["glossary"].append(str(entry.get("term")))
+            return True
+        return False
+
+    if terms_out:
+        _drop_agnes_entries(model, "glossary", cut_term)
     return removed
 
 
-def apply_object_exclusions(text: str, excluded: dict[str, frozenset[str]]) -> str:
-    parsed = _parse(text)
-    model = _first_model(parsed)
-    if parsed is None or model is None:
-        return text
-    if not any(prune_model(model, excluded).values()):
-        return text
-    return yaml.dump(parsed, Dumper=_DUMPER, sort_keys=False, allow_unicode=True)
+def _definition_count(model: dict[str, Any]) -> int:
+    metrics = [m for m in model.get("metrics") or [] if isinstance(m, dict)]
+    metrics += [m for d in model.get("datasets") or [] if isinstance(d, dict) for m in d.get("metrics") or []]
+    return len(metrics) + len(_agnes_entries(model, UNKNOWN_DIALECT_METRICS_KEY)) + len(_glossary_terms(model))
 
 
-def split_documents(documents: Iterable[str], flt: ModelFilter) -> tuple[list[str], list[str]]:
-    kept: list[str] = []
-    skipped: list[str] = []
+@dataclass
+class SplitResult:
+    kept: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    changed: bool = False
+    definitions_removed: bool = False
+
+
+def split_documents(documents: Iterable[str], flt: ModelFilter) -> SplitResult:
+    from src.semantic.document_validation import validate_document
+
+    result = SplitResult()
     for text in documents:
-        if not flt.active:
-            kept.append(text)
+        parsed = _parse(text) if flt.active else None
+        models = document_models(parsed)
+        if not models or not validate_document(text).ok:
+            result.kept.append(text)
             continue
-        name = document_model_name(text)
-        if not flt.allows(name):
-            skipped.append(name or "")
+        changed = False
+        survivors = []
+        for model in models:
+            name = _model_name(model)
+            excluded = flt.objects.get(name or "")
+            if flt.allows(name) and excluded:
+                removed = prune_model(model, excluded)
+                if any(removed.values()):
+                    changed = True
+                    result.definitions_removed |= bool(removed["metrics"] or removed["glossary"])
+            if flt.allows(name) and model.get("datasets"):
+                survivors.append(model)
+                continue
+            changed = True
+            result.skipped.append(name or "")
+            result.definitions_removed |= _definition_count(model) > 0
+        result.changed |= changed
+        if not survivors:
             continue
-        excluded = flt.objects.get(name or "")
-        kept.append(apply_object_exclusions(text, excluded) if excluded else text)
-    return kept, skipped
+        if not changed:
+            result.kept.append(text)
+            continue
+        if parsed is not models[0] or len(models) > 1:
+            parsed["semantic_model"] = survivors  # type: ignore[index]
+        result.kept.append(yaml.dump(parsed, Dumper=_DUMPER, sort_keys=False, allow_unicode=True))
+    return result
 
 
 def _named(items: Any) -> list[str]:
@@ -294,53 +367,40 @@ def _safe_json(raw: Any) -> dict[str, Any]:
 
 
 def _glossary_terms(model: dict[str, Any]) -> list[str]:
-    return [
-        str(entry.get("term"))
-        for ext in model.get("custom_extensions") or []
-        if isinstance(ext, dict) and _is_agnes_vendor(ext.get("vendor_name"))
-        for entry in (_safe_json(ext.get("data")).get("glossary") or [])
-        if isinstance(entry, dict) and entry.get("term")
-    ]
+    return [str(entry["term"]) for entry in _agnes_entries(model, "glossary") if entry.get("term")]
 
 
-def _describe_metric(
-    metric: dict[str, Any], names: dict[str, str], columns: dict[tuple[str, str], str], sources: dict[str, str]
-) -> dict[str, Any]:
-    datasets, fields = metric_refs(metric, sources)
+def _describe_metric(metric: dict[str, Any], index: _Datasets, columns: dict[tuple[str, str], str]) -> dict[str, Any]:
+    datasets, fields = metric_refs(metric, index)
     return {
         "name": str(metric.get("name")),
-        "reads_datasets": sorted(names[d] for d in datasets if d in names),
+        "reads_datasets": sorted(index.by_name[d] for d in datasets if d in index.by_name),
         "reads_fields": sorted(columns[f] for f in fields if f in columns),
     }
 
 
-def describe_document(text: str, flt: ModelFilter) -> dict[str, Any]:
-    model = _first_model(_parse(text))
-    if model is None:
-        return {"name": None, "valid": False}
-    name = model.get("name") if isinstance(model.get("name"), str) else None
+def _describe_model(model: dict[str, Any], flt: ModelFilter) -> dict[str, Any]:
+    name = _model_name(model)
     datasets = [d for d in model.get("datasets") or [] if isinstance(d, dict) and d.get("name")]
-    names = {str(d["name"]).casefold(): str(d["name"]) for d in datasets}
+    index = _dataset_index(datasets)
     columns = {
         (str(d["name"]).casefold(), str(f["name"]).casefold()): f"{d['name']}.{f['name']}"
         for d in datasets
         for f in d.get("fields") or []
         if isinstance(f, dict) and f.get("name")
     }
-    sources = _source_map(datasets)
 
     def metrics(items: Any) -> list[dict[str, Any]]:
-        return [
-            _describe_metric(m, names, columns, sources) for m in items or [] if isinstance(m, dict) and m.get("name")
-        ]
+        return [_describe_metric(m, index, columns) for m in items or [] if isinstance(m, dict) and m.get("name")]
 
     excluded = flt.objects.get(name or "", {})
     removed = prune_model(copy.deepcopy(model), excluded) if excluded else {kind: [] for kind in OBJECT_KINDS}
+    every_table_out = bool(datasets) and len(set(removed["datasets"])) >= len(datasets)
     return {
         "name": name,
         "description": model.get("description") if isinstance(model.get("description"), str) else None,
         "valid": True,
-        "selected": flt.allows(name),
+        "selected": flt.allows(name) and not every_table_out,
         "datasets": [
             {
                 "name": str(d["name"]),
@@ -350,7 +410,7 @@ def describe_document(text: str, flt: ModelFilter) -> dict[str, Any]:
             }
             for d in datasets
         ],
-        "metrics": metrics(model.get("metrics")),
+        "metrics": metrics(model.get("metrics")) + metrics(_agnes_entries(model, UNKNOWN_DIALECT_METRICS_KEY)),
         "relationships": [
             {
                 "name": str(r.get("name")),
@@ -366,6 +426,13 @@ def describe_document(text: str, flt: ModelFilter) -> dict[str, Any]:
         "excluded": {kind: sorted(excluded.get(kind, frozenset())) for kind in OBJECT_KINDS},
         "removed": {kind: sorted(set(items)) for kind, items in removed.items()},
     }
+
+
+def describe_document(text: str, flt: ModelFilter) -> list[dict[str, Any]]:
+    models = document_models(_parse(text))
+    if not models:
+        return [{"name": None, "valid": False}]
+    return [_describe_model(model, flt) for model in models]
 
 
 def _clean_names(field: str, value: Any) -> list[str] | None:

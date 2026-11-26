@@ -60,7 +60,8 @@ from typing import Any
 
 from src.repositories import resource_grants_repo, semantic_model_repo
 from src.semantic.document_validation import TRANSLATOR_VERSION, validate_document
-from src.semantic.projection import ProjectionReport, _agnes_payload, project_document
+from src.semantic.projection import ProjectionReport, _agnes_payload, project_document, prune_dropped_tables
+from src.semantic.projection import prune_model as prune_projected_model
 from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
@@ -414,6 +415,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     safe_prune = bool(source.get("safe_prune"))
     report.models_skipped = sorted(name for name in source.get("models_skipped") or [] if name)
     filtered_out = bool(source.get("models_skipped"))
+    filter_changed = filtered_out or bool(source.get("filter_changed"))
+    projection_safe_prune = safe_prune and not source.get("definitions_filtered")
 
     # One scoped read for the whole batch rather than a per-document lookup:
     # `semantic_model_repo().get_by_slug` is not scoped by source, so two
@@ -429,6 +432,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
         # be called unchanged and never written to the origin being imported.
         existing_rows = [m for m in existing_rows if not m.get("source_ref")]
     existing_by_slug = {m["slug"]: m for m in existing_rows}
+    holds_detached = any(m.get("sync_mode") == "detached" for m in existing_rows)
+    replaced: list[tuple[dict, dict]] = []
 
     keep_slugs: list[str] = []
     valid_documents: list[dict[str, Any]] = []
@@ -528,6 +533,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
         stamp_translator_version(model_id)
         if status == "valid":
             report.models_written += 1
+            if existing is not None and isinstance(existing.get("document_json"), dict):
+                replaced.append((existing["document_json"], document_json))  # type: ignore[arg-type]
 
     # F3: a detached row's slug not in `keep_slugs` means the source stopped
     # sending it this run — track that as "missing", never delete it
@@ -568,8 +575,21 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             len(existing_rows),
         )
     else:
+        dropped = [
+            m["document_json"]
+            for m in existing_rows
+            if m.get("sync_mode") != "detached"
+            and m["slug"] not in keep_slugs
+            and isinstance(m.get("document_json"), dict)
+        ]
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
         prune_orphan_model_grants(src_name, src_ref)
+        if filter_changed or holds_detached:
+            for document in dropped:
+                prune_projected_model(document, source=src_name, source_ref=src_ref)
+        if filter_changed:
+            for previous, current in replaced:
+                prune_dropped_tables(previous, current, source=src_name, source_ref=src_ref)
 
     if report.prune_skipped:
         notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped, name=source.get("name"))
@@ -577,8 +597,6 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
 
-    if not valid_documents and filtered_out and not report.prune_skipped and not report.detached_excluded:
-        report.projection = project_document({"semantic_model": []}, source=src_name, source_ref=src_ref)
     if valid_documents:
         projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
         merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}
@@ -592,8 +610,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             # full-scope prune would delete the absent model's own rows —
             # for a detached model, precisely the locally-edited projection
             # this sync just took care not to overwrite.
-            partial=bool(report.invalid) or report.detached_excluded,
-            safe_prune=safe_prune,
+            partial=bool(report.invalid) or report.detached_excluded or holds_detached,
+            safe_prune=projection_safe_prune,
         )
 
     if not report.prune_skipped:

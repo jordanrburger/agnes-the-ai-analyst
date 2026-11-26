@@ -724,7 +724,8 @@ def preview_source(
 ):
     """Show the models a source sees upstream and which of them it syncs.
 
-    Nothing is imported."""
+    Nothing is imported. Server only: the server reads the source with its own
+    stored settings and credentials, and nothing of it is pulled locally."""
     resp = api_post(f"{_SOURCES_PATH}/preview", json={"source_id": source_id})
     if resp.status_code == 404:
         _source_not_found(source_id)
@@ -732,7 +733,7 @@ def preview_source(
         _fail(resp)
     body = resp.json()
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
         return
     hours = body.get("sync_interval_hours")
     typer.echo(f"Sync: {'manual only' if hours == 0 else f'every {hours} h'}")
@@ -771,6 +772,7 @@ def preview_source(
         typer.echo(_object_line("terms", model.get("glossary") or [], set(removed.get("glossary") or [])))
     if body.get("unreadable_documents"):
         typer.echo(f"{body['unreadable_documents']} document(s) could not be read and are not listed.")
+    typer.echo("source: server")
 
 
 def _secret_refused(resp, source_id: str) -> None:

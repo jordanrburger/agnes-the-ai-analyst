@@ -353,7 +353,7 @@ def import_source(source_id: str) -> ImportReport:
         # malformed must fail without making an upstream call, and certainly
         # without importing anything under the wrong scope.
         src_name, src_ref = resolve_provenance(source)
-        documents, skipped = split_documents(load_documents(source), model_filter(source.get("config")))
+        split = split_documents(load_documents(source), model_filter(source.get("config")))
         retranslate_stale()
         report = import_documents(
             {
@@ -366,9 +366,11 @@ def import_source(source_id: str) -> ImportReport:
                 "source": src_name,
                 "source_ref": src_ref,
                 "safe_prune": bool((source.get("config") or {}).get("safe_prune")),
-                "models_skipped": skipped,
+                "models_skipped": split.skipped,
+                "filter_changed": split.changed,
+                "definitions_filtered": split.definitions_removed,
             },
-            documents,
+            split.kept,
         )
     except Exception as exc:
         repo.record_sync(source_id, status="error", error=str(exc))

@@ -225,9 +225,11 @@ function ModelEntry({
         <strong>{model.name}</strong>
       </Checkbox>
       <span className="tw:text-sm tw:text-muted-foreground">
-        {selected
-          ? `${facts.join(' · ')}. ${removedSummary(removed)}`
-          : 'Not synced. If it was imported before, the next sync removes it.'}
+        {!selected
+          ? 'Not synced. If it was imported before, the next sync removes it.'
+          : datasets.length > 0 && removed.datasets.size >= datasets.length
+            ? 'Every table is left out, so this model is not synced. If it was imported before, the next sync removes it.'
+            : `${facts.join(' · ')}. ${removedSummary(removed)}`}
       </span>
       {selected && (
         <Collapsible>

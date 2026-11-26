@@ -1726,10 +1726,11 @@ def preview_semantic_source(body: SemanticSourcePreviewRequest, user: dict = Dep
 
     flt = model_filter(config)
     described = [describe_document(text, flt) for text in documents]
-    models = [entry for entry in described if entry.get("valid") and entry.get("name")]
+    models = [entry for entries in described for entry in entries if entry.get("valid") and entry.get("name")]
+    unreadable = sum(1 for entries in described if not any(e.get("valid") and e.get("name") for e in entries))
     return {
         "models": models,
-        "unreadable_documents": len(described) - len(models),
+        "unreadable_documents": unreadable,
         "include_models": config.get("include_models"),
         "exclude_models": config.get("exclude_models") or [],
         "exclude_objects": config.get("exclude_objects") or {},

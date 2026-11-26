@@ -98,6 +98,56 @@ class TestSourceModelFilter:
         assert not names & {"total_sales", "customer_lifetime_value", "sales_by_brand", "store_productivity"}
         assert c.delete(url, headers=h).status_code == 204
 
+    @pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+    def test_a_detached_model_keeps_its_definitions_when_left_out(self, state_backend, seeded_app_both):
+        c = seeded_app_both["client"]
+        h = _headers(seeded_app_both)
+        url = _source(c, h, include_models=["tpcds_retail_model"])
+        c.post(f"{url}/sync", headers=h)
+        detached = c.post(
+            "/api/admin/semantic-models/tpcds_retail_model/detach", json={"confirm_detach": True}, headers=h
+        )
+        assert detached.status_code == 200, detached.text
+        assert c.put(url, json={"exclude_models": ["tpcds_retail_model"]}, headers=h).status_code == 200
+
+        c.post(f"{url}/sync", headers=h)
+
+        assert "tpcds_retail_model" in _stored(c, h)
+        assert "total_profit" in {m["name"] for m in c.get("/api/metrics", headers=h).json()["metrics"]}
+        assert c.delete(url, headers=h).status_code == 204
+
+    def test_a_model_with_every_table_left_out_is_not_synced(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        h = _headers(seeded_app_both)
+        url = _source(c, h)
+        c.post(f"{url}/sync", headers=h)
+        tables = ["store_sales", "date_dim", "customer", "item", "store"]
+        saved = c.put(url, json={"exclude_objects": {"retail_finance": {"datasets": tables}}}, headers=h)
+        assert saved.status_code == 200, saved.text
+
+        preview = c.post("/api/admin/semantic-sources/preview", json={"source_id": url.rsplit("/", 1)[1]}, headers=h)
+        report = c.post(f"{url}/sync", headers=h).json()
+
+        assert {m["name"]: m["selected"] for m in preview.json()["models"]}["retail_finance"] is False
+        assert report["models_skipped"] == ["retail_finance"]
+        assert set(_stored(c, h)) == {"tpcds_retail_model"}
+        assert c.delete(url, headers=h).status_code == 204
+
+    def test_an_invalid_document_is_not_hidden_by_the_filter(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        h = _headers(seeded_app_both)
+        url = _source(c, h, include_models=["tpcds_retail_model"])
+        c.post(f"{url}/sync", headers=h)
+        broken = 'version: "0.2.0.dev0"\nsemantic_model:\n  - name: other\n    datasets: []\n'
+        assert c.put(url, json={"config": {"documents": [broken]}}, headers=h).status_code == 200
+
+        report = c.post(f"{url}/sync", headers=h).json()
+
+        assert report["models_skipped"] == []
+        assert report["models_pruned"] == []
+        assert set(_stored(c, h)) >= {"tpcds_retail_model"}
+        assert c.delete(url, headers=h).status_code == 204
+
     @pytest.mark.parametrize(
         ("body", "status"),
         [
