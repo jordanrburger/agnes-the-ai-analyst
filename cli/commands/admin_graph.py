@@ -81,6 +81,12 @@ def collection_extract(
     spend cap. A Collection that a SharePoint connection feeds is refused:
     use `agnes admin sharepoint facts-extract` for it.
 
+    The job runs in the extraction lane: it stays queued unless a worker
+    serves that lane, either the `extraction-worker` service or a worker
+    with `extraction` in `AGNES_WORKER_LANES`. A worker split from the app
+    has more requirements: see the multi-process section of
+    `docs/DEPLOYMENT.md`.
+
     Needs a full admin credential: the token a plain `agnes login` issues is
     narrowed and is refused. Use a full-surface personal access token, or run
     `agnes init --as-admin --server-url <url>` (add `--force` in a workspace

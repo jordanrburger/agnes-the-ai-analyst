@@ -10104,7 +10104,10 @@ extraction, and gives a plain upload a source row first (`source_doc_id` is its 
 `source_stable_id` kept). Responses: `202` with `job_id`, `status` and `jobs`; `404 collection_not_found`;
 `409 collection_fed_by_sharepoint` (use the connection's `facts-extract`); the readiness refusal when
 `extraction.facts.enabled` or `graph.enabled` is off; `409 facts_extraction_already_running` when the job is
-already queued. Deliberately not MCP-exposed: it spends model tokens, an operator decision.
+already queued. The job is a `sharepoint-facts-extraction` job and runs only in the extraction lane:
+the `extraction-worker` service (compose profile `extraction-worker`) or a worker with `extraction` in
+`AGNES_WORKER_LANES`. Without one of them it stays `queued`. A worker split from the app has more
+requirements (`docs/DEPLOYMENT.md`, multi-process). Deliberately not MCP-exposed: it spends model tokens, an operator decision.
 `agnes admin graph collection extract <id>` is the CLI form.
 
 **Collection-stats summary rebuild (TCRD-296 synthesis E.21).** `search`/
