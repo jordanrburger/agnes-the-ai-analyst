@@ -2,7 +2,8 @@
   "apply": [
     "0665_table_profile_owner",
     "0666_settings_change_withdrawn",
-    "0667_facet_embeddings_per_model"
+    "0667_facet_embeddings_per_model",
+    "0668_issue_connector_thread_url"
   ],
-  "stamp": "0668_decision_offers"
+  "stamp": "0669_decision_offers"
 }
