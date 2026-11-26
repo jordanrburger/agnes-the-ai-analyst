@@ -352,9 +352,11 @@ def test_a_401_after_the_session_refreshed_the_personal_token_leaves_the_sign_in
     assert marked == []
     from app.api.mcp_policy import connection_error_text
 
-    from app.services.passthrough_call import NEEDS_CONNECTION, _failure
+    from app.services.passthrough_call import UNAVAILABLE, _failure
+    from src.artifacts.fetch_live import AUTHORIZATION_KINDS
 
     assert exc.mcp_diagnosis.fresh_credential_refused is True
-    assert _failure(exc)[0] != NEEDS_CONNECTION
+    assert _failure(exc)[0] == UNAVAILABLE
+    assert UNAVAILABLE in AUTHORIZATION_KINDS
     text = connection_error_text({"id": "s1", "name": "gmail"}, exc.mcp_diagnosis, (False, None), is_admin=False)
     assert "/settings/connections" not in text
