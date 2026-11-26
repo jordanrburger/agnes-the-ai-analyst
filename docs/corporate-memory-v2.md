@@ -2244,9 +2244,13 @@ beside a sentence that opens a card with the memory behind it.
   Any change to a domain's grants or sharing closes that Brain's pages and Space, and the
   Company pages whose current version shows a fact of that domain, and bumps their share
   generation in the same request; the sync it queues reopens them with content for the new
-  reach (a sync already running leaves pages closed after it started for the next run). Earlier versions are readable by a reader only while every fact on
+  reach (a sync already running leaves pages closed after it started for the next run,
+  and every close restamps the time, so a second change closes them again). A review
+  decision that changes an item's reach closes the pages whose current version shows that
+  item the same way. Earlier versions are readable by a reader only while every fact on
   them is still active and still in that Brain (or replaced by an active successor that
-  is); otherwise Domain Owners of the domain and admins only. The rule holds on every route
+  is); a version with no recorded facts, like every other case, is for Domain Owners of the
+  domain and admins only. The rule holds on every route
   that serves a version: versions, content and page reads, source notes, embed codes and
   the reader host. Code: `src/brain_pages/access.py`.
 - Excerpts from sessions marked sensitive or private never reach a page.

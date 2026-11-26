@@ -569,3 +569,28 @@ def test_review_narrowing_an_item_closes_the_pages_showing_it_at_once(world):
     assert _brain_pages_closed([company])
     assert effective_level(loner, _artifact(company)) is None
     assert int(_artifact(company)["share_generation"]) > before
+
+
+def test_old_version_without_a_record_is_curator_only(world):
+    import sqlalchemy as sa
+
+    from src.brain_pages.access import version_readable
+    from src.db_pg import get_engine
+
+    sync_tests._sync(world.extractor)
+    page = _company_page()
+    sync_tests._approve("Revenue counts only paid invoices.", "revenue extra", ["md_company"])
+    sync_tests._sync(world.extractor)
+    old = _head(page) - 1
+    assert old >= 1
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE brain_page_state SET sentences = sentences - CAST(:n AS text) WHERE page_id = :p"),
+            {"n": old, "p": page},
+        )
+    world.add_user("reader1")
+    _curator(world, "cur1", "md_company")
+    assert version_readable(_person(world, "reader1"), page, old) is False
+    assert version_readable(_person(world, "reader1"), page, _head(page)) is True
+    assert version_readable(_person(world, "admin1", is_admin=True), page, old) is True
+    assert _version(world, "cur1", page, old).status_code == 200

@@ -2599,10 +2599,12 @@ that memory domain (admins read only); agents read with the caller's rights with
 the agent's memory-domain scope (Company: an agent whose people behind it are all
 persons). Any change to a domain's grants closes its pages and Space, and the
 Company pages whose current version shows a fact of that domain, in the same
-request (the share generation is bumped) until the queued sync reopens them. An
-earlier version of a Brain page is readable by a reader only while every fact on it
-is still active and still in that Brain, or replaced by an active successor that is;
-otherwise only Domain Owners and admins read it, on every route that serves a version
+request (the share generation is bumped) until the queued sync reopens them; a review
+decision that changes a memory item's reach closes the pages whose current version shows
+that item the same way. An earlier version of a Brain page is readable by a reader only
+while every fact on it is still active and still in that Brain, or replaced by an active
+successor that is; a version with no recorded facts, and every other case, only Domain
+Owners and admins read, on every route that serves a version
 (`?version=`, `?revision=`, embed codes, the reader host). See `corporate-memory-v2.md#brain-pages`.
 
 `owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
