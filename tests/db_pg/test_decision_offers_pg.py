@@ -231,7 +231,8 @@ def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statemen
     instance_config.reset_cache()
     assert instance_config.get_company_decisions_enabled()
     proposals = improvement_proposals_repo()
-    first = "Value renewals at the contracted ARR on the renewal date."
+    detail = " Count each renewal line once, net of credits, in the month it renews." * 20
+    first = "Value renewals at the contracted ARR on the renewal date." + detail
     conflict = proposals.create(
         action="resolve_conflict",
         subject="Renewal values",
@@ -252,9 +253,10 @@ def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statemen
     assert offers.answer(card["offer_id"], user=_user("ben"), reading="B")["outcome"] == "answered"
     before = _one(lab, "SELECT id, origin, context FROM decision_requests")
     assert len(before) == 1 and "B (1): Ben" in before[0]["context"]
+    assert f"Full wording of B: {first}" in before[0]["context"] and len(before[0]["context"]) <= 4000
     assert before[0]["origin"] == "memory_conflict"
 
-    edited = "Value renewals at the invoiced ARR on the renewal date."
+    edited = "Value renewals at the invoiced ARR on the renewal date." + detail
     proposals.set_payload_value(conflict["id"], "statement", edited)
     fresh = next(i for i in offers.items_for(_user("cara")) if i.kind == "two_answers")
     assert fresh.readings[1].statement == edited
@@ -262,7 +264,8 @@ def test_a_conflict_answer_after_an_edit_reaches_reviewers_with_the_new_statemen
     assert offers.answer(card["offer_id"], user=_user("cara"), reading="B")["outcome"] == "answered"
     after = _one(lab, "SELECT id, origin, readings, context FROM decision_requests WHERE id <> :i", i=before[0]["id"])
     assert len(after) == 1 and after[0]["origin"] == "person"
-    assert any(r["statement"] == edited for r in after[0]["readings"])
+    assert any(edited.startswith(r["statement"].rstrip("…")) for r in after[0]["readings"] if r["label"] == "B")
+    assert f"Full wording of B: {edited}" in after[0]["context"] and len(after[0]["context"]) <= 4000
     assert "B (1): Cara" in after[0]["context"]
     untouched = _one(lab, "SELECT context FROM decision_requests WHERE id = :i", i=before[0]["id"])
     assert untouched[0]["context"] == before[0]["context"]
