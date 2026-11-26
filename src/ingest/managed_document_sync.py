@@ -99,10 +99,13 @@ class _SnapshotProgress:
     reviewed_manifest_sha256: str | None = None
 
     def preparation_profile(self, profile: str) -> str:
-        recipe = f"{preparation_recipe(profile)}:table-evidence-v2"
+        recipe = preparation_recipe(profile)
+        stamp = f"{recipe}:table-evidence-v2"
+        if recipe == "docling":
+            stamp += ":ocr-complete-v1"
         if self.reviewed_manifest_sha256 is not None:
-            return f"{recipe}:{self.reviewed_manifest_sha256}"
-        return recipe
+            return f"{stamp}:{self.reviewed_manifest_sha256}"
+        return stamp
 
 
 class _ReaderSecret(BaseModel):

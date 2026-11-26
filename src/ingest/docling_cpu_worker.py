@@ -14,6 +14,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import BinaryIO
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,7 +33,7 @@ from src.ingest.docling_batch import (
 )
 from src.ingest.docling_ocr import DOCLING_VERSION, MAX_MARKDOWN_BYTES, MAX_STAGED_BYTES, DoclingOcr
 from src.ingest.document_preparation import DOCLING_RUNTIME
-from src.ingest.scan_ocr import DEFAULT_MAX_PAGES, ScanOcrUnavailable
+from src.ingest.scan_ocr import DEFAULT_MAX_PAGES, MAX_PAGES_CEILING, ScanOcrUnavailable
 
 SOCKET_NAME = "cpu-ocr.sock"
 _LOCK_NAME = "cpu-ocr.lock"
@@ -154,31 +155,42 @@ def _decode_result(result: _Result, requested: list[int], sha256: str) -> dict[i
         or result.sha256 != sha256
         or set(pages) != set(requested)
         or len(pages) != len(result.pages)
+        or not all(text.strip() for text in pages.values())
         or sum(len(text.encode("utf-8")) for text in pages.values()) > MAX_MARKDOWN_BYTES
     ):
         raise InvalidBatch("CPU OCR result does not match the verified request")
-    return {number: text for number, text in pages.items() if text.strip()}
+    return pages
 
 
-def _exchange(sock: socket.socket, path: Path, pages: list[int]) -> dict[int, str]:
-    with _regular_input(None, path, MAX_STAGED_BYTES) as source:
-        info = os.fstat(source.fileno())
-        request = _Request(length=info.st_size, pages=pages)
-        deadline = monotonic() + _IO_SECONDS
-        _send_json(sock, request, MAX_MANIFEST_BYTES, deadline)
-        digest = _transfer_pdf(source.read, lambda block: _send(sock, block, deadline), request.length)
-        if not _unchanged(info, os.fstat(source.fileno())):
-            raise InvalidBatch("CPU OCR PDF changed during upload")
-        _send(sock, bytes.fromhex(digest), deadline)
-        sock.shutdown(socket.SHUT_WR)
-    deadline = monotonic() + _OCR_SECONDS + _IO_SECONDS
+def _exchange(
+    sock: socket.socket,
+    source: BinaryIO,
+    info: os.stat_result,
+    pages: list[int],
+    deadline: float,
+    expected_digest: str | None,
+) -> tuple[dict[int, str], str]:
+    request = _Request(length=info.st_size, pages=pages)
+    upload_deadline = min(deadline, monotonic() + _IO_SECONDS)
+    source.seek(0)
+    _send_json(sock, request, MAX_MANIFEST_BYTES, upload_deadline)
+    digest = _transfer_pdf(source.read, lambda block: _send(sock, block, upload_deadline), request.length)
+    if not _unchanged(info, os.fstat(source.fileno())) or (expected_digest is not None and expected_digest != digest):
+        raise InvalidBatch("CPU OCR PDF changed during upload")
+    _send(sock, bytes.fromhex(digest), upload_deadline)
+    sock.shutdown(socket.SHUT_WR)
     result = _Result.model_validate(_read_json(sock, MAX_RESULT_BYTES, deadline))
-    return _decode_result(result, pages, digest)
+    if not _unchanged(info, os.fstat(source.fileno())):
+        raise InvalidBatch("CPU OCR PDF changed during recognition")
+    return _decode_result(result, pages, digest), digest
 
 
 def request_cpu_ocr(directory: Path, path: Path, pages: tuple[int, ...]) -> dict[int, str] | None:
     if sys.platform != "linux":
         return None
+    requested = sorted(set(pages))
+    if len(requested) > MAX_PAGES_CEILING:
+        raise ScanOcrUnavailable(f"CPU OCR supports at most {MAX_PAGES_CEILING} selected pages per document")
     try:
         with ExitStack() as stack:
             try:
@@ -187,14 +199,26 @@ def request_cpu_ocr(directory: Path, path: Path, pages: tuple[int, ...]) -> dict
             except FileNotFoundError:
                 return None
             _require_private(shared)
-            requested = sorted(set(pages))[:DEFAULT_MAX_PAGES]
             if not requested:
                 return {}
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(3)
-                sock.connect(_socket_path(shared))
-                _require_peer(sock)
-                return _exchange(sock, path, requested)
+            source = stack.enter_context(_regular_input(None, path, MAX_STAGED_BYTES))
+            info = os.fstat(source.fileno())
+            deadline = monotonic() + _OCR_SECONDS + 2 * _IO_SECONDS
+            recognized: dict[int, str] = {}
+            remaining = MAX_MARKDOWN_BYTES
+            digest = None
+            for start in range(0, len(requested), DEFAULT_MAX_PAGES):
+                chunk = requested[start : start + DEFAULT_MAX_PAGES]
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    _timeout(sock, min(deadline, monotonic() + 3))
+                    sock.connect(_socket_path(shared))
+                    _require_peer(sock)
+                    response, digest = _exchange(sock, source, info, chunk, deadline, digest)
+                remaining -= sum(len(text.encode("utf-8")) for text in response.values())
+                if remaining < 0:
+                    raise InvalidBatch("CPU OCR Markdown exceeds the document output limit")
+                recognized.update(response)
+            return recognized
     except (OSError, ValueError, RecursionError):
         raise ScanOcrUnavailable("The isolated CPU OCR worker could not complete the request") from None
 

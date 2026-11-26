@@ -42,13 +42,14 @@ def preparation_with_docling() -> DocumentPreparer:
         from src.ingest.docling_cpu_worker import request_cpu_ocr
         from src.ingest.scan_ocr import ScanOcrUnavailable
 
-        staged = staged_batch_pages(path, pages)
-        if staged is not None:
-            return staged
-        local = request_cpu_ocr(get_data_dir() / STAGED_RESULT_DIR, path, pages)
-        if local is None:
+        recognized = staged_batch_pages(path, pages)
+        if recognized is None:
+            recognized = request_cpu_ocr(get_data_dir() / STAGED_RESULT_DIR, path, pages)
+        if recognized is None:
             raise ScanOcrUnavailable("The isolated CPU OCR worker is unavailable")
-        return local
+        if set(recognized) != set(pages) or not all(text.strip() for text in recognized.values()):
+            raise ScanOcrUnavailable("Docling OCR did not recognize every selected page")
+        return recognized
 
     def prepare(path: Path, mime: str, *, source_path: str | None = None) -> ConvertResult:
         return prepare_document(path, mime, source_path=source_path, page_ocr=cpu_pages)
