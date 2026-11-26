@@ -140,6 +140,12 @@ def thread_url(value: str | None) -> str | None:
     if value is None:
         return None
     parts = urlsplit(value)
-    if parts.scheme != "https" or not parts.hostname or any(ch.isspace() or not ch.isprintable() for ch in value):
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or any(ch.isspace() or not ch.isprintable() for ch in value)
+    ):
         raise ValueError("thread_url must be an absolute https URL.")
     return value

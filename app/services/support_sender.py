@@ -562,9 +562,7 @@ def _before_routing(repo: Any, issue_id: str) -> dict[str, Any] | None:
         {
             "id": comment["id"],
             "body": comment["body"],
-            "created_at": _iso(comment["created_at"]),
-            "author_kind": comment["author_kind"],
-            "author_display_name": _author_name(comment),
+            **_author_fields(comment),
             "automated": bool(comment["automated"]),
         }
         for comment in held["comments"]
@@ -639,9 +637,7 @@ def post_comment(
     body: dict[str, Any] = {
         "id": comment["id"],
         "body": _outbound_body(comment, link_lines),
-        "created_at": _iso(comment.get("created_at")),
-        "author_kind": comment.get("author_kind"),
-        "author_display_name": _author_name(comment),
+        **_author_fields(comment),
     }
     if attachment_ids:
         body["attachment_ids"] = list(attachment_ids)
@@ -659,6 +655,14 @@ def post_comment(
             ids = tuple(str(d) for d in dropped if isinstance(d, str | int) and not isinstance(d, bool))
             result = replace(result, dropped_attachment_ids=ids)
     return result
+
+
+def _author_fields(comment: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "created_at": _iso(comment.get("created_at")),
+        "author_kind": comment.get("author_kind"),
+        "author_display_name": _author_name(comment),
+    }
 
 
 def _author_name(comment: dict[str, Any]) -> str | None:

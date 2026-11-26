@@ -827,15 +827,14 @@ def _thread_link(
     return connectors.link_by_issue(connector["id"], str(payload.report_id))
 
 
-async def _with_original(
-    refusal: HTTPException, connector: dict[str, Any], issue_id: str, request: Request
-) -> HTTPException:
+async def _with_original(refusal: HTTPException, connector_id: str, issue_id: str, request: Request) -> HTTPException:
     from app.api.issues import _public_base_url
 
-    base_url = await run_in_threadpool(_public_base_url, request)
-    originals = await run_in_threadpool(duplicate_originals, connector["id"], [issue_id], base_url)
+    originals = await run_in_threadpool(
+        lambda: duplicate_originals(connector_id, [issue_id], _public_base_url(request))
+    )
     if issue_id in originals and isinstance(refusal.detail, dict):
-        refusal.detail = {**refusal.detail, "original": originals[issue_id]}
+        refusal.detail = {**refusal.detail, "original": originals[issue_id][1]}
     return refusal
 
 
@@ -914,7 +913,7 @@ async def add_connector_comment(
         raise await run_in_threadpool(_refuse_comment, connector) from None
     except HTTPException as refused:
         if isinstance(refused.detail, dict) and refused.detail.get("error") == "marked_duplicate":
-            raise await _with_original(refused, connector, row["id"], request) from None
+            raise await _with_original(refused, connector["id"], row["id"], request) from None
         raise
     except VerdictNotExpected:
         replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
@@ -1242,7 +1241,7 @@ async def add_connector_followup(
     except IssueRepliesClosed as closed:
         if isinstance(closed, IssueMarkedDuplicate):
             raise await _with_original(
-                _marked_duplicate(closed.original_number), connector, issue_id, request
+                _marked_duplicate(closed.original_number), connector["id"], issue_id, request
             ) from None
         raise _replies_closed() from None
     except CapReached:

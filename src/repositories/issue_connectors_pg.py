@@ -101,12 +101,12 @@ class IssueConnectorsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT d.issue_id, o.id, o.number, o.title, o.page_url, o.source_surface "
+                        "SELECT d.issue_id, d.marked_at, o.id, o.number, o.title, o.page_url, o.source_surface "
                         "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
                         "WHERE d.issue_id = ANY(:ids) AND EXISTS (SELECT 1 FROM issue_connector_links l "
                         "WHERE l.issue_id = o.id AND l.connector_id = :c)"
                     ),
-                    {"ids": list(issue_ids), "c": connector_id},
+                    {"ids": issue_ids, "c": connector_id},
                 )
                 .mappings()
                 .all()
@@ -117,7 +117,7 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             return list(
                 conn.execute(
-                    sa.text("SELECT name FROM issue_connectors WHERE enabled AND opens_threads ORDER BY lower(name)")
+                    sa.text(f"SELECT c.name FROM issue_connectors c WHERE {_OPENS_THREADS} ORDER BY lower(c.name)")
                 ).scalars()
             )
 
@@ -332,7 +332,7 @@ class IssueConnectorsPgRepository:
         role: str,
         thread_ref: str,
         reporter_external_user_id: str | None,
-        thread_url: str | None = None,
+        thread_url: str | None,
     ) -> None:
         conn.execute(
             sa.text(
@@ -541,7 +541,7 @@ class IssueConnectorsPgRepository:
         thread_ref: str | None,
         new_link_id: str,
         pending_limit: int,
-        thread_url: str | None = None,
+        thread_url: str | None,
     ) -> dict[str, Any]:
         issue_id, event_id, comment_id = target["issue_id"], target["event_id"], target["comment_id"]
         with self._engine.begin() as conn:
@@ -746,6 +746,7 @@ _LIVE_REQUEST = (
     "OR q.resolved_at > now() - make_interval(days => :days)))"
 )
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+_OPENS_THREADS = "c.enabled AND c.opens_threads"
 
 
 def request_threads(conn: Connection, issue_id: str) -> int:
@@ -753,7 +754,7 @@ def request_threads(conn: Connection, issue_id: str) -> int:
         sa.text(
             "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
             f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
-            "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
+            f"WHERE {_OPENS_THREADS} ORDER BY c.id"
         ),
         {"i": issue_id},
     ).rowcount

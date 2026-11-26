@@ -119,25 +119,29 @@ class _SafeEncoder(_json.JSONEncoder):
 templates.env.policies["json.dumps_function"] = lambda obj, **kw: _json.dumps(obj, cls=_SafeEncoder, **kw)
 
 
-def _issue_screenshot_blocked_paths() -> list[str]:
-    from app.auth.super_admin import super_admin_mode
+def _restricted_page_prefixes() -> list[str]:
     from src.issue_privacy import RESTRICTED_PAGES
 
-    return [prefix for prefix, _right in RESTRICTED_PAGES] if super_admin_mode() else []
+    return [prefix for prefix, _right in RESTRICTED_PAGES]
+
+
+def _issue_screenshot_blocked_paths() -> list[str]:
+    from app.auth.super_admin import super_admin_mode
+
+    return _restricted_page_prefixes() if super_admin_mode() else []
 
 
 templates.env.globals["issue_screenshot_blocked_paths"] = _issue_screenshot_blocked_paths
 
 
 def _issue_thread_connectors() -> dict[str, list[str]]:
-    from src.issue_privacy import RESTRICTED_PAGES
     from src.repositories import RequiresPostgresBackend, issue_connectors_repo
 
     try:
         names = issue_connectors_repo().thread_opener_names()
     except RequiresPostgresBackend:
         names = []
-    return {"names": names, "withheld_paths": [prefix for prefix, _right in RESTRICTED_PAGES]}
+    return {"names": names, "withheld_paths": _restricted_page_prefixes()}
 
 
 templates.env.globals["issue_thread_connectors"] = _issue_thread_connectors

@@ -498,10 +498,10 @@ export function IssueDetailSheetBody({
         )}
 
         {detail.via?.thread_url && (
-          <p id="iss-detail-thread" className="tw:text-sm">
-            {'Discussed in ' + detail.via.name + ' · '}
+          <p id="iss-detail-thread" style={REPORTER}>
+            {'Discussed in '}
             <AppLink href={detail.via.thread_url} external>
-              Open thread
+              {detail.via.name}
             </AppLink>
           </p>
         )}
