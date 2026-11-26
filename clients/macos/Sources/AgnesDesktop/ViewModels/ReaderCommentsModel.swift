@@ -94,8 +94,10 @@ public final class ReaderCommentsModel: ObservableObject {
     defer { isPosting = false }
     do {
       try await client.postComment(artifactID: target.artifactID, version: version, pageID: target.pageID, body: body)
+      if Self.sameDocument(draftOwner, target), draft.trimmingCharacters(in: .whitespacesAndNewlines) == body {
+        draft = ""
+      }
       guard self.target == target else { return }
-      draft = ""
       status = .open
       await reload()
     } catch {
@@ -113,8 +115,12 @@ public final class ReaderCommentsModel: ObservableObject {
     defer { postingReplyTo = nil }
     do {
       try await client.postReply(artifactID: target.artifactID, threadID: threadID, body: body)
+      if Self.sameDocument(draftOwner, target),
+        (replyDrafts[threadID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == body
+      {
+        replyDrafts[threadID] = nil
+      }
       guard self.target == target else { return }
-      replyDrafts[threadID] = nil
       await reload()
     } catch {
       guard self.target == target, !(error is CancellationError) else { return }
@@ -141,12 +147,12 @@ public final class ReaderCommentsModel: ObservableObject {
     }
   }
 
-  public func reveal(_ link: ArtifactCommentLink, knownPages: [String]) async -> RemoteCommentReveal {
-    guard let target, let listing, let client = client(for: target) else { return .missing }
+  public func reveal(_ link: ArtifactCommentLink, knownPages: [String]) async -> RemoteCommentReveal? {
+    guard let target, let listing, let client = client(for: target) else { return nil }
     var everywhere: [RemoteCommentThread]?
     if link != .list, RemoteCommentReveal.match(link, in: listing.threads) == nil {
       everywhere = try? await client.comments(artifactID: target.artifactID, pageID: nil, allPages: true).threads
-      guard self.target == target else { return .missing }
+      guard self.target == target, !Task.isCancelled else { return nil }
     }
     let found = RemoteCommentReveal.find(
       link, shown: listing.threads, everywhere: everywhere, currentPage: target.pageID, knownPages: knownPages)

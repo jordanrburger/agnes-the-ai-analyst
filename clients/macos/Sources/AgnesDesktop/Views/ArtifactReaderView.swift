@@ -68,8 +68,9 @@ struct ArtifactReaderView: View {
     guard let entry, reader.current?.id == entry, let link = reader.current?.comment,
       comments.phase == .loaded
     else { return }
-    let found = await comments.reveal(link, knownPages: reader.pages.map(\.id))
-    guard !Task.isCancelled, reader.current?.id == entry else { return }
+    guard let found = await comments.reveal(link, knownPages: reader.pages.map(\.id)),
+      !Task.isCancelled, reader.current?.id == entry
+    else { return }
     if case .onPage(let pageID) = found {
       reader.moveCommentToPage(pageID)
     } else {
