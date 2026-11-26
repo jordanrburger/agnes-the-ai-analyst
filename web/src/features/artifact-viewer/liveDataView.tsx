@@ -210,6 +210,23 @@ export function heldItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
   return items
 }
 
+type Refusal = NonNullable<LiveDataState['status']>['refusals'][number]
+
+function distinctRefusals(refusals: readonly Refusal[]): Refusal[] {
+  const bySource = new Map<string, Refusal>()
+  for (const refusal of refusals) {
+    const key = `${refusal.kind}\u0000${refusal.source_id || refusal.source || ''}`
+    const seen = bySource.get(key)
+    if (!seen) bySource.set(key, refusal)
+    else if (
+      refusal.refreshed_at &&
+      (!seen.refreshed_at || refusal.refreshed_at < seen.refreshed_at)
+    )
+      bySource.set(key, { ...seen, refreshed_at: refusal.refreshed_at })
+  }
+  return [...bySource.values()]
+}
+
 export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[] {
   const items = heldItems(state, on)
   if (state.failure === 'signed_out' || state.failure === 'forbidden')
@@ -225,7 +242,7 @@ export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
     })
   const s = state.status
   if (s && !s.held) {
-    for (const [index, refusal] of (s.refusals ?? []).entries()) {
+    for (const [index, refusal] of distinctRefusals(s.refusals ?? []).entries()) {
       const source = refusal.source || 'the source'
       const connect = refusal.kind === 'needs_connection' ? connectHref(refusal.source_id) : null
       const title =

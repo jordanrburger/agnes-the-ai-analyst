@@ -821,6 +821,10 @@ _Avoid_: Subscribe, bookmark
 A message to the owner of a hosted app, and only the owner, that a production deploy succeeded or failed or that the app errored. The owner chooses per app which events alert and where they go: the Agnes bell, their own Telegram chat, Slack channels, signed webhooks. The same app error alerts once per cooldown. Not a Watch, which is a reader's subscription to an Artifact's changes.
 _Avoid_: App notification, deploy notification
 
+**App signal**:
+Something a hosted app reports as needing a person, such as an open finding or a rule that fired. The app lists its kinds of signal and publishes the ones open right now; each shows as one item in the Inbox and under Needs you on Home until the app stops reporting it. A person chooses which kinds they see, and the app's owner sees every kind until they choose. Not an App alert (a deploy or error message to the owner) and not a Memory Signal.
+_Avoid_: App notification, finding (alone), Signal (alone)
+
 **Watch channel**:
 A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram, Slack or Google Chat, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
@@ -1014,6 +1018,18 @@ _Avoid_: Views, hits, page views, readership
 **Deployment**:
 One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
 _Avoid_: Release, build, version (for an attempt that failed)
+
+**Start** (an App):
+Bringing a stopped App back by deploying again the newest Deployment that succeeded, never a draft and never a build that failed. Where the instance keeps no Deployment history, it uses the commit the App last recorded. When no version has ever run, Start is refused and the person deploys the latest code instead. It needs Build apps. Not Deploy, which builds the newest code.
+_Avoid_: Restart, resume, redeploy (for this)
+
+**Not published yet** (an App):
+A hosted App before its first Deployment: it has a name, an address and settings but no Live version, so opening it explains how to publish it instead of showing the App. Its owner pushes code and deploys it; everyone else is told the owner hasn't published it yet. Not an App draft, which is unpublished code of an App that already runs.
+_Avoid_: Empty app, created app, not deployed
+
+**Reads as** (an App):
+How an App's access chip names whose data access the App uses: reads as you or as the owner for an App that reads as its owner, reads as the Service account for a Service app, and reads with each person's access when every viewer sees their own data. The owner, Collaborators and Admins see which; everyone else sees only whether they get their own data, the owner's or shared read-only data. Not a Data identity, which is an Artifact's setting.
+_Avoid_: Runs as, run-as user, data owner
 
 ## Brain
 

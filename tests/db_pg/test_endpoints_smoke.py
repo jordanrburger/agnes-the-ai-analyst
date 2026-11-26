@@ -4986,11 +4986,14 @@ class TestAdminDashboardSmoke:
 
         client = seeded_app_both["client"]
         headers = _admin_headers(seeded_app_both)
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: False if name == "admin_server_resources" else real(name)
+        )
         assert client.get("/api/admin/dashboard/resources", headers=headers).status_code == 404
         assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is False
 
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "admin_server_resources" or real(name))
+        monkeypatch.setattr(switches, "switch_value", real)
         invalidate_cache()
         r = client.get("/api/admin/dashboard/resources", headers=headers)
         assert r.status_code == 200, r.text
@@ -7216,9 +7219,10 @@ class TestTelemetryIngestAdminSmoke:
 
         s = seeded_app_both
         c = s["client"]
-        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
+        monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "telemetry_health" else real(name))
+        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
+        monkeypatch.setattr(switches, "switch_value", real)
         admin = c.get("/api/admin/telemetry/health?window=1h", headers=_admin_headers(s))
         if s["backend"] == "duckdb":
             assert admin.status_code == 501 and admin.json()["error"] == "requires_postgres_backend", admin.text

@@ -31,6 +31,7 @@ import type { DataAppRow } from '../../features/data-apps-index/types'
 import {
   APP_PREFIX,
   appDetailsHref,
+  appOpenHref,
   appMatches,
   appToRow,
   HOSTING,
@@ -138,6 +139,7 @@ function AppsIndexRoute() {
       search: (prev: AppsSearch) => ({ ...prev, ...patch }),
     })
   const canDiscuss = bootstrap.user.can_chat !== false
+  const inAgnesView = bootstrap.switches?.data_app_viewer === true
   const shownViews = VIEW_IDS.filter((id) => id !== 'instance' || isAdmin)
 
   const ctx: RowContext = {
@@ -145,6 +147,7 @@ function AppsIndexRoute() {
     checked: new Set(),
     onCheck: () => undefined,
     detailsHref: (row, hash) => `${appDetailsHref(appOf(row))}${hash ? `#${hash}` : ''}`,
+    appOpenHref: (row) => appOpenHref(appOf(row), inAgnesView),
     onWatch: () => undefined,
     onCopyLink: (row) => {
       const link = row.url ?? appOf(row).url
@@ -182,7 +185,9 @@ function AppsIndexRoute() {
   }
 
   const openRow = (row: ArtifactRowData) => {
-    if (row.url) window.open(row.url, '_blank', 'noopener,noreferrer')
+    const inAgnes = appOpenHref(appOf(row), inAgnesView)
+    if (inAgnes) window.location.assign(inAgnes)
+    else if (row.url) window.open(row.url, '_blank', 'noopener,noreferrer')
     else window.location.assign(ctx.detailsHref(row))
   }
 
@@ -331,6 +336,10 @@ function AppsIndexRoute() {
         api={api}
         row={all?.find((row) => row.slug === search.sel) ?? null}
         canManage={all?.find((row) => row.slug === search.sel)?.can_edit === true}
+        openHref={(() => {
+          const sel = all?.find((row) => row.slug === search.sel)
+          return sel ? appOpenHref(sel, inAgnesView) : null
+        })()}
         onClose={() => update({ sel: undefined })}
         onShare={(row) => setSharing(row)}
       />
