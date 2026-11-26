@@ -295,7 +295,8 @@ def store_first(monkeypatch):
     from src.session_telemetry import inbox
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "otlp_store_first" or real(name))
+    pinned = {"otlp_store_first": True, "otlp_grouped_drain": False}
+    monkeypatch.setattr(switches, "switch_value", lambda name: pinned[name] if name in pinned else real(name))
     monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
 
 

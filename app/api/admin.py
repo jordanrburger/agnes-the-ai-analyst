@@ -12009,7 +12009,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "otlp_store_first": {
             "kind": "bool",
-            "default": _flag_default("features", "otlp_store_first", True),
+            "default": _flag_default("features", "otlp_store_first", False),
             "hint": (
                 "Store-first session telemetry ingest: the OTLP receiver stores each batch in the database inbox "
                 "with a synchronous commit and answers 200; the worker's ingest lane does the session work. OFF "
@@ -12637,7 +12637,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "mcp_fast_start_windows": {
             "kind": "bool",
-            "default": _flag_default("features", "mcp_fast_start_windows", True),
+            "default": _flag_default("features", "mcp_fast_start_windows", False),
             "hint": (
                 "Let agnes mcp on Windows start the stdio MCP server before the "
                 "rest of the CLI loads, as it always does on macOS and Linux. ON "

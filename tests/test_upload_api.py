@@ -216,7 +216,7 @@ class TestFeatureCapabilities:
     def test_feature_tokens_at_their_defaults(self, seeded_app):
         tokens = self._tokens(seeded_app)
         assert "claude-http-mcp" not in tokens
-        assert "mcp-fast-start-windows" in tokens
+        assert "mcp-fast-start-windows" not in tokens
 
     def test_feature_tokens_follow_the_switches(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_CLAUDE_HTTP_MCP", "true")

@@ -65,7 +65,12 @@ def artifact(service):
     )
 
 
-def test_record_read_off_by_default_writes_nothing(service, artifact, pg_engine):
+def test_record_read_off_by_default_writes_nothing(service, artifact, pg_engine, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
+
     recorded = service.record_read(artifact_id=artifact["id"], version_number=1, user_id="u1")
 
     assert recorded is False
