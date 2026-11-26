@@ -45,7 +45,7 @@ A notification describes the event only. It never repeats the text of a comment,
 
 ## Acting on a notification
 
-The Inbox always shows the list beside the selected item. Select a row and it opens there, so you can act without leaving the Inbox; with nothing selected, the empty panel says how many things need you (for an admin, how many are for you and how many are in admin queues) or that there is nothing new in Updates (with a link to Needs you when something needs you there), and reminds you of the keys below. Opening an item marks it as read.
+On a screen at least about 940 pixels wide, the Inbox shows the list beside the selected item. Select a row and it opens there, so you can act without leaving the Inbox; with nothing selected, the empty panel says how many things need you (for an admin, how many are for you and how many are in admin queues) or that there is nothing new in Updates (with a link to Needs you when something needs you there), and reminds you of the keys below. On a narrower screen, or a phone held sideways, the list and the item take turns: the item replaces the list, and the back arrow above it returns to the list. Opening an item marks it as read.
 
 - When the page where you act is one of the newer {{ brand }} pages, such as Schedules, [My reports](/me/issues), Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
 - An artifact's page, the store submissions and a submission's detail, and a store entry also open in the panel, in a compact form. Their buttons work as usual; a link that leaves the item opens in the main window.

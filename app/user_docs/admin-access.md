@@ -131,7 +131,8 @@ directory group never makes anyone a super admin.
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
-open group: pick one to see its members and what it can use, add people (or
+open group (on a narrow screen the group replaces the list, and the back
+arrow above it returns to the list): pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
 use **Grant access** to give the group more. When available, the owner's email
 appears under an agent's name so you can tell it apart from other agents with

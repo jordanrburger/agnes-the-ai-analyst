@@ -934,7 +934,7 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   margin: 32px 40px;
 }
 
-@media (max-width: 939px), (max-width: 1023px) and (max-height: 479px) {
+@media (max-width: 939px), (max-width: 1023px) and (max-height: 479px) and (pointer: coarse) {
   :where(#agnes-spa) .agent-detail > .state-panel {
     margin: 20px;
   }
