@@ -8,7 +8,9 @@
 {% for href in stylesheets or [] %}<link rel="stylesheet" href="{{ href }}">
 {% endfor %}
 <style>
-  html{color-scheme:light dark}
+  html{color-scheme:light}
+  html[data-theme="dark"]{color-scheme:dark}
+  html[data-theme="auto"]{color-scheme:light dark}
   html,body{height:100%;margin:0}
   body{
     display:grid;place-items:center;
@@ -85,8 +87,8 @@
     box-shadow:0 1px 2px color-mix(in srgb,var(--ds-text-primary,CanvasText) 6%,transparent);
     animation:waking-rise .32s var(--ease) both;
   }
-  .waking__reload:hover{background:var(--ds-surface-dim,Canvas)}
-  .waking__reload:focus-visible{outline:2px solid var(--ds-primary,Highlight);outline-offset:2px}
+  .waking__reload:hover{background:var(--ds-state-hover-solid,Canvas)}
+  .waking__reload:focus-visible{outline:var(--ds-focus-outline,2px solid Highlight);outline-offset:var(--ds-focus-outline-offset,2px)}
   [hidden]{display:none!important}
   @keyframes waking-glow{50%{transform:scale(.86);opacity:.16}}
   @keyframes waking-slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
@@ -111,8 +113,8 @@
     </span>
   </div>
   <div class="waking__words" role="status" aria-live="polite" aria-atomic="true">
-    <h1 class="waking__title" id="wake-head"></h1>
-    <p class="waking__text" id="wake-msg"></p>
+    <h1 class="waking__title" id="wake-head">Starting {{ app_name or "the app" }}</h1>
+    <p class="waking__text" id="wake-msg">{% if woke %}It was asleep, so it needs a moment. It opens here on its own when it’s ready.{% else %}It opens here on its own when it’s ready.{% endif %}</p>
   </div>
   <div class="waking__track" aria-hidden="true"></div>
   <button class="waking__reload" id="wake-reload" type="button" hidden onclick="location.reload()">Reload</button>
@@ -142,7 +144,6 @@
   // rather than restated — see REACHABLE_STATES in app/api/data_apps.py.
   const REACHABLE_STATES = {{ reachable_states | tojson }};
   const NAME = {{ (app_name or "") | tojson }};
-  const WOKE = {{ "true" if woke else "false" }};
   const APP_PAGE_URL = {{ (app_page_url or none) | tojson }};
   const INTERVAL_MS = 2000;
   const ERROR_LIMIT = 5;  // ~10s of a poll that cannot answer at all
@@ -159,11 +160,6 @@
   const App = NAME || "The app";
   const SLOW_NOTE = "Some apps take a minute or two. It still opens here on its own.";
   let errors = 0;
-
-  head.textContent = "Starting " + app;
-  msg.textContent = WOKE
-    ? "It was asleep, so it needs a moment. It opens here on its own when it’s ready."
-    : "It opens here on its own when it’s ready.";
 
   if (window.parent && window.parent !== window) {
     window.addEventListener("message", (e) => {
