@@ -347,7 +347,9 @@ def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_
     assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
 
 
-def test_a_hand_upload_and_a_synced_document_are_found_by_one_search(pg_engine_at_head, monkeypatch, tmp_path):
+def test_uploaded_and_synced_documents_share_one_index_and_never_cross_a_readers_collections(
+    pg_engine_at_head, monkeypatch, tmp_path
+):
     import io
 
     import src.repositories as factory
@@ -360,19 +362,30 @@ def test_a_hand_upload_and_a_synced_document_are_found_by_one_search(pg_engine_a
     monkeypatch.setattr(retrieval, "embed_query", lambda _query: None)
     client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {token}"}
-    corpus_id = client.post("/api/collections", json={"name": "One index"}, headers=auth).json()["id"]
 
-    upload = client.post(
-        f"/api/collections/{corpus_id}/files",
-        files={"files": ("notes.md", io.BytesIO(b"# Notes\n\nThe zebra protocol governs uploads."), "text/markdown")},
-        headers=auth,
-    )
-    assert upload.status_code == 201, upload.text
-    wiki = Wiki()
-    wiki.edit(_doc("p1", "# Wiki\n\nThe zebra protocol governs synced pages."))
-    assert sync_documents(wiki, corpus_id).failed == {}
+    ids: dict[str, set[str]] = {}
 
-    hits = retrieval.search(collection_scope([corpus_id]), "zebra protocol", k=5)
+    def fill(name: str, how: str) -> str:
+        corpus_id = client.post("/api/collections", json={"name": name}, headers=auth).json()["id"]
+        body = f"# {name}\n\nThe zebra protocol governs {how} in {name}.".encode()
+        upload = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files={"files": ("notes.md", io.BytesIO(body), "text/markdown")},
+            headers=auth,
+        )
+        assert upload.status_code == 201, upload.text
+        wiki = Wiki()
+        wiki.edit(_doc("p1", body.decode()))
+        assert sync_documents(wiki, corpus_id).failed == {}
+        ids[corpus_id] = {upload.json()[0]["file_id"], factory.corpus_file_sources_repo().resolve(corpus_id, "p1")}
+        return corpus_id
 
-    synced_id = factory.corpus_file_sources_repo().resolve(corpus_id, "p1")
-    assert {hit["file_id"] for hit in hits} == {upload.json()[0]["file_id"], synced_id}
+    first, second = fill("Engineering", "uploads"), fill("Finance", "ledgers")
+
+    def found(*corpus_ids: str) -> set[str]:
+        return {hit["file_id"] for hit in retrieval.search(collection_scope(corpus_ids), "zebra protocol", k=20)}
+
+    assert found(first) == ids[first]
+    assert found(second) == ids[second]
+    assert found(first, second) == ids[first] | ids[second]
+    assert found() == set()
