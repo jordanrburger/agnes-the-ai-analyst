@@ -26,9 +26,9 @@ them access. For access that follows each reader’s Atlassian permissions, see
    **Apps → Sites and products**. Use the numeric space ID returned for the
    space by the [Confluence Spaces API](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space/#api-spaces-get).
    The token is stored encrypted in the vault and is never shown again.
-4. Choose a private, empty Collection that no other connection uses, or create
-   one from the setup panel where private creation is available. Choose a sync
-   schedule or use the default of every six hours.
+4. Choose a private, empty Collection you own and that no other connection
+   uses. You can also create one from the setup panel where private creation is
+   available. Choose a sync schedule or use the default of every six hours.
 5. Choose **Save, test & sync**. The test verifies that the service account can
    read the space and its pages. The first run and later runs show in the
    connection’s details.

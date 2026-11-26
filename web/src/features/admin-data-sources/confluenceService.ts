@@ -22,7 +22,7 @@ export function confluenceErrorText(error: unknown): string {
     const detail = error.detail
     if (detail === 'connection_name_exists') return 'A connection with this name already exists.'
     if (detail === 'confluence_service_requires_private_collection')
-      return 'Start with a private, empty Collection. Create one or remove sharing grants from the one you chose.'
+      return 'Choose a private, empty Collection you own. Create one or remove sharing grants from a Collection you own.'
     if (detail === 'confluence_service_scope_locked')
       return 'The scope of this connection is fixed. To index a different space, create another connection with its own Collection.'
     if (

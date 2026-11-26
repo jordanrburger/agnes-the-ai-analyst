@@ -1773,3 +1773,29 @@ def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, index
     sources.create(id="next-source", name="Next source", source_type="google_drive_documents", config=config)
     assert not access.reserve_collection("next-source", target)
     assert repos.corpus_files_repo().get(indexed[-1])["corpus_id"] == target
+
+
+def test_confluence_initial_bind_refuses_another_owners_private_collection(seeded_app_both):
+    from src.repositories import file_corpora_repo
+
+    collections = file_corpora_repo()
+    foreign = collections.create(
+        name="Analyst Library", slug="analyst-library", description=None, created_by="analyst1"
+    )
+    owned = collections.create(name="Admin Library", slug="admin-library", description=None, created_by="admin1")
+    client = seeded_app_both["client"]
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    config = {
+        "site_url": "https://example.atlassian.net",
+        "cloud_id": "48c9bb16-f9a4-42ca-9640-98894a4f091b",
+        "space_id": "17",
+        "service_account_email": "source@example.org",
+    }
+    url = "/api/admin/source-connections"
+    binding = {"name": "Confluence Pilot", "source_type": "confluence_service"}
+    refused = client.post(url, json={**binding, "config": {**config, "collection_id": foreign}}, headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "confluence_service_requires_private_collection"
+    allowed = client.post(url, json={**binding, "config": {**config, "collection_id": owned}}, headers=headers)
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.json()["config"]["collection_id"] == owned

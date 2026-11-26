@@ -49,6 +49,7 @@ interface ReadyProps {
   onClose: () => void
   existing?: SourceConnection
   canCreatePrivate: boolean
+  viewerId: string | null
 }
 
 function SetupResult({ client, setup }: { client: AdminDataSourcesClient; setup: Setup }) {
@@ -79,10 +80,12 @@ function SetupResult({ client, setup }: { client: AdminDataSourcesClient; setup:
           },
           {
             label: 'Collection',
-            value: (
+            value: setup.collection.slug ? (
               <AppLink href={`/library/${encodeURIComponent(setup.collection.slug)}`}>
                 {setup.collection.name}
               </AppLink>
+            ) : (
+              setup.collection.name
             ),
           },
           ...(setup.jobId
@@ -109,7 +112,7 @@ function SetupResult({ client, setup }: { client: AdminDataSourcesClient; setup:
   )
 }
 
-function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps) {
+function ServiceForm({ client, onClose, existing, canCreatePrivate, viewerId }: ReadyProps) {
   const queryClient = useQueryClient()
   const config = existing?.config && typeof existing.config === 'object' ? existing.config : {}
   const [name, setName] = useState(existing?.name ?? '')
@@ -122,7 +125,8 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
   const [token, setToken] = useState('')
   const [connectionId, setConnectionId] = useState(existing?.id ?? null)
   const [hasToken, setHasToken] = useState(Boolean(existing?.has_secret))
-  const [collectionId, setCollectionId] = useState(String(config?.collection_id ?? ''))
+  const boundCollectionId = String(config.collection_id ?? '')
+  const [collectionId, setCollectionId] = useState(boundCollectionId)
   const [newName, setNewName] = useState('')
   const [created, setCreated] = useState<CreatedCollection>()
   const [schedule, setSchedule] = useState(String(config?.schedule ?? DEFAULT_SCHEDULE))
@@ -135,11 +139,17 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
     queryKey: ['admin-data-sources', 'collections'],
     queryFn: client.collections,
   })
+  const destinations: CreatedCollection[] = (collections.data ?? []).filter(
+    ({ source, id, created_by }) =>
+      id === boundCollectionId || (!source && !!viewerId && created_by === viewerId),
+  )
+  if (boundCollectionId && !destinations.some(({ id }) => id === boundCollectionId))
+    destinations.push({ id: boundCollectionId, name: 'Current Collection', slug: '' })
   const options = [
     ...(canCreatePrivate && (!created || created.visibility === 'private')
       ? [{ id: NEW_COLLECTION, name: created?.name ?? 'Create a private Collection…' }]
       : []),
-    ...(collections.data ?? []).filter(({ source, id }) => !source || id === collectionId),
+    ...destinations,
   ]
   const selected = options.find(({ id }) => id === collectionId) ?? null
   const scopeErrors = {
@@ -160,7 +170,7 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
     try {
       let destination: CreatedCollection | undefined
       if (collectionId === NEW_COLLECTION) {
-        if (!canCreatePrivate) return 'Choose an existing empty Collection.'
+        if (!canCreatePrivate) return 'Choose an empty, private Collection you own.'
         destination = created
         if (!destination) {
           destination = await client.createCollection(collectionName)
@@ -168,10 +178,10 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
         }
         if (destination.visibility !== 'private') {
           setCollectionId('')
-          return 'Choose a private Collection that you want to use for these pages.'
+          return 'Choose an empty, private Collection you own.'
         }
       } else {
-        destination = collections.data?.find(({ id }) => id === collectionId)
+        destination = destinations.find(({ id }) => id === collectionId)
       }
       if (!destination) return 'Choose an available Collection.'
 
@@ -327,11 +337,12 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
                   <AppLink href={`/library/${encodeURIComponent(created.slug)}`}>
                     {created.name}
                   </AppLink>{' '}
-                  and remove its sharing grants. You can also choose another private Collection.
+                  and remove its sharing grants. You can also choose another private Collection you
+                  own.
                 </Note>
               )}
               <Note tone="neutral">
-                {!lockedScope && 'Start with a private, empty Collection. '}
+                {!lockedScope && 'Start with a private, empty Collection you own. '}
                 Anyone with Collection access can search the pages the service account syncs.
               </Note>
               <FormGroup>
@@ -342,7 +353,7 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
                     items={options}
                     value={selected}
                     disabled={lockedScope}
-                    placeholder="Pick an empty Collection"
+                    placeholder="Pick a Collection you own"
                     allowClear={false}
                     filter={(option, query) => matchesAllTerms(option.name, query)}
                     itemToStringLabel={(option) => option.name}
@@ -374,8 +385,8 @@ function ServiceForm({ client, onClose, existing, canCreatePrivate }: ReadyProps
                 )}
                 {!canCreatePrivate && !lockedScope && (
                   <FormGroup.Help>
-                    New Collections on this workspace are automatically shared. Pick an existing
-                    empty Collection intended for these pages.
+                    New Collections on this workspace are automatically shared. Choose a private,
+                    empty Collection you own.
                   </FormGroup.Help>
                 )}
               </FormGroup>

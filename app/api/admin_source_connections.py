@@ -1243,6 +1243,7 @@ def _native_document_destination(
     config: dict[str, Any] | None,
     *,
     connection_id: str | None = None,
+    operator_id: str | None = None,
     previous_config: dict[str, Any] | None = None,
 ) -> Iterator[None]:
     if source_type == "sharepoint" and config and use_pg():
@@ -1283,9 +1284,13 @@ def _native_document_destination(
                 not feeders and corpus_files_repo().count_for_corpus(collection_id)
             ):
                 raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
-            if not feeders and any(
-                grant["resource_id"] == collection_id
-                for grant in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+            if not feeders and (
+                not operator_id
+                or collection.get("created_by") != operator_id
+                or any(
+                    grant["resource_id"] == collection_id
+                    for grant in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+                )
             ):
                 raise HTTPException(status_code=409, detail="confluence_service_requires_private_collection")
         elif any(row.get("source_type") == "confluence_service" for row in feeders):
@@ -1403,7 +1408,7 @@ def _create_connection_row(
                 make_default=True if body.is_default else None,
                 confirm_widen=body.confirm_widen,
             ).audit_params()
-        with _native_document_destination(body.source_type, config):
+        with _native_document_destination(body.source_type, config, operator_id=created_by):
             source_connections_repo().create(
                 id=conn_id,
                 name=body.name,
@@ -1795,6 +1800,7 @@ def _update_connection_under_lease(
         existing_row.get("source_type"),
         config,
         connection_id=connection_id,
+        operator_id=_user.get("id"),
         previous_config=existing_row.get("config") or {},
     ):
         repo.update(

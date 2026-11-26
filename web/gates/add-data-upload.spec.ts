@@ -209,7 +209,17 @@ test('Confluence setup retries a rejected token without duplicating its source o
     }),
   )
   await page.route('**/api/collections', async (route) => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: { items: [] } })
+    if (route.request().method() !== 'POST') {
+      const viewer = JSON.parse((await page.locator('#agnes-bootstrap').textContent()) ?? '{}').user
+      return route.fulfill({
+        json: {
+          items: [
+            { id: 'own', name: 'My empty Collection', slug: 'own', created_by: viewer.id },
+            { id: 'other', name: 'Another admin’s Collection', slug: 'other', created_by: 'other' },
+          ],
+        },
+      })
+    }
     writes.push('collection')
     expect(route.request().postDataJSON()).toEqual({ name: collection.name })
     await route.fulfill({ status: 201, json: collection })
@@ -286,6 +296,8 @@ test('Confluence setup retries a rejected token without duplicating its source o
   await panel.getByLabel('Scoped API token').fill('unused-token')
   await panel.getByRole('button', { name: 'Continue' }).click()
   await panel.getByRole('combobox', { name: 'Collection' }).click()
+  await expect(page.getByRole('option', { name: 'My empty Collection' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Another admin’s Collection' })).toHaveCount(0)
   await page.getByRole('option', { name: 'Create a private Collection…' }).click()
   await panel.getByLabel('New Collection name').fill(collection.name)
   const save = panel.getByRole('button', { name: 'Save, test & sync' })

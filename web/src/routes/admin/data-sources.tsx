@@ -246,6 +246,7 @@ function AdminDataSourcesRoute() {
           }}
           client={client}
           canCreatePrivate={overview.data?.admin_uploads_shared !== true}
+          viewerId={bootstrap.user.id}
           connectionId={search.confluence === 'new' ? null : search.confluence}
         />
       )}
