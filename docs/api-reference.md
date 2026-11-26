@@ -7960,7 +7960,7 @@ claims `{art, shr, gen, pep, usr, bnd}`).
   snippet, url}]}`, at most five rows, one per artifact. `status` is `ok`, `other_version`, `not_found`, `ambiguous`,
   `duplicate_heading`, `too_short`, or a Nearby index status (`pending`, `not_configured`, `model_changed`,
   `not_indexable`, `deadline`, `unavailable`). `403 sign_in_required` / `invalid_similar_token` / `view_as_read_only` /
-  `access_ended`, `404 not_found`, `422` for a missing, extra or oversized field, `429 rate_limited` (30 a minute per
+  `access_ended` / `version_held` (the reader sees an older version while a newer one waits for review), `404 not_found`, `422` for a missing, extra or oversized field, `429 rate_limited` (30 a minute per
   reader). `Cache-Control: private, no-store`.
 
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`

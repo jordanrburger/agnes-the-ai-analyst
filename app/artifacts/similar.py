@@ -43,6 +43,9 @@ def offered(ctx: Any, page: dict | None, version: Any) -> bool:
     head = ctx.artifact.get("head_version")
     if head is None or version is None or int(version) != int(head):
         return False
+    current = getattr(ctx, "current_version", None)
+    if current is not None and int(current) != int(head):
+        return False
     if not switch_on():
         return False
     return at_least(effective_level(_without_admin(ctx.user), ctx.artifact), "read")
