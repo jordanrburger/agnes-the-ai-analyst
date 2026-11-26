@@ -19,6 +19,7 @@ agnes -> bigquery "Remote views, materialized SQL and passthrough reads under a 
 agnes -> databricks "Warehouse materialization and per-query remote execution"
 agnes -> snowflake "Remote rows and materialized SQL"
 agnes -> claudeAnalytics "Per-user token usage and engagement"
+agnes -> googleDrive "Lists a shared folder and exports its Google Docs as text"
 agnes -> jira "Fetches issues, SLA fields and organizations"
 agnes -> sharepoint "Delta crawl, permissions and change subscriptions"
 agnes -> entra "Signs users in; group sync; app-only Graph tokens"

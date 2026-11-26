@@ -40,6 +40,7 @@ WATCHED: dict[str, WatchedJob] = {
     "knowledge-repository-relabel-sweep": WatchedJob("Knowledge repository relabel sweep", DOC_URL),
     "corpus-chunks-embed": WatchedJob("Collection embedding backfill", DOC_URL),
     "graph-record-reconcile": WatchedJob("Knowledge graph record reconcile", DOC_URL),
+    "document-source-sync": WatchedJob("Document source sync", "/admin/data-sources"),
 }
 
 

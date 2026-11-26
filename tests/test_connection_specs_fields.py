@@ -43,6 +43,7 @@ COMPLETE_CONFIGS: dict[str, dict] = {
     },
     "sharepoint": {"tenant_id": "tenant-1", "client_id": "client-1"},
     "claude_enterprise": {},
+    "google_drive": {"folder_id": "1AbC_dEf-123", "collection_id": "col_drive"},
 }
 
 

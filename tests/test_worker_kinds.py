@@ -151,6 +151,7 @@ class TestRegisterAllKinds:
         "admin-queue-notifications",
         "memory-question-asks",
         "sharepoint-crawl-watch",
+        "document-source-sync",
         "telemetry-identity-watch",
         "service-account-token-expiry",
         "data-app-jobs-due",

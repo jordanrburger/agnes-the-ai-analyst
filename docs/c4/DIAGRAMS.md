@@ -25,6 +25,7 @@ flowchart TB
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
   e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
+  e_googleDrive["Google Drive<br/>[Software System]"]
   e_jira["Atlassian Jira<br/>[Software System]"]
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_entra["Microsoft Entra ID<br/>[Software System]"]
@@ -94,6 +95,7 @@ flowchart TB
   e_agnes -->|"Warehouse materialization and per-query remote execution"| e_databricks
   e_agnes -->|"Remote rows and materialized SQL"| e_snowflake
   e_agnes -->|"Per-user token usage and engagement"| e_claudeAnalytics
+  e_agnes -->|"Lists a shared folder and exports its Google Docs as text"| e_googleDrive
   e_agnes -->|"Fetches issues, SLA fields and organizations"| e_jira
   e_agnes -->|"Delta crawl, permissions and change subscriptions"| e_sharepoint
   e_agnes -->|"Signs users in; group sync; app-only Graph tokens"| e_entra
@@ -144,7 +146,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_voiceModel,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_googleDrive,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_voiceModel,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1503,6 +1505,7 @@ flowchart LR
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_gwFileIntake["File intake and previews<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
+  e_wkDriveSync["Google Drive document sync<br/>[Component in role: worker: Python, LangChain]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_wkConvert["Document conversion<br/>[Component in role: worker: Python]"]
@@ -1599,6 +1602,8 @@ flowchart LR
   e_gwChatManager -->|"Renews the writer lease of a live sandbox every minute, frees one whose run…"| e_apiKnowledgeRepository
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
+  e_wkDriveSync -->|"Ingests each exported document [in-process]"| e_apiCollectionsIngest
+  e_wkDriveSync -->|"Purges documents that left the folder [in-process]"| e_apiCollectionsApi
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Upserts and purges corpus file rows and sweeps fact orphans [in-process]"| e_apiCollectionsApi
   e_wkFacts -->|"Ships facts through the facts ingest core [in-process]"| e_apiCollectionsApi
@@ -1624,7 +1629,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkDriveSync,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint,e_entra external
   class e_coordination infra
@@ -3287,6 +3292,7 @@ flowchart LR
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
   e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
+  e_googleDrive["Google Drive<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
@@ -3318,6 +3324,7 @@ flowchart LR
         e_wkDatabricks["Databricks connector<br/>[Component: Python, Statement Execution API]"]
         e_wkSnowflake["Snowflake connector<br/>[Component: Python, DuckDB Snowflake extension]"]
         e_wkClaudeEnterprise["Claude Enterprise connector<br/>[Component: Python, httpx]"]
+        e_wkDriveSync["Google Drive document sync<br/>[Component: Python, LangChain]"]
         e_wkOrchestrator["SyncOrchestrator<br/>[Component: Python, DuckDB]"]
         e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component: Python, DuckDB]"]
         e_wkProfiler["Data profiler<br/>[Component: Python, DuckDB]"]
@@ -3387,6 +3394,10 @@ flowchart LR
   e_wkClaudeEnterprise -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
   e_wkClaudeEnterprise -->|"Connection secrets and table_registry [SQL]"| e_appState
   e_wkClaudeEnterprise -->|"Atomic publish and connection resolution [in-process]"| e_wkExtractContract
+  e_wkDriveSync -->|"Lists a folder and exports its Google Docs as text [HTTPS REST]"| e_googleDrive
+  e_wkDriveSync -->|"Ingests each exported document [in-process]"| e_apiCollectionsIngest
+  e_wkDriveSync -->|"Purges documents that left the folder [in-process]"| e_apiCollectionsApi
+  e_wkDriveSync -->|"Connection state, service account key and corpus tables [SQL]"| e_appState
   e_wkOrchestrator -->|"Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]"| e_extracts
   e_wkOrchestrator -->|"Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]"| e_analytics
   e_wkOrchestrator -->|"sync_state, view ownership and the rebuild advisory lease [SQL]"| e_appState
@@ -3416,9 +3427,9 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
+  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkDriveSync,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
-  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_objectStore,e_duckdbExtensions external
+  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_googleDrive,e_objectStore,e_duckdbExtensions external
   class e_oneShotExtract infra
 ```
 

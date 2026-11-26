@@ -226,7 +226,7 @@ SIMULATE_LENS_HREF = "/admin/users"
 
 
 def source_next_step(source_type: str, tables: dict, feeds: dict) -> dict | None:
-    if source_type == "sharepoint":
+    if source_type in ("sharepoint", "google_drive"):
         return None
     distributable = tables.get("distributable") or 0
     if not distributable:
@@ -402,6 +402,15 @@ def source_inventory(user: dict | None = None) -> dict:
         except Exception:
             return False
 
+    drive_collections: dict[str, dict] = {}
+    if any((c.get("source_type") or "") == "google_drive" for c in connections):
+        try:
+            from src.repositories import file_corpora_repo
+
+            drive_collections = {str(row["id"]): row for row in file_corpora_repo().list_all()}
+        except Exception as e:
+            logger.warning("data-sources pipelines: could not list Collections for Google Drive: %s", e)
+
     sharepoint_conns = [c for c in connections if (c.get("source_type") or "") == "sharepoint"]
     all_sp_scope_ids: set[str] = set()
     for c in sharepoint_conns:
@@ -549,6 +558,9 @@ def source_inventory(user: dict | None = None) -> dict:
                     "title": "Databricks queries run on the SQL warehouse. Remote results are capped at the scan limit and materialized rows are refused above the materialize cap. Editable in Instance settings.",
                 }
 
+        if stype == "google_drive":
+            cells["drive_sync"] = google_drive_pipeline_cell(conn, drive_collections)
+
         if stype == "sharepoint":
             cells["file_source"] = sharepoint_pipeline_cell(
                 conn,
@@ -585,6 +597,35 @@ def source_inventory(user: dict | None = None) -> dict:
 
         out[cid] = cells
     return {"pipelines": out, "derived": derived, "connections": connections}
+
+
+def google_drive_pipeline_cell(conn: dict, collections: dict[str, dict]) -> dict:
+    from connectors.google_drive.sync import DELETION_REFUSED
+    from src.connection_specs import GOOGLE_DRIVE_DEFAULT_SCHEDULE
+
+    raw_config = conn.get("config")
+    config: dict = raw_config if isinstance(raw_config, dict) else {}
+    raw_sync = config.get("sync")
+    sync: dict = raw_sync if isinstance(raw_sync, dict) else {}
+    collection_id = str(config.get("collection_id") or "")
+    collection = collections.get(collection_id)
+    raw_result = sync.get("last_result")
+    result = raw_result if isinstance(raw_result, dict) else None
+    raw_error = sync.get("last_error")
+    error = raw_error if isinstance(raw_error, str) and raw_error else None
+    return {
+        "folder_id": str(config.get("folder_id") or ""),
+        "folder_name": config.get("folder_name") or None,
+        "recursive": config.get("recursive") is True,
+        "schedule": str(config.get("schedule") or GOOGLE_DRIVE_DEFAULT_SCHEDULE),
+        "collection_id": collection_id or None,
+        "collection_name": collection.get("name") if collection else None,
+        "collection_slug": collection.get("slug") if collection else None,
+        "last_run_at": sync.get("last_run_at") or None,
+        "last_result": result,
+        "last_error": error,
+        "deletion_refused": error is not None and DELETION_REFUSED in error,
+    }
 
 
 VERBATIM_GATE_REASONS = frozenset({"verbatim_gate_failed", "quote_not_meaningful"})

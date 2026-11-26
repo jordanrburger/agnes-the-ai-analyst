@@ -6,6 +6,7 @@ import { AppLink, IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../pat
 import { toast } from '../../patterns/toast'
 import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
 import { ClaudeEnterprisePanel } from '../../features/admin-data-sources/ClaudeEnterprisePanel'
+import { GoogleDrivePanel } from '../../features/admin-data-sources/GoogleDrivePanel'
 import { SharePointPanel } from '../../features/admin-data-sources/SharePointPanel'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
@@ -26,6 +27,7 @@ type DataSourcesSearch = {
   sharepoint?: string
   sp?: 'scope' | 'share'
   claude?: 'new'
+  drive?: string
 }
 
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
@@ -36,12 +38,17 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const rawAdd = typeof raw.add === 'number' ? raw.add : text(raw.add)
   const sharepoint = rawAdd === 'sharepoint' ? 'new' : text(raw.sharepoint)
   const claude = rawAdd === 'claude_enterprise' || raw.claude === 'new' ? 'new' : undefined
-  const add = rawAdd === 'sharepoint' || rawAdd === 'claude_enterprise' ? undefined : rawAdd
+  const drive = rawAdd === 'google_drive' ? 'new' : text(raw.drive)
+  const add =
+    rawAdd === 'sharepoint' || rawAdd === 'claude_enterprise' || rawAdd === 'google_drive'
+      ? undefined
+      : rawAdd
   const sp = raw.sp === 'scope' || raw.sp === 'share' ? raw.sp : undefined
   const from = raw.from === 'package-builder' ? raw.from : undefined
   return {
     ...(sharepoint ? { sharepoint } : {}),
     ...(claude ? { claude } : {}),
+    ...(drive ? { drive } : {}),
     ...(sharepoint && sp ? { sp } : {}),
     ...(from ? { from } : {}),
     ...(q ? { q } : {}),
@@ -193,6 +200,25 @@ function AdminDataSourcesRoute() {
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}
           claudeEnterprise={claudeEnterprise}
+          onGoogleDrive={() => setSearch({ add: undefined, drive: 'new' })}
+          googleDrive={overview.data?.google_drive_available === true}
+        />
+      )}
+      {canAdd && (
+        <GoogleDrivePanel
+          open={search.drive !== undefined}
+          onOpenChange={(open) => {
+            if (open) return
+            setSearch({ drive: undefined })
+            void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          }}
+          client={client}
+          uploadsShared={overview.data?.admin_uploads_shared ?? false}
+          entry={
+            search.drive && search.drive !== 'new'
+              ? { kind: 'edit', connectionId: search.drive }
+              : { kind: 'new' }
+          }
         />
       )}
       {canAdd && claudeEnterprise && (

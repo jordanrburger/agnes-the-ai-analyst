@@ -36685,6 +36685,7 @@ export interface components {
         DataSourceCard: {
             cost?: components["schemas"]["SourceCostCell"] | null;
             derived: boolean;
+            drive_sync?: components["schemas"]["SourceDriveCell"] | null;
             feeds?: components["schemas"]["SourceFeedsCell"] | null;
             file_source?: components["schemas"]["SourceFileCell"] | null;
             id: string;
@@ -36702,6 +36703,7 @@ export interface components {
         DataSourcesOverview: {
             admin_uploads_shared: boolean;
             can_store_secrets: boolean;
+            google_drive_available: boolean;
             sources: components["schemas"]["DataSourceCard"][];
         };
         DatasetDraft: {
@@ -51100,6 +51102,26 @@ export interface components {
             scope: string;
             state?: string | null;
             tools: components["schemas"]["SourceToolDTO"][];
+        };
+        SourceDriveCell: {
+            collection_id?: string | null;
+            collection_name?: string | null;
+            collection_slug?: string | null;
+            deletion_refused: boolean;
+            folder_id: string;
+            folder_name?: string | null;
+            last_error?: string | null;
+            last_result?: components["schemas"]["SourceDriveResult"] | null;
+            last_run_at?: string | null;
+            recursive: boolean;
+            schedule: string;
+        };
+        SourceDriveResult: {
+            added: number;
+            deleted: number;
+            failed_count: number;
+            unchanged: number;
+            updated: number;
         };
         SourceFeedsCell: {
             groups: number;

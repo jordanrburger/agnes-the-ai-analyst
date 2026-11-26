@@ -1,5 +1,6 @@
 import type { SourceCardProps, StatusTone, StripFact } from '../../patterns'
 import { relativeAgo } from '../../patterns/moment'
+import { driveStatus, scheduleLabel } from './googleDrive'
 import { contentSyncStale } from './spOps'
 import type { DataSource } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -13,6 +14,7 @@ const KIND: Record<string, string> = {
   local: 'Files',
   sharepoint: 'SharePoint',
   claude_enterprise: 'Claude Enterprise',
+  google_drive: 'Google Drive',
 }
 
 const SYNC_LABEL: Record<string, string> = { jira: 'Webhook', local: 'Freshness' }
@@ -33,6 +35,7 @@ const NEXT_REASON = {
 } as const
 
 export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string } | null {
+  if (s.source_type === 'google_drive') return driveStatus(s.drive_sync)
   if (s.source_type === 'sharepoint') {
     const f = s.file_source
     if (!f) return null
@@ -131,7 +134,25 @@ function fileSourceFacts(s: DataSource): StripFact[] {
   return facts
 }
 
+function driveFacts(s: DataSource): StripFact[] {
+  const d = s.drive_sync
+  if (!d) return []
+  const last: StripFact = d.last_error
+    ? {
+        label: 'Last sync',
+        value: d.last_run_at ? `Failed ${relativeAgo(d.last_run_at)}` : 'Failed',
+        hint: 'Open the connection for the reason.',
+      }
+    : { label: 'Last sync', value: d.last_run_at ? relativeAgo(d.last_run_at) : 'Never synced' }
+  return [
+    last,
+    { label: 'Collection', value: d.collection_name ?? 'Not found' },
+    { label: 'Sync schedule', value: scheduleLabel(d.schedule), hint: d.schedule },
+  ]
+}
+
 export function sourcePipeline(s: DataSource): StripFact[] {
+  if (s.source_type === 'google_drive') return driveFacts(s)
   if (s.source_type === 'sharepoint') return fileSourceFacts(s)
   const semantic = semanticFact(s)
   return [tablesFact(s), syncFact(s), ...(semantic ? [semantic] : []), feedsFact(s)]

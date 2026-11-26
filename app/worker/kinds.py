@@ -2580,7 +2580,7 @@ def _run_memory_use_judge(payload: dict) -> dict:
 #: are the only two with anywhere to put it (``extraction_runs.job_id``,
 #: on the run each one opens for itself), and a third consumer can add
 #: itself here without a registry shape change.
-_INJECT_JOB_ID_KINDS = frozenset({"corpus-extraction", "corpus-extraction-shard"})
+_INJECT_JOB_ID_KINDS = frozenset({"corpus-extraction", "corpus-extraction-shard", "document-source-sync"})
 
 
 def _payload_for_handler(job: dict) -> dict:
@@ -2838,6 +2838,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
     return run_sharepoint_crawl_watch(payload)
+
+
+def _run_document_source_sync(payload: dict) -> dict:
+    from connectors.google_drive.sync import run_due
+
+    return run_due(payload)
 
 
 def _run_telemetry_identity_watch(payload: dict) -> dict:
@@ -3805,6 +3811,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="document-source-sync",
+            handler=_run_document_source_sync,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

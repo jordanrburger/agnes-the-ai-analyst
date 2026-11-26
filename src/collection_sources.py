@@ -111,6 +111,15 @@ def scope_index(connections: Iterable[Any]) -> dict[str, list[tuple[dict[str, An
         if not isinstance(connection, dict):
             continue
         config = connection.get("config") or {}
+        if connection.get("source_type") == "google_drive":
+            settings = config if isinstance(config, dict) else {}
+            collection_id = settings.get("collection_id")
+            if collection_id:
+                folder = settings.get("folder_name") or settings.get("folder_id") or ""
+                index.setdefault(collection_id, []).append(
+                    (connection, {"collection_id": collection_id, "display_path": str(folder)})
+                )
+            continue
         scopes = config.get("scopes") if isinstance(config, dict) else None
         for scope in scopes or []:
             if not isinstance(scope, dict):
@@ -303,7 +312,11 @@ def _hidden_scope_ids(
         return hidden_scope_ids(reader, collection_id, members)
     except Exception:
         logger.warning("source scopes of %s hidden, the reader check failed", collection_id, exc_info=True)
-        return frozenset(str(scope.get("source_scope_id") or "") for _connection, scope in members)
+        return frozenset(
+            str(scope.get("source_scope_id") or "")
+            for connection, scope in members
+            if (connection.get("source_type") or "").strip() == "sharepoint"
+        )
 
 
 def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:

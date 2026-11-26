@@ -2,6 +2,8 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type {
   ChatToolsGrant,
+  CollectionRow,
+  CreatedCollection,
   ConnectionTables,
   ConnectionTest,
   DataSourcesOverview,
@@ -157,6 +159,23 @@ export function adminDataSourcesApi(api: ApiClient) {
           },
         }),
       ),
+    createDriveConnection: (
+      name: string,
+      config: Record<string, unknown>,
+    ): Promise<SourceConnection> =>
+      unwrap(
+        api.POST('/api/admin/source-connections', {
+          body: {
+            name,
+            source_type: 'google_drive',
+            config,
+            is_default: false,
+            seed_from_instance_credentials: false,
+            confirm_connection_change: false,
+            confirm_widen: false,
+          },
+        }),
+      ),
     spTree: (
       connection_id: string,
       query: { site_id?: string; drive_id?: string; item_id?: string; with_permissions?: boolean },
@@ -293,6 +312,22 @@ export function adminDataSourcesApi(api: ApiClient) {
           params: { path: { connection_id: id } },
         }),
       ),
+    collections: async (): Promise<CollectionRow[]> =>
+      (await unwrap(api.GET('/api/collections'))).items,
+    createCollection: async (name: string): Promise<CreatedCollection> =>
+      (await unwrap(api.POST('/api/collections', { body: { name } }))) as CreatedCollection,
+    syncDriveFolder: async (connectionId: string, force: boolean): Promise<string | null> => {
+      const raw = (await unwrap(
+        api.POST('/api/jobs', {
+          body: {
+            kind: 'document-source-sync',
+            payload: { connection_id: connectionId, ...(force ? { force: true } : {}) },
+            idempotency_key: `document-source-sync:${connectionId}${force ? ':force' : ''}`,
+          },
+        }),
+      )) as { job?: { id?: unknown } } | null
+      return typeof raw?.job?.id === 'string' ? raw.job.id : null
+    },
     tables: (id: string): Promise<ConnectionTables> =>
       unwrap(
         api.GET('/api/admin/source-connections/{connection_id}/tables', {

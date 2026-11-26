@@ -153,6 +153,11 @@ def test_an_empty_listing_deletes_nothing_and_a_source_never_deletes_another_sou
     assert sources.resolve(CORPUS_ID, "my_docs:a") is None
     assert sources.resolve(CORPUS_ID, "myXdocs:a") is not None
 
+    emptied = sync_documents(LangChainSource(Loader(), CORPUS_ID, "my_docs", trust_empty_listing=True), CORPUS_ID)
+    assert emptied.deleted == 1
+    assert sources.resolve(CORPUS_ID, "my_docs:b") is None
+    assert sources.resolve(CORPUS_ID, "myXdocs:a") is not None
+
 
 def test_a_listing_that_would_remove_most_documents_is_refused_unless_forced_and_small_sets_are_exempt(repos):
     def run(*names: str, prefix: str = "docs", **options):
@@ -192,3 +197,62 @@ def test_title_and_modified_keys_name_the_file_and_stamp_the_revision_without_to
     assert [d.filename for d in documents] == ["Plan Q3", "Plan Q3"]
     assert [d.path for d in documents] == ["docs/docs.example.com/d/1", "docs/docs.example.com/d/2"]
     assert [d.modified_at for d in documents] == [datetime(2026, 11, 20, 10, 0, tzinfo=UTC), None]
+
+
+def test_two_drive_connections_on_one_collection_never_delete_each_others_documents_and_updates_keep_the_sync_record(
+    repos, monkeypatch
+):
+    from fastapi import BackgroundTasks
+
+    from app.api.admin_source_connections import UpdateConnectionBody, _update_connection_under_lease
+    from connectors.google_drive import sync as drive_sync
+
+    listings: dict[str, list[str]] = {"conn-1": ["a", "b"], "conn-2": ["c"]}
+
+    def fake_open_loader(connection_id, config):
+        if listings[connection_id] is None:
+            raise RuntimeError("boom")
+        pages = [
+            Page(
+                f"text of {doc}",
+                {"source": f"https://docs.google.com/document/d/{doc}", "title": doc, "when": "2026-11-20T10:00:00Z"},
+            )
+            for doc in listings[connection_id]
+        ]
+        return Loader(*pages)
+
+    monkeypatch.setattr(drive_sync, "_open_loader", fake_open_loader)
+    connections = repos.source_connections_repo()
+    for connection_id in listings:
+        connections.create(
+            id=connection_id,
+            name=f"drive {connection_id}",
+            source_type="google_drive",
+            config={"folder_id": "folder", "collection_id": CORPUS_ID},
+        )
+    sources = repos.corpus_file_sources_repo()
+
+    first = drive_sync.run_due({})
+    assert (first["connections"], first["added"], first["errors"]) == (2, 3, [])
+    assert drive_sync.run_due({})["connections"] == 0
+
+    listings["conn-1"] = ["a"]
+    again = drive_sync.run_due({"connection_id": "conn-1"})
+    assert (again["deleted"], again["errors"]) == (1, [])
+    assert sources.resolve(CORPUS_ID, "gdrive-conn-1:https://docs.google.com/document/d/b") is None
+    assert sources.resolve(CORPUS_ID, "gdrive-conn-2:https://docs.google.com/document/d/c") is not None
+
+    listings["conn-2"] = None
+    failed = drive_sync.run_due({"connection_id": "conn-2"})
+    assert failed["errors"][0]["slug"] == "drive conn-2"
+    assert sources.resolve(CORPUS_ID, "gdrive-conn-2:https://docs.google.com/document/d/c") is not None
+
+    _update_connection_under_lease(
+        "conn-2",
+        UpdateConnectionBody(config={"folder_id": "folder", "collection_id": CORPUS_ID, "schedule": "every 1h"}),
+        BackgroundTasks(),
+        {"id": "admin"},
+    )
+    stored = connections.get("conn-2")["config"]
+    assert stored["schedule"] == "every 1h"
+    assert stored["sync"]["last_error"] and stored["sync"]["last_run_at"]
