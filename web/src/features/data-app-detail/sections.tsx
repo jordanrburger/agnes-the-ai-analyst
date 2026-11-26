@@ -110,7 +110,12 @@ const SLEEP_MODE_OPTIONS: SelectOption[] = [
 ]
 
 const SLEEP_MODE_HELP =
-  'Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster.'
+  'Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster, but keeps its memory for a while.'
+
+const STOP_PAUSED_PRESETS = [1800, 3600, 7200, 14400, 28800, 86400]
+const STOP_PAUSED_DEFAULT = 14400
+const STOP_PAUSED_INSTANCE = 'instance'
+const STOP_PAUSED_NEVER = 'Never'
 
 const SIZE_OPTIONS: SelectOption[] = [
   { value: 'xsmall', label: 'Xsmall — 512 MiB memory, 0.5 CPU' },
@@ -153,6 +158,47 @@ function idleTimeoutOptions(ownerMaxSeconds: number | null, current: number): Se
     })),
     { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
   ]
+}
+
+function stopPausedLabel(seconds: number): string {
+  return seconds === 0 ? STOP_PAUSED_NEVER : formatIdleTimeout(seconds)
+}
+
+function stopPausedOptions(
+  instanceSeconds: number,
+  ownerLimited: boolean,
+  current: number | null,
+): SelectOption[] {
+  const presets =
+    current && !STOP_PAUSED_PRESETS.includes(current)
+      ? [...STOP_PAUSED_PRESETS, current].sort((a, b) => a - b)
+      : STOP_PAUSED_PRESETS
+  const adminOnly = (seconds: number) =>
+    ownerLimited &&
+    instanceSeconds !== 0 &&
+    seconds !== current &&
+    (seconds === 0 || seconds > instanceSeconds)
+  return [
+    {
+      value: STOP_PAUSED_INSTANCE,
+      label: `Instance setting (${stopPausedLabel(instanceSeconds).toLowerCase()})`,
+    },
+    ...[...presets, 0].map((seconds) => ({
+      value: String(seconds),
+      label: stopPausedLabel(seconds),
+      unavailable: adminOnly(seconds) ? ADMIN_ONLY : null,
+    })),
+  ]
+}
+
+function stopPausedToSave(
+  values: Record<string, unknown>,
+  current: number | null,
+): { stop_paused_after_s?: number | null } {
+  const choice = values.stop_paused_after
+  if (typeof choice !== 'string') return {}
+  const next = choice === STOP_PAUSED_INSTANCE ? null : Number(choice)
+  return next === current ? {} : { stop_paused_after_s: next }
 }
 
 function sleepModeOptions(pauseLocked: boolean): SelectOption[] {
@@ -696,6 +742,8 @@ function SettingsSection({
       ? IDLE_TIMEOUT_MAX_MINUTES
       : Math.max(Math.floor(ownerMaxSeconds / 60), Math.round(currentIdleSeconds / 60))
   const pauseLocked = !!limits && !limits.owner_pause_allowed && app.sleep_mode !== 'pause'
+  const instanceStopPaused = app.sleep_limits?.stop_paused_after_s ?? STOP_PAUSED_DEFAULT
+  const currentStopPaused = app.stop_paused_after_s ?? null
 
   return (
     <>
@@ -707,8 +755,8 @@ function SettingsSection({
           disableSubmitUntilDirty: true,
           intro: (
             <p>
-              The sleep time and sleep mode apply live. Size is baked into the container, so it
-              takes effect after a redeploy.
+              The sleep settings apply live. Size is baked into the container, so it takes effect
+              after a redeploy.
             </p>
           ),
           fields: [
@@ -743,6 +791,15 @@ function SettingsSection({
             },
             {
               kind: 'select',
+              name: 'stop_paused_after',
+              label: 'Free its memory after',
+              required: true,
+              options: stopPausedOptions(instanceStopPaused, !!limits, currentStopPaused),
+              help: 'How long the app keeps its memory while paused. Then it is removed, and its next visit starts it again, as in Recreate. Never keeps it paused with its memory.',
+              visibleWhen: (values) => values.sleep_mode === 'pause',
+            },
+            {
+              kind: 'select',
               name: 'criticality',
               label: 'How critical is this app?',
               options: CRITICALITY_OPTIONS,
@@ -767,6 +824,8 @@ function SettingsSection({
             idle_timeout_choice: idleTimeoutChoice(currentIdleSeconds),
             idle_timeout_custom_minutes: Math.max(1, Math.round(currentIdleSeconds / 60)),
             sleep_mode: app.sleep_mode ?? 'recreate',
+            stop_paused_after:
+              currentStopPaused === null ? STOP_PAUSED_INSTANCE : String(currentStopPaused),
             criticality: String(app.criticality ?? 3),
             size: app.size ?? '',
           },
@@ -774,6 +833,7 @@ function SettingsSection({
             await client.patch(app.slug, {
               idle_timeout_s: idleSecondsToSave(values, currentIdleSeconds),
               sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
+              ...stopPausedToSave(values, currentStopPaused),
               ...(Number(values.criticality) !== (app.criticality ?? 3)
                 ? { criticality: Number(values.criticality) }
                 : {}),

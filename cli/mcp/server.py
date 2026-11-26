@@ -2528,6 +2528,7 @@ def data_app_set_settings(
     slug: str,
     idle_timeout_s: int | None = None,
     sleep_mode: Literal["recreate", "pause"] | None = None,
+    stop_paused_after_s: int | Literal["default"] | None = None,
     files_cache_ttl_s: int | None = None,
     criticality: Literal[1, 2, 3] | None = None,
     size: Literal["xsmall", "small", "medium", "large"] | None = None,
@@ -2555,6 +2556,10 @@ def data_app_set_settings(
         slug:              The app's slug.
         idle_timeout_s:    Seconds idle before the app sleeps.
         sleep_mode:        ``"recreate"`` or ``"pause"``.
+        stop_paused_after_s: Seconds a paused app keeps its memory before its container is
+                           removed (60-172800, ``0`` keeps it paused); ``"default"`` returns it to
+                           the instance's ``sleep_limits.stop_paused_after_s``. An owner may set at
+                           most that (``stop_paused_after_above_limit``). Postgres app-state only.
         files_cache_ttl_s: Seconds browsers may cache files served from this
                            app's Files feature (0-86400; 0 disables caching).
                            Postgres app-state only.
@@ -2584,6 +2589,8 @@ def data_app_set_settings(
         }.items()
         if value is not None
     }
+    if stop_paused_after_s is not None:
+        payload["stop_paused_after_s"] = None if stop_paused_after_s == "default" else stop_paused_after_s
     try:
         return api_patch_json(f"/api/data-apps/{_app_segment(slug, 'slug')}", payload)
     except V2ClientError as exc:

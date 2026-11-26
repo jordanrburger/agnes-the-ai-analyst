@@ -606,3 +606,13 @@ class DataAppsPgRepository:
                 {"v": value, "slug": slug},
             )
             return (result.rowcount or 0) > 0
+
+    def set_stop_paused_after_s(self, slug: str, value: int | None) -> bool:
+        if value is not None and value < 0:
+            raise ValueError(f"stop_paused_after_s must be null or >= 0, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET stop_paused_after_s = :v WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0

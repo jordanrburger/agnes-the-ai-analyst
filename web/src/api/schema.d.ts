@@ -35651,6 +35651,7 @@ export interface components {
             size?: string | null;
             sleep_mode?: string | null;
             slug: string;
+            stop_paused_after_s?: number | null;
         };
         CreateDataPackageRequest: {
             category?: string | null;
@@ -36146,6 +36147,7 @@ export interface components {
             state: string;
             state_detail?: string | null;
             state_label: string;
+            stop_paused_after_s?: number | null;
             trashed_at?: string | null;
             updated_at?: string | null;
             url: string;
@@ -36345,6 +36347,7 @@ export interface components {
             state: string;
             state_detail?: string | null;
             state_label: string;
+            stop_paused_after_s?: number | null;
             trashed_at?: string | null;
             updated_at?: string | null;
             url: string;
@@ -36398,6 +36401,7 @@ export interface components {
             state: string;
             state_detail?: string | null;
             state_label: string;
+            stop_paused_after_s?: number | null;
             trashed_at?: string | null;
             updated_at?: string | null;
             url: string;
@@ -36478,6 +36482,7 @@ export interface components {
         DataAppSleepLimits: {
             max_idle_timeout_s: number;
             owner_pause_allowed: boolean;
+            stop_paused_after_s: number;
         };
         DataAppStopOut: {
             state: "created" | "stopped";
@@ -45564,6 +45569,7 @@ export interface components {
             idle_timeout_s?: number | null;
             size?: string | null;
             sleep_mode?: string | null;
+            stop_paused_after_s?: number | null;
             unset_env?: string[] | null;
             usage_tracking?: boolean | null;
         };
