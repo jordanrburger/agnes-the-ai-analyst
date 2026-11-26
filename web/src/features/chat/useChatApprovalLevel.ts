@@ -18,6 +18,7 @@ export interface ChatApprovalLevel {
   options: { value: ApprovalLevel; label: string }[]
   saving: boolean
   pick: (level: ApprovalLevel | null) => void
+  refresh: () => void
 }
 
 export interface StopAsking {
@@ -118,6 +119,7 @@ export function useChatApprovalLevel({
     options,
     saving: save.isPending,
     pick: (next) => save.mutate(next),
+    refresh: () => void read.refetch(),
   }
   const stopAsking: StopAsking = {
     offered:

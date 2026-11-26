@@ -39,11 +39,18 @@ export const ApprovalLevelPicker = ({
   if (level.options.length + (resettable ? 1 : 0) < 2) return null
   const pick = (next: ApprovalLevel | null) => {
     setOpen(false)
+    if (level.scope === 'agent' ? next === level.override : next === level.effective) return
     level.pick(next)
   }
   const name = APPROVAL_LEVEL_NAMES[level.effective]
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) level.refresh()
+      }}
+    >
       <Popover.Trigger asChild>
         <Button
           variant="invisible"
