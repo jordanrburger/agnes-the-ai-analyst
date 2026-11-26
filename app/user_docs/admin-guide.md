@@ -705,6 +705,8 @@ the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
 
+**Collections search word limit.** *Words of the any-word Collections pass* sets how many words of a long question the second, any-word pass of a Collections search uses when the all-words pass finds too little. It is 8 by default, which uses the first eight different words of the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest of the first 64 different words instead, which makes a long question cheaper to run on a very large corpus but ignores its shorter words in that pass. Common filler words are left out in both cases. It applies to every search that uses the Collections index, including the documents gathered for monitored indicators, takes effect on the next search and works on Postgres only.
+
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
 **Tables skipped by the quick check** into a scratch database, and reads those
