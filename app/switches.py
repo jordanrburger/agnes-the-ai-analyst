@@ -6287,27 +6287,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="claude_enterprise_analytics",
-        purpose="rollout",
-        issue=7288,
-        introduced="2026-11-12",
-        config_keys=("features", "claude_enterprise_analytics"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
-            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
-            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
-            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
-            "created and its tables cannot be registered, the connection key test says the feature is off, and "
-            "Add source does not offer it. Read on every request."
-        ),
-    ),
-    Switch(
         name="artifact_reader_version",
         purpose="rollout",
         issue=7359,

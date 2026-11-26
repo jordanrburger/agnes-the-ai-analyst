@@ -15684,6 +15684,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "claude_enterprise_analytics"): (
+        "it is ignored; Claude Enterprise usage sync is always available and needs no switch. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "cant_answer_reports"): (
         "it is ignored; Can't-Answer Reports are always on where app-state is Postgres. "
         "Send null to remove a leftover value."
@@ -17974,18 +17978,6 @@ def _source_type_has_real_configuration(source_type: str | None) -> bool:
     return bool(get_value("data_source", source_type, default=None))
 
 
-def _require_claude_enterprise_enabled(source_type: str | None) -> None:
-    if source_type != "claude_enterprise":
-        return
-    from app.switches import switch_value
-
-    if not switch_value("claude_enterprise_analytics"):
-        raise HTTPException(
-            status_code=422,
-            detail="claude_enterprise_analytics_disabled: switch on Claude Enterprise usage sync first",
-        )
-
-
 def _validate_source_type_configured(source_type: str | None) -> None:
     """Refuse register-table requests whose ``source_type`` isn't actually
     configured on this instance.
@@ -19399,7 +19391,6 @@ def register_table(
     # Keboola URL/token (or BQ project) to ATTACH against. Surfaces the
     # misconfig at registration time so the operator sees the gap before
     # they wonder why `agnes catalog` is missing the table.
-    _require_claude_enterprise_enabled(request.source_type)
     _validate_source_type_configured(request.source_type)
 
     # v79 — validate connection_id FK (+ source_type coherence) before any
@@ -19865,7 +19856,6 @@ def register_table_precheck(
     ``register_table`` (see comment on that route). ``Depends(...)`` works
     identically in sync handlers.
     """
-    _require_claude_enterprise_enabled(request.source_type)
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
 
@@ -21231,8 +21221,6 @@ def apply_table_update(
                 merged["source_query"] = synthetic.source_query
 
             if merged.get("source_type") == "claude_enterprise":
-                if existing.get("source_type") != "claude_enterprise":
-                    _require_claude_enterprise_enabled("claude_enterprise")
                 try:
                     synthetic = RegisterTableRequest(
                         name=merged.get("name") or table_id,
