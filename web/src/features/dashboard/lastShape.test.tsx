@@ -5,8 +5,15 @@ import { HOME_SHAPE_KEY, HOME_SHAPE_SCRIPT, HOME_SIZES_KEY } from '../../pattern
 import { PageSkeleton } from '../../patterns/PageSkeleton'
 import { lastHomeShape } from './lastShape'
 
-const classic = () =>
-  renderToStaticMarkup(createElement(PageSkeleton, { kind: 'home', classic: true }))
+const classic = () => {
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(
+    createElement(PageSkeleton, { kind: 'home', classic: true }),
+  )
+  const home = host.querySelector<HTMLElement>('.page-skeleton__home--classic')
+  const { shape, tiles, lead, cells } = home?.dataset ?? {}
+  return { shape, tiles, lead, cells, px: home?.style.getPropertyValue('--home-lead') }
+}
 
 const firstPaint = () => {
   const host = document.createElement('div')
@@ -38,7 +45,7 @@ describe('Home remembers how it ended last visit', () => {
 
   it('opens on Start here at the size it had, in React and before the bundle alike', () => {
     expect(lastHomeShape('7')).toBeUndefined()
-    expect(classic()).not.toContain('data-shape')
+    expect(classic().shape).toBeUndefined()
     expect(firstPaint().shape).toBeUndefined()
     remember({
       kind: 'start',
@@ -54,29 +61,22 @@ describe('Home remembers how it ended last visit', () => {
       lead: ['numbers'],
       steps: ['ask', 'agent'],
     })
-    expect(classic()).toMatch(
-      /data-shape="start" data-tiles="2" data-lead="numbers" data-cells="2" style="--home-lead:180px"/,
-    )
-    expect(firstPaint()).toMatchObject({
-      shape: 'start',
-      tiles: '2',
-      lead: 'numbers',
-      cells: '2',
-      px: '180px',
-    })
+    const expected = { shape: 'start', tiles: '2', lead: 'numbers', cells: '2', px: '180px' }
+    expect(classic()).toEqual(expected)
+    expect(firstPaint()).toEqual(expected)
   })
 
   it('keeps the sections for someone else on the same browser and for anything it cannot read', () => {
     remember({ kind: 'start', lead: [], steps: ['ask'], user: '8' })
     expect(lastHomeShape('7')).toBeUndefined()
-    expect(classic()).not.toContain('data-shape')
+    expect(classic().shape).toBeUndefined()
     expect(firstPaint().shape).toBeUndefined()
     remember({ kind: 'start', lead: [], steps: [], user: '7' })
-    expect(classic()).not.toContain('data-shape')
+    expect(classic().shape).toBeUndefined()
     expect(firstPaint().shape).toBeUndefined()
     remember({ kind: 'sections', user: '7' })
     expect(lastHomeShape('7')).toEqual({ kind: 'sections' })
-    expect(classic()).not.toContain('data-shape')
+    expect(classic().shape).toBeUndefined()
     window.localStorage.setItem(HOME_SHAPE_KEY, 'not json')
     expect(lastHomeShape('7')).toBeUndefined()
     expect(firstPaint().shape).toBeUndefined()

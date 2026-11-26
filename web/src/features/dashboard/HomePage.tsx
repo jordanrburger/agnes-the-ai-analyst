@@ -740,13 +740,15 @@ export function HomeBlocks({
     kept.length <= 1
   const blocked = noData && !isAdmin
   useRememberHome(
-    editing || blocked
+    editing
       ? undefined
-      : quiet
-        ? { kind: 'start', lead: lead.map((item) => item.key), steps }
-        : latch !== null
-          ? { kind: 'sections' }
-          : undefined,
+      : blocked
+        ? { kind: 'sections' }
+        : quiet
+          ? { kind: 'start', lead: lead.map((item) => item.key), steps }
+          : latch !== null
+            ? { kind: 'sections' }
+            : undefined,
     leadRef,
     viewer,
   )
@@ -755,7 +757,9 @@ export function HomeBlocks({
   const guessed =
     guess?.kind === 'start' && guess.steps.length > 0 && isDefaultLayout(layout) ? guess : undefined
   if (quiet || guessed) {
-    const shownLead = guessed ? items.filter((item) => guessed.lead.includes(item.key)) : lead
+    const shownLead = guessed
+      ? guessed.lead.flatMap((key) => items.filter((item) => item.key === key))
+      : lead
     return (
       <StartHereArea
         lead={

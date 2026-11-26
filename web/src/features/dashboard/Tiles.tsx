@@ -59,7 +59,7 @@ import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
 import { SuggestedNumbers } from './SuggestedNumbers'
 import { candidateKey, candidateTileQuery, metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
-import { lastShape, useRememberShape, useSettledHeight } from './lastShape'
+import { lastShape, rememberShape, useSettledHeight } from './lastShape'
 import { keepAcronyms } from '../../patterns/titleText'
 import {
   calm,
@@ -1300,14 +1300,11 @@ export function Tiles({
   const [loadingCells] = useState(() =>
     Math.min(Math.max(lastShape('numbers:cells') ?? ROW, 1), ROW),
   )
-  useRememberShape(
-    'numbers:cells',
-    numbersSettled && !numberSearch
-      ? filled === 0
-        ? ROW
-        : Math.min(filled + (addTile ? 1 : 0), ROW)
-      : undefined,
-  )
+  useEffect(() => {
+    if (!numbersSettled || numberSearch) return
+    const grid = filled > 0 ? stable.ref.current?.querySelector('.metric-tile-grid') : null
+    rememberShape('numbers:cells', grid ? Math.min(Math.max(grid.children.length, 1), ROW) : ROW)
+  }, [numbersSettled, numberSearch, filled, addTile, stable.ref])
   return (
     <div ref={stable.ref} style={stable.style}>
       <LandingSection

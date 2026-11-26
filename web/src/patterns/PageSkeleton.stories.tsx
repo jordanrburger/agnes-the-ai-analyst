@@ -47,10 +47,21 @@ export const HomeClassicStartHere: Story = {
   beforeEach: () => {
     window.localStorage.setItem(
       HOME_SHAPE_KEY,
-      JSON.stringify({ kind: 'start', lead: ['numbers'], steps: ['ask', 'agent', 'pin'] }),
+      JSON.stringify({
+        kind: 'start',
+        lead: ['numbers'],
+        steps: ['ask', 'agent', 'pin'],
+        user: 'storybook',
+      }),
     )
     window.localStorage.setItem(HOME_SIZES_KEY, JSON.stringify({ 'numbers:cells': 2 }))
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ user: { id: 'storybook' } })
+    document.body.append(bootstrap)
     return () => {
+      bootstrap.remove()
       window.localStorage.removeItem(HOME_SHAPE_KEY)
       window.localStorage.removeItem(HOME_SIZES_KEY)
     }

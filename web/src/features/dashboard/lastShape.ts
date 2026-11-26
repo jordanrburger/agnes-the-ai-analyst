@@ -17,14 +17,17 @@ export function lastShape(section: string): number | undefined {
   return typeof rows === 'number' ? rows : undefined
 }
 
+export function rememberShape(section: string, rows: number) {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify({ ...read(), [section]: rows }))
+  } catch {
+    return
+  }
+}
+
 export function useRememberShape(section: string, rows: number | undefined) {
   useEffect(() => {
-    if (rows === undefined) return
-    try {
-      window.localStorage.setItem(KEY, JSON.stringify({ ...read(), [section]: rows }))
-    } catch {
-      return
-    }
+    if (rows !== undefined) rememberShape(section, rows)
   }, [section, rows])
 }
 
