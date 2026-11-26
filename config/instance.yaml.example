@@ -498,8 +498,9 @@ auth:
 #                          # analyst corpus the platform-wide
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
 #                          # applies and the tighter of the two wins.
-#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
-#                          # analyst corpus is walked one session at a time
+#   max_concurrent: 8      # in-flight LLM calls per corpus. On Postgres the
+#                          # analyst corpus also uses at most a third of the
+#                          # database connection pool; DuckDB walks it serially
 #   sensitivity:
 #     enabled: false
 #     provider: builtin

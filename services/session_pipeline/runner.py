@@ -16,7 +16,7 @@ import contextvars
 import logging
 import os
 import time
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -259,7 +259,8 @@ def run_processor(
     session_data_dir: Path | None = None,
     max_sessions_per_run: int | None = None,
     time_budget_seconds: float | None = _DEFAULT_TIME_BUDGET_SECONDS,
-    max_concurrent: int | None = None,
+    executor: Executor | None = None,
+    max_concurrent: int = 1,
 ) -> dict[str, Any]:
     """Run *processor* against every unprocessed session in
     *session_data_dir* (defaults to $SESSION_DATA_DIR or /data/user_sessions).
@@ -354,8 +355,7 @@ def run_processor(
     _identity_cache: dict[str, Any] = {}
     attempts = 0
     loop_start = time.monotonic()
-    workers = max(1, max_concurrent or 1) if conn is None else 1
-    pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
+    pool = executor if conn is None and max_concurrent > 1 else None
     in_flight: dict[Future, _Job] = {}
 
     def settle(job: _Job, outcome: tuple[str, Any]) -> None:
@@ -517,14 +517,12 @@ def run_processor(
         if pool is None:
             settle(job, _invoke(processor, conn, job, deadline))
             continue
-        while len(in_flight) >= workers:
+        while len(in_flight) >= max_concurrent or any(j.path.name == jsonl_path.name for j in in_flight.values()):
             settle_next()
         in_flight[pool.submit(contextvars.copy_context().run, _invoke, processor, conn, job, deadline)] = job
 
     while in_flight:
         settle_next()
-    if pool is not None:
-        pool.shutdown()
 
     logger.info(
         "Processor %s: scanned=%d processed=%d skipped=%d capped=%d errors=%d items=%d",

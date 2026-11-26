@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 
 import pytest
 import sqlalchemy as sa
@@ -276,9 +275,10 @@ def test_a_backlog_in_one_source_leaves_the_other_its_share_of_the_cap(store, tm
     assert stats["capped"] == store_sessions + files - 2
 
 
-class _SlowExtractor(_Extractor):
+class _PairedExtractor(_Extractor):
     def __init__(self) -> None:
         super().__init__()
+        self.pair = threading.Barrier(2, timeout=10)
         self.running = 0
         self.peak = 0
         self.lock = threading.Lock()
@@ -287,16 +287,21 @@ class _SlowExtractor(_Extractor):
         with self.lock:
             self.running += 1
             self.peak = max(self.peak, self.running)
-        time.sleep(0.3)
-        with self.lock:
-            self.running -= 1
+        try:
+            self.pair.wait()
+        finally:
+            with self.lock:
+                self.running -= 1
         return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, timeout_s=timeout_s)
 
 
 def test_uploaded_files_are_analysed_concurrently_up_to_max_concurrent(store, tmp_path, monkeypatch):
+    from app import instance_config
     from services.session_processors.facets_store import run_facets_tick
 
     monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "1")
+    configured = instance_config.get_session_analysis_config
+    monkeypatch.setattr(instance_config, "get_session_analysis_config", lambda: {**configured(), "max_concurrent": 2})
     for n in range(6):
         turns = [
             {
@@ -307,14 +312,14 @@ def test_uploaded_files_are_analysed_concurrently_up_to_max_concurrent(store, tm
             }
         ]
         _write_file(tmp_path, f"upload-{n}.jsonl", turns)
-    extractor = _SlowExtractor()
+    extractor = _PairedExtractor()
 
     stats = run_facets_tick(
         None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions"
     )
 
     assert stats["processed"] == 6
-    assert extractor.peak > 1
+    assert extractor.peak == 2
     assert len(_analyst_rows()) == 6
 
 
