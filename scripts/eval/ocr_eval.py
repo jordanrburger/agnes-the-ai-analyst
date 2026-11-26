@@ -29,7 +29,8 @@ KINDS = ("cs_prose", "cs_contract", "cs_invoice", "cs_table", "other_prose")
 DIACRITICS = frozenset("ěščřžýáíéúůďťňĚŠČŘŽÝÁÍÉÚŮĎŤŇľĺŕôäąęłńóśźżćüöß")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
 SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
-BATCH = 150
+BATCH = 100
+FINAL = ("indexed", "rejected", "needs_review")
 
 CS_PARAGRAPHS = [
     "Smluvní strany se dohodly, že dodavatel poskytne objednateli služby uvedené v příloze č. 1 této smlouvy "
@@ -796,6 +797,10 @@ def engine_instance(corpus: Path, items: list[dict], batch: int) -> dict[str, st
     return out
 
 
+def entry_name(entry: dict) -> str | None:
+    return entry.get("filename") or entry.get("name") or entry.get("original_name")
+
+
 def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 600) -> dict[str, str]:
     created = json.loads(agnes_cli("collections", "create", "--name", f"ocr-eval-{int(time.time())}-{index}", "--json"))
     collection = created["id"]
@@ -805,6 +810,8 @@ def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 60
         names[name] = item["id"]
     refused: set[str] = set()
     for name in names:
+        if not (corpus / name).is_file():
+            raise SystemExit(f"scan file not found: {corpus / name}")
         try:
             agnes_cli("collections", "upload", collection, str(corpus / name))
         except CliFailed as exc:
@@ -815,16 +822,14 @@ def instance_batch(corpus: Path, items: list[dict], index: int, wait_s: int = 60
     while time.time() < deadline:
         shown = json.loads(agnes_cli("collections", "show", collection, "--limit", "200", "--json"))
         files = shown["files"]
-        if len(files) >= len(names) - len(refused) and all(
-            f["processing_status"] in ("indexed", "rejected", "needs_review") for f in files
-        ):
+        finished = {entry_name(f) for f in files if f["processing_status"] in FINAL and entry_name(f) in names}
+        if finished >= set(names) - refused:
             break
         time.sleep(10)
     out: dict[str, str] = {names[name]: "" for name in refused}
-    for entry in files:
-        name = entry.get("filename") or entry.get("name") or entry.get("original_name")
-        item_id = names.get(name)
-        if not item_id or entry["processing_status"] not in ("indexed", "rejected", "needs_review"):
+    for entry in sorted(files, key=lambda f: f["processing_status"] != "indexed"):
+        item_id = names.get(entry_name(entry))
+        if not item_id or entry["processing_status"] not in FINAL or item_id in out:
             continue
         indexed = entry["processing_status"] == "indexed"
         out[item_id] = (
@@ -908,6 +913,8 @@ def main() -> int:
     scorer.add_argument("--hyp", type=Path, required=True)
     scorer.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.cmd == "run" and args.batch < 1:
+        parser.error("--batch must be at least 1")
     if args.cmd == "corpus":
         manifest = generate(args.out, args.seed, args.degradations.split(","), args.kinds.split(","), args.real)
         print(f"{len(manifest['items'])} pages in {args.out}")
