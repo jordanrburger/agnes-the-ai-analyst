@@ -3514,7 +3514,10 @@ def _table_not_ready_message(row: dict) -> str:
     )
 
 
-_MISSING_EXTRACT_FILE_RE = re.compile(r'IO Error: [^"]*"[^"]*?([^"/\\]+)\.parquet"')
+_MISSING_EXTRACT_FILE_RE = re.compile(
+    r'IO Error: (?:No files found that match the pattern |Cannot open file )"[^"]*?([^"/\\]+)\.parquet"'
+    r"(?:$|\s*\n|: No such file or directory)"
+)
 _COLLECTION_TABLE_RE = re.compile(r"collection_(col_[0-9a-f]+)_")
 _UNFINISHED_FILE_STATUSES = ("pending", "processing")
 
@@ -3522,7 +3525,10 @@ _UNFINISHED_FILE_STATUSES = ("pending", "processing")
 def _table_swap_message(user, sys_conn, error_msg: str) -> str | None:
     missing_file = _MISSING_EXTRACT_FILE_RE.search(error_msg)
     if missing_file:
-        return _table_not_ready_message({"id": missing_file.group(1)})
+        return (
+            f"Table {missing_file.group(1)!r} is not ready to query yet: its data file is being replaced or is "
+            "missing. Try again shortly; if this persists, an admin can check its sync."
+        )
     missing = missing_table_name(error_msg)
     return _collection_table_not_ready(user, sys_conn, missing) if missing else None
 

@@ -1294,6 +1294,16 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
         return 0
 
 
+def _restore_status_after_failed_purge(file_id: str, previous: dict) -> None:
+    cf_repo = corpus_files_repo()
+    current = cf_repo.get(file_id) or {}
+    if current.get("processing_status") != "pending":
+        return
+    cf_repo.set_status(
+        file_id, status=previous.get("processing_status") or "pending", detail=previous.get("processing_detail")
+    )
+
+
 def _purge_children_and_content(
     collection_id: str, row: dict, *, new_filename: str, defer_row_purge: bool = False
 ) -> int:
@@ -1580,11 +1590,7 @@ def _upsert_corpus_file(
                     collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
                 )
             except Exception:
-                cf_repo.set_status(
-                    file_id,
-                    status=existing.get("processing_status") or "pending",
-                    detail=existing.get("processing_detail"),
-                )
+                _restore_status_after_failed_purge(file_id, existing)
                 raise
         cf_repo.update_in_place(
             file_id,
@@ -2735,9 +2741,7 @@ def reingest_file(
             try:
                 _purge_derived_tabular_row_for_file(collection_id, file_id)
             except Exception:
-                cf_repo.set_status(
-                    file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
-                )
+                _restore_status_after_failed_purge(file_id, row)
                 raise
 
             from src.ingest.runner import ingest_file
