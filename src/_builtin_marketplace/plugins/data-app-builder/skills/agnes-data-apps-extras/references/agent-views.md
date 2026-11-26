@@ -4,8 +4,8 @@ Every hosted app that agents should read needs this file. Without it the
 **Allow agents to read this app** switch stays at `needs_description`. Always
 start from the template below; do not invent the shape.
 
-Prerequisites: an admin has turned on **Agent access to data apps** in Server
-settings (it is off by default, and it needs Postgres), and the app is hosted
+Prerequisites: an admin has turned on **Agents read hosted apps** in Server
+settings (Integrations, Hosted apps) (it is off by default, and it needs Postgres), and the app is hosted
 by Agnes. The description is read from Agnes's own repository, so a linked or
 external app has none.
 
@@ -62,9 +62,9 @@ button stays disabled until then), then presses **Sync description**.
   everything else is optional.
 - Names: `[a-z][a-z0-9_-]{0,63}`; a tab `id` may also start with a digit;
   parameter names `[a-z][a-z0-9_]{0,63}`.
-- A tab needs `id` and `label`, a metric needs `name`, `label` and
-  `description`, and a chart needs `name`, `title` and `description`; each is
-  refused without them.
+- A tab needs `id` and `label`, a metric needs `name` and `label`, and a chart
+  needs `name` and `title`; each is refused without them. `description` is
+  optional on all three.
 - A view has either one read-only `sql` statement naming its parameters as
   `:name`, or a `table` to show whole (for example an app-owned table
   `app_<slug>_<table>`). Parameter types: `string`, `number`, `date`; each is
@@ -109,7 +109,8 @@ Add only when an agent must write through the app or drive its screen:
 - A UI target needs `name`, `description` and `kind` (`navigate`, `open`,
   `fill`, `click`); `destructive` defaults to false. Declaring a target does
   nothing on its own: the app must listen for the `agnes:command` message from
-  the page and answer with `agnes:command-result` within 12 seconds, or the
+  the page and answer with `agnes:command-result` within 12 seconds, carrying the command's
+  `id` and a boolean `ok` (a reply without both is ignored), or the
   command is reported as failed.
 
 ## Without the web page: chat, MCP, CLI
