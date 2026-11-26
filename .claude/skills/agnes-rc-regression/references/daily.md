@@ -201,6 +201,16 @@ existed before the PR, otherwise `new-feature-defect`. The agent writes the
 class and the PR into `findings.jsonl`; the lead corrects them where the code
 says otherwise and re-runs every major or blocker once before the report.
 
+The lead's corrections go into `$RUN/triage/lead.jsonl`, one object per line
+with `id` and only the fields it changes, as in
+[`findings.md`](findings.md#triage-overrides--runtriageleadjsonl); the last
+line for an id wins. A finding the lead could not reproduce gets its
+`repro_count` lowered and a `lead_note` that says why; one that is not a
+defect gets `status` `not-a-bug` (or `duplicate`, `resolved`) and leaves the
+counts. A failed scripted check that reproduces is a finding too: the lead
+writes it in the same format into `$RUN/lead/findings.jsonl` with an `L-F<n>`
+id, its evidence under `checks/evidence/`.
+
 ## 6. Report and verdict
 
 ```bash
@@ -214,9 +224,11 @@ It writes `$RUN/triage/summary.json` and prints what the report states first:
 - rows in scope, rows with a verdict (pass and fail), blocked rows by reason,
   rows over the cap, rows `deferred: time` and rows no agent reached
   (unfinished), and the switched-on parts blocked behind an off switch;
-- confirmed findings, regressions first and then by severity, and the number
-  of unconfirmed ones;
-- agent-minutes, scripted check results and the instance's health.
+- confirmed findings of the charters and the lead, after the lead's
+  overrides, regressions first and then by severity, the ids of unconfirmed
+  ones, the ones the lead closed and any override whose id no finding has;
+- agent-minutes, scripted check results with every failed check and its
+  reason, and the instance's health.
 
 `$RUN/report.md` then lists, in this order: the verdict in one line (a
 confirmed regression or blocker first), the coverage counts above, the
