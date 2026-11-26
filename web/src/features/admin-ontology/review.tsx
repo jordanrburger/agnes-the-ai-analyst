@@ -63,11 +63,13 @@ function TypeDialog({
   kind,
   name,
   onClose,
+  onSaved,
 }: {
   deps: StepDeps
   kind: TypeKind
   name: string | null
   onClose: () => void
+  onSaved?: () => void
 }) {
   const id = useId()
   const defs = kind === 'entity' ? nodeTypes(deps.draft) : edgeTypes(deps.draft)
@@ -102,6 +104,7 @@ function TypeDialog({
         const spec = specOf(kind, form, opened, current)
         return changed(saveType(types, kind, name, next, spec))
       })
+      onSaved?.()
       onClose()
     } catch (failure) {
       setError(humanError(failure))
@@ -385,7 +388,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
   )
 }
 
-function AddTypes({ deps }: { deps: StepDeps }) {
+function AddTypes({ deps, onAdded }: { deps: StepDeps; onAdded: () => void }) {
   const [adding, setAdding] = useState<TypeKind | null>(null)
   return (
     <>
@@ -398,7 +401,13 @@ function AddTypes({ deps }: { deps: StepDeps }) {
         </Button>
       </div>
       {adding && (
-        <TypeDialog deps={deps} kind={adding} name={null} onClose={() => setAdding(null)} />
+        <TypeDialog
+          deps={deps}
+          kind={adding}
+          name={null}
+          onSaved={onAdded}
+          onClose={() => setAdding(null)}
+        />
       )}
     </>
   )
@@ -444,7 +453,7 @@ export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSect
             {pluralize(relationships.length, 'relationship type')}, {unreviewedCount(deps.draft)}{' '}
             still to review.
           </p>
-          <AddTypes deps={deps} />
+          <AddTypes deps={deps} onAdded={() => search.setTerm('')} />
           {(total > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
             <ListSearch
               count={total}

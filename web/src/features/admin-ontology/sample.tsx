@@ -161,12 +161,15 @@ export function sampleSections(
           initial={(row) => ({ collection: row.collection_id, file: row.file_id })}
           add={{
             label: '+ Add document',
-            create: (entries) => ({
-              key: `new_document_${entries.length + 1}_${Date.now()}`,
-              collection_id: '',
-              file_id: '',
-              name: 'New document',
-            }),
+            create: (entries) => {
+              edits.search.setTerm('')
+              return {
+                key: `new_document_${entries.length + 1}_${Date.now()}`,
+                collection_id: '',
+                file_id: '',
+                name: 'New document',
+              }
+            },
           }}
           search={{
             value: edits.search.term,
