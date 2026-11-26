@@ -55,19 +55,20 @@ const reply = (data: unknown) =>
 const refuse = (detail: string) =>
   Promise.resolve({ error: { detail }, response: { ok: false, status: 409 } as Response })
 
-function fakeApi(rollbackFails = false, revokeFails = false) {
-  const posted: string[] = []
+function fakeApi(rollbackFails = false) {
+  const posted: { path: string; body: unknown }[] = []
   const api = {
     GET: vi.fn(() => reply({ count: 3, deployments: [LIVE, EARLIER, FAILED, APPROVED] })),
-    POST: vi.fn((path: string) => {
-      posted.push(path)
+    POST: vi.fn((path: string, init?: { body?: unknown }) => {
+      posted.push({ path, body: init?.body })
       if (rollbackFails && path.endsWith('/rollback')) return refuse('rollback_sha_unavailable')
-      if (revokeFails && path.endsWith('/unapprove')) return refuse('unapprove_target_not_approved')
       return reply({})
     }),
   } as unknown as ApiClient
   return { api, posted }
 }
+
+const ROLLBACK = '/api/data-apps/{slug}/deployments/{deployment_id}/rollback'
 
 function renderSection(api: ApiClient) {
   render(
@@ -125,14 +126,10 @@ describe('DeploymentsSection', () => {
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Approve and roll back anyway' }),
     )
-    await waitFor(() => expect(posted).toHaveLength(2))
-    expect(posted).toEqual([
-      '/api/data-apps/{slug}/deployments/{deployment_id}/approve',
-      '/api/data-apps/{slug}/deployments/{deployment_id}/rollback',
-    ])
+    await waitFor(() => expect(posted).toEqual([{ path: ROLLBACK, body: { approve: true } }]))
   })
 
-  it('takes the approval back when the rollback itself fails', async () => {
+  it('shows why when the rollback is refused, with no second call', async () => {
     const { api, posted } = fakeApi(true)
     renderSection(api)
     await userEvent.click(await screen.findByRole('button', { name: 'Roll back to bbbbbbb' }))
@@ -140,21 +137,8 @@ describe('DeploymentsSection', () => {
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Approve and roll back anyway' }),
     )
-    await waitFor(() => expect(posted).toHaveLength(3))
-    expect(posted[2]).toBe('/api/data-apps/{slug}/deployments/{deployment_id}/unapprove')
     expect(await within(dialog).findByText(/no longer in the app repository/)).toBeTruthy()
-  })
-
-  it('says the version stayed approved when taking the approval back also fails', async () => {
-    const { api, posted } = fakeApi(true, true)
-    renderSection(api)
-    await userEvent.click(await screen.findByRole('button', { name: 'Roll back to bbbbbbb' }))
-    const dialog = await screen.findByRole('dialog')
-    await userEvent.click(
-      within(dialog).getByRole('button', { name: 'Approve and roll back anyway' }),
-    )
-    await waitFor(() => expect(posted).toHaveLength(3))
-    expect(await within(dialog).findByText(/still approved/)).toBeTruthy()
+    expect(posted).toEqual([{ path: ROLLBACK, body: { approve: true } }])
   })
 
   it('points a flagged version at the newest approved one instead', async () => {
@@ -167,8 +151,6 @@ describe('DeploymentsSection', () => {
     )
     expect(await screen.findByText('Roll back to eeeeeee?')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Roll back' }))
-    await waitFor(() =>
-      expect(posted).toEqual(['/api/data-apps/{slug}/deployments/{deployment_id}/rollback']),
-    )
+    await waitFor(() => expect(posted).toEqual([{ path: ROLLBACK, body: { approve: false } }]))
   })
 })

@@ -800,7 +800,9 @@ marks a version as safe to go back to; approve one in its details. If a new
 version misbehaves, choose **Roll back** on any earlier version that deployed;
 the app is redeployed on that code and the rollback is recorded as a deployment
 of its own. Rolling back to a version that is not approved yet approves it in
-the same confirmation, and if the rollback is refused the approval is taken back.
+the same confirmation, as one step: the audit log records the approval and the
+rollback by the same person, and if the rollback is refused or the app fails to
+start on it while you wait, the approval is taken back and recorded too.
 To warn people off a bad version, add a **note** to it (up to 500 characters,
 for example "first version, do not roll back"); a note stays on its row and is
 shown in the table, in the details and in the rollback confirmation. Rolling
@@ -1424,10 +1426,11 @@ agnes app deploy <slug> --wait                  # ...and wait until the app is s
 agnes app logs <slug>
 agnes app deployments ls <slug>                 # deploy history, newest first
 agnes app deployments show <slug> <id> --log    # what the app logged for that deploy
-agnes app deployments approve <slug> <id>       # allow rolling back to it
+agnes app deployments approve <slug> <id>       # mark it as safe to go back to
 agnes app deployments unapprove <slug> <id>     # revoke that approval
 agnes app deployments note <slug> <id> "do not roll back to this"   # --clear removes it
 agnes app deployments rollback <slug> <id>      # redeploy that deployment's version
+agnes app deployments rollback <slug> <id> --approve   # approve it too, in the same step
 agnes app stop <slug>
 agnes app readiness <slug>                      # is the container up?
 agnes app share <slug> --group Sales            # replaces the whole audience

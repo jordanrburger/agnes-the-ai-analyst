@@ -14,7 +14,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
-import { ApiError } from '../../api/errors'
 import {
   AppLink,
   CodeBlock,
@@ -158,29 +157,7 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
 
   const rollback = useMutation({
     meta: { errorShownInline: true },
-    mutationFn: async (d: DataAppDeployment) => {
-      let approving = !isApproved(d)
-      if (approving)
-        await client.approveDeployment(app.slug, d.id).catch((error: unknown) => {
-          if (!(error instanceof ApiError && error.detail === 'approve_target_already_final'))
-            throw error
-          approving = false
-        })
-      try {
-        return await client.rollback(app.slug, d.id)
-      } catch (error) {
-        if (!approving) throw error
-        const revoked = await client.unapproveDeployment(app.slug, d.id).then(
-          () => true,
-          () => false,
-        )
-        if (revoked) throw error
-        throw new Error(
-          `${humanError(error)} The version is still approved. Revoke the approval in its details if it is not safe to go back to.`,
-          { cause: error },
-        )
-      }
-    },
+    mutationFn: (d: DataAppDeployment) => client.rollback(app.slug, d.id, !isApproved(d)),
     onSuccess: (_data, d) => {
       toast(`Rolling back to ${shortSha(d.sha)}`, 'success')
       return Promise.all([

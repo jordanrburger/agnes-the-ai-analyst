@@ -2933,7 +2933,7 @@ def data_app_deployment_get(slug: str, deployment_id: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str) -> dict:
+def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str, approve: bool = False) -> dict:
     """Redeploy a hosted app at the sha of an earlier deployment - owner/Admin only.
 
     This REDEPLOYS the running app (the container restarts on the older
@@ -2945,6 +2945,10 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
         deployment_id: The deployment to roll back to.
         confirm_sha:   The first 7 or more characters of that deployment's sha;
                        the call is refused when it does not match.
+        approve:       Approve the deployment in the same call when it is not
+                       approved yet; the approval is taken back if the rollback
+                       fails. Without it an unapproved deployment is refused
+                       (``rollback_target_not_approved``).
 
     Returns ``{"state", "deployed_sha", "tables"}``. Mirrors
     ``POST /api/data-apps/{slug}/deployments/{id}/rollback`` and
@@ -2954,7 +2958,7 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
     try:
         target = api_get_json(base)
         require_matching_sha(target.get("sha", ""), confirm_sha)
-        return api_post_json(f"{base}/rollback", {})
+        return api_post_json(f"{base}/rollback", {"approve": True} if approve else {})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployment_rollback({slug}, {deployment_id})", exc)) from exc
 

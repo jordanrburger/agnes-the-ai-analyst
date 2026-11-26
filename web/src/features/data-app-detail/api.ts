@@ -248,10 +248,11 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug, deployment_id: deploymentId } },
         }),
       ),
-    rollback: (slug: string, deploymentId: string): Promise<DataAppDeployResult> =>
+    rollback: (slug: string, deploymentId: string, approve = false): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/rollback', {
           params: { path: { slug, deployment_id: deploymentId } },
+          body: { approve },
         }),
       ),
     approveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
