@@ -312,6 +312,12 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _chat_admin_writes_available() -> bool:
+    from app.auth.admin_gate import chat_admin_writes_on
+
+    return chat_admin_writes_on()
+
+
 def _collaborative_sessions_available() -> bool:
     from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
 
@@ -397,6 +403,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "chat_admin_writes": _chat_admin_writes_available,
     "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,

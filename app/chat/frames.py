@@ -411,6 +411,43 @@ class ContextClearedFrame(_Stamped):
     client_msg_id: str | None = None
 
 
+class AdminChangeRequestFrame(_TurnStamped):
+    """An admin change from this chat waits for the person's decision on a server-rendered card."""
+
+    type: Literal["admin_change_request"]
+    request_id: str
+    digest: str | None = None
+    expires_at: str | None = None
+    preview: dict[str, JsonValue] | None = None
+
+
+class AdminChangeResolvedFrame(_TurnStamped):
+    type: Literal["admin_change_resolved"]
+    request_id: str
+    state: str
+    result_status: int | None = None
+    state_reason: str | None = None
+
+
+class AdminChangeDoneFrame(_TurnStamped):
+    """A change made at once under the person's admin rights, shown as one compact row."""
+
+    type: Literal["admin_change_done"]
+    request_id: str
+    summary: str | None = None
+    category: str | None = None
+    status: int | None = None
+    failed: bool = False
+
+
+class OutsideContentFrame(_Stamped):
+    """Whether this conversation has read content from outside Agnes that the person has not cleared."""
+
+    type: Literal["outside_content"]
+    tainted: bool
+    sources: list[dict[str, JsonValue]] = Field(default_factory=list)
+
+
 ServerFrame = Annotated[
     ReadyFrame
     | AdmissionReadyFrame
@@ -443,7 +480,11 @@ ServerFrame = Annotated[
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame,
+    | ContextClearedFrame
+    | AdminChangeRequestFrame
+    | AdminChangeResolvedFrame
+    | AdminChangeDoneFrame
+    | OutsideContentFrame,
     Field(discriminator="type"),
 ]
 

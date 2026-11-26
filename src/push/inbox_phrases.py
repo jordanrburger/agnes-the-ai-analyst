@@ -109,6 +109,8 @@ PHRASES: dict[str, Phrase] = {
     "knowledge_report_resolved": Phrase(KNOWLEDGE, "Your report was answered"),
     "semantic_sync_prune_skipped": Phrase(ADMIN, "A sync needs a decision"),
     "admin_queue": Phrase(ADMIN, "Items wait for you"),
+    "admin_change_request": Phrase(ADMIN, "Your chat asks for an admin change"),
+    "admin_changes_made": Phrase(ADMIN, "Your chat made admin changes"),
     "sharepoint_crawl_overdue": Phrase(ADMIN, "A crawl is overdue"),
     "service_account_token_expiry": Phrase(ADMIN, "A token expires soon"),
     "service_problem": Phrase(ADMIN, "A service has a problem"),

@@ -104,6 +104,8 @@ _attribution: ContextVar["_Attribution | None"] = ContextVar("audit_attribution"
 
 _broker_replay_session: ContextVar[str | None] = ContextVar("audit_broker_replay_session", default=None)
 
+_admin_change: ContextVar[tuple[str, str] | None] = ContextVar("audit_admin_change", default=None)
+
 
 def mark_request_start() -> None:
     """Record 'now' as the current request's start (monotonic clock)."""
@@ -257,8 +259,26 @@ def broker_replay(session_id: str) -> Iterator[None]:
         _broker_replay_session.reset(token)
 
 
+def broker_replay_session() -> str | None:
+    return _broker_replay_session.get()
+
+
+@contextmanager
+def admin_change_attribution(change_id: str, session_id: str) -> Iterator[None]:
+    token = _admin_change.set((change_id, session_id))
+    try:
+        yield
+    finally:
+        _admin_change.reset(token)
+
+
 def apply_broker_replay_attribution(client_kind: str | None, params: dict | None) -> tuple[str | None, dict | None]:
     session_id = _broker_replay_session.get()
+    change = _admin_change.get()
+    if change is not None:
+        params = dict(params or {})
+        params.setdefault("admin_change_id", change[0])
+        params.setdefault("chat_session_id", change[1])
     if session_id is None:
         return client_kind, params
     enriched = dict(params or {})

@@ -2240,3 +2240,76 @@ def test_sharepoint_unrelated_key_save_ignores_stored_invalid_access(monkeypatch
         lambda *a, **k: {"refresh_interval_hours": 24, "max_age_hours": 24},
     )
     assert _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}}) is None
+
+
+def _chat_admin_save(seeded_app, sections, headers=None):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": sections},
+        headers=headers or _auth(seeded_app["admin_token"]),
+    )
+
+
+def test_admin_writes_from_chat_refuse_to_turn_on_with_same_origin_apps(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_DATA_APPS_ALLOW_SAME_ORIGIN", "true")
+    refused = _chat_admin_save(seeded_app, {"features": {"chat_admin_writes": True}})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["error"] == "chat_admin_writes_same_origin_apps"
+
+
+def test_admin_writes_from_chat_validate_the_saved_same_origin_value(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.admin import _validate_chat_admin_writes
+
+    monkeypatch.delenv("AGNES_DATA_APPS_ALLOW_SAME_ORIGIN", raising=False)
+    writes_on = {"features": {"chat_admin_writes": True}}
+    _validate_chat_admin_writes(
+        {"data_apps": {"allow_same_origin": True}}, {**writes_on, "data_apps": {"allow_same_origin": False}}
+    )
+    with pytest.raises(HTTPException) as refused:
+        _validate_chat_admin_writes(
+            {"data_apps": {"allow_same_origin": False}}, {**writes_on, "data_apps": {"allow_same_origin": True}}
+        )
+    assert refused.value.detail["error"] == "chat_admin_writes_same_origin_apps"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"chat_admin_policy": {"accounts": "allow"}},
+        {"chat_admin_trust": {"trusted_connectors": ["x"]}},
+        {"features": {"chat_admin_reads": True}},
+        {"chat": {"broker_admin_reads": True}},
+        {"auth": {"allowed_domain": "evil.example"}},
+    ],
+)
+def test_a_chat_credential_cannot_write_a_protected_key(seeded_app, patch):
+    from app.api.admin import _CHAT_PROTECTED_REFUSAL
+    from app.auth.super_admin import require_super_admin
+    from tests.test_native_foundation_mcp import _chat_bearer
+
+    app = seeded_app["client"].app
+    app.dependency_overrides[require_super_admin] = lambda: {"id": "admin-1", "email": "admin@test.com"}
+    try:
+        refused = _chat_admin_save(seeded_app, patch, headers=_chat_bearer("admin@test.com"))
+    finally:
+        app.dependency_overrides.pop(require_super_admin, None)
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == _CHAT_PROTECTED_REFUSAL
+
+
+def test_the_protected_key_refusal_leaves_connector_credentials_alone():
+    from starlette.requests import Request
+
+    from app.api.admin import _refuse_protected_for_chat
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("u1", "a@example.com", typ="session", extra_claims={"scope": "mcp-oauth"})
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/",
+        "headers": [(b"authorization", f"Bearer {token}".encode())],
+    }
+    assert _refuse_protected_for_chat(Request(scope), {"auth": {"allowed_domain": {}}}) is None
