@@ -1316,18 +1316,20 @@ def _signed_in(source, user_id):
     return f"cred-{source['id']}-{user_id}"
 
 
-def _client(release: threading.Event | None = None, fail_first: bool = False):
+def _client(release: threading.Event | None = None, fail_first: bool = False, error_first: bool = False):
     calls: list[tuple] = []
     lock = threading.Lock()
 
     async def forward(source, tool_name, arguments=None, **kwargs):
         with lock:
             calls.append((tool_name, arguments, kwargs.get("caller_user_id")))
-            failing = fail_first and len(calls) == 1
-        if release is not None:
+            first = len(calls) == 1
+        if release is not None and (first or not fail_first):
             await asyncio.to_thread(release.wait, 5)
-        if failing:
+        if fail_first and first:
             raise ConnectionError("upstream reset")
+        if error_first and first:
+            return ToolCallResult(text="busy", data=None, is_error=True)
         return ToolCallResult(text="{}", data={"items": [{"id": 1}], "args": arguments}, is_error=False)
 
     return forward, calls
@@ -1427,10 +1429,17 @@ def test_workers_that_start_the_same_call_together_invoke_the_tool_once():
     assert outcomes == [{"items": [{"id": 1}], "args": {"page": 1}}] * 4
 
 
-def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_again():
+def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves():
     release = threading.Event()
+    joined = threading.Event()
+    together = threading.Barrier(4, action=joined.set)
     forward, calls = _client(release, fail_first=True)
-    dispatch = SharedDispatch(_signed_in)
+
+    def identity(source, user_id):
+        together.wait(5)
+        return _signed_in(source, user_id)
+
+    dispatch = SharedDispatch(identity)
     outcomes: list = []
 
     def worker():
@@ -1442,9 +1451,23 @@ def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_again():
     threads = [threading.Thread(target=worker) for _ in range(4)]
     for thread in threads:
         thread.start()
+    joined.wait(5)
+    time.sleep(0.3)
     release.set()
     for thread in threads:
         thread.join(10)
-    assert len(calls) == 2
+    assert len(calls) == 4
     assert sum(isinstance(outcome, ConnectionError) for outcome in outcomes) == 1
     assert [o for o in outcomes if isinstance(o, dict)] == [{"items": [{"id": 1}], "args": {"page": 1}}] * 3
+
+
+def test_an_error_answer_is_not_shared():
+    forward, calls = _client(error_first=True)
+    dispatch = SharedDispatch(_signed_in)
+
+    async def scenario():
+        return [await _send(dispatch, forward, {"page": 1}) for _ in range(3)]
+
+    failed, retried, shared = asyncio.run(scenario())
+    assert len(calls) == 2
+    assert failed.is_error and not retried.is_error and shared.data == retried.data
