@@ -28,6 +28,7 @@ public final class ArtifactsHomeModel: ObservableObject {
   @Published public private(set) var rows: [RemoteArtifactRow] = []
   @Published public private(set) var total = 0
   @Published public private(set) var phase: ArtifactsHomePhase = .loading
+  @Published public private(set) var resets = 0
   @Published public private(set) var isRefreshing = false
   @Published public private(set) var isLoadingMore = false
   @Published public private(set) var moreFailed = false
@@ -250,6 +251,7 @@ public final class ArtifactsHomeModel: ObservableObject {
 
   public func invalidate() {
     cancelLoads()
+    resets += 1
     query = RemoteArtifactQuery()
     searchTerm = ""
     rows = []

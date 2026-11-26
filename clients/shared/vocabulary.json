@@ -4132,6 +4132,11 @@
       "vars": ["host", "email"],
       "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
     },
+    "desktop.servers_entry_profile": {
+      "text": "{host} ({email}) – {profile}",
+      "vars": ["host", "email", "profile"],
+      "rationale": "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."
+    },
     "desktop.servers_add_title": {
       "text": "Add a server",
       "vars": [],

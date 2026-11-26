@@ -873,6 +873,9 @@ public enum Vocabulary {
   public static func desktopServersEntry(host: CustomStringConvertible, email: CustomStringConvertible) -> String {
     "\(host) (\(email))"
   }
+  public static func desktopServersEntryProfile(host: CustomStringConvertible, email: CustomStringConvertible, profile: CustomStringConvertible) -> String {
+    "\(host) (\(email)) – \(profile)"
+  }
   public static let desktopServersAddTitle = "Add a server"
   public static let desktopServersAddLede = "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in."
   public static let artifactsContinueReading = "Continue reading"
@@ -1425,6 +1428,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.servers_sign_in_again", text: "Sign in again to {host}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
     VocabularyException(key: "desktop.servers_needs_you", text: "{host}, {count} need you", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
     VocabularyException(key: "desktop.servers_entry", text: "{host} ({email})", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
+    VocabularyException(key: "desktop.servers_entry_profile", text: "{host} ({email}) – {profile}", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
     VocabularyException(key: "desktop.servers_add_title", text: "Add a server", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
     VocabularyException(key: "desktop.servers_add_lede", text: "Enter the address of another Agnes server. Signing in opens your browser there, and the servers you already use stay signed in.", rationale: "The desktop app's server menu for several Agnes servers at once; the web is one server per browser tab and has no counterpart."),
     VocabularyException(key: "artifacts.continue_reading", text: "Continue reading", rationale: "The native Artifacts home (Continue reading, Spaces, previews, filters), mirroring the iPhone app's Artifacts tab; the web's React /artifacts page has no catalogued string."),

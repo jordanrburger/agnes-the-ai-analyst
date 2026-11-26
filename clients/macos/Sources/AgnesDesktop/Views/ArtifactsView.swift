@@ -68,7 +68,7 @@ struct ArtifactsHomeView: View {
         main
       }
     }
-    .task(id: account.activeProfile) {
+    .task(id: HomeLoadKey(profile: account.activeProfile, resets: home.resets)) {
       showsAllSpaces = false
       await home.ensureLoaded()
     }
@@ -831,4 +831,9 @@ struct ArtifactChips: View {
       }
     }
   }
+}
+
+private struct HomeLoadKey: Equatable {
+  let profile: String?
+  let resets: Int
 }

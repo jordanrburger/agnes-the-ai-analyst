@@ -24,7 +24,7 @@ struct ServerSwitcherMenu<Label: View>: View {
                 Task { await account.switchProfile(to: server.profile, executable: executable) }
               })
           ) {
-            Text(Self.title(for: server))
+            Text(Self.title(for: server, among: account.servers))
           }
         }
       }
@@ -46,8 +46,16 @@ struct ServerSwitcherMenu<Label: View>: View {
     .accessibilityLabel(Vocabulary.desktopServersMenu)
   }
 
-  static func title(for server: ServerEntry) -> String {
-    let host = server.email.map { Vocabulary.desktopServersEntry(host: server.host, email: $0) } ?? server.host
+  static func title(for server: ServerEntry, among servers: [ServerEntry]) -> String {
+    let ambiguous = servers.contains { $0.profile != server.profile && $0.host == server.host && $0.email == server.email }
+    let host: String
+    if let email = server.email {
+      host = ambiguous
+        ? Vocabulary.desktopServersEntryProfile(host: server.host, email: email, profile: server.profile)
+        : Vocabulary.desktopServersEntry(host: server.host, email: email)
+    } else {
+      host = server.host
+    }
     guard let badge = server.badge, badge > 0 else { return host }
     return Vocabulary.desktopServersNeedsYou(host: host, count: badge)
   }
