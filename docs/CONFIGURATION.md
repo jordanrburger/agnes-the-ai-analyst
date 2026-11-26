@@ -1481,6 +1481,10 @@ email:
   from_address: "noreply@acme.com"   # the only key read from YAML
 ```
 
+The value must be one e-mail address: no display name, spaces or line breaks, ASCII only, at most
+254 characters (64 before the `@`), with a host name after the `@` made of letters, digits and hyphens. Settings refuses anything else on save, and a stored value that does not pass is
+not used: mail goes out as `noreply@example.com` and the server log says so.
+
 Used for magic link authentication. The relay itself is env-only —
 `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS`; there
 are no `email.smtp_*` YAML keys (the send path reads the environment
