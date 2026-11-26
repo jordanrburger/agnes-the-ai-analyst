@@ -230,7 +230,7 @@ def compact_collection_listing(result: dict, *, compact_base: bool = True, opera
     if calculation_rows:
         page = mark_knowledge_json(page)
     if budget > 0 and wire_size(page) > budget:
-        del page["truncated"], page["truncated_note"]
+        del page["truncated_note"]
         rows = page["items"]
         rows.sort(key=lambda item: item["id"])
         while wire_size(page) > budget:

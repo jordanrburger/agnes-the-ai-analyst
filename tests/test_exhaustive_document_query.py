@@ -572,6 +572,15 @@ def test_mcp_calculation_discovery_resumes_complete_collections_after_budget_spl
         "items": [],
         "document_calculations_next_after": server_cursor,
     }
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "0")
+    complete = compact_collection_listing(payload, operation="list")
+    budget = wire_size({**complete, "truncated": True})
+    ordinary = {"id": "ordinary", "name": "Ordinary Collection", "description": "x" * budget}
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", str(budget))
+    directory = compact_collection_listing({**payload, "items": [*rows, ordinary]})
+    assert {row["id"] for row in directory["items"]} == {"first", "second"}
+    assert directory["document_calculations_next_after"] == server_cursor
+    assert directory["truncated"] is True and wire_size(directory) <= budget
 
 
 def test_reviewed_calculation_checks_only_the_participating_member_contract(tmp_path):
