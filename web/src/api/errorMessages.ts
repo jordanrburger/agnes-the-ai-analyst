@@ -218,7 +218,7 @@ const MESSAGES: Record<string, Message> = {
   draft_not_empty:
     'The draft already has types. Reload the page, then confirm that you want them replaced.',
   collection_not_found:
-    'That collection no longer exists, or you cannot open it. Reload the page and pick another.',
+    'That collection no longer exists, or you cannot open it. Reload the page to see what is current.',
   invalid_yaml:
     'That is not a readable ontology file. Check that it is valid YAML with names at the top level, then try again.',
   translation_failed:
