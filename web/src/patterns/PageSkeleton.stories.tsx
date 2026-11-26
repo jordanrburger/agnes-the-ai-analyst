@@ -29,6 +29,10 @@ export const DetailSingle: Story = {
   args: { kind: 'detail', single: true, label: 'Loading your profile…' },
 }
 
+export const Home: Story = { args: { kind: 'home', label: 'Loading Home…' } }
+
+export const HomeClassic: Story = { args: { kind: 'home', classic: true, label: 'Loading Home…' } }
+
 export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }
 
 export const Prose: Story = { args: { kind: 'prose', label: 'Loading guide…' } }

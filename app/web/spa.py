@@ -1868,7 +1868,7 @@ def page_skeleton(path: str, user_id: str | None = None) -> Markup:
         skeletons = json.loads(PAGE_SKELETON_PATH.read_text(encoding="utf-8"))
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
         if kind == "home" and not _home_focus_enabled(user_id):
-            kind = "page"
+            kind = "home-classic"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")

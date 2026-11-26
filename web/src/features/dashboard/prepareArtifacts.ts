@@ -5,6 +5,8 @@ import type { ApiClient } from '../../api/client'
 import { currentIdentity } from '../../api/identityChange'
 import { prepareArtifactSettings } from '../../pageData'
 
+const QUIET_WAIT_MS = 10_000
+
 export function usePrepareArtifacts(
   api: ApiClient,
   enabled: boolean,
@@ -39,20 +41,42 @@ export function usePrepareArtifacts(
         .catch(() => {})
     }
 
+    const whenIdle = () => {
+      if ('requestIdleCallback' in window) {
+        const idle = window.requestIdleCallback(prepare)
+        cancel = () => window.cancelIdleCallback(idle)
+      } else {
+        const timer = setTimeout(prepare, 0)
+        cancel = () => clearTimeout(timer)
+      }
+    }
+    let stopWatching = () => {}
+    const whenQuiet = () => {
+      const settle = () => {
+        if (!active || queryClient.isFetching() > 0) return
+        stopWatching()
+        clearTimeout(latest)
+        whenIdle()
+      }
+      const latest = setTimeout(() => {
+        stopWatching()
+        if (active) whenIdle()
+      }, QUIET_WAIT_MS)
+      const unsubscribe = queryClient.getQueryCache().subscribe(settle)
+      stopWatching = () => {
+        unsubscribe()
+        clearTimeout(latest)
+      }
+      settle()
+    }
+
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        if ('requestIdleCallback' in window) {
-          const idle = window.requestIdleCallback(prepare)
-          cancel = () => window.cancelIdleCallback(idle)
-        } else {
-          const timer = setTimeout(prepare, 0)
-          cancel = () => clearTimeout(timer)
-        }
-      })
+      frame = requestAnimationFrame(whenQuiet)
     })
     return () => {
       active = false
       cancelAnimationFrame(frame)
+      stopWatching()
       cancel()
     }
   }, [api, enabled, queryClient, router, spaceReaderEnabled])

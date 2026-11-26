@@ -1346,7 +1346,7 @@ export function Tiles({
               }
             />
           )}
-        {pins.isPending ? (
+        {pins.isPending || (filled === 0 && monitoring && !monitoring.settled) ? (
           <MetricTileGrid label="Your numbers">
             {[0, 1, 2, 3].map((i) => (
               <MetricTile key={i} label="Loading" state={{ kind: 'loading' }} />

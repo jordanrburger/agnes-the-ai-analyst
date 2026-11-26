@@ -14,6 +14,7 @@ from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
 from app.notifications import NEEDS_YOU_KINDS, admin_signal_count, agent_attention_count, inbox_reason, needs_you
 from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS, keep_acronyms
+from src.request_memo import memoized, request_memo
 from src.store_naming import humanize_name
 
 Section = Literal["needs_you", "updates"]
@@ -126,14 +127,21 @@ def _url(row: dict[str, Any]) -> str | None:
     return row.get("url")
 
 
-def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
+def _pin_description(owner_id: str, pin_id: str, user: dict) -> str:
     from app.api.home_pins import _view
     from src.repositories import home_pins_repo
 
+    pins = memoized(("inbox_owner_pins", owner_id), lambda: home_pins_repo().list_for_user(owner_id))
+    pin = next((row for row in pins if row["id"] == pin_id), None)
+    if not pin:
+        return ""
+    return memoized(("inbox_pin_description", pin_id), lambda: (_view(user, pin).query_description or "").strip())
+
+
+def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
     pin_id = (indicator.get("source") or {}).get("_home_pin_id")
     if pin_id and owner_id:
-        pin = next((row for row in home_pins_repo().list_for_user(owner_id) if row["id"] == pin_id), None)
-        described = ((_view(user, pin).query_description if pin else None) or "").strip()
+        described = _pin_description(owner_id, pin_id, user)
         if described and len(described) <= 40:
             return described
     words = " ".join(re.sub(r"[_-]+", " ", indicator.get("name") or "").split())
@@ -152,13 +160,21 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
     except (HTTPException, MonitoringRefused):
         return None
     repo = monitoring_repo()
-    indicator = repo.get_indicator(finding["indicator_id"]) or {}
-    checked = repo.get_set(finding["set_id"]) or {}
+    indicator = (
+        memoized(("inbox_indicator", finding["indicator_id"]), lambda: repo.get_indicator(finding["indicator_id"]))
+        or {}
+    )
+    checked = memoized(("inbox_set", finding["set_id"]), lambda: repo.get_set(finding["set_id"])) or {}
     body = finding["headline"].strip().rstrip(".")
     if checked.get("scope") == "shared":
         body += f" · From {checked['name']}"
         if checked.get("owner_user_id") != user["id"]:
-            owner = users_repo().get_by_id(checked["owner_user_id"]) or {}
+            owner = (
+                memoized(
+                    ("inbox_user", checked["owner_user_id"]), lambda: users_repo().get_by_id(checked["owner_user_id"])
+                )
+                or {}
+            )
             owner_name = (owner.get("name") or "").strip() or (owner.get("email") or "").split("@")[0]
             if owner_name:
                 body += f" · {owner_name}"
@@ -237,7 +253,9 @@ def list_notifications(
     last = rows[-1] if len(rows) == limit else None
     next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
     evaluations: dict[str, dict] = {}
-    return NotificationList(items=[_item(r, user["id"], user, evaluations) for r in rows], next_cursor=next_cursor)
+    with request_memo():
+        items = [_item(r, user["id"], user, evaluations) for r in rows]
+    return NotificationList(items=items, next_cursor=next_cursor)
 
 
 def _cached_admin_signals(user: dict) -> int | None:

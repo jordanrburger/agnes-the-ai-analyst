@@ -3189,7 +3189,7 @@ async def list_skills(
 
 
 @router.get("/suggestions", response_model=ChatSuggestions)
-async def get_suggestions(
+def get_suggestions(
     request: Request,
     user: dict = Depends(require_chat_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
