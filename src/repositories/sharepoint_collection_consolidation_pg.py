@@ -41,9 +41,23 @@ from typing import Any, Dict, List
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.document_reader_access_pg import document_reader_collection_lock_key
+
+
+@contextmanager
+def _session_lock(conn: Connection, key: str, *, shared: bool = False) -> Iterator[bool]:
+    suffix = "_shared" if shared else ""
+    params = {"key": key}
+    acquired = bool(conn.scalar(sa.text(f"SELECT pg_try_advisory_lock{suffix}(hashtextextended(:key, 0))"), params))
+    conn.commit()
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            conn.execute(sa.text(f"SELECT pg_advisory_unlock{suffix}(hashtextextended(:key, 0))"), params)
+            conn.commit()
 
 
 class ConsolidationConflict(RuntimeError):
@@ -65,17 +79,14 @@ class SharePointCollectionConsolidationPgRepository:
         self._engine = engine
 
     @contextmanager
-    def fold_lock(self) -> Iterator[bool]:
-        params = {"key": "sharepoint-collection-fold"}
-        with self._engine.connect() as conn:
-            acquired = bool(conn.scalar(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))"), params))
-            conn.commit()
-            try:
-                yield acquired
-            finally:
-                if acquired:
-                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), params)
-                    conn.commit()
+    def fold_lock(self) -> Iterator[Connection | None]:
+        with self._engine.connect() as conn, _session_lock(conn, "sharepoint-collection-fold") as acquired:
+            yield conn if acquired else None
+
+    @contextmanager
+    def destination_lock(self, conn: Connection, target_id: str) -> Iterator[bool]:
+        with _session_lock(conn, document_reader_collection_lock_key(target_id), shared=True) as acquired:
+            yield acquired
 
     def preview(self, collection_ids: List[str]) -> List[Dict[str, Any]]:
         """One row per LIVE collection in ``collection_ids``: ``{id, name,

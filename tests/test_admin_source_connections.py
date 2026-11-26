@@ -2822,6 +2822,33 @@ class TestSharePointScopesSurviveOrdinaryEdits:
         assert r.status_code == 200, r.text
         assert r.json()["config"].get("split") is None
 
+    def test_generic_edit_cannot_replace_server_split_merge_markers(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        headers = _auth(token)
+        markers = {
+            "split_merge": {"status": "in_progress", "target_collection_id": "original", "sibling_ids": ["sibling"]},
+            "merged_into": {"connection_id": "parent"},
+        }
+        fields = {"tenant_id": "tenant-1", "client_id": "client-1"}
+        created = client.post(
+            BASE,
+            json={"name": "server-merge-markers", "source_type": "sharepoint", "config": {**fields, **markers}},
+            headers=headers,
+        )
+        assert created.status_code == 201, created.text
+        assert not set(markers).intersection(created.json()["config"])
+        connection_id = created.json()["id"]
+        source_connections_repo().update(connection_id, config={**fields, **markers})
+        updated = client.put(
+            f"{BASE}/{connection_id}",
+            json={"config": {**fields, "split_merge": None, "merged_into": {"connection_id": "different"}}},
+            headers=headers,
+        )
+        assert updated.status_code == 200, updated.text
+        assert {key: updated.json()["config"][key] for key in markers} == markers
+
 
 def test_managed_document_connection_catalog_does_not_offer_setup_on_duckdb(seeded_app):
     import uuid

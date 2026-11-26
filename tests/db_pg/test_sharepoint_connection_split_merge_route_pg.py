@@ -15,6 +15,7 @@ that a repeat call converges.
 
 from __future__ import annotations
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -94,6 +95,112 @@ def _put_crawl_state(pg_engine, connection_id: str, payload: dict) -> None:
 
 
 class TestSplitMergeRoute:
+    @pytest.mark.parametrize("endpoint", ["collections/consolidate", "splits/merge"])
+    def test_folds_with_two_worker_connections(self, tmp_path, monkeypatch, pg_engine, endpoint):
+        from src import db_pg
+        from src.repositories import source_connections_repo
+
+        monkeypatch.setenv("AGNES_PG_POOL_SIZE", "4")
+        monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+        monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+        monkeypatch.setattr(db_pg, "_reserved_loop", None)
+
+        async def reserve_for_app_loop():
+            db_pg.reserve_connections_for_running_loop()
+
+        asyncio.run(reserve_for_app_loop())
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        owner = _create_connection(client, token, name="pool-owner")
+        sibling = _create_connection(client, token, name="pool-sibling")
+        _seed_collection(pg_engine, "col_original", "Original")
+        _seed_collection(pg_engine, "col_destination", "Destination")
+        _seed_file(pg_engine, file_id="original-file", corpus_id="col_original", path="plan.md")
+        _set_scopes(owner, [_scope(source_scope_id="scope", collection_id="col_original", display_path="Original")])
+        payload = {
+            "collections/consolidate": {"target_collection_id": "col_destination"},
+            "splits/merge": {"sibling_ids": [sibling], "target": {"collection_id": "col_destination"}},
+        }[endpoint]
+
+        response = client.post(f"{BASE}/{owner}/{endpoint}", json={**payload, "dry_run": False}, headers=_auth(token))
+
+        assert response.status_code == 200, response.text
+        assert response.json()["files_moved"] == 1
+        assert source_connections_repo().get(owner)["config"]["scopes"][0]["collection_id"] == "col_destination"
+        with pg_engine.connect() as conn:
+            assert (
+                conn.scalar(sa.text("SELECT corpus_id FROM corpus_files WHERE id = 'original-file'"))
+                == "col_destination"
+            )
+
+    def test_final_marker_preserves_a_scope_removed_after_routing(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import source_connections_repo
+
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        owner = _create_connection(client, token, name="scope-edit-owner")
+        sibling = _create_connection(client, token, name="scope-edit-sibling")
+        _seed_collection(pg_engine, "col_original", "Original")
+        _seed_collection(pg_engine, "col_sibling", "Sibling")
+        _seed_collection(pg_engine, "col_destination", "Destination")
+        _seed_file(pg_engine, file_id="original-file", corpus_id="col_original", path="plan.md")
+        _set_scopes(owner, [_scope(source_scope_id="keep", collection_id="col_original", display_path="Original")])
+        _set_scopes(sibling, [_scope(source_scope_id="remove", collection_id="col_sibling", display_path="Sibling")])
+        repo = source_connections_repo()
+
+        def routes_published():
+            config = repo.get(owner)["config"]
+            return config.get("split_merge", {}).get("status") == "in_progress" and {
+                scope["source_scope_id"] for scope in config["scopes"]
+            } == {"keep", "remove"}
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with pg_engine.begin() as transaction:
+                transaction.execute(
+                    sa.text("SELECT id FROM source_connections WHERE id = :id FOR NO KEY UPDATE"), {"id": sibling}
+                )
+                merge = executor.submit(
+                    client.post,
+                    f"{BASE}/{owner}/splits/merge",
+                    json={"sibling_ids": [sibling], "target": {"collection_id": "col_destination"}, "dry_run": False},
+                    headers=_auth(token),
+                )
+                wait_until(routes_published, timeout=10)
+                removed = client.delete(
+                    f"{BASE}/{owner}/scopes", params={"source_scope_id": "remove"}, headers=_auth(token)
+                )
+                assert removed.status_code == 200, removed.text
+                assert removed.json()["collection_kept"] is True
+            success = merge.result(timeout=10)
+            assert success.status_code == 200, success.text
+
+        config = repo.get(owner)["config"]
+        assert config["split_merge"]["status"] == "done"
+        assert [scope["source_scope_id"] for scope in config["scopes"]] == ["keep"]
+        assert config["retired_scope_collections"]["remove"] == {
+            "collection_id": "col_destination",
+            "auto_deleted": False,
+        }
+
+    def test_cannot_delete_an_unfinished_merge_participant(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import source_connections_repo
+
+        client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+        owner = _create_connection(client, token, name="delete-merge-owner")
+        sibling = _create_connection(client, token, name="delete-merge-sibling")
+        repo = source_connections_repo()
+        repo.config_transform_key(owner, "split_merge", lambda _: {"status": "in_progress", "sibling_ids": [sibling]})
+        repo.config_transform_key(sibling, "merged_into", lambda _: {"connection_id": owner})
+
+        endpoint = f"/api/admin/source-connections/{sibling}"
+        refused = client.delete(endpoint, headers=_auth(token))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == {"error": "sharepoint_merge_in_progress", "connection_id": owner}
+        assert repo.get(sibling)["config"]["merged_into"]["connection_id"] == owner
+
+        repo.config_transform_key(owner, "split_merge", lambda marker: {**marker, "status": "done"})
+        deleted = client.delete(endpoint, headers=_auth(token))
+        assert deleted.status_code == 204, deleted.text
+        assert repo.get(sibling) is None
+
     @pytest.mark.parametrize(
         ("first_endpoint", "second_endpoint"),
         [

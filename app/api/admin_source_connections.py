@@ -1308,6 +1308,11 @@ async def create_connection(
     # already checked here. Now it is. (Devin Review on this PR.)
     _validate_stack_url(body.config, required=False, resolve=False)
     config = _validate_config_for_source_type(body.source_type, body.config)
+    if body.source_type == "sharepoint":
+        from app.api.admin_sharepoint import SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS
+
+        for key in SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS:
+            config.pop(key, None)
     if body.source_type == "bigquery":
         config = _normalize_bigquery_enforcement_mode(config)
     _reject_disallowed_config_token_envs(body.source_type, config)
@@ -1480,7 +1485,12 @@ def update_connection(
     """
     peeked = source_connections_repo().get(connection_id)
     source_type = peeked.get("source_type") if peeked else None
-    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id):
+    fold_lease: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
+    if source_type == "sharepoint" and body.config is not None:
+        from app.api.admin_sharepoint import _sharepoint_fold_lease
+
+        fold_lease = _sharepoint_fold_lease(dry_run=False)
+    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id), fold_lease:
         return _update_connection_under_lease(connection_id, body, background, _user)
 
 
@@ -1597,8 +1607,13 @@ def _update_connection_under_lease(
                 if isinstance(old_config.get("sync"), dict):
                     config = {**config, "sync": old_config["sync"]}
             elif existing_row.get("source_type") == "sharepoint":
-                from app.api.admin_sharepoint import SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS
+                from app.api.admin_sharepoint import (
+                    SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS,
+                    SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS,
+                )
 
+                for key in SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS:
+                    config.pop(key, None)
                 for _sp_key in SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS:
                     if _sp_key not in config and old_config.get(_sp_key) is not None:
                         config = {**config, _sp_key: old_config[_sp_key]}
@@ -1909,6 +1924,8 @@ def delete_connection(
     (``connection_change_affects_registrations`` — second RBAC review round,
     2026-08-26; ``?confirm_connection_change=true`` to apply). See
     :func:`_guard_default_repoint`.
+    A SharePoint fold that is running or still needs this connection returns
+    ``409 sharepoint_merge_in_progress``.
 
     Success carries an ``X-Agnes-Semantic-References`` header — the number
     of semantic sources/models tied to this connection (Block 5 of #1707).
@@ -1954,11 +1971,16 @@ def delete_connection(
     # advice. (Devin Review on this PR.)
     source_type = row.get("source_type")
     managed_documents = source_type in DOCUMENT_SOURCE_CONFIGS and use_pg()
-    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id):
-        if managed_documents:
+    from app.api.admin_sharepoint import _pending_split_merge, _sharepoint_fold_lease
+
+    fold_lease = _sharepoint_fold_lease(dry_run=False) if source_type == "sharepoint" else contextlib.nullcontext()
+    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id), fold_lease:
+        if managed_documents or source_type == "sharepoint":
             row = repo.get(connection_id)
             if row is None:
                 raise HTTPException(status_code=404, detail="connection_not_found")
+        if source_type == "sharepoint":
+            _pending_split_merge({connection_id})
         projects_before = _bigquery_projects_now(row.get("source_type"))
         if row.get("source_type") == "bigquery":
             from src.source_access.modes import gate_connection_delete

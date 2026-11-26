@@ -225,7 +225,6 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
-    document_reader_access_repo,
     extraction_runs_repo,
     file_corpora_repo,
     resource_grants_repo,
@@ -585,6 +584,8 @@ def _cloned_base_config(row: Dict[str, Any]) -> Dict[str, Any]:
 #: ``acl_site_group_map`` (2026-09 fix) is the sixth: the SharePoint site
 #: group -> Agnes group(s) mapping :func:`set_acl_site_group_map` writes —
 #: an admin control on the connection card, not the generic editor's form.
+SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS = ("split_merge", "merged_into")
+
 SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
     "scopes",
     "extraction",
@@ -593,6 +594,7 @@ SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS = (
     "manual_sites",
     "acl_site_group_map",
     "site_registration",
+    *SPLIT_MERGE_SERVER_WRITTEN_CONFIG_KEYS,
 )
 
 
@@ -2601,8 +2603,9 @@ def _managed_destination_blocking(target_id: str | None) -> list[dict[str, str]]
 
 
 @contextmanager
-def _consolidation_target_lease(target_id: str) -> Iterator[None]:
-    with document_reader_access_repo().collection_lock(target_id, shared=True) as acquired:
+def _consolidation_target_lease(target_id: str, fold_connection: Connection | None) -> Iterator[None]:
+    assert fold_connection is not None
+    with sharepoint_collection_consolidation_repo().destination_lock(fold_connection, target_id) as acquired:
         if not acquired:
             raise HTTPException(
                 status_code=409,
@@ -2620,15 +2623,15 @@ def _consolidation_target_lease(target_id: str) -> Iterator[None]:
 
 
 @contextmanager
-def _sharepoint_fold_lease(*, dry_run: bool) -> Iterator[None]:
+def _sharepoint_fold_lease(*, dry_run: bool) -> Iterator[Connection | None]:
     if dry_run or not use_pg():
-        yield
+        yield None
         return
 
-    with sharepoint_collection_consolidation_repo().fold_lock() as acquired:
-        if not acquired:
+    with sharepoint_collection_consolidation_repo().fold_lock() as fold_connection:
+        if fold_connection is None:
             raise HTTPException(status_code=409, detail={"error": "sharepoint_merge_in_progress"})
-        yield
+        yield fold_connection
 
 
 def _pending_split_merge(
@@ -2795,11 +2798,13 @@ def consolidate_collections(
     the real merge, same posture as the ``blocking`` (foreign-connection)
     list above.
     """
-    with _sharepoint_fold_lease(dry_run=body.dry_run):
-        return _consolidate_collections(connection_id, body, user)
+    with _sharepoint_fold_lease(dry_run=body.dry_run) as fold_connection:
+        return _consolidate_collections(connection_id, body, user, fold_connection)
 
 
-def _consolidate_collections(connection_id: str, body: ConsolidateCollectionsBody, user: dict):
+def _consolidate_collections(
+    connection_id: str, body: ConsolidateCollectionsBody, user: dict, fold_connection: Connection | None
+):
     row = _sharepoint_connection_or_404(connection_id)
 
     if body.target_collection_id and body.target:
@@ -2934,7 +2939,7 @@ def _consolidate_collections(connection_id: str, body: ConsolidateCollectionsBod
     target = corpora.get(target_id)
     source_ids = prospective_sources
 
-    with _consolidation_target_lease(target_id):
+    with _consolidation_target_lease(target_id, fold_connection):
         try:
             summary = consolidation_repo.consolidate(source_ids=source_ids, target_id=target_id)
         except ConsolidationConflict as exc:
@@ -3741,11 +3746,11 @@ def merge_split_connections(
     /{id}``, which already knows how to clean those up — this endpoint does
     not reimplement that.
     """
-    with _sharepoint_fold_lease(dry_run=body.dry_run):
-        return _merge_split_connections(connection_id, body, user)
+    with _sharepoint_fold_lease(dry_run=body.dry_run) as fold_connection:
+        return _merge_split_connections(connection_id, body, user, fold_connection)
 
 
-def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dict):
+def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dict, fold_connection: Connection | None):
     row = _sharepoint_connection_or_404(connection_id)
 
     if body.sibling_ids and body.all_split_siblings:
@@ -3928,7 +3933,7 @@ def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dic
             name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
-    with _consolidation_target_lease(target_collection_id):
+    with _consolidation_target_lease(target_collection_id, fold_connection):
         now_iso = datetime.now(timezone.utc).isoformat()
         progress = {
             "status": "in_progress",
@@ -3979,17 +3984,15 @@ def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dic
         source_connections_repo().update(connection_id, config=routed_config)
 
         for sibling in sibling_rows:
-            source_connections_repo().update(
-                sibling["id"],
-                config={
-                    **(sibling.get("config") or {}),
-                    "scopes": [],
-                    "merged_into": {"connection_id": connection_id, "at": now_iso},
-                },
-            )
+            sibling_config = {
+                **(sibling.get("config") or {}),
+                "scopes": [],
+                "merged_into": {"connection_id": connection_id, "at": now_iso},
+            }
+            source_connections_repo().update(sibling["id"], config=sibling_config)
 
-        source_connections_repo().update(
-            connection_id, config={**routed_config, "split_merge": {**progress, "status": "done"}}
+        source_connections_repo().config_transform_key(
+            connection_id, "split_merge", lambda current: {**(current or progress), "status": "done"}
         )
 
     per_sibling = [
@@ -4244,6 +4247,8 @@ class ExtractionRunOptions(BaseModel):
 # an admin can already see.
 
 if TYPE_CHECKING:  # import-time only: the runtime imports stay inside the handlers
+    from sqlalchemy.engine import Connection
+
     from connectors.sharepoint.subscriptions import SubscriptionError
 
 
