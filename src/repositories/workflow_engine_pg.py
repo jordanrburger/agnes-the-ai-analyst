@@ -605,6 +605,7 @@ class WorkflowEnginePgRepository:
                         "AND r.parent_run_id IS NULL AND r.mode = 'live') AS last_finished_at "
                         "FROM workflow_activations a "
                         "JOIN workflows w ON w.artifact_id = a.artifact_id "
+                        "JOIN users u ON u.id = w.owner_user_id AND u.active IS NOT FALSE "
                         "JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
                         "AND v.version_number = a.version_number WHERE a.state = 'active' AND w.paused_at IS NULL "
                         "AND v.definition->'trigger'->>'schedule' IS NOT NULL ORDER BY a.activated_at"

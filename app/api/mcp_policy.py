@@ -179,6 +179,7 @@ class CallerAuthority:
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
     action_mode: bool = False
     session_id: Optional[str] = None
+    channel_answer: bool = False
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -214,6 +215,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 caller.caller_user_id,
                 action_mode=caller.action_mode,
                 session_id=caller.session_id if caller.action_mode else None,
+                channel_answer=caller.channel_answer,
             )
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
@@ -228,6 +230,7 @@ def agent_principal_authority(
     *,
     action_mode: bool = False,
     session_id: Optional[str] = None,
+    channel_answer: bool = False,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -240,6 +243,7 @@ def agent_principal_authority(
         sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
         action_mode=action_mode,
         session_id=session_id,
+        channel_answer=channel_answer,
     )
 
 
@@ -542,6 +546,16 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
     from app.auth.access import tool_grant_group_ids
 
     tool_id = tool.get("tool_id")
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        from src.repositories import mcp_sources_repo
+        from src.source_access.channel_reach import CHANNEL_DATA_HINT
+
+        if tool_id not in everyone_tool_ids():
+            raise GrantDenied(f"tool {tool_id!r} is limited to certain people and is not available in a channel")
+        if uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {}):
+            raise GrantDenied(CHANNEL_DATA_HINT)
     group_ids: List[str] = []
     if not authority.is_admin:
         group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
@@ -747,16 +761,22 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
     return reader
 
 
+def reconnect_href(source_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/settings/connections?source={quote(str(source_id), safe='')}"
+
+
 # Remedy message templates. Web-first when a public URL is configured so a
 # user in web chat / Cowork gets a clickable path; CLI fallback otherwise so an
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}{path} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}{path}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -780,7 +800,7 @@ class PerUserCredentialMissing(Exception):
         base = get_public_url()
         if base:
             template = _REMEDY_WEB_OAUTH if oauth else _REMEDY_WEB
-            msg = template.format(label=source_label, base=base, sid=source_id)
+            msg = template.format(label=source_label, base=base, sid=source_id, path=reconnect_href(source_id))
         else:
             template = _REMEDY_CLI_OAUTH if oauth else _REMEDY_CLI
             msg = template.format(label=source_label, sid=source_id)
@@ -826,6 +846,8 @@ def sign_in_plan(
 ) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
+    if authority.channel_answer and uses_personal_login(source):
+        return None, False
     if authority.action_mode:
         if not uses_personal_login(source):
             return None, False
@@ -959,7 +981,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
         ("mcp_user_oauth_token", source_id, caller_user_id),
         lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
     )
-    if row is None:
+    if row is None or row.get("rejected_at"):
         return True
     expires_at = row.get("expires_at")
     if expires_at is None:
@@ -1324,7 +1346,7 @@ def _failure_reason(diag: Any, source_id: str) -> str:
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
-            f"Reconnect it at /connections/{source_id}."
+            f"Reconnect it at {reconnect_href(source_id)}."
         )
     if outcome == "unreachable":
         return f"could not connect ({diag.error_class}{detail})."
@@ -1380,7 +1402,7 @@ def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
         return "Slack could not open that conversation. Check the link and your access in Slack."
     if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
         if uses_personal_login(source):
-            return f"Slack rejected your sign-in. Reconnect Slack at /connections/{source['id']}."
+            return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
         return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
     return None
 

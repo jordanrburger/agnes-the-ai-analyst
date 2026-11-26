@@ -512,6 +512,51 @@ CATALOG: dict[str, AuditEvent] = {
         "An agent conversation's sandbox was renewed between turns after a runtime limit was reached.",
     ),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
+    "chat.admin_change.run": AuditEvent(
+        "chat.admin_change.run",
+        "mutation",
+        "An admin change made by a chat ran, either allowed by policy or after the person approved it.",
+    ),
+    "chat.admin_change.request": AuditEvent(
+        "chat.admin_change.request",
+        "mutation",
+        "A chat asked to make an admin change and is waiting for the person to decide.",
+    ),
+    "chat.admin_change.approve": AuditEvent(
+        "chat.admin_change.approve",
+        "mutation",
+        "A person approved an admin change a chat had asked for.",
+    ),
+    "chat.admin_change.decline": AuditEvent(
+        "chat.admin_change.decline",
+        "mutation",
+        "A person declined an admin change a chat had asked for.",
+    ),
+    "chat.admin_change.expire": AuditEvent(
+        "chat.admin_change.expire",
+        "mutation",
+        "An admin change a chat had asked for expired before the person decided.",
+    ),
+    "chat.admin_change.refuse": AuditEvent(
+        "chat.admin_change.refuse",
+        "mutation",
+        "An admin change a chat attempted was refused.",
+    ),
+    "chat.admin_change.read": AuditEvent(
+        "chat.admin_change.read",
+        "read",
+        "A person or a chat read the result of an admin change a chat had asked for.",
+    ),
+    "chat.outside_content.taint": AuditEvent(
+        "chat.outside_content.taint",
+        "mutation",
+        "A chat conversation read content from outside Agnes, so its admin changes now ask the person.",
+    ),
+    "chat.outside_content.clear": AuditEvent(
+        "chat.outside_content.clear",
+        "mutation",
+        "A person confirmed they had checked the outside content a chat conversation read.",
+    ),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
     # --- node graph (2026-09-22 vocabulary alignment) --------------------
     # The retired `facts.*` keys further down stay in this CATALOG,
@@ -1349,6 +1394,11 @@ CATALOG: dict[str, AuditEvent] = {
         "broker_exchange_answer_write_rejected",
         "system",
         "The broker refused a write from a run that prepares an answer for another person's agent.",
+    ),
+    "broker_outside_text_write_rejected": AuditEvent(
+        "broker_outside_text_write_rejected",
+        "system",
+        "The broker refused a write from a run started by text from outside Agnes (a webhook or an artifact watch).",
     ),
     "broker_action_mode_path_rejected": AuditEvent(
         "broker_action_mode_path_rejected",
@@ -2341,6 +2391,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_run.unacknowledge": AuditEvent(
+        "agent_run.unacknowledge",
+        "mutation",
+        "A human took back their dismissal of an agent run, so it asks for them again.",
+    ),
     "agent_run.cancel": AuditEvent(
         "agent_run.cancel",
         "mutation",
@@ -2453,6 +2508,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
+    "agent.listing.update": AuditEvent(
+        "agent.listing.update",
+        "mutation",
+        "A person added an agent shared with them to their Agents list, or took it off; the share is unchanged.",
     ),
     "home.day.brief": AuditEvent(
         "home.day.brief",

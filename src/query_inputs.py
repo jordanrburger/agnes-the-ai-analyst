@@ -23,6 +23,13 @@ ARROW_TYPES = {
 }
 
 
+def arrow_type(column_type: str) -> pa.DataType:
+    from src.artifacts.queries import decimal_type
+
+    shape = decimal_type(column_type)
+    return pa.decimal128(*shape) if shape is not None else ARROW_TYPES[column_type]
+
+
 @dataclass(frozen=True)
 class InputRelation:
     columns: tuple[tuple[str, str], ...]
@@ -31,7 +38,7 @@ class InputRelation:
     def arrow(self) -> pa.Table:
         return pa.table(
             {
-                name: pa.array([row[position] for row in self.rows], type=ARROW_TYPES[column_type])
+                name: pa.array([row[position] for row in self.rows], type=arrow_type(column_type))
                 for position, (name, column_type) in enumerate(self.columns)
             }
         )

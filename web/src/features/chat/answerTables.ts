@@ -7,6 +7,7 @@ import { splitViews } from './genui/fence'
 import { parseView, type ViewBlock } from './genui/schema'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
+import { restrictedResultOf } from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 export interface AnswerTable {
@@ -118,6 +119,9 @@ export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
   return { value: row[column] as number, column, labels }
 }
 
+const emptyOrZero = (rows: readonly ResultRow[]) =>
+  rows.every((row) => Object.values(row).every((cell) => cell === null || cell === 0))
+
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || readsDocument(part)) return null
   const lookup = isDataLookup(part)
@@ -130,6 +134,7 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
         : null
   if (!shape || shape.rows.length === 0) return null
   if (schemaShaped(shape.columns)) return null
+  if (restrictedResultOf(part) && emptyOrZero(shape.rows)) return null
   return {
     key: part.tool_use_id,
     columns: shape.columns,
@@ -197,6 +202,36 @@ const answerRows = (answer: string, need: number): string[][] => {
     ...(shown >= need ? views.flatMap((blocks) => viewRows(blocks)) : []),
   ]
 }
+
+const figuresOf = (blocks: readonly ViewBlock[]): number[] =>
+  blocks.flatMap((block): number[] => {
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => figuresOf(tab.blocks))
+    if (block.type === 'section') return figuresOf(block.blocks)
+    if (block.type === 'metrics')
+      return block.items.flatMap((item) => (typeof item.value === 'number' ? [item.value] : []))
+    if (block.type === 'table')
+      return block.rows.flatMap((row) =>
+        block.columns.flatMap((column) => {
+          const value = row[column.key]
+          return typeof value === 'number' ? [value] : []
+        }),
+      )
+    if (block.type === 'chart')
+      return block.data.flatMap((row) =>
+        (block.kind === 'pie' ? block.series.slice(0, 1) : block.series).flatMap((key) => {
+          const value = row[key]
+          return typeof value === 'number' ? [value] : []
+        }),
+      )
+    return []
+  })
+
+const viewShows = (answer: string, value: number) =>
+  splitViews(answer).some(
+    (piece) =>
+      piece.kind === 'view' &&
+      figuresOf(parseView(piece.source)?.view.blocks ?? []).some((figure) => figure === value),
+  )
 
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
@@ -287,6 +322,7 @@ export const answerExtras = (
     const shown: AnswerExtra[] = []
     for (const { part, table } of found) {
       const number = found.length === 1 && isDataLookup(part) ? keyNumberOf(table) : null
+      if (number && viewShows(answer, number.value)) continue
       if (number)
         shown.push({
           kind: 'number',

@@ -51,6 +51,7 @@ export function approvalTarget(
 export function connectionSource(href: string | null | undefined): string | null {
   const url = parseHref(href)
   if (!url) return null
+  if (url.pathname === '/settings/connections') return url.searchParams.get('source')
   const match = PLUGIN_SOURCE.exec(url.searchParams.get('sel') ?? '')
   return match?.[1] ?? null
 }

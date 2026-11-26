@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from src import url_safety
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 MAX_SOURCE_URL_LEN = 2048
 
@@ -19,7 +19,7 @@ def safe_source_url(value: object) -> str | None:
     return checked.value if checked.ok else None
 
 
-def source_urls_for_files(scope: ReadScope, file_ids: Iterable[str | None]) -> dict[str, str]:
+def source_urls_for_files(scope: RetrievalScope, file_ids: Iterable[str | None]) -> dict[str, str]:
     ids = [file_id for file_id in dict.fromkeys(file_ids) if file_id]
     if not ids:
         return {}

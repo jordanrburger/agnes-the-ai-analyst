@@ -245,7 +245,95 @@ def _remember_scenario(message: str) -> list[dict] | None:
     return None
 
 
+_CONNECTION_OFFER_TOOL_NAME = "mcp__host__connection_offer"
+
+
+def _connection_card_scenario(message: str) -> list[dict] | None:
+    if "connectcard" not in (message or "").lower():
+        return None
+    card = {
+        "kind": "request_access",
+        "name": _remember_token(message, "name", "CRM"),
+        "source_id": _remember_token(message, "source", "stub-source"),
+        "session_id": _remember_token(message, "session", "stub-session"),
+    }
+    return _assign_part_ids(
+        [
+            _text("I'll check that connection. "),
+            _tool_call("call_offer", _CONNECTION_OFFER_TOOL_NAME, {"source_id": card["source_id"]}),
+            _tool_output("call_offer", _mcp_envelope({"status": "shown", "connection_card": card})),
+            _text("The card below gets you access."),
+            {"type": "finish"},
+        ]
+    )
+
+
+def _restricted_result(table: str, slug: str, value: int, restricted: bool) -> dict:
+    row_scope: dict[str, Any] = {
+        "policied_tables": [table],
+        "note": "rows are filtered by an access policy",
+    }
+    if restricted:
+        row_scope["restricted_tables"] = [
+            {
+                "table": table,
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"}],
+            }
+        ]
+    return {"columns": ["row_count"], "rows": [[value]], "truncated": False, "row_scope": row_scope}
+
+
+def _restricted_query_scenario(message: str) -> list[dict] | None:
+    if "restrictedquery" not in (message or "").lower():
+        return None
+    table = _remember_token(message, "table", "orders")
+    tables = [table] * (2 if "twice=1" in message else 1)
+    if "table2=" in message:
+        tables.append(_remember_token(message, "table2", table))
+    slug = _remember_token(message, "slug", "orders-pkg")
+    value = int(_remember_token(message, "value", "0"))
+    restricted = _remember_token(message, "restricted", "1") == "1"
+    events: list[dict] = [_text("Checking the table. ")]
+    for index, name in enumerate(tables):
+        call_id = f"call_rq{index}"
+        events.append(_tool_call(call_id, "mcp__agnes__query", {"sql": f"SELECT COUNT(*) AS row_count FROM {name}"}))
+        if "refusal=1" in message:
+            events.append(
+                _tool_error(call_id, "The data source refused your own permission. restricted_by=source: " + name)
+            )
+        else:
+            events.append(_tool_output(call_id, _mcp_envelope(_restricted_result(name, slug, value, restricted))))
+    if "offer=1" in message:
+        offered = _remember_token(message, "offertable", table)
+        events += [
+            _tool_call("call_rqo", "mcp__agnes-foundation__package_access_offer", {"package": slug}),
+            _tool_output(
+                "call_rqo", _mcp_envelope({"status": "shown", "package_access_card": _offer_card(offered, slug)})
+            ),
+        ]
+    events += [_text("That table is restricted for you."), {"type": "finish"}]
+    return _assign_part_ids(events)
+
+
+def _offer_card(table: str, slug: str) -> dict:
+    return {
+        "kind": "request_access",
+        "destination": "url",
+        "package": {"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"},
+        "tables": [{"id": table, "name": table, "state": "no_access", "request": None}],
+    }
+
+
 SCENARIOS: dict[str, list[dict]] = {
+    "hiddenstep": [
+        _text("No, I can't reach Slack yet.\n\n"),
+        _tool_call("call_who", "server_info", {}),
+        _tool_output("call_who", _mcp_envelope({"authenticated": True})),
+        _text("I can ask an admin to share it with you."),
+        {"type": "finish"},
+    ],
     "findfiles": [
         _text("I'll look through your documents. "),
         _tool_call(
@@ -1075,6 +1163,56 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "tool-approval-request", "toolCallId": "call_q2"},
         _tool_output("call_q2", {"answers": {}}),
         _text("\n\nThanks, calculating now."),
+        {"type": "finish"},
+    ],
+    "fouroptions": [
+        _text("Before I write any SQL, I need your decisions on the points below.\n\n"),
+        _tool_call(
+            "call_q4",
+            "AskUserQuestion",
+            {
+                "questions": [
+                    {
+                        "question": "What counts as a small or unknown group in the 'Other' bucket of section 1?",
+                        "header": "Other bucket",
+                        "options": [
+                            {
+                                "label": "Under 10 people/week (Recommended)",
+                                "description": "Instances with fewer than 10 active people in the week fall into 'Other'.",
+                            },
+                            {
+                                "label": "Under 5 people/week",
+                                "description": "A lower threshold keeps more instances named.",
+                            },
+                            {
+                                "label": "Top 8 named, rest Other",
+                                "description": "Rank-based cut: the eight largest instances stay named, the rest go into 'Other'.",
+                            },
+                            {"label": "No Other bucket", "description": "Name every instance, however small."},
+                        ],
+                        "multiSelect": False,
+                    },
+                    {
+                        "question": "How should internal people be identified for the with/without split?",
+                        "header": "Internal split",
+                        "options": [
+                            {
+                                "label": "By email domain (Recommended)",
+                                "description": "Users whose email domain is the company's own are internal; the rest are external.",
+                            },
+                            {
+                                "label": "By instance name",
+                                "description": "Treat specific instances as internal, which needs a list from you.",
+                            },
+                        ],
+                        "multiSelect": False,
+                    },
+                ]
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_q4"},
+        _tool_output("call_q4", {"answers": {}}),
+        _text("\n\nThanks, building the sections now."),
         {"type": "finish"},
     ],
     "planexit": [
@@ -2393,6 +2531,12 @@ def _pick_scenario(message: str) -> list[dict]:
     remember_turn = _remember_scenario(message)
     if remember_turn is not None:
         return remember_turn
+    connection_turn = _connection_card_scenario(message)
+    if connection_turn is not None:
+        return connection_turn
+    restricted_turn = _restricted_query_scenario(message)
+    if restricted_turn is not None:
+        return restricted_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:

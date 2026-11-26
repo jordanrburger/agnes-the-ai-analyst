@@ -73,6 +73,7 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "agent_responsibilities": ["agent_id", "position"],
+    "chat_outside_values": ["session_id", "value_hash"],
     "directory_admin_edits": ["person_id", "field"],
     "directory_scim_resources": ["source", "scim_id"],
     "directory_photos": ["person_id", "provider"],
@@ -119,7 +120,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_card_facts": ["session_id", "request_id"],
     "fast_path_decisions": ["source", "thread_id", "turn_index"],
     "chat_owner": ["chat_id"],
-    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal", "model_fingerprint"],
     "artifact_page_aliases": ["artifact_id", "alias"],
     "artifact_revision_link_scans": ["page_id", "revision"],
     "artifact_revision_links": ["page_id", "revision", "ordinal"],
@@ -166,6 +167,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
     "user_agent_approval_levels": ["user_id", "agent_id"],
+    "user_agent_listings": ["user_id", "agent_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],

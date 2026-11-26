@@ -438,12 +438,12 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
     ),
     (
-        r'(src/artifacts/read_aloud_engine|app/api/admin)\.py:\d+:.*"\{file\}" not in (url|value)',
-        "read-aloud model URL template: the literal {file} placeholder an admin's model_url must contain, not a SQL identifier",
-    ),
-    (
         r'src/artifacts/builder\.py:\d+:.*f\'data-agnes-n="\{nonce\}"\'',
         "artifact page-link marker: a random nonce in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/nearby_explanation\.py:\d+:.*f\'strongest match: "\{',
+        "nearby explanation sentence: section headings quoted for a person to read, not a SQL identifier",
     ),
     (
         r'src/artifacts/page_links\.py:\d+:.*f\' title="\{escaped\}"\'',

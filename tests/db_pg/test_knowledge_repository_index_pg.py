@@ -187,6 +187,20 @@ def test_the_owners_conversation_with_their_own_agent_becomes_private_on_the_fir
     assert withheld.status_code == 403 and withheld.json()["detail"]["code"] == "transcript_withheld"
 
 
+def test_a_conversation_made_private_without_a_repository_read_is_withheld_from_admins(vault):
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, origin="session", agent_id="helper", private=True
+    )
+    assert chat_session_repo().get_session(session.id).knowledge_repository_touched_at is None
+    withheld = vault.client.get(
+        f"/api/admin/sessions/analyst1/chat-{session.id}.jsonl/transcript",
+        headers=_bearer(vault.tokens.admin_session),
+    )
+    assert withheld.status_code == 403 and withheld.json()["detail"]["code"] == "transcript_withheld"
+
+
 def test_what_a_marked_conversation_hands_on_is_withheld_too(vault):
     from src.repositories import chat_message_repo, chat_session_repo, resource_grants_repo, user_groups_repo
 

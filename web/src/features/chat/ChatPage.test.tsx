@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { chatApi, type PickerAgent } from './api'
@@ -36,6 +38,9 @@ const mount = (
   })
   const onOpen = vi.fn()
   const client = chatApi(createApiClient('csrf-test', 'http://localhost'))
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children)
   const hook = renderHook(
     ({ agentRef, profilePending }) =>
       usePaneMainConversation({
@@ -48,7 +53,7 @@ const mount = (
         profile,
         onOpen,
       }),
-    { initialProps: { agentRef: 'sales', profilePending } },
+    { initialProps: { agentRef: 'sales', profilePending }, wrapper },
   )
   return { ...hook, requests, onOpen }
 }
@@ -76,7 +81,6 @@ describe('embedded agent conversation startup', () => {
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('main-sales'))
     expect(requests).toEqual([
       { method: 'GET', path: '/api/v1/agent-conversations' },
-      { method: 'GET', path: '/api/v1/agent-conversations' },
       { method: 'POST', path: '/api/v1/agents/sales/conversation' },
     ])
   })
@@ -101,25 +105,31 @@ describe('embedded agent conversation startup', () => {
     expect(onOpen).not.toHaveBeenCalled()
   })
 
-  it.each(['lookup', 'creation'])('ignores a stale %s after switching agents', async (stage) => {
+  it('shares a pending lookup with the agent switched to', async () => {
     const held = deferred()
-    let lookups = 0
+    const { rerender, requests, onOpen } = mount(() => held.promise)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    rerender({ agentRef: 'other', profilePending: false })
+    await act(async () => held.resolve(listed('main-other', 'other')))
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('main-other'))
+    expect(onOpen.mock.calls).toEqual([['main-other']])
+    expect(requests).toEqual([{ method: 'GET', path: '/api/v1/agent-conversations' }])
+  })
+
+  it('ignores a stale creation after switching agents', async () => {
+    const held = deferred()
     const { rerender, requests, onOpen } = mount((request) => {
-      if (request.method === 'GET') {
-        lookups += 1
-        if (stage === 'lookup' && lookups === 1) return held.promise
-        return lookups > 1 ? listed('main-other', 'other') : missing()
-      }
+      if (request.method === 'GET') return missing()
       return new URL(request.url).pathname.includes('/other/')
         ? conversation('main-other')
         : held.promise
     })
-    await waitFor(() => expect(requests).toHaveLength(stage === 'lookup' ? 1 : 2))
+    await waitFor(() => expect(requests).toHaveLength(2))
     rerender({ agentRef: 'other', profilePending: false })
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('main-other'))
-    await act(async () => held.resolve(stage === 'lookup' ? missing() : conversation('main-sales')))
+    await act(async () => held.resolve(conversation('main-sales')))
     expect(onOpen.mock.calls).toEqual([['main-other']])
-    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(stage === 'lookup' ? 0 : 1)
+    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(2)
   })
 
   it('does not ensure after the pane unmounts while its lookup is pending', async () => {

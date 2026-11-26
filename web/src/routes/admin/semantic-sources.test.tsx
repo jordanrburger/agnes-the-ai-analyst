@@ -87,7 +87,6 @@ function mount(overrides: Record<string, Handler> = {}, vaultToken = false) {
       ? {
           switches: {
             plugins_destination: false,
-            agents_inbox_next: false,
             semantic_source_vault_token: true,
           },
         }

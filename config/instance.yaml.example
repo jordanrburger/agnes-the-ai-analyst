@@ -676,8 +676,6 @@ auth:
 #                                    # connections. Off (default): they stay in Library.
 #   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
 #                                    # memory; Library keeps data and files. Off by default.
-#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
-#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -1167,6 +1165,12 @@ ai:
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50
+#
+#   # Per-user cap on new LLM reviews started by the Library pre-submit
+#   # dry-run in any hour; half is available at once, the rest refills
+#   # evenly. A dry-run that reuses a verdict from the last 15 minutes
+#   # does not count. Set to 0 to disable. Default 30.
+#   dryrun_reviews_per_hour: 30
 #
 #   # How many days to keep blocked bundle bytes on disk before the
 #   # daily TTL job purges them. Submission row + sha256 + size always
@@ -2604,20 +2608,6 @@ studio:
 #     # server-side model is configured, independent of llm_enabled):
 #     suggest_per_minute: 10          # per-user calls per minute
 #     suggest_timeout_seconds: 60     # whole-call model budget
-#   read_aloud:
-#     # The play button on an artifact page (switch artifact_read_aloud, on by
-#     # default). The voice model (ZONOS3-Mini, Apache-2.0) runs on the
-#     # instance's CPU through the zonos3-server binary in the image, so the
-#     # document's text never leaves it. Audio is prepared by a background job
-#     # when a version is published and kept under DATA_DIR/read_aloud/audio.
-#     # The model (about 1.1 GB, pinned revision, checksum-verified) is fetched
-#     # once into DATA_DIR/read_aloud/models; point model_url at an internal
-#     # mirror on an instance without internet access ({revision} is the model
-#     # revision, {file} the file name: backbone-ptq.gguf, zac-keep2.gguf).
-#     model_url: https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}
-#     cpu_threads: 2                  # audio decoder threads (1 to 16); the model uses up to 4 cores, all at low priority
-#     cache_max_mb: 5000              # kept audio; the least recently read versions go first
-#     download_deadline_s: 1800       # longest the model download may take
 #   code_review:
 #     # "Each reader sees their own" (viewer) live data hands the reader's rows
 #     # to the author's script, so each version is security-checked first: a

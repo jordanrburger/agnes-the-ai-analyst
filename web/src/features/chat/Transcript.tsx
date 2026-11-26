@@ -1,3 +1,4 @@
+import type { ApiClient } from '../../api/client'
 import { ChatThinking, chatColumn } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -13,10 +14,11 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { askedBefore, questionBefore } from './answerHandoff'
+import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import { openSetupIndex } from './openSetup'
@@ -74,6 +76,7 @@ export interface TranscriptProps {
   onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
+  runCardApi?: ApiClient
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
@@ -111,7 +114,9 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.message.id
+        : item.kind === 'admin_change_done'
+          ? `admin-change-done-${item.requestId}`
+          : item.message.id
     : ''
 
 const lastClearedIndex = (items: readonly TranscriptItem[]) => {
@@ -153,6 +158,7 @@ export const Transcript = ({
   onOpenApp,
   pinToHome,
   runCards = [],
+  runCardApi,
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
@@ -227,7 +233,7 @@ export const Transcript = ({
       .flatMap(([, entries]) => entries)
       .flatMap((entry) => {
         const view = viewByKey.get(entry.key)
-        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
@@ -298,6 +304,9 @@ export const Transcript = ({
         />
       )
     }
+    if (item.kind === 'admin_change_done') {
+      return <AdminChangeDoneRow key={itemKey(item)} item={item} />
+    }
     if (item.kind === 'notice') {
       return (
         <NoticeRow
@@ -359,6 +368,7 @@ export const Transcript = ({
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
           asked={message.producerRunId ? '' : askedBefore(state.items, index)}
+          replyAfter={replyAfter(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}

@@ -1,5 +1,6 @@
 """Repository for user management."""
 
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,6 +25,7 @@ DUPLICATE_REPORT_COLUMNS = (
     "last_pull_at",
 )
 
+_DELETE_LOCK = threading.Lock()
 _DUPLICATE_SELECT = ", ".join(DUPLICATE_REPORT_COLUMNS) + ", (password_hash IS NOT NULL) AS has_password"
 
 # The fold that decides what counts as "the same address" is done in Python, not
@@ -613,15 +615,30 @@ class UserRepository:
 
     def delete(self, user_id: str) -> None:
         """Delete user + cascade their group memberships."""
-        self.conn.execute(
-            "DELETE FROM user_group_members WHERE user_id = ?",
-            [user_id],
-        )
-        self.conn.execute(
-            "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-            [datetime.now(UTC), user_id],
-        )
-        self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
+        now = datetime.now(UTC)
+        with _DELETE_LOCK:
+            self.conn.execute("BEGIN TRANSACTION")
+            try:
+                self.conn.execute("DELETE FROM user_group_members WHERE user_id = ?", [user_id])
+                self.conn.execute(
+                    "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                    [now, user_id],
+                )
+                self.conn.execute(
+                    "UPDATE oauth_access_tokens SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL",
+                    [now, user_id],
+                )
+                self.conn.execute(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL",
+                    [now, user_id],
+                )
+                self.conn.execute("DELETE FROM mcp_user_oauth_tokens WHERE user_id = ?", [user_id])
+                self.conn.execute("DELETE FROM mcp_user_secrets WHERE user_id = ?", [user_id])
+                self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
 
     # -----------------------------------------------------------------
     # Service accounts (issue #1534) — PG-only (A3 ratchet). DuckDB's

@@ -241,6 +241,16 @@ export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
         action: connect ? { label: `Connect ${source}`, href: connect, external: true } : undefined,
       })
     }
+    const missing = s.missing_columns ?? []
+    if (missing.length)
+      items.push({
+        id: 'data-missing-columns',
+        tone: 'warn',
+        title: 'Some numbers are not verified.',
+        detail: `Input columns missing in every row: ${missing
+          .map(({ query, column }) => (query ? `${column} (${query})` : column))
+          .join(', ')}. Ask the query's owner to check its inputs.`,
+      })
     if (s.last_error)
       items.push({
         id: 'data-error',

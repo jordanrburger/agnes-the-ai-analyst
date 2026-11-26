@@ -128,6 +128,12 @@ you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it,
 except that a draft never runs as a service account: while its app does, the draft reads as the app's owner.
 
+An **Owner** or **Viewer** app reads data only while its owner's account is active. If the
+owner is deactivated, the app's data requests are refused for everyone who opens it (a
+Viewer app is told "The app's owner is deactivated", an Owner app "Account deactivated"),
+until an admin reactivates the account or hands the app to a new owner. An app that runs as
+a service account is not affected.
+
 ### Running an app as a service account
 
 An app that keeps something in step for everyone, such as a nightly sync,
@@ -1086,7 +1092,11 @@ synced, and the reasons are listed.
 
 An app's owner (or an admin) can change how a hosted app runs after it was
 created, without touching its code. How long an idle app waits before it goes to
-sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Plain
+sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Your admin can
+set the longest time an owner may choose and keep pause mode for admins
+(**Longest idle time an owner can set** and **Owners can choose pause mode** in
+the server settings); choices you cannot make are marked in the list, and an
+admin can set them for you. An app that already has such a setting keeps it. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.
@@ -1203,7 +1213,9 @@ On BigQuery, each of the app's jobs also carries a `data_app` label with the app
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
-by itself once it is ready, running the version you last published. A program
+by itself once it is ready, running the version you last published (an app from
+an external repository runs the latest commit of its branch whenever it starts
+afresh). A program
 that calls the app instead of a browser, such as an MCP client or a script,
 wakes it the same way. While the app starts, its requests get the answer 503
 with `{"status": "waking"}`, and once the app is ready the next request
@@ -1211,11 +1223,11 @@ reaches it. Keep
 anything that must last — such as submitted answers or uploaded pictures — in
 app-owned tables or files (above), not inside the app itself.
 
-When the server that runs the apps is rebuilt or replaced, an app whose
-container is gone goes to sleep instead of failing, and its next visit starts it
-again the same way it wakes from sleep. A pause-mode app starts afresh then,
-so its in-memory state is lost. An app whose container is still there but has
-crashed is shown as failed, as before, and needs a redeploy.
+When the server that runs the apps restarts or is rebuilt or replaced, an app
+it stopped goes to sleep instead of failing, and its next visit starts it again
+the same way it wakes from sleep. A pause-mode app starts afresh then, so its
+in-memory state is lost. An app that crashed is shown as failed and needs a
+redeploy.
 
 An always-on internal app, or an internal app using pause mode, restarts briefly
 about once a year to renew its credentials. A pause-mode app loses its in-memory

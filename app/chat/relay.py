@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Optional
 
@@ -463,6 +464,9 @@ class Relay:
         budget_refusal = resp.headers.get("x-agnes-budget-refusal")
         if budget_refusal in {"budget_exhausted", "run_budget_exhausted"}:
             writer.write(f"x-agnes-budget-refusal: {budget_refusal}\r\n".encode())
+        admin_change = resp.headers.get("x-agnes-admin-change")
+        if admin_change and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", admin_change):
+            writer.write(f"X-Agnes-Admin-Change: {admin_change}\r\n".encode())
         run_refusal = resp.headers.get("x-agnes-run-refusal")
         if run_refusal == "task_yielded":
             writer.write(f"x-agnes-run-refusal: {run_refusal}\r\n".encode())

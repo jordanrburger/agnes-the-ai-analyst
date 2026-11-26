@@ -655,7 +655,8 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "An https address. It can contain {package}, {package_id}, {table}, {user_email} and {reason}.",
+        "help": "An https address. It can contain {package} (the package name), {package_slug}, {package_id}, {table}, "
+        "{user_email} and {reason}.",
         "control": "text",
     },
     "access_requests.webhook_url": {
@@ -1234,35 +1235,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
-    },
-    "artifacts.read_aloud.model_url": {
-        "label": "Read aloud model download address",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Where the voice model is downloaded from once; {revision} and {file} are filled in, and every file is "
-        "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
-    },
-    "artifacts.read_aloud.cpu_threads": {
-        "label": "Read aloud decoder threads",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
-    },
-    "artifacts.read_aloud.cache_max_mb": {
-        "label": "Read aloud audio storage (MB)",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Most disk space kept for made audio; the versions heard least recently are removed first.",
-    },
-    "artifacts.read_aloud.download_deadline_s": {
-        "label": "Read aloud model download time limit (s)",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Longest the one-off model download may take; past it the download is retried by the next job.",
     },
     "artifacts.readable_link.burst": {
         "label": "Readable link lookups before the slowdown",
@@ -3697,14 +3669,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
         "control": "toggle",
     },
-    "features.agents_inbox_next_enabled": {
-        "label": "Resolve in Inbox",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
-        "control": "toggle",
-    },
     "features.library_knowledge_map": {
         "label": "Knowledge map in Library",
         "area": "knowledge",
@@ -5704,6 +5668,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How many blocked or failed-review uploads one person can have "
         "in 24 hours. Stops a script from endlessly retrying.",
     },
+    "guardrails.dryrun_reviews_per_hour": {
+        "label": "Automated reviews before upload per person per hour",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "reviews/hour",
+        "help": "How many new automated reviews one person can start in an hour by checking "
+        "an upload before submitting it. Checking the same upload again does not "
+        "count. 0 turns the limit off.",
+    },
     "guardrails.blocked_bundle_ttl_days": {
         "label": "Keep blocked uploads for",
         "area": "knowledge",
@@ -6151,6 +6125,24 @@ FIELDS: dict[str, _Field] = {
         "unit": "apps",
         "help": "How many apps one person may own at once. Drafts and apps in trash do not count, "
         "and admins are not limited.",
+    },
+    "data_apps.max_idle_timeout_s": {
+        "label": "Longest idle time an owner can set",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest time an app owner can let an idle app stay awake before it sleeps; 7200 is two "
+        "hours. Admins can set a longer time on any app, and apps already above the limit keep their setting.",
+    },
+    "features.data_app_owner_pause": {
+        "label": "Owners can choose pause mode",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "A paused app wakes instantly but keeps its memory while asleep. Off: only admins set pause "
+        "mode, and apps already paused keep it.",
+        "control": "toggle",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",
@@ -6972,15 +6964,6 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
-    "features.claude_enterprise_analytics": {
-        "label": "Claude Enterprise usage sync",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Tables from a Claude Enterprise connection refresh on the sync schedule with per-user token usage "
-        "and engagement. Off: they are skipped and keep what they hold.",
-        "control": "toggle",
-    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
@@ -7039,16 +7022,6 @@ FIELDS: dict[str, _Field] = {
         "help": "People and agents with edit access create spreadsheet artifacts with formulas, edit one shared draft "
         "together and publish it as a read-only page with an xlsx download. Off: Sheets cannot be created or changed; "
         "published Sheets stay readable.",
-        "control": "toggle",
-    },
-    "features.artifact_read_aloud": {
-        "label": "Read aloud",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "A speaker button on an artifact page reads it aloud in an open voice that runs on this instance, in the "
-        "document's language or one the reader picks. The text never leaves the instance; each voice is downloaded once. "
-        "Off: the button is hidden.",
         "control": "toggle",
     },
     "features.artifact_content_and_design_separation": {
@@ -8826,6 +8799,82 @@ FIELDS: dict[str, _Field] = {
     },
 }
 
+_CHAT_ADMIN_GROUP = "Chat admin rights"
+_CHAT_ADMIN_POLICY_LABELS: dict[str, list[str]] = {
+    "allow": ["Run at once", "The chat makes the change, shows it, and tells the person"],
+    "ask": ["Ask the person", "The change waits for the person to approve it on a card in their browser"],
+    "deny": ["Refuse", "The chat is told to make the change in the web app instead"],
+}
+_CHAT_ADMIN_CATEGORY_LABELS: dict[str, str] = {
+    "data_apps": "Data apps",
+    "tables": "Tables",
+    "jobs_routine": "Routine jobs",
+    "knowledge": "Knowledge",
+    "semantic": "Semantic layer",
+    "other_peoples_content": "Other people's content",
+    "ownership_transfers": "Ownership transfers",
+    "authority_graph": "Groups, grants and access",
+    "accounts": "Accounts",
+    "secrets_and_sign_in": "Secrets and sign-in",
+    "instance_config": "Instance settings",
+    "audit_trail": "Audit trail",
+    "deletes_and_purges": "Deletes and purges",
+    "other_admin": "Other admin changes",
+}
+
+FIELDS["features.chat_admin_writes"] = {
+    "label": "Admin writes in an admin's own chat",
+    "area": "chat",
+    "group": _CHAT_ADMIN_GROUP,
+    "tier": "advanced",
+    "help": "Lets an admin's own web chat make admin changes with a share of that admin's rights. Each change "
+    "falls into a category below, and the category decides whether it runs at once, waits for the person's "
+    "approval or is refused. A fixed core stays closed whatever you choose. Needs Admin reads in an admin's "
+    "own chat and Admin reads inside chat sandbox on, and cannot be turned on while data apps run on the "
+    "main origin. Off by default.",
+    "control": "toggle",
+}
+for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
+    FIELDS[f"chat_admin_policy.{_category}"] = {
+        "label": _label,
+        "area": "chat",
+        "group": _CHAT_ADMIN_GROUP,
+        "tier": "advanced",
+        "help": "What the chat does when it wants to make this kind of change. Content the chat read from an "
+        "untrusted source turns Run at once into Ask the person.",
+        "control": "radio",
+        "option_labels": _CHAT_ADMIN_POLICY_LABELS,
+    }
+_CHAT_ADMIN_TRUST_FIELDS: dict[str, tuple[str, str]] = {
+    "trusted_connectors": (
+        "Trusted connectors",
+        "Connected tools whose results the chat may read without the conversation becoming untrusted. "
+        "Use the source's name as it is registered.",
+    ),
+    "mail_connectors": (
+        "Mail connectors",
+        "Connected tools that read mail. Mail from a trusted email domain is trusted; any other mail makes "
+        "the conversation untrusted.",
+    ),
+    "trusted_email_domains": (
+        "Trusted email domains",
+        "Sender domains whose mail the chat trusts. Left unset, it is the sign-in domains.",
+    ),
+    "trusted_web_prefixes": (
+        "Trusted web addresses",
+        "Address prefixes, such as https://docs.example.com/, whose pages the chat trusts.",
+    ),
+}
+for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
+    FIELDS[f"chat_admin_trust.{_key}"] = {
+        "label": _label,
+        "area": "chat",
+        "group": _CHAT_ADMIN_GROUP,
+        "tier": "advanced",
+        "help": _help,
+        "control": "chips",
+    }
+
 
 class _OnlyWhen(TypedDict):
     key: str
@@ -8851,6 +8900,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("chat_admin_policy.", "chat_admin_trust."), {"key": "features.chat_admin_writes", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),

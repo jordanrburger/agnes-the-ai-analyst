@@ -540,6 +540,16 @@ a.chat-agent-chip:focus-visible {
   gap: 4px;
 }
 
+.chat-notice__key {
+  margin-inline-end: 6px;
+}
+
+.chat-notice__actions-label {
+  margin-inline-end: 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-13, 13px);
+}
+
 .chat-notice__icon {
   flex: none;
   width: 16px;
@@ -574,9 +584,10 @@ a.chat-agent-chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 45vh;
+  max-height: max(45vh, calc(100dvh - 200px));
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 @media (prefers-reduced-motion: reduce) {

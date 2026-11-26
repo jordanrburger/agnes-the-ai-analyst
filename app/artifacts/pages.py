@@ -45,7 +45,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
-from src.artifacts import embeds
+from src.artifacts import embeds, missing_columns
 from src.artifacts.embeds import EmbedRef
 
 #: The design system, as one inline block. Colours are declared as custom
@@ -730,7 +730,8 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "Nothing to read here",
         (
             "This link doesn’t open anything for you. It may have been deleted or moved "
-            "to the trash, or it isn’t shared with you."
+            "to the trash, or it isn’t shared with you. A link copied from a chat or an "
+            "editor may have lost a trailing _ or -."
         ),
     ),
     403: (
@@ -1131,6 +1132,7 @@ def reader_menu_script_tag(
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
     sharing_url: str | None = None,
+    nearby_url: str | None = None,
     edit_url: str | None = None,
     edit_label: str | None = None,
     brand: str | None = None,
@@ -1211,6 +1213,11 @@ def reader_menu_script_tag(
     entry point from themselves. Omitted entirely when there is nothing to
     offer.
 
+    ``nearby_url`` is the main-origin artifact-detail link with the Nearby
+    artifacts section open, which the Read group's "Nearby artifacts" row
+    opens (hideable as ``nearby``), passed only when ``_menu_tail`` decided
+    this reader can open that page and its Nearby list. Omitted when None.
+
     ``brand`` is the instance's short brand (``get_instance_brand_short``),
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
@@ -1250,6 +1257,8 @@ def reader_menu_script_tag(
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
     if sharing_url:
         attrs += f' data-sharing="{html.escape(sharing_url, quote=True)}"'
+    if nearby_url:
+        attrs += f' data-nearby="{html.escape(nearby_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
         if edit_label:
@@ -1998,6 +2007,11 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
         " contact them, requesting certification again does not help.",
         False,
     ),
+    "input_column_missing": (
+        "A column this certified query reads from its inputs is missing in every row of your answer. Ask the query's"
+        " owner to check its inputs.",
+        False,
+    ),
     "feature_disabled": ("Verified numbers are turned off on this instance.", False),
     "approval_revoked": ("The approval this number relied on was withdrawn.", True),
     "definition_changed": ("The definition changed after it was approved.", True),
@@ -2054,6 +2068,9 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
     if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
         return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    missing = verification.get("missing_columns")
+    if reason == "input_column_missing" and missing:
+        text = f"{missing_columns.sentence(missing)} Ask the query's owner to check its inputs."
     if verification.get("locked") and reason == "certification_revoked":
         text, can_request = (
             "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
@@ -2099,6 +2116,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
             ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
+        missing = verification.get("missing_columns")
+        if missing:
+            origin.append(("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing)))))
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"

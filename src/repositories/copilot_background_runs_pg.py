@@ -803,6 +803,30 @@ class CopilotBackgroundRunsPgRepository:
             _parent_on(conn, current, admission=False)
 
     def append_bound_result(self, job_id: str, retry_here: bool = True) -> dict[str, Any] | None:
+        from app.chat.outside_values import extract_from_text, value_hash
+        from src.repositories import chat_outside_content_repo
+
+        delivered = self._append_bound_result(job_id, retry_here)
+        if delivered is None:
+            return None
+        content = str(delivered.pop("content", "") or "")
+        now = datetime.now(UTC)
+        outside = chat_outside_content_repo()
+        outside.mark(
+            session_id=delivered["session_id"],
+            source_kind="background_run",
+            source_label=delivered["run_id"],
+            turn_id=None,
+            now=now,
+        )
+        rows = [
+            (value_hash(value), value.kind, "background_run", delivered["run_id"])
+            for value in extract_from_text(content)
+        ]
+        outside.add_values(delivered["session_id"], rows, now)
+        return delivered
+
+    def _append_bound_result(self, job_id: str, retry_here: bool = True) -> dict[str, Any] | None:
         from src.repositories import agent_conversation_repo
         from src.repositories.chat_messages_pg import insert_message_on
 
@@ -848,14 +872,26 @@ class CopilotBackgroundRunsPgRepository:
                     parts=parts,
                     model=binding["limits"]["model"],
                 )
-                return {"session_id": parent_id, "message_id": posted.message.id, "created": posted.created}
+                return {
+                    "session_id": parent_id,
+                    "message_id": posted.message.id,
+                    "created": posted.created,
+                    "run_id": binding["run_id"],
+                    "content": content,
+                }
             conn.execute(sa.text("SELECT id FROM chat_sessions WHERE id=:p FOR UPDATE"), {"p": parent_id})
             existing = conn.execute(
                 sa.text("SELECT id FROM chat_messages WHERE session_id=:p AND client_msg_id=:k"),
                 {"p": parent_id, "k": key},
             ).scalar()
             if existing is not None:
-                return {"session_id": parent_id, "message_id": existing, "created": False}
+                return {
+                    "session_id": parent_id,
+                    "message_id": existing,
+                    "created": False,
+                    "run_id": binding["run_id"],
+                    "content": content,
+                }
             message_id = "msg_" + secrets.token_hex(6)
             now = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
             insert_message_on(
@@ -883,7 +919,13 @@ class CopilotBackgroundRunsPgRepository:
                 sa.text("UPDATE chat_sessions SET thread_agent_post_seq=thread_agent_post_seq+1 WHERE id=:p"),
                 {"p": parent_id},
             )
-            return {"session_id": parent_id, "message_id": message_id, "created": True}
+            return {
+                "session_id": parent_id,
+                "message_id": message_id,
+                "created": True,
+                "run_id": binding["run_id"],
+                "content": content,
+            }
 
     def unseen_results(self, parent_session_id: str) -> list[Any]:
         from src.repositories.agent_conversations_pg import _to_message
