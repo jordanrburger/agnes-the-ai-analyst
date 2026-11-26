@@ -55,7 +55,8 @@ struct ContentView: View {
         account: account, library: workspace.library, agents: workspace.agents,
         chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model,
         agentConversations: workspace.agentConversations, inbox: workspace.inbox,
-        artifacts: workspace.artifacts, channels: workspace.channels, channel: workspace.channel))
+        artifacts: workspace.artifacts, artifactsHome: workspace.artifactsHome, reader: workspace.reader,
+        channels: workspace.channels, channel: workspace.channel))
   }
 
   var body: some View {

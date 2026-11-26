@@ -130,6 +130,8 @@ public final class ArtifactReaderModel: ObservableObject {
   private var readerHosts: [String: String] = [:]
   private var lastReported: String?
   private var spaceID: String?
+  private var servedAttempt: Int?
+  private var remintedAttempt: Int?
 
   public init() {}
 
@@ -250,6 +252,19 @@ public final class ArtifactReaderModel: ObservableObject {
     case .openOutside(let url):
       WebLinkOpener.openExternal(url)
     }
+  }
+
+  public func webWillLoad(attempt loading: Int) -> Bool {
+    guard loading == attempt, phase == .document else { return false }
+    guard servedAttempt != loading else {
+      if remintedAttempt != loading {
+        remintedAttempt = loading
+        reload()
+      }
+      return false
+    }
+    servedAttempt = loading
+    return true
   }
 
   public func webFailed(attempt failed: Int) {

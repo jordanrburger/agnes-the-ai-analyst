@@ -7,7 +7,7 @@ struct ArtifactReaderView: View {
   @ObservedObject var comments: ReaderCommentsModel
   @ObservedObject var account: AccountModel
   let executable: URL?
-  let onDetails: (String, String, Bool) -> Void
+  let onDetails: (String, String, Bool?) -> Void
 
   private struct CommentsKey: Equatable {
     let artifactID: String?
@@ -167,7 +167,7 @@ struct ArtifactReaderView: View {
       Divider()
       Button(Vocabulary.readerDetails) {
         guard let info = reader.info else { return }
-        onDetails(info.id, info.title ?? Vocabulary.artifactsUntitled, info.raw["i_watch"]?.boolValue ?? false)
+        onDetails(info.id, info.title ?? Vocabulary.artifactsUntitled, info.raw["i_watch"]?.boolValue)
       }
       .disabled(reader.info == nil)
     } label: {
@@ -209,6 +209,7 @@ struct ArtifactReaderView: View {
       if let url = reader.documentURL, let policy = reader.policy {
         ReaderWebView(
           url: url, policy: policy, attempt: reader.attempt,
+          onLoad: { reader.webWillLoad(attempt: $0) },
           onNavigate: { reader.handle($0) },
           onAnswer: { attempt, status in reader.webAnswered(attempt: attempt, status: status) },
           onFail: { reader.webFailed(attempt: $0) },

@@ -20,6 +20,8 @@ public final class ArtifactsHomeModel: ObservableObject {
   public static let recentLimit = 12
   public static let spaceTiles = 8
   public static let allSpacesLimit = 200
+  public static let hiddenPagesPerLoad = 5
+  public static let refreshLimit = 200
   public static let searchDebounceSeconds: TimeInterval = 0.3
   static let layoutKey = "agnesArtifactsLayout"
 
@@ -75,21 +77,35 @@ public final class ArtifactsHomeModel: ObservableObject {
     await reload()
   }
 
-  public func reload() async {
-    guard let client = client() else { return }
+  public func refreshInBackground() async {
+    guard phase == .loaded, !isRefreshing, !isLoadingMore, let client = client(),
+      loadedProfile == client.account.profile
+    else { return }
+    await reload(keepingRange: true)
+  }
+
+  public func reload(keepingRange: Bool = false) async {
+    guard let client = client() else {
+      generation += 1
+      isRefreshing = false
+      isLoadingMore = false
+      phase = .failed(.signIn)
+      return
+    }
     generation += 1
     let current = generation
     isLoadingMore = false
     moreFailed = false
     let asked = query
     let wantsShelves = showsShelves
+    let limit = keepingRange ? min(max(Self.pageSize, nextOffset), Self.refreshLimit) : Self.pageSize
     if phase == .loaded, loadedProfile == client.account.profile {
       isRefreshing = true
     } else {
       phase = .loading
     }
     defer { if current == generation { isRefreshing = false } }
-    async let list = Self.capture { try await client.artifacts(query: asked.listItems(offset: 0, limit: Self.pageSize)) }
+    async let list = Self.capture { try await client.artifacts(query: asked.listItems(offset: 0, limit: limit)) }
     async let counted = Self.capture { try await client.artifactFacets(query: asked.facetItems) }
     async let shelves = loadShelves(client, wanted: wantsShelves)
     let listed = await list
@@ -105,6 +121,10 @@ public final class ArtifactsHomeModel: ObservableObject {
       loadedProfile = client.account.profile
       loadedAt = Date()
       phase = .loaded
+      if rows.isEmpty, hasMore {
+        await loadMore()
+        guard current == generation else { return }
+      }
     case .failure(let error):
       guard !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
@@ -146,12 +166,20 @@ public final class ArtifactsHomeModel: ObservableObject {
     moreFailed = false
     defer { if current == generation { isLoadingMore = false } }
     do {
-      let page = try await client.artifacts(query: asked.listItems(offset: offset, limit: Self.pageSize))
-      guard current == generation, isCurrent(client) else { return }
-      let known = Set(rows.map(\.id))
-      rows += page.rows.filter { asked.keeps($0) && !known.contains($0.id) }
-      nextOffset = offset + page.received
-      total = page.received == 0 ? nextOffset : page.total
+      var from = offset
+      var fetched = 0
+      while true {
+        let page = try await client.artifacts(query: asked.listItems(offset: from, limit: Self.pageSize))
+        guard current == generation, isCurrent(client) else { return }
+        let known = Set(rows.map(\.id))
+        let fresh = page.rows.filter { asked.keeps($0) && !known.contains($0.id) }
+        rows += fresh
+        nextOffset = from + page.received
+        total = page.received == 0 ? nextOffset : page.total
+        from = nextOffset
+        fetched += 1
+        guard fresh.isEmpty, hasMore, fetched < Self.hiddenPagesPerLoad else { break }
+      }
     } catch {
       guard current == generation, !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
@@ -165,9 +193,17 @@ public final class ArtifactsHomeModel: ObservableObject {
     allSpacesPhase = .loading
     do {
       let spaceQuery = RemoteArtifactQuery(sort: .title, onlySpaces: true)
-      let page = try await client.artifacts(query: spaceQuery.listItems(offset: 0, limit: Self.allSpacesLimit))
-      guard current == generation, isCurrent(client) else { return }
-      allSpaces = page.rows
+      var collected: [RemoteArtifactRow] = []
+      var known = Set<String>()
+      var offset = 0
+      while true {
+        let page = try await client.artifacts(query: spaceQuery.listItems(offset: offset, limit: Self.allSpacesLimit))
+        guard current == generation, isCurrent(client) else { return }
+        for row in page.rows where known.insert(row.id).inserted { collected.append(row) }
+        offset += page.received
+        guard page.received > 0, offset < page.total else { break }
+      }
+      allSpaces = collected
       allSpacesPhase = .loaded
     } catch {
       guard current == generation, !(error is CancellationError) else { return }

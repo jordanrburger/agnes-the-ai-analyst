@@ -208,7 +208,11 @@ answered 401 by a REST call shows Sign in again instead.
   launch it adopts the profile the CLI itself resolves (`active` in
   `agnes profile list`); a stored profile that no longer exists (removed with
   `agnes profile remove` in a terminal) falls back the same way and is
-  replaced at the next refresh.
+  replaced at the next refresh. While the active profile has no server yet
+  (a first sign-in), every refresh reads the profile list again, so the REST
+  surfaces get the account as soon as the CLI recorded the server. The app's
+  built-in CLI runs `profile list` and refuses the other `profile`
+  subcommands (`cli/edition.py`, `APP_EDITION_SUBCOMMANDS`).
 - **Every command is bound.** `AgnesCLIClient` prefixes every command with
   `--profile <active profile>` (a global option the CLI strips before
   dispatch), read when the command starts: `agnes --profile work whoami --json`.
@@ -502,7 +506,15 @@ Watching; a debounced server-side search (Relevance joins the sort while
 searching); the sort (updated, created, title); and the filters the iPhone
 has, Space, Owner, Status, My label, Tag and Data, with the counts of
 `GET /api/artifacts/facets` and the active ones as removable chips. A page
-holds 48 cards and Load more asks for the next offset until `total`. A newer
+holds 48 cards and Load more asks for the next offset until `total`. Sent to
+me keeps only rows sent to you directly, after the server paginated, so a
+page whose rows are all hidden is followed by the next one (up to five pages
+per load) and Load more stays offered while the server has more. With
+Artifacts on screen and no reader open, the 60-second refresh reloads the
+home in the background with the range already loaded (up to 200 rows), so
+new artifacts appear without losing your place. Without a REST account for
+the active profile the home shows its failure state instead of loading.
+All Spaces pages through every Space (200 a request) until `total`. A newer
 query always wins: every load carries a generation and the account it was
 asked for, and an answer for an older query or another server is dropped.
 Every card shows its content preview image, title, owner, relative date, the
@@ -526,7 +538,10 @@ shows `artifact read --json`'s agent text through the native Markdown
 renderer. Watch adds a watch through the default watch channel
 (`artifact channel list` → `default_channel_id`, then `artifact watch add
 --events version,comment`); with no default channel it points to My watches
-on the web; Stop watching removes every watch of yours on the artifact. A
+on the web; Stop watching removes every watch of yours on the artifact.
+Opened from the reader, whose `GET /api/artifacts/{id}` has no `i_watch`, the
+sheet reads `artifact watch list` first and offers Watch or Stop watching only
+once it knows. A
 comment's text never goes on the command line: it is written to a `0600`
 temporary file passed as `artifact comment --file <path> [--thread T]` and
 deleted as soon as the call returns. Links in the text view and the sheet's
@@ -552,7 +567,10 @@ the Page's or the artifact's head. The app mints an embed code
 `<reader url>[/pages/<page>]/v/<version>/embed?c=<code>[&view=1]` in a
 `WKWebView` with a non-persistent data store: the web view gets no bearer
 token and no cookie of the app. Every load mints a new code, so Reload, Back
-and a Page switch never reuse an expired one; a main-frame answer that is not
+and a Page switch never reuse an expired one. A code is used once: when the
+reader's web view is built again (back to Artifacts from another page) it
+mints a fresh code for the same entry and Page instead of loading the spent
+one. A main-frame answer that is not
 a success shows the failure with Try again. The open is reported with
 `POST /opened` once per artifact you move to. Every 60 seconds the reader
 reads the head again; when it moved past the shown version (and the version

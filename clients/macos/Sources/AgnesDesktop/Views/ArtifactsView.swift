@@ -36,9 +36,13 @@ struct ArtifactsView: View {
     }
   }
 
-  private func presentDetails(id: String, title: String, watched: Bool) {
+  private func presentDetails(id: String, title: String, watched: Bool?) {
     guard let executable = app.executableURL else { return }
-    Task { await model.present(ArtifactRow(id: id, title: title, isWatched: watched), executable: executable) }
+    Task {
+      await model.present(
+        ArtifactRow(id: id, title: title, isWatched: watched ?? false), executable: executable,
+        checkingWatch: watched == nil)
+    }
   }
 }
 
@@ -46,7 +50,7 @@ struct ArtifactsHomeView: View {
   @ObservedObject var home: ArtifactsHomeModel
   @ObservedObject var reader: ArtifactReaderModel
   @ObservedObject var account: AccountModel
-  let onDetails: (String, String, Bool) -> Void
+  let onDetails: (String, String, Bool?) -> Void
 
   @State private var showsAllSpaces = false
   @State private var selectedID: String?
@@ -68,7 +72,7 @@ struct ArtifactsHomeView: View {
         main
       }
     }
-    .task(id: HomeLoadKey(profile: account.activeProfile, resets: home.resets)) {
+    .task(id: HomeLoadKey(account: account.activeAccount, resets: home.resets)) {
       showsAllSpaces = false
       await home.ensureLoaded()
     }
@@ -291,7 +295,7 @@ struct ArtifactsHomeView: View {
           .buttonStyle(AgnesPrimaryButtonStyle())
       }
     case .loaded:
-      if home.rows.isEmpty {
+      if home.rows.isEmpty, !home.hasMore {
         emptyState
       } else {
         VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
@@ -834,6 +838,6 @@ struct ArtifactChips: View {
 }
 
 private struct HomeLoadKey: Equatable {
-  let profile: String?
+  let account: AgnesAccount?
   let resets: Int
 }

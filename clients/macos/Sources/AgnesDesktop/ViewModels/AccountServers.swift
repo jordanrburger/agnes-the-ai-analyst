@@ -64,7 +64,8 @@ extension AccountModel {
 
   var needsProfileReconcile: Bool {
     guard !profilesUnsupported else { return false }
-    guard let active = activeProfile, profiles.contains(where: { $0.name == active }) else { return true }
+    guard let active = activeProfile, let row = profiles.first(where: { $0.name == active }), row.origin != nil
+    else { return true }
     guard active != AgnesProfileName.defaultProfile else { return false }
     guard let directory = tokens.directory(for: active) else { return true }
     return !FileManager.default.fileExists(atPath: directory.path)

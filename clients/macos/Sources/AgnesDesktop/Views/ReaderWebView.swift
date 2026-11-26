@@ -6,6 +6,7 @@ struct ReaderWebView: NSViewRepresentable {
   let url: URL
   let policy: RemoteReaderPolicy
   let attempt: Int
+  let onLoad: @MainActor (Int) -> Bool
   let onNavigate: @MainActor (RemoteReaderNavigation) -> Void
   let onAnswer: @MainActor (Int, Int) -> Bool
   let onFail: @MainActor (Int) -> Void
@@ -35,6 +36,7 @@ struct ReaderWebView: NSViewRepresentable {
     coordinator.onFail = onFail
     coordinator.onFinish = onFinish
     guard coordinator.loaded != url || coordinator.attempt != attempt else { return }
+    guard onLoad(attempt) else { return }
     coordinator.loaded = url
     coordinator.attempt = attempt
     coordinator.refusing = false
