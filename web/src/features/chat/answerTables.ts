@@ -218,7 +218,7 @@ const figuresOf = (blocks: readonly ViewBlock[]): number[] =>
       )
     if (block.type === 'chart')
       return block.data.flatMap((row) =>
-        block.series.flatMap((key) => {
+        (block.kind === 'pie' ? block.series.slice(0, 1) : block.series).flatMap((key) => {
           const value = row[key]
           return typeof value === 'number' ? [value] : []
         }),
