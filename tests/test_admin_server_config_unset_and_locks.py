@@ -201,7 +201,6 @@ def test_locked_switch_set_covers_the_reported_switches():
     assert {
         "agent_inbound_triggers",
         "agent_profiles",
-        "kai_broker_mcp_enabled",
     } <= set(LOCKED_SECTION_SWITCHES)
 
 

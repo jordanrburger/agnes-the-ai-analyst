@@ -17,8 +17,7 @@ Every command runs from a checkout of this repository with its virtualenv active
   `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
   what the last answers cost (see [Running a check](#running-a-check)). `wide_company answer` differs: over its estimate it
   warns and starts anyway, then stops at the cap with its answers kept. `--provider scripted` replaces the judge only:
-  the answers still come from the stack, so a run is free only on a stack whose chat engine is the model-free stub
-  (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
+  the answers still come from the stack, so a run is never free on a stack with a real model: a `--max-usd 0`
   run stops once the stack reports its first spend, about 35 s after the first answer.
 
 ## The fixture

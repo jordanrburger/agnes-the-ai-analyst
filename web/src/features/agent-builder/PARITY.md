@@ -1327,7 +1327,7 @@ deletes the template.
 - [x] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
 - [x] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
 - [x] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
-- [x] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
+- [x] Extra egress hosts chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
 - [x] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
 - [x] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
 - [x] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`

@@ -1222,20 +1222,6 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_share_stop",
     "glossary_search",
     "glossary_get",
-    # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
-    # rules for a named business metric. Triple-surface with GET /api/metrics
-    # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
-    #
-    # These exist because the registry had NO agent surface at all. The
-    # neighbouring semantic tools do not substitute for them:
-    # `get_semantic_context` resolves against Ossie DOCUMENTS, so a metric
-    # imported by `agnes admin metrics import` (`source='yaml_import'`) or
-    # authored in the UI is invisible to it, and `knowledge_search` returns a
-    # metric's name and description but never its SQL. A chat sandbox with no
-    # `agnes` binary (the kai-agent provider renders CLAUDE.md with
-    # `has_cli=False`) therefore had no way to read a canonical definition
-    # before writing metric SQL — the one thing the workspace prompt tells it
-    # never to invent.
     "metrics_list",
     "metric_get",
     "certified_queries_list",
@@ -15854,8 +15840,8 @@ def register_foundation_tools(
         `agnes app git-credential <slug>` in a terminal. Never ask the user to paste
         the token into chat.
 
-        An Admin calling this on someone else's app through a connector or the Kai
-        engine gets `403 sandbox_credential_not_allowed`, even when also a
+        An Admin calling this on someone else's app through a connector
+        gets `403 sandbox_credential_not_allowed`, even when also a
         collaborator; the app's owner and a collaborator who is not an Admin are
         not affected.
         """

@@ -201,8 +201,6 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
 - [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
 - [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip)
-- [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
-- [x] PDF conversion badge as a StatusMark, one shape per state: Converting to PDF (spinner, info), Converted to PDF (no shape, success), PDF conversion failed (octagon, destructive), Not converted to PDF and PDF conversion unavailable (triangle, warning); no tinted pill — `chat_conversion_badge.js` (#5341) (React: `ConversionMark` over `StatusMark`)
 - [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
 - [x] Sent user message shows its upload chips — `_uploadChipsNode`
 - [x] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`

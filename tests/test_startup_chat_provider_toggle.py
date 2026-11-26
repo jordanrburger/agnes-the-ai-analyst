@@ -62,7 +62,7 @@ def test_tf_allowlist_matches_the_apps_boot_allowlist():
     prod_block, dev_block = _object_type_blocks(vbody)
     assert "chat_provider" in prod_block and "chat_provider" in dev_block
     app_main = Path("app/main.py").read_text()
-    assert 'not in ("docker", "kai-agent")' in app_main, (
+    assert 'app.state.chat_config.provider != "docker"' in app_main, (
         "app/main.py's provider allowlist changed — update the Terraform validation to match"
     )
 

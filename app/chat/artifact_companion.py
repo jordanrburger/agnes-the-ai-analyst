@@ -21,8 +21,7 @@ Three things live here and nowhere else:
   malformed → refused, never rebuilt from the artifact's current settings.
 - :func:`validate_binding` — the ONE validator every boundary calls: session
   creation, every turn (``ChatManager`` / ``produce_inbound_user_message``),
-  every spawn, respawn, resume and reconnect on both providers, and the
-  kai-agent workspace route. Reader access first (404 before 409), then the
+  every spawn, respawn, resume and reconnect. Reader access first (404 before 409), then the
   instance switch, the artifact's ``chat_enabled``, the pinned version's
   publication state, pin equality and the agent's liveness.
 - :func:`render_companion_claude_md` — the persona: the profile's own text,
@@ -155,10 +154,6 @@ class CompanionBinding:
     agent_id: str | None
     #: :func:`pin_fingerprint` of the pin AS OF CREATION (``None`` when
     #: unpinned) — a hash of the pin's name + instructions, never the text.
-    #: The kai-agent provider, which can never refresh a running persona,
-    #: compares the CURRENT fingerprint against this stored one: a gateway
-    #: restart (which forgets what persona the engine's process runs on)
-    #: is then not mistaken for an edit, while a real edit still refuses.
     pin_fingerprint: str | None
 
     def as_dict(self) -> dict[str, Any]:
@@ -179,7 +174,7 @@ class CompanionBinding:
         re-resolve), ``agent_id`` present even when ``None`` so an unpinned
         session is told apart from a row missing its pin metadata, and
         ``pin_fingerprint`` a non-empty string exactly when pinned (a pinned
-        row without it cannot be compared on kai and is refused, never
+        row without it cannot be compared and is refused, never
         back-filled from the pin's current text).
         """
         if raw is None:

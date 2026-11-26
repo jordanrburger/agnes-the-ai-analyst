@@ -35,8 +35,8 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/api/v1/agent-handoffs$")),
 )
 
-CHANNEL_TICKET_SCOPES = frozenset({"main", "llm", "kai_mcp", "kai_otlp"})
-CHANNEL_ENGINE_PROVIDERS = frozenset({"docker", "kai-agent"})
+CHANNEL_TICKET_SCOPES = frozenset({"main", "llm"})
+CHANNEL_ENGINE_PROVIDERS = frozenset({"docker"})
 
 
 def channel_capability_allowed(method: str, path: str) -> bool:

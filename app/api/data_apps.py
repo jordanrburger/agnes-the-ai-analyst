@@ -3946,9 +3946,9 @@ async def mint_git_credential(
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
+    """Return a git clone URL for the app; for a PAT or browser caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
-    An Admin reaching someone else's app on an MCP connector, Kai engine or
+    An Admin reaching someone else's app on an MCP connector or
     chat token gets `403 sandbox_credential_not_allowed`, even when also a
     collaborator: that credential would carry the owner's identity and outlive
     the token that asked for it. The app's owner and a collaborator who is not
@@ -4077,8 +4077,8 @@ async def create_draft(
     they're a ref + a registry row layered on top of the parent's); the
     clone URL handed back points at the parent's repo, since that's the repo
     the branch — and thus any push — actually lives in; it carries a minted
-    credential only for a PAT, browser or Kai-engine caller, and never for a
-    Kai engine token of an Admin who does not own the app
+    credential only for a PAT or browser caller, and never for a
+    chat token of an Admin who does not own the app
     (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes

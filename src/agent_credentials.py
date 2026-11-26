@@ -12,7 +12,7 @@ share so they cannot drift:
   agent credential" (none can exist there, and the pre-existing credential
   chain must keep working) but fails closed on a credential it cannot read;
 - :func:`agent_git_hosts` / :func:`repo_allowed` — what the git broker (§D)
-  and the ticket minters (native manager, ``/api/kai/tickets``) share, so
+  and the ticket minters (the native manager) share, so
   "this agent may reach git" means one thing on every side.
 """
 
@@ -180,8 +180,7 @@ def agent_has_git_credential(agent_id: object) -> bool:
     """Whether a sandbox running ``agent_id`` gets the git broker at all.
 
     The one condition every side keys off (§D): the native manager's ``git``
-    ticket and ``AGNES_GIT_BROKER`` env, ``/api/kai/tickets``' ``git`` key and
-    the engine claim's ``sandbox_profile.git``. A non-string id — no agent,
+    ticket and ``AGNES_GIT_BROKER`` env. A non-string id — no agent,
     or a test double's attribute — is simply "no".
     """
     if not isinstance(agent_id, str) or not agent_id:

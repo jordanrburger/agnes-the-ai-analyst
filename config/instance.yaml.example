@@ -1276,29 +1276,14 @@ chat:
   durable_turn_lease_seconds: 120
   durable_turn_retention_days: 30
   # Chat provider:
-  #   kai-agent — the default. Sessions run on the embedded kai-agent turn
-  #               engine (the /api/kai/* integration; requires
-  #               KAI_HOST_JWT_SECRET). The engine owns the agent loop,
-  #               transcript and sandbox; Agnes spawns nothing per session.
-  #               See docs/cloud-chat.md → "kai-agent provider (embedded
-  #               turn engine)".
-  #   docker    — self-hosted containers on the local Docker daemon, created
+  #   docker    — the only supported value: self-hosted containers on the local Docker daemon, created
   #               through the apps-runner sidecar (compose profile `apps`).
   #               The workspace is bind-mounted, so there is no size cap.
   #               See docs/cloud-chat.md → "Docker provider (self-hosted)".
-  # There is deliberately no mock provider. (The e2b provider was removed
-  # in 0.89.0 — a stale `provider: e2b` boots with chat disabled.)
-  provider: kai-agent
-  # Where the embedded engine listens (provider=kai-agent only). Default is
-  # the compose service the customer-instance module materializes.
-  # Overridable from the environment as AGNES_CHAT_KAI_AGENT_URL (env > this
-  # key > default), same precedence as AGNES_CHAT_PROVIDER — infrastructure
-  # that pins the provider has to be able to pin its endpoint too. It is also
-  # what makes the provider reachable from a laptop, where the default names a
-  # compose host that does not resolve: see docs/kai-agent-local-dev.md for
-  # the local stub engine that lets you exercise this provider without the
-  # real one.
-  # kai_agent_url: "http://kai-agent:3000"
+  # There is deliberately no mock provider. (The e2b and kai-agent providers
+  # were removed — a stale `provider: e2b` or `provider: kai-agent` boots
+  # with chat disabled.)
+  provider: docker
   # --- provider: docker -------------------------------------------------
   # Operator-built sandbox image (docker build -t agnes-chat-sandbox:latest
   # app/initial_workspace_default/docker-sandbox). The sidecar additionally
@@ -1401,9 +1386,6 @@ chat:
   # daily_anthropic_spend_usd). 0 disables.
   max_session_tokens: 2000000
   rate_messages_per_hour: 100
-  sidecar_max_parts: 40
-  sidecar_continuation_streak_cap: 40
-  sidecar_progress_ttl_hours: 24
   replay_stream_ttl_hours: 24
   tool_calls_per_turn_budget: 50
   # How long the in-runner approval gate waits for the user to answer an

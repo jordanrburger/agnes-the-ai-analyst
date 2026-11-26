@@ -70,34 +70,17 @@ BUNDLED_TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "app" / "initial_wo
 #:               ``${CLAUDE_PLUGIN_ROOT}``, MCP servers register as
 #:               ``plugin:<plugin>:<server>``, and agents/commands keep the
 #:               ``<plugin>:<name>`` namespace.
-#: ``project`` — kai-agent: Agnes never enters that provider's sandbox, so a
-#:               plugin install (which writes the CLI's HOME registry) is out of
-#:               reach and the plugins are flattened into project-scope files in
-#:               the workspace tarball (``app/api/kai.py``). Every component type
-#:               still arrives; the plugin namespace does not.
 DELIVERY_PLUGIN = "plugin"
-DELIVERY_PROJECT = "project"
 DELIVERY_SKILLS = "skills"
-
-#: Providers Agnes cannot run a CLI inside — the workspace payload is the only
-#: project scope it controls, so components ship flattened. A set so a fourth
-#: engine-style provider is one entry, not another branch.
-_FLATTENED_DELIVERY_PROVIDERS = frozenset({"kai-agent"})
-
 
 def marketplace_delivery(chat_config: object) -> str:
     """How this configuration delivers the caller's marketplace plugins.
 
     One resolver for every consumer that must agree: ``GET /api/chat/skills``
     (what the composer offers, and under which token), ``app/chat/workdir.py``
-    (what a docker workspace receives) and ``app/api/kai.py``'s workspace
-    archive (what the engine's project scope receives). Splitting the decision
-    would let the menu offer a token no sandbox answers to — the drift this
-    whole change exists to remove.
+    (what a docker workspace receives). Splitting the decision would let the
+    menu offer a token no sandbox answers to.
     """
-    provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
-    if provider in _FLATTENED_DELIVERY_PROVIDERS:
-        return DELIVERY_PROJECT
     harness = str(getattr(chat_config, "harness", "") or "").strip().lower()
     return DELIVERY_SKILLS if harness == "copilot" else DELIVERY_PLUGIN
 
@@ -279,21 +262,10 @@ def list_marketplace_commands(
 ) -> list[dict]:
     """Slash commands the caller's stack plugins ship (``commands/*.md``).
 
-    Unlike a skill, a command's invocation token DEPENDS on the delivery mode —
-    verified against the sandboxed CLI (Claude Code 2.1.218), not assumed:
-
-    ===============  ==========================  =====================
-    component        installed as a plugin       flattened to project
-    ===============  ==========================  =====================
-    skill            ``/keboola-cli``            ``/keboola-cli``
-    command          ``/kbl:kbl-ship``           ``/kbl-ship``
-    agent            ``kbl:kbl-reviewer``        ``kbl-reviewer``
-    ===============  ==========================  =====================
-
-    So a skill is bare either way, and a command is namespaced by its plugin
-    exactly when Agnes could install the plugin for real. Getting this backwards
-    in either direction produces the original bug — a menu entry the agent
-    answers "Unknown command" to.
+    A command's invocation token is namespaced by its plugin
+    (``/kbl:kbl-ship``) because Agnes installs the plugin for real; a skill is
+    bare (``/keboola-cli``). Getting this backwards produces a menu entry the
+    agent answers "Unknown command" to.
 
     Agents are deliberately absent from this listing: they are dispatched by the
     Task tool, not by a slash command, so offering one in the composer's menu
@@ -325,7 +297,7 @@ def marketplace_command_winners(plugins: list[dict], *, delivery: str = DELIVERY
             for md in plugin_command_files(plugin_dir):
                 if is_unserved_path(md.relative_to(plugin_dir).parts) or escapes_base(md, bases):
                     continue
-                name = f"{namespace}:{md.stem}" if (delivery != DELIVERY_PROJECT and namespace) else md.stem
+                name = f"{namespace}:{md.stem}" if namespace else md.stem
                 if name in skills:
                     continue
                 winners.pop(name, None)

@@ -9,7 +9,6 @@ CORE_MODULES=(
     app/computer
     app/observability
     connectors/keboola/storage_api.py
-    services/kai_engine_stub
     services/scheduler
     services/session_collector
     services/teams_bot

@@ -219,7 +219,7 @@ export function ExecutionSection({
           )}
           {policy.allowed_egress_hosts.length ? (
             <ChipField
-              label="Extra egress hosts — kai engine only"
+              label="Extra egress hosts"
               values={form.hosts}
               draft={form.hostsDraft}
               placeholder="e.g. api.github.com"
@@ -248,8 +248,8 @@ export function ExecutionSection({
             unit="seconds"
             hint={
               toolsRuntime
-                ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
-                : 'Per tool call on the kai engine; a per-turn allowance on the native runner.'
+                ? 'Per tool call on tools only; a per-turn allowance on the native runner.'
+                : 'A per-turn allowance on the native runner.'
             }
             disabled={execution.busy}
             onChange={(value) => set('toolTimeout', value)}

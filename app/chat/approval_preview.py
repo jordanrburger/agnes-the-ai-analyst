@@ -36,12 +36,9 @@ title, no link, no head version, no size of the current version, no title
 comparison; the comment text is still shown, because it is what the user
 is deciding on.
 
-One seam for both providers: the native runner (``app/chat/runner.py``,
-tools named ``mcp__agnes__<tool>``) and the kai engine provider
-(``app/chat/kai_engine_provider.py``, ``mcp__host__<tool>``) each put the
-raw ``arguments`` on their ``approval_request`` frame — though today only
-the kai engine can ask about these three tools: its ``/api/kai/mcp`` serves
-the HTTP foundation surface, while the native runner's stdio ``agnes mcp``
+One seam: the native runner (``app/chat/runner.py``, tools named
+``mcp__agnes__<tool>``) puts the raw ``arguments`` on its ``approval_request``
+frame. The native runner's stdio ``agnes mcp``
 server (``cli/mcp/server.py``) does not register ``artifact_comment``,
 ``artifact_comment_reply`` or ``artifact_update`` (a native-runner agent
 reaches artifacts through the ``agnes artifact`` CLI in Bash, whose
@@ -184,9 +181,6 @@ GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
     "version": frozenset({"properties"}),
 }
 
-#: MCP server segments, per provider — pinned equal to the grants module's
-#: constants by a test so the two cannot drift: the native runner spawns
-#: the stdio ``agnes`` server, the kai engine registers the host as ``host``.
 AGNES_MCP_SERVER = "agnes"
 FOUNDATION_MCP_SERVER = "agnes-foundation"
 ENGINE_MCP_SERVER = "host"
@@ -1244,8 +1238,7 @@ def _viewer(user: Any) -> str | None:
 
 def arguments_of(frame: dict) -> dict | None:
     """The raw arguments: the provider's ``arguments`` key, else the
-    ``command`` when it is the engine provider's JSON (a frame replayed by
-    an older provider)."""
+    ``command`` when it is the JSON (a frame replayed by an older provider)."""
     arguments = frame.get("arguments")
     if isinstance(arguments, dict):
         return arguments
@@ -1288,7 +1281,7 @@ def attach_artifact_preview(frame: dict, user: Any, *, engine: bool = False) -> 
     """Stamp ``frame["preview"]`` (and the plain reason) on an
     ``approval_request`` for a previewed artifact write; drop the raw
     ``arguments`` either way. Mutates in place; any other tool keeps its
-    reason and its visible ``command``. ``engine`` selects the kai engine's
+    reason and its visible ``command``. ``engine`` selects the in-process
     tool naming."""
     from app.chat.approval_actions import ACTION_APPROVAL_REASON, mask_secret_arguments
 

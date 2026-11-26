@@ -19,7 +19,7 @@ builder at `web/src/routes/agents/build.tsx`.
 | **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch from `GET /api/v1/agent-builder/page-context`). | `/api/v1/agents/{slug}/triggers*` |
 | **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
 | **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
-| **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine and on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
+| **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
 | **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
 
 Writes in these sections need an interactive login, exactly like the API:
@@ -91,8 +91,7 @@ nothing but call the tools of its policy:
 - the Agnes MCP server drops its data tools, and the broker gets only the
   model and MCP tickets and answers `403 action_mode_path_forbidden` for any
   path other than `/api/mcp/passthrough/*`;
-- only the Docker sandbox provider can enforce this; on `kai-agent` creating
-  or spawning an action session fails with `action_mode_unsupported_provider`.
+- only the Docker sandbox provider can enforce this.
 
 Calls in action mode always run with the **reader's own** credential for the
 connection (the person who started the session), never the agent's or its
@@ -139,7 +138,7 @@ A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
   agent reaches more than a couple dozen tools, all but the core data tools
   load on demand through tool search, which keeps the prompt small.
 - **Approvals.** A tool whose `readOnlyHint` is not true asks the agent's
-  unattended approvals (the kai engine's naming, `agnes:<tool>`,
+  unattended approvals (`agnes:<tool>`,
   `tool:<id>`, `source:<id>`); one nobody approved is refused to the model,
   audited as `chat.approval_decision` `unattended`, and closes the run
   `needs_attention`, as in a sandbox. The artifact writes a chat lets through
@@ -435,9 +434,6 @@ the `/agents` builder as clients, and run one-shot with
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
-  The kai engine provider runs the same check before it sends a turn, so a run of an agent
-  past its budget fails at once with error code `budget_exhausted` (end reason
-  `budget_exhausted`) instead of waiting out the engine's retries.
 - **Private memory.** Each agent keeps a memory notebook, written according to
   `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
   spawn, filtered to the run's reader: a non-owner caller gets only the notes their own
@@ -721,8 +717,7 @@ nothing off the instance:
   refuse with `outside_text_run`, and automatic capture skips the session.
 - `WebFetch`, `WebSearch`, every tool of an outside MCP server, the browser,
   delegation and the mandate wallet tools are refused in the runner gate and,
-  for passthrough tools, on the server. The kai engine follows the same rule
-  (`mcp__host__remember` and the posting and wallet tools).
+  for passthrough tools, on the server.
 - The in-process tools runtime (`app/chat/tool_runtime_turn.py`) holds the same
   predicate: no standing approval answers for such a session, and a tool call
   passes only when the tool is read-only or a reporting tool
@@ -746,11 +741,6 @@ nothing off the instance:
   (`handover.applies`, and `hand_over` clears a handover set earlier): it waits
   for the owner. A run not started by outside text also starts a fresh topic
   instead of reusing the topic of an outside-text task.
-- For the kai engine the session claims carry no outbound allow list, no `git`
-  and no plugin MCP servers or plugin roots for such a session
-  (`_sandbox_profile_claim`, the workspace archive in `app/api/kai.py`). What the
-  engine itself runs inside its sandbox (its own builtin tools) is not seen by
-  Agnes and cannot be refused here.
 - The broker refuses every write replay of such a session except
   `POST /api/query*`, `agent-posts` and `agent-tasks/{wait,continue,ask}`, and
   every foundation tool call that is not read-only or a reporting tool, so the

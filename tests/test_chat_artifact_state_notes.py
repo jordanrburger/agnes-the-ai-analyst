@@ -55,13 +55,13 @@ def test_written_artifacts_are_read_from_create_and_update_results():
             _part("mcp__agnes__artifact_get", json.dumps({"id": "a-3"})),
         )
     ]
-    assert notes.chat_artifact_ids(messages, engine=False) == ["a-1", "a-2"]
+    assert notes.chat_artifact_ids(messages) == ["a-1", "a-2"]
 
 
-def test_an_engine_envelope_result_is_unwrapped():
+def test_an_mcp_envelope_result_is_unwrapped():
     envelope = {"content": [{"type": "text", "text": json.dumps({"id": "a-1"})}]}
-    messages = [_message(_part("mcp__host__artifact_create", json.dumps(envelope)))]
-    assert notes.chat_artifact_ids(messages, engine=True) == ["a-1"]
+    messages = [_message(_part("mcp__agnes__artifact_create", json.dumps(envelope)))]
+    assert notes.chat_artifact_ids(messages) == ["a-1"]
 
 
 def test_only_a_change_since_the_last_note_is_reported(rows):

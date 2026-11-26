@@ -282,5 +282,5 @@ model. Results and method:
 - **A graph arm refuses with "the stack's graph is off".** `stack.sh up` ran since the last load; turn the graph back on.
 - **An answer passes its limit by one model call.** The engine checks the run budget between calls, so a stopped answer
   can cost a little over `--answer-budget-usd`. The stack meter, read at the start of each run, is what the cap counts.
-- **When you stop a stack**, kill its uvicorn, stop its engine and gateway, and delete
-  `.bench-runs/instance/agnes.env` and `.bench-runs/ui-engine/apps/kai-agent/.env.agnes`. Both hold the key.
+- **When you stop a stack**, kill its uvicorn, and delete
+  `.bench-runs/instance/agnes.env`. It holds the key.

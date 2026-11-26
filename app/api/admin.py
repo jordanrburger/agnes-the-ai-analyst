@@ -2421,7 +2421,6 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
-    from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
@@ -2537,9 +2536,6 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("push", key)] = (int, 1, None)
     rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
     rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
-    for key in ("max_input_bytes", "max_output_bytes", "max_pending_per_user"):
-        rules[("chat", "pdf_conversion", key)] = (int, 1, None)
-    rules[("chat", "pdf_conversion", "timeout_s")] = (int, 1, PDF_CONVERSION_MAX_TIMEOUT_S)
     for key in ("max_file_bytes", "max_total_bytes", "max_entries"):
         rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
@@ -5894,13 +5890,9 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
-    ("chat", "sidecar_max_parts"): "live",
-    ("chat", "sidecar_continuation_streak_cap"): "live",
-    ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
     ("chat", "marketplace_delivery"): "live",
-    ("chat", "pdf_conversion"): "live",
     ("chat", "llm", "gateway", "base_url"): "live",
     ("chat", "llm", "gateway", "provider"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
@@ -6542,36 +6534,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
-        "sidecar_max_parts": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_max_parts"),
-            "hint": (
-                "Chunked delivery of an oversized document's extracted text to a "
-                "running kai-agent sandbox: parts per document before the "
-                "remainder is reported undeliverable. Trades completeness "
-                "against the LLM-billed turns a pathological upload can drive."
-            ),
-        },
-        "sidecar_continuation_streak_cap": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_continuation_streak_cap"),
-            "hint": (
-                "Consecutive automatic chunked-delivery continuation turns that "
-                "made no delivery progress (a stuck extraction, a coordination "
-                "outage) before the chain gives up and waits for the next real "
-                "message. A turn that DOES advance a cursor resets this counter, "
-                "so it never limits a document's own part count — see "
-                "sidecar_max_parts."
-            ),
-        },
-        "sidecar_progress_ttl_hours": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_progress_ttl_hours"),
-            "hint": (
-                "How long an in-flight chunked-delivery cursor survives with no "
-                "further progress before it is treated as abandoned."
-            ),
-        },
         "replay_stream_ttl_hours": {
             "kind": "int",
             "default": _chat_config_default("replay_stream_ttl_hours"),
@@ -6604,36 +6566,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
-        "pdf_conversion": {
-            "kind": "object",
-            "hint": (
-                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
-                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
-                "The original is never changed. Read per call; a save applies without a restart."
-            ),
-            "fields": {
-                "max_input_bytes": {
-                    "kind": "int",
-                    "default": 48 * 1024 * 1024,
-                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
-                },
-                "timeout_s": {
-                    "kind": "int",
-                    "default": 120,
-                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
-                },
-                "max_output_bytes": {
-                    "kind": "int",
-                    "default": 64 * 1024 * 1024,
-                    "hint": "Largest generated PDF, in bytes, that is kept.",
-                },
-                "max_pending_per_user": {
-                    "kind": "int",
-                    "default": 3,
-                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
-                },
-            },
-        },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,
@@ -6662,38 +6594,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— and a value below 1 is refused here (turning chat off is "
                 "chat.enabled). On the docker provider the host-wide "
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
-            ),
-        },
-        "kai_max_total_sandboxes": {
-            "kind": "int",
-            "default": _chat_config_default("kai_max_total_sandboxes"),
-            "hint": (
-                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
-                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
-                "this host, running and paused together; each can hold up to its "
-                "memory limit (1 GB by default) even while paused. Creating one "
-                "past the ceiling removes the least-recently-paused sandbox "
-                "first, and its files with it; a running sandbox is never "
-                "removed, so when all of them are running the new chat is "
-                "refused. Lowering it trims the surplus within seconds. 0 "
-                "disables the ceiling. Read by the apps-runner sidecar on every "
-                "pass, so a save applies without a restart. Has no effect on the "
-                "E2B backend or the docker provider "
-                "(chat.docker_max_total_sandboxes)."
-            ),
-        },
-        "kai_stop_paused_after_s": {
-            "kind": "int",
-            "default": _chat_config_default("kai_stop_paused_after_s"),
-            "hint": (
-                "Seconds a paused sandbox of the local sandbox gateway stays "
-                "paused before it is stopped. A paused sandbox keeps its memory; "
-                "a stopped one releases it and keeps its files, and the chat's "
-                "next turn starts it again (a container start, about a second, "
-                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
-                "until they are removed. Read by the apps-runner sidecar on every "
-                "pass, so a save applies without a restart. Has no effect on the "
-                "E2B backend or the docker provider."
             ),
         },
     },
@@ -13494,13 +13394,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
             "hint": (
-                "Chat on the kai-agent provider starts each conversation with a "
+                "Chat starts each conversation with a "
                 "data overview in its workspace (.claude/rules/agnes_data.md: the "
                 "caller's tables ordered by their own query history, columns for "
                 "the ones they use, metric SQL) plus the semantic-model files, and "
                 "the agent is told to plan from them instead of calling catalog "
                 "and schema first. OFF by default. Takes effect for conversations "
-                "started after the change; no effect on the docker provider."
+                "started after the change."
             ),
         },
         "chat_durable_turns": {
@@ -13517,7 +13417,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", True),
             "hint": (
-                "Web chat on the kai-agent provider remembers its user between "
+                "Web chat remembers its user between "
                 "conversations: the agent saves a note automatically, the user can "
                 "undo or edit it, and saved notes load into that user's own later "
                 "conversations, never a shared one or one started without memory. "
@@ -13596,17 +13496,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What people teach a named agent in its conversations also waits as a note in that "
                 "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
-            ),
-        },
-        "chat_pdf_conversion": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_pdf_conversion", True),
-            "hint": (
-                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
-                "OpenDocument and RTF files are rendered to a PDF next to the original, "
-                "whose text then reaches the agent. ON by default. Turning it off leaves "
-                "unreadable uploads with the plain export-as-PDF advice. The limits live "
-                "under chat.pdf_conversion."
             ),
         },
     },
