@@ -27,8 +27,9 @@ GROUP_PREFIX = "group:"
 CHARS_PER_TOKEN = 4
 RECENT_USE_DAYS = 30
 ITEM_ACTIVE = "active"
-DISPUTED_LINE = "Disputed: {who} says {statement}. Being decided."
+DISPUTED_LINE = "Disputed: {who} {verb} {statement}. Being decided."
 UNNAMED_SIDE = "another person"
+SIDE_NAMES = 2
 
 
 @dataclass(frozen=True)
@@ -96,9 +97,7 @@ def _freshness(item: Mapping) -> float:
     return updated.timestamp() if isinstance(updated, datetime) else 0.0
 
 
-def rank_items(
-    items: Sequence[Mapping], *, support: Mapping[str, int], recent_use: Mapping[str, int]
-) -> list[Mapping]:
+def rank_items(items: Sequence[Mapping], *, support: Mapping[str, int], recent_use: Mapping[str, int]) -> list[Mapping]:
     return sorted(
         items,
         key=lambda i: (-support.get(i["id"], 0), -recent_use.get(i["id"], 0), -_freshness(i), i["id"]),
@@ -201,9 +200,7 @@ def audience_for(subject: Any) -> DeliveryAudience:
         )
     user_id = subject.get("id") if isinstance(subject, dict) else None
     if not user_id or not users_repo().get_by_id(user_id):
-        return DeliveryAudience(
-            reader=MemoryReader.member(()), domain_ids=frozenset(), restricted=True, scope=scope
-        )
+        return DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(), restricted=True, scope=scope)
     reader = MemoryReader.member(members.list_groups_for_user(user_id))
     dismissed = dismissed_by_all([user_id])
     if admin_reach(user_id):
@@ -237,17 +234,31 @@ def _side_visible(audience: DeliveryAudience, proposal: Mapping) -> bool:
     return bool(readable_candidates(audience.scope, [{"proposal_id": str(proposal["id"])}]))
 
 
-def _side_line(proposal: Mapping) -> str | None:
-    from src.corporate_memory.conflict_owner import statement_author
+def _side_people(proposal: Mapping) -> list[str]:
+    from src.corporate_memory.conflict_owner import SIGNAL_EVIDENCE, statement_author
     from src.repositories import users_repo
 
+    author = statement_author(dict(proposal))
+    ids = (
+        [author]
+        if author
+        else [
+            str(row["user_id"])
+            for row in proposal.get("evidence") or []
+            if row.get("user_id") and row.get("withdrawn_at") is None and row.get("evidence_kind") == SIGNAL_EVIDENCE
+        ]
+    )
+    names = [one_line((users_repo().get_by_id(i) or {}).get("name") or "", limit=80) for i in dict.fromkeys(ids)]
+    return [name for name in dict.fromkeys(names) if name][:SIDE_NAMES]
+
+
+def _side_line(proposal: Mapping) -> str | None:
     statement = " ".join(str((proposal.get("payload") or {}).get("statement") or "").split())
     if not statement:
         return None
-    author = statement_author(dict(proposal))
-    person = users_repo().get_by_id(author) if author else None
-    who = one_line((person or {}).get("name") or "", limit=80) or UNNAMED_SIDE
-    return DISPUTED_LINE.format(who=who, statement=statement.rstrip(". "))
+    people = _side_people(proposal)
+    who = " and ".join(people) or UNNAMED_SIDE
+    return DISPUTED_LINE.format(who=who, verb="say" if len(people) > 1 else "says", statement=statement.rstrip(". "))
 
 
 def dispute_notes(audience: DeliveryAudience, item_ids: Sequence[str]) -> dict[str, list[str]]:
@@ -301,7 +312,9 @@ def select_items(
 
     base_reader = audience.reader if overlay is None else MemoryReader.organisation()
     rows = apply_overlay(memory_items_repo().list_active_for_delivery(reader=base_reader), overlay)
-    chosen = sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
+    chosen = sharepoint_readable(
+        audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay
+    )
     return mark_disputed(chosen, audience=audience) if disputed and overlay is None else chosen
 
 
@@ -327,7 +340,9 @@ def agent_bundle(
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
     support = _with_candidate_support(memory_items_repo().support_counts(ids, reader=audience.reader), overlay)
-    recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock, reader=audience.reader)
+    recent = memory_item_usage_repo().recent_use_counts(
+        ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock, reader=audience.reader
+    )
     ranked = rank_items(items, support=support, recent_use=recent)
     chosen = ranked if budget_tokens is None else greedy(ranked, token_estimate, budget_tokens)
     return {

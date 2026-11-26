@@ -1048,6 +1048,55 @@ own `next_actions` suggestions stay.
 **Not yet.** A web page for reviewing proposals (review is the CLI and REST
 surface above), and the analyst corpus's attribution.
 
+### Delivery from Brain pages (`brain_autopilot`)
+
+With the rollout switch `brain_autopilot` on, company knowledge reaches a
+conversation through Brain pages instead of the ranked core set. Memory items
+stay the store; the switch changes only reach and what is pushed. Turned off,
+delivery is exactly as above.
+
+- **Reach without domains.** An item scoped `all` reaches every person whatever
+  its memory domains (`admits` in `src/corporate_memory/delivery.py`), in the
+  bundle, the chat rules, `knowledge_search`, the received-items list and every
+  other reader of `select_items`. Group, user and agent scopes still apply, so
+  does the SharePoint guard on an item's sources, and a scoped agent
+  (`restricted` audience) keeps its own domain scope. `memory_item_domains` is
+  never touched, so turning the switch off restores the old reach.
+- **Disputed notes.** An item in an open conflict carries, besides its
+  `disputed` mark, one `disputed_notes` line per competing proposal the reader
+  may see (its scope admits the reader and its sources pass the SharePoint
+  guard): "Disputed: <name> says <statement>. Being decided." The name is the
+  verified statement author, else the people behind the proposal's signal
+  evidence (at most two), else "another person". The rules render it under the
+  item's identity line; `knowledge_search` hits carry it too.
+- **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
+  notes as before; in `km_approved.md` only the disputed items; and the Brain
+  page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
+  id, link and the "In short" lines of every open topic page the caller may
+  read (`readable_brain_ids`). It fits the organisation share of the memory
+  budget (`memory.rules_budget_tokens` × `memory.rules_share_organisation`,
+  6,000 tokens by default) minus the disputed items; when it does not fit, the
+  last pages lose their "In short" lines first, then their entries, and the
+  file says how many are left out. `GET /api/memory/bundle` returns the same
+  index under `pages` (`{pages, unlisted, token_estimate, text, refs}`), which
+  `agnes pull` writes to the same file. With no readable page (Brain pages off
+  or not written yet) the ranked core set is delivered instead.
+- **Pushed for the question.** At a web chat conversation's first user turn,
+  `app/chat/brain_page_note.py` matches the question against the readable pages
+  (built-in embeddings through `CandidateIndex`, words when no model is
+  installed) and prepends the best page in full as an Agnes note, once per
+  conversation. Claude Code, Codex and MCP clients get the index and the tool,
+  not a pushed page: the CLI hears no question at session start.
+- **On demand.** `brain_page` (MCP), `GET /api/brain-pages/read?ref=` and
+  `agnes memory page [REF]` return one page by id or title as Markdown, or the
+  list of pages. All three answer `404` (the tool is hidden) unless
+  `brain_pages` and `brain_autopilot` are on.
+- **Use.** The items behind the index's "In short" lines and the disputed items
+  are recorded as delivered when a chat session's rules are written; every item
+  on the pushed page is recorded as delivered at the first turn; every item on a
+  page opened with `brain_page` inside a chat is recorded as retrieved. These are
+  the `memory_item_usage` rows the "Was the fact used?" report reads.
+
 ## Dismissals and problem reports (M6)
 
 A person sees the items that reach them on `/memory/items` (React, behind
