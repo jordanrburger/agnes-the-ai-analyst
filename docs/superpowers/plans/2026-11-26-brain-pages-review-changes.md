@@ -14,7 +14,7 @@
 
 - Worktree `.claude/worktrees/brain-pages`, branch `mj/brain-pages`. Never commit to main, never merge, never `git stash`.
 - No comments, TODOs or commented-out code in added or changed lines (CLAUDE.md rule 2).
-- Postgres-only; schema changes go in one new Alembic revision `0667_brain_pages_brains` on top of `0666_brain_pages_for_people`, and `migrations/HEAD` names it.
+- Postgres-only; schema changes go in one new Alembic revision `0672_brain_pages_brains` on top of `0671_brain_pages_for_people`, and `migrations/HEAD` names it.
 - Every route keeps an explicit authorization policy and audit posture (rule 7); a new route is added to `docs/api-reference.md` and to the CLI/MCP surfaces or a reasoned `_EXEMPT`.
 - Artifact writes go through `ArtifactsService` (rule 12).
 - Tests: basic coverage of new behaviour only (rule 13); API tests use the shared app fixtures.
@@ -36,7 +36,7 @@
 ### Task 1: Protected `brain` origin and schema
 
 **Files:**
-- Create: `migrations/versions/0667_brain_pages_brains.py`, `migrations/shipped/` marker only if the repo's ratchet asks for one
+- Create: `migrations/versions/0672_brain_pages_brains.py`, `migrations/shipped/` marker only if the repo's ratchet asks for one
 - Modify: `migrations/HEAD`, `app/api/artifacts_models.py`, `src/artifacts/service.py` (`create`, comment hook), `src/artifacts/transfer.py` (`_check_origin`), `app/auth/system_users.py`, `app/artifacts/access.py`, `src/artifacts/content_access.py`, `app/api/brain_pages.py`, `app/api/artifacts.py` (`is_brain`), `src/brain_pages/entities.py`, `src/brain_pages/comments.py`, `src/brain_pages/publish.py`
 - Test: `tests/db_pg/test_brain_pages_origin_pg.py`
 

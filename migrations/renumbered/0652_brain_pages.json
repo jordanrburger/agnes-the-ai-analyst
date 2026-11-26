@@ -12,7 +12,12 @@
     "0661_agent_task_outside_origin",
     "0662_artifact_vectors",
     "0663_chat_admin_changes",
-    "0664_revoke_orphan_credentials"
+    "0664_revoke_orphan_credentials",
+    "0665_table_profile_owner",
+    "0666_settings_change_withdrawn",
+    "0667_facet_embeddings_per_model",
+    "0668_issue_connector_thread_url",
+    "0669_daily_budget_topups"
   ],
-  "stamp": "0665_brain_pages"
+  "stamp": "0670_brain_pages"
 }
