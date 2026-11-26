@@ -20,13 +20,11 @@ from __future__ import annotations
 
 from typing import Any
 
-import sqlalchemy as sa
-from sqlalchemy import Engine, delete, exists, func, select, tuple_
+from sqlalchemy import Engine, delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension
 from src.models.session_facets import SessionFacet
-from src.repositories.session_taxonomy_pg import not_private_sql
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.models.session_topics import SessionFacetEmbedding
 
@@ -42,6 +40,10 @@ class SessionFacetEmbeddingsPgRepository:
         started by ``sha``/``version``: a row written before ``embedding_model``
         existed reads back as ``None`` here, which correctly compares UNEQUAL
         to any real ``embedding_model_name()`` and forces exactly one re-embed.
+
+        Without ``embedding_model`` a facet stored under two models appears once,
+        with the state of one of them: use that form to test whether a key exists,
+        and pass the model to read a state.
         """
         stmt = select(
             SessionFacetEmbedding.source,
@@ -83,12 +85,13 @@ class SessionFacetEmbeddingsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
             if not keep_other_models:
-                for row in rows:
+                for model in {row["embedding_model"] for row in rows}:
                     conn.execute(
                         delete(table).where(
-                            (table.c.source == row["source"])
-                            & (table.c.thread_id == row["thread_id"])
-                            & (table.c.embedding_model != row["embedding_model"])
+                            tuple_(table.c.source, table.c.thread_id).in_(
+                                [(row["source"], row["thread_id"]) for row in rows if row["embedding_model"] == model]
+                            )
+                            & (table.c.embedding_model != model)
                         )
                     )
         return len(rows)
@@ -106,24 +109,23 @@ class SessionFacetEmbeddingsPgRepository:
         return {key_by_name[n] for n in names if n in key_by_name}
 
     def has_missing_embeddings(self, model: str) -> bool:
+        from contextlib import closing
+
+        from src.repositories import session_facets_repo
+        from src.session_analysis.facet_text import compose_facet_text, text_sha256
+
         name = BUILTIN_MODELS[model][0]
-        has_text = (func.trim(SessionFacet.task_label) != "") | (func.trim(SessionFacet.task_summary) != "")
-        embedded = exists().where(
-            (SessionFacetEmbedding.source == SessionFacet.source)
-            & (SessionFacetEmbedding.thread_id == SessionFacet.thread_id)
-            & (SessionFacetEmbedding.embedding_model == name)
-            & (SessionFacetEmbedding.embedding_version == EMBEDDING_VERSION)
-        )
-        stmt = select(
-            exists().where(
-                SessionFacet.is_probe.is_(False)
-                & has_text
-                & ~embedded
-                & sa.text(not_private_sql(SessionFacet.__tablename__))
-            )
-        )
-        with self._engine.connect() as conn:
-            return bool(conn.execute(stmt).scalar())
+        states = self.get_states(name)
+        with closing(session_facets_repo().iter_text_facets()) as facets:
+            for row in facets:
+                text = (
+                    None if row.get("is_probe") else compose_facet_text(row.get("task_label"), row.get("task_summary"))
+                )
+                if text is None:
+                    continue
+                if states.get((row["source"], row["thread_id"])) != (text_sha256(text), EMBEDDING_VERSION, name):
+                    return True
+        return False
 
     def load_for_version(self, embedding_version: int, embedding_model: str) -> list[dict[str, Any]]:
         """Every embedding at the CURRENT version AND model — the fit's input.

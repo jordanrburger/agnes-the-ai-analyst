@@ -329,7 +329,7 @@ def _embed_pending(
     """
     model = BUILTIN_MODELS[model_key][0] if model_key else builtin_model_name()
     states = embeddings.get_states(model)
-    stored_keys = embeddings.get_states()
+    stored_keys: dict | None = None
     pending: list[tuple[tuple[str, str], str, str]] = []
     orphaned: list[tuple[str, str]] = []
 
@@ -344,6 +344,8 @@ def _embed_pending(
         key = (row["source"], row["thread_id"])
         text = None if row.get("is_probe") else compose_facet_text(row.get("task_label"), row.get("task_summary"))
         if text is None:
+            if stored_keys is None:
+                stored_keys = embeddings.get_states()
             if key in stored_keys:
                 orphaned.append(key)
             continue  # extraction produced nothing to cluster on

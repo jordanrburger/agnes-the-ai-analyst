@@ -805,12 +805,13 @@ def _model_vector(model_key: str) -> list[float]:
     return _vec(0.1, 0.2)[:2] + [0.0] * (BUILTIN_MODELS[model_key][1] - 2)
 
 
-def _per_model_embedding(model_key: str, thread_id: str = "t1", *, version: int = 1) -> dict:
+def _per_model_embedding(model_key: str, thread_id: str = "t1", *, version: int = 1, sha: str | None = None) -> dict:
     from src.ingest.builtin_models import BUILTIN_MODELS
 
-    return _embedding(
+    row = _embedding(
         "chat", thread_id, version=version, model=BUILTIN_MODELS[model_key][0], vector=_model_vector(model_key)
     )
+    return row if sha is None else {**row, "text_sha256": sha}
 
 
 def test_a_write_under_another_model_replaces_the_old_row_unless_told_to_keep_it(pg_app):
@@ -858,17 +859,23 @@ def test_a_vector_of_the_wrong_length_for_its_model_is_rejected(pg_app):
         ("other model only", True),
         ("probe", False),
         ("blank text", False),
+        ("tab and newline only", False),
+        ("text changed since it was embedded", True),
     ],
 )
 def test_has_missing_embeddings_by_facet_state(pg_app, case, missing):
     from sqlalchemy import text as sql_text
 
     from src.db_pg import get_engine
+    from src.session_analysis.facet_text import compose_facet_text, text_sha256
 
-    _facet(pg_app, "chat", "t1", label="  " if case == "blank text" else "a label")
+    blank = {"blank text": "  ", "tab and newline only": "\t\n"}
+    _facet(pg_app, "chat", "t1", label=blank.get(case, "a label"))
     repo = session_facet_embeddings_repo()
     if case == "current":
-        repo.upsert_many([_per_model_embedding("bge-m3")])
+        repo.upsert_many([_per_model_embedding("bge-m3", sha=text_sha256(compose_facet_text("a label", None) or ""))])
+    elif case == "text changed since it was embedded":
+        repo.upsert_many([_per_model_embedding("bge-m3", sha="the-earlier-summary")])
     elif case == "stale version":
         repo.upsert_many([_per_model_embedding("bge-m3", version=99)])
     elif case == "other model only":
