@@ -75,7 +75,7 @@ import { stripTrailerFences } from './trailerFences'
 import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
-import { viewShowsFigures } from './genui/fence'
+import { answerPieces, viewShowsFigures } from './genui/fence'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -117,6 +117,7 @@ export const AssistantMessage = ({
   onFeedback,
   onAskAgain,
   question,
+  replyAfter = '',
   decisions,
   decisionHandlers,
   suggest,
@@ -147,6 +148,7 @@ export const AssistantMessage = ({
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
+  replyAfter?: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
@@ -187,8 +189,9 @@ export const AssistantMessage = ({
       onAsk: viewSend,
       onFocusComposer: viewFocus,
       askBlockedReason: viewBlocked,
+      replied: replyAfter,
     }),
-    [chatId, message.id, viewSend, viewFocus, viewBlocked],
+    [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const all = segmentsOf(message.parts).filter(
@@ -408,21 +411,31 @@ export const AssistantMessage = ({
         </ViewHostProvider>
       )
     }
+    const markdown = linkBulletSources(
+      live ? segment.text : linkArtifactIds(segment.text, claims),
+      [],
+    ).markdown
+    const streaming = live && index === segments.length - 1
+    const pieces = answerPieces(markdown)
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
-        <TextBubble>
-          <div data-answer-text>
-            <AnswerMarkdown
-              text={
-                linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
-                  .markdown
-              }
-              streaming={live && index === segments.length - 1}
-              rawSvg
-              components={ANSWER_COMPONENTS}
-            />
-          </div>
-        </TextBubble>
+        <div data-answer-text className="tw:flex tw:flex-col tw:gap-3">
+          {pieces.map((piece, at) => {
+            const body = (
+              <AnswerMarkdown
+                text={piece.text}
+                streaming={streaming && at === pieces.length - 1}
+                rawSvg
+                components={ANSWER_COMPONENTS}
+              />
+            )
+            return piece.kind === 'view' ? (
+              <div key={at}>{body}</div>
+            ) : (
+              <TextBubble key={at}>{body}</TextBubble>
+            )
+          })}
+        </div>
       </ViewHostProvider>
     )
   }

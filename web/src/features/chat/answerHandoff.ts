@@ -1,6 +1,7 @@
 import { writeBuilderPrefill } from '../agents-list/builderBrief'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import type { TranscriptItem } from './model'
+import { splitViews } from './genui/fence'
 import { messageText } from './segments'
 import { userBlocks } from './userBlocks'
 
@@ -17,6 +18,22 @@ export const questionBefore = (items: readonly TranscriptItem[], index: number) 
     if (text) return text
   }
   return ''
+}
+
+export const replyAfter = (items: readonly TranscriptItem[], index: number) => {
+  const replies: string[] = []
+  for (const item of items.slice(index + 1)) {
+    if (item.kind !== 'message') continue
+    const text = messageText(item.message.parts)
+    if (item.message.role === 'assistant') {
+      if (splitViews(text).some((piece) => piece.kind === 'view')) break
+      continue
+    }
+    if (item.message.role !== 'user') continue
+    const reply = userBlocks(text).question.replace(/\s+/g, ' ').trim()
+    if (reply) replies.push(reply)
+  }
+  return replies.join('\u0000')
 }
 
 export const agentBrief = (question: string) =>
