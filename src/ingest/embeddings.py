@@ -20,6 +20,7 @@ import os
 import threading
 import time
 from contextlib import nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 
 from src.ingest.builtin_models import BUILTIN_MODELS
@@ -48,6 +49,11 @@ _model_name = None
 _model_lock = threading.Lock()
 _mps_encode_lock = threading.Lock()
 _serving_cache: tuple[float, str] | None = None
+BACKGROUND: ContextVar[bool] = ContextVar("embedding_background", default=False)
+YIELD_SLICE = 2
+YIELD_QUIET_S = 3.0
+YIELD_MAX_WAIT_S = 30.0
+_foreground_until = [0.0]
 _pace_lock = threading.Lock()
 _pace: dict[str, int] = {"percent": 0, "periods": 0, "throttled": 0}
 
@@ -491,13 +497,37 @@ def embed_builtin_texts(texts: list[str], model_key: str | None = None) -> list[
     if model is None:
         return None
     try:
-        vectors = _encode(model, list(texts))
+        vectors = _encode_paced(model, list(texts))
     except Exception as exc:  # noqa: BLE001 - any runtime encode failure degrades, never propagates
         global _model
         logger.warning("embeddings: encode failed — degrading to lexical-only: %s", exc)
         _model = False
         return None
     return [[float(x) for x in row] for row in vectors]
+
+
+def note_foreground_encode() -> None:
+    _foreground_until[0] = time.monotonic() + YIELD_QUIET_S
+
+
+def _wait_for_foreground() -> None:
+    give_up = time.monotonic() + YIELD_MAX_WAIT_S
+    while time.monotonic() < min(_foreground_until[0], give_up):
+        time.sleep(0.25)
+
+
+def _encode_paced(model, texts: list[str]):
+    if not BACKGROUND.get():
+        note_foreground_encode()
+        try:
+            return _encode(model, texts)
+        finally:
+            note_foreground_encode()
+    vectors = []
+    for start in range(0, len(texts), YIELD_SLICE):
+        _wait_for_foreground()
+        vectors.extend(_encode(model, texts[start : start + YIELD_SLICE]))
+    return vectors
 
 
 def _encode(model, texts: list[str]):

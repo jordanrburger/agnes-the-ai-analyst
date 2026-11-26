@@ -2,6 +2,8 @@ import logging
 import threading
 from collections.abc import Callable
 
+from src.ingest.embeddings import note_foreground_encode
+
 logger = logging.getLogger(__name__)
 
 MAX_LENGTH = 512
@@ -62,6 +64,8 @@ def score(
     try:
         if cancelled is not None and cancelled():
             raise Skipped("the search stopped waiting")
+        note_foreground_encode()
         return [float(x) for x in model.predict([(query, p) for p in passages], show_progress_bar=False)]
     finally:
+        note_foreground_encode()
         _score_lock.release()

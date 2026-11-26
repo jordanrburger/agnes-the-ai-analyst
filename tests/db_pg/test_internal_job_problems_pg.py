@@ -133,3 +133,19 @@ def test_the_digest_pass_reports_failed_digests_but_not_deferred_ones(env, monke
     monkeypatch.setattr("src.knowledge_digests.run_digest_pass", lambda: {"generated": ["weekly"], "errors": []})
     assert client.post("/api/admin/run-knowledge-digests", headers=admin).status_code == 200
     assert _open(env) == []
+
+
+def test_a_job_handler_runs_as_background_encoding(env, monkeypatch):
+    from app.worker import runtime
+    from app.worker.registry import JOB_KINDS
+    from src.ingest.embeddings import BACKGROUND
+    from src.repositories import jobs_repo
+
+    seen = []
+    kind = JOB_KINDS["knowledge-packaging"]
+    monkeypatch.setattr(kind, "handler", lambda payload: seen.append(BACKGROUND.get()))
+    jobs_repo().enqueue(kind.name, {}, max_attempts=1, idempotency_key=kind.name)
+    job = jobs_repo().claim_next(kinds=[kind.name], worker_id="test")
+    asyncio.run(runtime._run_one(job, kind, "test", {}))
+
+    assert seen == [True] and BACKGROUND.get() is False
