@@ -95,26 +95,30 @@ class SharedDispatch:
         except BaseException:
             self._drop(key, pending)
             raise
-        if kept is _NOT_SHARED:
-            self._drop(key, pending)
+        if kept is not _NOT_SHARED and self._reserve(kept[1]):
+            pending.set_result((kept[0], fetched_at))
         else:
-            pending.set_result((kept, fetched_at))
+            self._drop(key, pending)
         return result
 
     def _keep(self, result: Any) -> Any:
         if getattr(result, "is_error", False) or getattr(result, "too_large", False):
             return _NOT_SHARED
         size = _answer_bytes(result)
+        if not self._fits(size):
+            return _NOT_SHARED
+        return copy.deepcopy(result), size
+
+    def _fits(self, size: int) -> bool:
+        with self._lock:
+            return self._max_bytes is None or self._stored + size <= self._max_bytes
+
+    def _reserve(self, size: int) -> bool:
         with self._lock:
             if self._max_bytes is not None and self._stored + size > self._max_bytes:
-                return _NOT_SHARED
+                return False
             self._stored += size
-        try:
-            return copy.deepcopy(result)
-        except BaseException:
-            with self._lock:
-                self._stored -= size
-            raise
+            return True
 
     def _drop(self, key: str, pending: Future) -> None:
         with self._lock:
