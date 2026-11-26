@@ -41,7 +41,7 @@ export const DataFileDialog = ({
       )
       if (!result) return
       if (register && !result.table_name) {
-        toast.warning(result.hint || 'File uploaded, but it could not be set up for querying.', {
+        toast.warning('File uploaded, but it could not be set up for querying.', {
           timeout: 9000,
         })
       } else {
