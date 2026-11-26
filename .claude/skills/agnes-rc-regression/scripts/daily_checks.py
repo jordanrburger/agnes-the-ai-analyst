@@ -167,11 +167,22 @@ def errors(log: dict) -> dict:
     return {k: log[k] for k in ("console_errors", "page_errors", "http_5xx")}
 
 
-def check_pages(run: Run, browser: Browser) -> list[dict]:
+def check_pages(run: Run, browser: Browser, deadline: float) -> list[dict]:
     results = []
     for persona, paths in run.config["pages"].items():
         ctx = run.context(browser, persona)
         for path in paths:
+            if time.time() > deadline:
+                results.append(
+                    {
+                        "check": "page_console",
+                        "persona": persona,
+                        "path": path,
+                        "result": "blocked",
+                        "reason": "harness: past the checks deadline",
+                    }
+                )
+                continue
             page = ctx.new_page()
             log = watch(page)
             started = time.time()
@@ -370,7 +381,7 @@ def main() -> None:
                 start = now()
                 jobs: list[tuple[str, Callable[[], list[dict]]]]
                 if name == "pages":
-                    jobs = [("page_console", lambda: check_pages(run, browser))]
+                    jobs = [("page_console", lambda: check_pages(run, browser, deadline))]
                 elif name == "double_send":
                     jobs = [
                         (f"double_send_{mode}", partial(one_double_send, run, browser, mode))

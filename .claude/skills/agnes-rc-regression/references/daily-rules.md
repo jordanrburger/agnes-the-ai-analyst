@@ -9,7 +9,10 @@ agent with its `must_check_D<n>.md`.
 
 Instance: <daily-instance> (the :daily build, commit <head>). Run dir: <RUN>.
 Source, read-only: this repository; read the deployed code with
-`git show <head>:<path>`. The diff under test is <base>..<head>.
+`git show <head>:<path>`. The diff under test is <base>..<head>. Read a row's
+changelog fragment at the PR's merge commit the row names after `@`
+(`git show <merge>:<fragment>`): a release cut deletes fragments, so they can
+be gone at <head>.
 Python with httpx and playwright: <python>. Browser:
 `p.chromium.launch(channel="chrome", headless=True)`.
 

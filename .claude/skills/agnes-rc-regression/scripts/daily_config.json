@@ -6,6 +6,7 @@
   "row_cap_per_charter": 30,
   "second_row_min_churn": 2000,
   "persona_prefix": "qad",
+  "persona_domain": "example.com",
   "answer_timeout_seconds": 150,
   "poll_seconds": 2,
   "stream_before_stop_seconds": 4,

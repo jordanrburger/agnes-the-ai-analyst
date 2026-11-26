@@ -94,11 +94,21 @@ RUN_ID=<letters and digits, unique per run>
 (set -a; . "$RUN/daily.env"; set +a; $PY -I $S/daily_personas.py --run-id "$RUN_ID" --out "$RUN/state.json")
 ```
 
-`daily_personas.py` creates `qad-<run_id>-user@example.com` and
-`qad-<run_id>-admin@example.com` (the admin in the Admin group), signs both in,
+`daily_personas.py` creates `qad-<run_id>-user@<persona_domain>` and
+`qad-<run_id>-admin@<persona_domain>` (the admin in the Admin group), signs both in,
 and writes their sessions only into `$RUN/state.json` and, for the leak check,
 `$RUN/persona-user.token.json` and `$RUN/persona-admin.token.json`, all mode
 0600. It prints the persona names, never a credential.
+
+`persona_domain` in the config (default `example.com`, `--persona-domain`
+overrides it) must be a domain the instance lets an admin's CLI token create
+password accounts for. An instance whose sign-in domains exclude it refuses
+the first account; the script then stops before creating anything and says
+which setting to change. With super admin mode on, run the setup signed in as
+a super admin: the instance withholds the password link from other admins.
+`state.json` is written as soon as an account exists, and when setup fails
+half way the script hard-deletes the accounts it created, so nothing is left
+that cleanup cannot find.
 
 ## 3. Scope
 
@@ -185,7 +195,7 @@ persona, which joined the Admin group after the snapshot:
 
 ```bash
 $PY -I $S/rc_guard.py leakcheck --token-file "$RUN/daily.token.json" --token-file "$RUN/persona-user.token.json" --token-file "$RUN/persona-admin.token.json" <the agent's output file> "$RUN/D<n>"
-(set -a; . "$RUN/daily.env"; set +a; $PY -I $S/rc_guard.py verify "$RUN/baseline/guard.json" --allow "qad-$RUN_ID-admin@example.com")
+(set -a; . "$RUN/daily.env"; set +a; $PY -I $S/rc_guard.py verify "$RUN/baseline/guard.json" --allow "qad-$RUN_ID-admin@<persona_domain>")
 ```
 
 A token hit or drift stops the run as step 4 of the skill describes.
@@ -271,8 +281,11 @@ $PY -I scripts/rc/scan_secrets.py "$RUN"/triage/linear/* <evidence files>
 
 The first call lists what each persona owns (conversations, artifacts) and
 the personas; review it, then delete. A listing that fails stops the script
-before anything is deleted from there on. It removes the admin persona from
-the Admin group and hard-deletes both personas, which ends their sessions.
+before anything is deleted from there on. A live artifact is moved to the
+trash before it is purged. A persona that still owns an artifact afterwards is
+kept and listed, because the instance refuses to delete it; name it in
+`final_cleanup.md`. The script removes the admin persona from the Admin group
+and hard-deletes the personas, which ends their sessions.
 `verify`, now without `--allow`, must report no drift.
 
 Then revoke the operator token and remove the run's credential files, as step

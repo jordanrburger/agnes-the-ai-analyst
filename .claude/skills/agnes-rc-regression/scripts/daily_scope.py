@@ -6,8 +6,10 @@ from collections import Counter
 from pathlib import Path
 
 ROW_INSTRUCTIONS = (
-    "Each row: verify the stated part of the PR as its changelog fragment and diff describe "
-    "(`git show <head>:<fragment>`), with the persona who sees it, on the surface where it lives "
+    "Each row: verify the stated part of the PR as its changelog fragment and diff describe. "
+    "Read the fragment at the PR's merge commit the row names (`git show <merge>:<fragment>`), "
+    "because a release cut deletes fragments from later commits; read application code at the deployed "
+    "head (`git show <head>:<path>`). Test it with the persona who sees it, on the surface where it lives "
     "(web, REST, MCP read tools, CLI read commands). Then try one variant next to the described path: "
     "a legacy or edge input (an old link, other letter case, the limit and one past it), the object "
     "another owner made, or the switch-off path. Name your comparison. Rows tagged "
@@ -88,7 +90,11 @@ def build_scope(run: Path, prs: list[dict], config: dict) -> dict:
         lines = [f"# {cid} {charter['name']} (surfaces: {charter['surfaces']})", ROW_INSTRUCTIONS, ""]
         for i, (p, part, what) in enumerate(rows, 1):
             over = i > cap
-            fragment = ", ".join(p["fragments"]) or "no fragment (read the PR diff)"
+            fragment = (
+                f"{', '.join(p['fragments'])} @ {p['sha']}"
+                if p["fragments"]
+                else f"no fragment (read the PR diff: git show {p['sha']})"
+            )
             tag = " [DEFERRED: over cap]" if over else ""
             lines.append(
                 f"{cid}-{i} #{p['pr']}{part} {what} | {p['title'][:100]} | fragment: {fragment if part == 'A' else 'same as row A'}{tag}"

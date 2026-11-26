@@ -21,8 +21,11 @@ def as_list(body: object, key: str) -> list[dict]:
     return []
 
 
-def persona_objects(base: str, label: str, persona: dict, delete: bool) -> list[str]:
-    log = []
+def persona_objects(base: str, label: str, persona: dict, delete: bool) -> tuple[list[str], int]:
+    log: list[str] = []
+    if not persona.get("session_token"):
+        return [f"{label}: never signed in, nothing it could have created"], 0
+    left = 0
     headers = {"Authorization": f"Bearer {persona['session_token']}"}
     with httpx.Client(base_url=base, timeout=60, headers=headers) as client:
         for session in listed(
@@ -41,9 +44,18 @@ def persona_objects(base: str, label: str, persona: dict, delete: bool) -> list[
                 if owner not in (None, persona["user_id"]):
                     log.append(f"{label} artifact {artifact['id']}: skipped, owned by someone else")
                     continue
-                status = client.delete(f"/api/artifacts/{artifact['id']}/purge").status_code if delete else "dry run"
-                log.append(f"{label} artifact {artifact['id']}: {status}")
-    return log
+                if not delete:
+                    log.append(f"{label} artifact {artifact['id']} ({artifact.get('status') or 'live'}): dry run")
+                    continue
+                steps = []
+                if artifact.get("status") != "trashed":
+                    steps.append(("trash", client.delete(f"/api/artifacts/{artifact['id']}").status_code))
+                if not steps or steps[-1][1] in (200, 204):
+                    steps.append(("purge", client.delete(f"/api/artifacts/{artifact['id']}/purge").status_code))
+                done = steps[-1][0] == "purge" and steps[-1][1] in (200, 204)
+                left += 0 if done else 1
+                log.append(f"{label} artifact {artifact['id']}: " + ", ".join(f"{s} {c}" for s, c in steps))
+    return log, left
 
 
 def main() -> None:
@@ -56,14 +68,16 @@ def main() -> None:
     state = json.loads((args.run_dir / "state.json").read_text())
     base, prefix = state["url"], state["prefix"]
     log = []
+    owns: dict[str, int] = {}
     for label, persona in state["personas"].items():
-        log += persona_objects(base, label, persona, args.delete)
+        lines, owns[label] = persona_objects(base, label, persona, args.delete)
+        log += lines
     headers = {"Authorization": f"Bearer {os.environ['AGNES_RC_TOKEN']}"}
     with httpx.Client(base_url=base, timeout=60, headers=headers) as operator:
-        admin = state["personas"]["admin"]
+        admin = state["personas"].get("admin")
         groups = listed(operator.get("/api/admin/groups"), "groups", "list groups")
         admin_group = next(g["id"] for g in groups if g["name"] == "Admin")
-        if args.delete:
+        if args.delete and admin:
             response = operator.request(
                 "DELETE", f"/api/admin/groups/{admin_group}/members", json={"email": admin["email"]}
             )
@@ -74,7 +88,9 @@ def main() -> None:
             if not persona["email"].startswith(prefix):
                 log.append(f"user {persona['email']}: skipped, outside the run prefix")
                 continue
-            if args.delete:
+            if args.delete and owns.get(label):
+                log.append(f"user {persona['email']}: kept, still owns {owns[label]} artifact(s) listed above")
+            elif args.delete:
                 response = operator.delete(f"/api/users/{persona['user_id']}", params={"hard": "true"})
                 log.append(f"user {persona['email']}: {response.status_code}")
             else:

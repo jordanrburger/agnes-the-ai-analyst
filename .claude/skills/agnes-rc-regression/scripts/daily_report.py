@@ -6,11 +6,11 @@ from datetime import datetime
 from pathlib import Path
 
 STATUSES = [
-    ("deferred:cap", r"\|\s*deferred:\s*cap"),
-    ("deferred:time", r"\|\s*deferred:\s*time"),
-    ("pass", r"\|\s*pass"),
-    ("fail", r"\|\s*fail"),
-    ("blocked", r"\|\s*blocked"),
+    ("deferred:cap", r"deferred:\s*cap"),
+    ("deferred:time", r"deferred:\s*time"),
+    ("pass", r"pass"),
+    ("fail", r"fail"),
+    ("blocked", r"blocked(:.*)?"),
 ]
 CLOSED_STATUSES = ("resolved", "not-a-bug", "duplicate")
 FINDING_FIELDS = ("id", "severity", "class", "pr", "repro_count", "title", "changed_in_diff", "evidence")
@@ -93,18 +93,20 @@ def charter(run: Path, cid: str, overrides: dict[str, dict]) -> dict:
     on_parts: Counter[str] = Counter()
     blocked: Counter[str] = Counter()
     for line in lines:
-        match = re.match(rf"^\s*\|?\s*({cid}-\d+)(-on)?\b", line)
+        match = re.match(rf"^\s*\|?\s*({cid}-\d+)(-[A-Za-z][\w-]*)?(?:\s+#?\w+)?\s*\|\s*([^|]*)", line)
         if not match:
             continue
-        status = next((name for name, rx in STATUSES if re.search(rx, line)), "unknown")
+        field = match.group(3).strip()
+        status = next((name for name, rx in STATUSES if re.fullmatch(rx, field, re.I)), "unknown")
         if match.group(2):
-            on_parts[status] += 1
+            if match.group(2) == "-on":
+                on_parts[status] += 1
             continue
         if match.group(1) in rows:
             continue
         rows[match.group(1)] = status
         if status == "blocked":
-            reason = re.search(r"blocked:\s*([a-z-]+)", line)
+            reason = re.match(r"blocked:\s*([a-z-]+)", field, re.I)
             blocked[reason.group(1) if reason else "unspecified"] += 1
     counts = Counter(rows.values())
     unfinished = [rid for rid in assigned if rid not in rows]
