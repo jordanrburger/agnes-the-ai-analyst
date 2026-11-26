@@ -4829,7 +4829,7 @@ def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: st
     from app.chat import day_context
     from app.instance_config import get_home_dashboard_enabled
 
-    if not get_home_dashboard_enabled():
+    if not get_home_dashboard_enabled() and not (isinstance(raw, dict) and raw.get("kind") == "documents"):
         return text
     session = repo.get_session(chat_id)
     if session is None or session.user_email != user_email:

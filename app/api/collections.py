@@ -443,6 +443,7 @@ async def search_collections(
     k: int = 10,
     corpus_id: str | None = None,
     path_prefix: str | None = None,
+    body_only: bool = False,
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -465,6 +466,10 @@ async def search_collections(
     conversation's permanent title. The count is what makes the difference
     checkable, and the hint names the three engine behaviors that make a
     reasonable query miss (see ``src.ingest.retrieval``).
+
+    ``body_only=true`` returns only passages whose text matched: the file-name
+    fallback is skipped, so files matched by name cannot take the ``k`` slots
+    a caller listing content matches needs.
 
     Very large corpora are bounded server-side: candidate selection runs in
     SQL under ``min(knowledge.retrieval.max_candidate_chunks,
@@ -532,7 +537,7 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix)
+        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix, body_only=body_only)
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,
@@ -634,16 +639,26 @@ _SEARCHED_NAMES_SHOWN = 5
 
 
 def _attach_paths(results: list[dict]) -> None:
-    repo = corpus_files_repo()
+    files = corpus_files_repo()
+    corpora = file_corpora_repo()
     paths: dict[str, str | None] = {}
+    slugs: dict[str, str | None] = {}
+    names: dict[str, str | None] = {}
     for hit in results:
         file_id = hit.get("file_id")
-        if not file_id:
-            continue
-        if file_id not in paths:
-            row = repo.get(file_id)
-            paths[file_id] = row.get("path") if row else None
-        hit["path"] = paths[file_id]
+        if file_id:
+            if file_id not in paths:
+                row = files.get(file_id)
+                paths[file_id] = row.get("path") if row else None
+            hit["path"] = paths[file_id]
+        corpus_id = hit.get("corpus_id")
+        if corpus_id:
+            if corpus_id not in slugs:
+                corpus = corpora.get(corpus_id)
+                slugs[corpus_id] = corpus.get("slug") if corpus else None
+                names[corpus_id] = corpus.get("name") if corpus else None
+            hit["collection_slug"] = slugs[corpus_id]
+            hit["collection_name"] = names[corpus_id]
 
 
 def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:

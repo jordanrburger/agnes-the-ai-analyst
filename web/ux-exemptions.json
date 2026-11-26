@@ -913,11 +913,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/library-collection/ContentSearch.tsx": {
-      "kind": "debt",
-      "count": 2,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/library/ConnectionSignInSection.tsx": {
       "kind": "debt",
       "count": 1,

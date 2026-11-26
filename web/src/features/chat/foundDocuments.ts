@@ -1,4 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { askInChat } from '../../patterns/askHandoff'
+import { pluralWord } from '../../patterns/pluralize'
 import { withoutFence } from './factsScope'
 import { MAX_STATE } from './genui/viewContext'
 import type { ToolPart } from './model'
@@ -15,6 +17,8 @@ export interface FoundDocument {
   passage: string
   nameOnly: boolean
   folder: string
+  collectionSlug: string
+  collection: string
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -123,7 +127,7 @@ const clipped = (raw: string) => {
 
 const snippetOf = (value: JsonValue | undefined) => {
   const line = text(value)
-    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^#{1,6}\s+(.*)$/gm, '$1 ·')
     .replace(/(\*\*|__|`)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -156,6 +160,8 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       snippet: `${focus.from === body ? '' : '…'}${snippetOf(focus.from)}`,
       passage: nameOnly ? '' : clipped(focus.passage),
       folder: folderOf(hit.path, name),
+      collectionSlug: text(hit.collection_slug),
+      collection: text(hit.collection_name),
       nameOnly,
     })
   }
@@ -174,6 +180,21 @@ export const documentLinks = (documents: readonly FoundDocument[]) =>
     .map((document) => `- [${document.name}](${document.url})`)
     .join('\n')
 
+const chosenFileLabel = (document: FoundDocument) =>
+  [document.collection, document.folder, document.name].filter(Boolean).join(' › ')
+
+const FILE_RECORD_MAX = 300
+
+const chosenFileRecord = (document: FoundDocument) => {
+  const full = chosenFileLabel(document)
+  if (full.length <= FILE_RECORD_MAX) return full
+  const short = [document.collection, '…', document.name].filter(Boolean).join(' › ')
+  if (short.length <= FILE_RECORD_MAX) return short
+  return Array.from(document.name)
+    .slice(0, FILE_RECORD_MAX / 2)
+    .join('')
+}
+
 const SEPARATOR = ' · '
 
 const withinLimit = (labels: readonly string[]) => {
@@ -189,9 +210,7 @@ const withinLimit = (labels: readonly string[]) => {
 }
 
 const chosenFilesList = (documents: readonly FoundDocument[]) => {
-  const placed = documents
-    .map((document) => (document.folder ? `${document.folder} › ${document.name}` : document.name))
-    .join(SEPARATOR)
+  const placed = documents.map(chosenFileLabel).join(SEPARATOR)
   if (placed.length <= MAX_STATE) return placed
   return withinLimit(documents.map((document) => document.name))
 }
@@ -203,3 +222,20 @@ export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
       : `${documents.length} chosen files`,
   state: chosenFilesList(documents),
 })
+
+export const askAboutFilesLead = (documents: readonly FoundDocument[]) =>
+  pluralWord(documents.length, 'About this file:', 'About these files:')
+
+export const askAboutFilesInChat = (documents: readonly FoundDocument[]) =>
+  askInChat(
+    `${askAboutFilesLead(documents)} `,
+    [],
+    {
+      kind: 'documents',
+      title: chosenFilesContext(documents).title,
+      files: documents.map(chosenFileRecord),
+    },
+    false,
+    null,
+    true,
+  )

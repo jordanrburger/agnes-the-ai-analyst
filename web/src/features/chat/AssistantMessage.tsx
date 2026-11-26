@@ -58,7 +58,7 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
-import { DocumentResults, documentSearchText } from './DocumentResults'
+import { DocumentResults, documentSearchText, searchAgainMessage } from './DocumentResults'
 import { withDocumentSearch } from './documentSearch'
 import type { DocumentPreview } from './documentPreview'
 import { chosenFilesContext, type FoundDocument } from './foundDocuments'
@@ -402,14 +402,18 @@ export const AssistantMessage = ({
                 <DocumentResults
                   key={extra.key}
                   search={extra.search}
-                  asked={askedText}
                   onAskAbout={askAboutFiles}
+                  onRetry={
+                    suggest?.onResend
+                      ? () => suggest.onResend?.(searchAgainMessage(askedText))
+                      : undefined
+                  }
+                  retryDisabledReason={
+                    suggest?.disabled ? (suggest.disabledReason ?? ASK_AGAIN_WAITS) : undefined
+                  }
                   onPreview={documentPreview?.open}
                   previewing={documentPreview?.current ?? null}
                   anchor={`${message.id}/${extra.key}`}
-                  onResend={suggest?.onResend}
-                  disabled={suggest?.disabled}
-                  disabledReason={suggest?.disabledReason}
                 />
               )
             if (extra.kind === 'table')

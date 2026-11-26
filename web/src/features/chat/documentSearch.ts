@@ -115,3 +115,31 @@ export const withDocumentSearch = (
   ])
   return out
 }
+
+export type DocumentSearchResponse =
+  | { ok: true; value: unknown }
+  | { ok: false; status: number; detail: unknown }
+
+export const documentSearchFromResponse = (
+  args: { query: string; path_prefix?: string; collection_id?: string },
+  response: DocumentSearchResponse,
+): DocumentSearch | null => {
+  const part: ToolPart = response.ok
+    ? {
+        type: 'tool',
+        tool: 'collections_search',
+        tool_use_id: 'library-search',
+        state: 'output-available',
+        args,
+        result: JSON.parse(JSON.stringify(response.value ?? null)) as JsonValue,
+      }
+    : {
+        type: 'tool',
+        tool: 'collections_search',
+        tool_use_id: 'library-search',
+        state: 'output-error',
+        args,
+        result: `${response.status} ${JSON.stringify(response.detail ?? '')}`,
+      }
+  return documentSearchOf([part], true)
+}
