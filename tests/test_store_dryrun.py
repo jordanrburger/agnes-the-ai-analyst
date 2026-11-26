@@ -394,6 +394,22 @@ class TestDryRunFailClosed:
         assert body["llm_findings"] is None, body
         mock_review.assert_not_called()
 
+    def test_description_only_in_the_bundle_is_judged_like_the_upload(self, web_client, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+        _, cookies = _create_user(web_client, "heidi@x.com")
+
+        r = web_client.post(
+            "/api/store/entities/dryrun",
+            files={"file": ("s.zip", _make_skill_zip("clean-skill"), "application/zip")},
+            data={"type": "skill"},
+            cookies=cookies,
+        )
+
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["inline_checks"]["content"]["status"] == "pass", body
+        assert body["would_publish"] is True, body
+
 
 class TestDryRunAntiEnumeration:
     def test_validation_fail_redacts_static_findings(self, web_client):

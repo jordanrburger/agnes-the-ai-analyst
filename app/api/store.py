@@ -180,6 +180,10 @@ def _published_name(name: str | None, meta: dict) -> str:
     return published
 
 
+def _published_description(description: str | None, meta: dict) -> str | None:
+    return description or meta.get("description")
+
+
 def _require_stored_plugin_name_fits(entity: dict) -> None:
     if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
         return
@@ -2801,19 +2805,21 @@ def dryrun_entity(
                 detail={"code": "plugin_name_too_long", "message": length_error},
             )
 
+        published_description = _published_description(description, meta)
+
         _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
             final_name=published_name,
             suffixed=published_name or "dryrun",
-            description=description,
+            description=published_description,
         )
 
         inline = run_inline_checks(
             plugin_dir,
             type_=type,
-            description=description,
+            description=published_description,
         )
 
         verdict: dict | None = None
@@ -2834,7 +2840,7 @@ def dryrun_entity(
                 plugin_dir,
                 type_=type,
                 name=published_name,
-                description=description,
+                description=published_description,
                 user=user,
             )
             safe = llm_review.is_safe(verdict)
@@ -2865,7 +2871,7 @@ def dryrun_entity(
             skill_md_path = _find_skill_md(plugin_dir)
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
-                lint_entity = {"name": published_name, "description": description, "type": type}
+                lint_entity = {"name": published_name, "description": published_description, "type": type}
                 lint_report = _lint_skill_standalone(
                     lint_entity,
                     skill_text,
@@ -3828,7 +3834,7 @@ async def create_entity(
                 status_code=400,
                 detail={"code": "plugin_name_too_long", "message": length_error},
             )
-        final_description = description or meta.get("description")
+        final_description = _published_description(description, meta)
 
         # v49: Title is user-supplied; pre-filled in the upload form by
         # JS humanize_name() with the same acronym dict the server uses,
