@@ -167,6 +167,7 @@ function tabUnknown(code: string, fields: Fields): string | null {
 }
 
 function sentence(text: string): string {
+  if (text.startsWith('agnes-config/')) return text
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
