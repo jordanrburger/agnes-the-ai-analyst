@@ -1,0 +1,2 @@
+### Changed
+- **A search is no longer slowed by background indexing on the built-in model.** A background job (the Collections backfill, the artifact sweep, notes, session analysis) used to encode a whole batch at once, which on a CPU takes tens of seconds and made a search that arrived meanwhile several times slower. Background jobs now encode two texts at a time and wait, at most 30 seconds per step, while a search encoded or re-ranked in the last 3 seconds. A busy instance still makes progress. Nothing changes for an instance with an embedding endpoint.
