@@ -1863,6 +1863,15 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
         )
         result["response_receipts_error"] = True
     try:
+        from src.artifacts.gc import remove_read_aloud_files
+
+        result.update(remove_read_aloud_files())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: read aloud file cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["read_aloud_error"] = True
+    try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
 
@@ -2294,6 +2303,11 @@ def _run_sharepoint_acl_sync(payload: dict) -> dict:
 def _run_sharepoint_subtree_sweep(payload: dict) -> dict:
     logger.info("sharepoint-subtree-sweep job skipped: the subtree sweep is retired")
     return {"skipped": "subtree_sweep_retired"}
+
+
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    logger.info("artifact-read-aloud-render job skipped: read aloud is removed")
+    return {"skipped": "read_aloud_removed"}
 
 
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
@@ -4077,6 +4091,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

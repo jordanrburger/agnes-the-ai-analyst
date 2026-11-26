@@ -3511,6 +3511,7 @@ JOB_POSTURE: dict[str, str] = {
     "support-sync": "job.run",
     "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
+    "artifact-read-aloud-render": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager

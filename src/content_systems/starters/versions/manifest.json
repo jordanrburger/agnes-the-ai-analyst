@@ -185,11 +185,15 @@
     {
       "slug": "spoken",
       "title": "Written to be heard",
-      "latest": 1,
+      "latest": 2,
       "versions": [
         {
           "version": 1,
           "digest": "25fb2cbea9a30934465aad37c56641039e164732b87167b49805a634f5eeed0e"
+        },
+        {
+          "version": 2,
+          "digest": "f7a83af865c2a1e0d85dfdc45aa4af2ddb8acbbbda6582666fc4282c34b152b1"
         }
       ]
     },

@@ -2421,7 +2421,6 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
-    from cli.elevation import MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
     from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
@@ -2448,6 +2447,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_SENSITIVITY_INT_BOUNDS,
         SESSION_SENSITIVITY_THRESHOLD_BOUNDS,
     )
+    from cli.elevation import MAX_ELEVATION_MINUTES, MIN_ELEVATION_MINUTES
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
     from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
     from src.ingest.scan_ocr import MAX_PAGES_CEILING as SCAN_OCR_MAX_PAGES_CEILING
@@ -15826,6 +15826,12 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("extraction", "facts", "batch_by_default"): (
         "it is ignored; fact extraction uses the Anthropic Batches API wherever extraction.facts.transport is not "
         "set. Send null to remove a leftover value."
+    ),
+    ("features", "artifact_read_aloud"): (
+        "it is ignored; read aloud for artifacts was removed. Send null to remove a leftover value."
+    ),
+    ("artifacts", "read_aloud"): (
+        "it is ignored; read aloud for artifacts was removed. Send null to remove a leftover value."
     ),
 }
 
