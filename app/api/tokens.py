@@ -397,9 +397,10 @@ async def revoke_token(
     row = repo.get_by_id(token_id)
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked")
-    _audit(conn, user["id"], "token.revoke", token_id)
+    if revoked:
+        _audit(conn, user["id"], "token.revoke", token_id)
 
 
 # Admin — list & revoke tokens across users (for incident response)
@@ -437,6 +438,7 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     guard_protected_account(row["user_id"], user, conn)
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked_by_admin")
-    _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    if revoked:
+        _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})

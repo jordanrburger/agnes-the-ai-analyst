@@ -147,3 +147,21 @@ def test_token_scopes_and_the_expiry_warning_are_postgres_only(seeded_app_both):
     assert [t["id"] for t in repo.list_service_account_tokens_to_warn(now, window)] == ["t-scoped"]
     assert (repo.mark_expiry_warned("t-scoped"), repo.mark_expiry_warned("t-scoped")) == (True, False)
     assert repo.list_service_account_tokens_to_warn(now, window) == []
+
+
+def test_repeat_revoke_keeps_the_first_revocation_time_and_audits_once(seeded_app_both):
+    from src.repositories import access_token_repo, audit_repo
+
+    client = seeded_app_both["client"]
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    token_id = _device_token("repeat revoke", cap=100, scopes="cli-login")[0]
+
+    assert client.delete(f"/auth/admin/tokens/{token_id}", headers=headers).status_code == 204
+    first = access_token_repo().get_by_id(token_id)["revoked_at"]
+    assert first is not None
+    assert client.delete(f"/auth/admin/tokens/{token_id}", headers=headers).status_code == 204
+
+    assert access_token_repo().get_by_id(token_id)["revoked_at"] == first
+    assert access_token_repo().revoke(token_id) is False
+    rows, _ = audit_repo().query(action="token.admin_revoke", resource=f"token:{token_id}")
+    assert len(rows) == 1
