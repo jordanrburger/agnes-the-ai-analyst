@@ -116,7 +116,7 @@ class _ViewerRunGuard:
         self.held = False
         self._stop = threading.Event()
 
-    def claim(self, *, wait_s: float) -> bool:
+    def claim(self, *, wait_s: float, since: float) -> bool:
         from app.coordination.base import CoordinationUnavailable
 
         deadline = fetch_live._clock() + wait_s
@@ -125,15 +125,39 @@ class _ViewerRunGuard:
                 owner = self.cache.lease_owner(self.name)
                 if owner is not None:
                     fetch_live._wait_for(self.cache, self.name, owner, deadline)
-                    return False
+                    if self._finished_since(since):
+                        return False
                 if fetch_live._clock() >= deadline:
                     return False
         except CoordinationUnavailable:
             log.warning("artifacts: viewer refresh %s runs unguarded, coordination is unavailable", self.name)
             return True
         self.held = True
+        if self._finished_since(since):
+            self.release()
+            return False
         threading.Thread(target=self._keep, name="artifact-viewer-run-lease", daemon=True).start()
         return True
+
+    def finished(self) -> None:
+        if not self.held:
+            return
+        try:
+            self.cache.kv_set(self._finished_key(), json.dumps({"finished_at": time.time()}), ttl_s=self.ttl_s)
+        except Exception:
+            log.warning("artifacts: could not record the end of viewer refresh %s", self.name, exc_info=True)
+
+    def _finished_key(self) -> str:
+        return f"{self.name}:finished"
+
+    def _finished_since(self, since: float) -> bool:
+        try:
+            raw = self.cache.kv_get(self._finished_key())
+            at = json.loads(raw).get("finished_at") if raw else None
+        except Exception:
+            log.warning("artifacts: could not read the end of viewer refresh %s", self.name, exc_info=True)
+            return False
+        return isinstance(at, int | float) and at >= since
 
     def _keep(self) -> None:
         from app.coordination.base import CoordinationUnavailable
@@ -1022,14 +1046,17 @@ class LiveDataService:
                 403,
                 "this report fetches its numbers with each person's own sign-in, so it needs a signed-in person",
             )
+        since = time.time()
         pending = self.next_allowed_at(artifact, viewer)
         if pending is not None:
             return self._viewer_last_answer(artifact, manifest, viewer, pending)
-        guard = _ViewerRunGuard(self.cache, self._viewer_run_lease(artifact, viewer), self._viewer_run_lease_ttl_s())
-        if not guard.claim(wait_s=VIEWER_RUN_JOIN_TIMEOUTS * fetch_live._timeout_s(self)):
+        guard = _ViewerRunGuard(
+            self.cache, self._viewer_run_lease(artifact, viewer, include_fetches), self._viewer_run_lease_ttl_s()
+        )
+        if not guard.claim(wait_s=VIEWER_RUN_JOIN_TIMEOUTS * fetch_live._timeout_s(self), since=since):
             return self._viewer_last_answer(artifact, manifest, viewer, self.next_allowed_at(artifact, viewer))
         try:
-            return self._run_viewer_refresh(
+            answer = self._run_viewer_refresh(
                 artifact,
                 viewer,
                 manifest,
@@ -1039,6 +1066,8 @@ class LiveDataService:
                 input_names=input_names,
                 run_started=run_started,
             )
+            guard.finished()
+            return answer
         finally:
             guard.release()
 
@@ -1057,8 +1086,8 @@ class LiveDataService:
 
         return last
 
-    def _viewer_run_lease(self, artifact: dict, viewer: dict) -> str:
-        key = self._viewer_cache_key(artifact, viewer)
+    def _viewer_run_lease(self, artifact: dict, viewer: dict, include_fetches: bool = True) -> str:
+        key = f"{self._viewer_cache_key(artifact, viewer)}:{'all' if include_fetches else 'catalog'}"
         return f"{VIEWER_RUN_LEASE_PREFIX}:{hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]}"
 
     def _viewer_run_lease_ttl_s(self) -> int:

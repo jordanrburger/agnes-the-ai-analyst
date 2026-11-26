@@ -846,6 +846,52 @@ def test_a_second_refresh_by_the_same_reader_joins_the_running_one(svc, repos, l
     assert outs["other"]["refreshed"] is True
 
 
+def test_a_refresh_waiting_on_one_that_fails_runs_the_queries_itself(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from src.artifacts import fetch_live
+
+    pub = _artifact(svc, repos, mode="viewer")
+    started, proceed, joined = threading.Event(), threading.Event(), threading.Event()
+    plain_commit, plain_wait = live._commit_viewer_refresh, fetch_live._wait_for
+    commits = {"n": 0}
+
+    def commit(*args, **kwargs):
+        commits["n"] += 1
+        if commits["n"] == 1:
+            started.set()
+            assert proceed.wait(30)
+            raise RuntimeError("the first run died before it committed")
+        return plain_commit(*args, **kwargs)
+
+    def wait_for(*args, **kwargs):
+        joined.set()
+        return plain_wait(*args, **kwargs)
+
+    monkeypatch.setattr(live, "_commit_viewer_refresh", commit)
+    monkeypatch.setattr(fetch_live, "_wait_for", wait_for)
+    outs: dict[str, object] = {}
+
+    def refresh(label: str) -> None:
+        try:
+            outs[label] = live.refresh_viewer(pub, viewer=VIEWER)
+        except RuntimeError as exc:
+            outs[label] = exc
+
+    first = threading.Thread(target=refresh, args=("first",), daemon=True)
+    first.start()
+    assert started.wait(30)
+    second = threading.Thread(target=refresh, args=("second",), daemon=True)
+    second.start()
+    assert joined.wait(30)
+    proceed.set()
+    first.join(60)
+    second.join(60)
+    assert isinstance(outs["first"], RuntimeError)
+    assert isinstance(outs["second"], dict) and outs["second"]["refreshed"] is True
+    assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * (2 * len(QUERIES))
+
+
 def test_a_guard_left_by_a_dead_refresh_expires_and_the_next_refresh_runs(svc, repos, live, runner, cache, monkeypatch):
     import time
 

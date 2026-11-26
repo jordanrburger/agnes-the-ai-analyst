@@ -1299,17 +1299,6 @@ within `query_timeout_s` it does not run, and that query alone reports the
 server as busy, keeping its last good rows the way any transient failure
 does. Neither cap covers shared-mode refreshes or filtered runs.
 
-**One per-reader refresh at a time.** A `viewer` refresh holds a lease named
-after the reader's cache key (artifact, reader, share generation, mode and
-query set) for as long as it runs, renewed every third of its lifetime of
-`2 × query_timeout_s + 30 s`. A second refresh of the same key -- another tab,
-a reload, the agent API -- does not run the queries again: it waits for the
-running one to end, at most `3 × query_timeout_s`, and answers with the rows
-that run left (`refreshed: false`). Other readers and other reports are not
-affected. A lease left by a process that died expires on its own, and the next
-refresh runs. If the coordination backend is unavailable the refresh runs
-unguarded.
-
 Both are editable in `/admin/server-config` (Integrations, advanced) or with
 `agnes admin config apply`, and are read on every refresh: a save applies to
 the next query that asks for a slot, with no restart. Raising them trades
@@ -1318,6 +1307,22 @@ BigQuery or DuckDB scan its working set, in the one server process, so raise
 `viewer_query_concurrency_total` together with the machine's memory and
 cores, and lower it if the server stalls or runs out of memory under many
 readers.
+
+**One per-reader refresh at a time.** A `viewer` refresh holds a lease named
+after the reader's cache key (artifact, reader, share generation, mode and
+query set) and whether it runs the reader's own-sign-in fetches, for as long
+as it runs, renewed every third of its lifetime of `2 × query_timeout_s +
+30 s`. A second refresh of the same key -- another tab, a reload -- does not
+run the queries again: it waits for the running one to end, at most
+`3 × query_timeout_s`, and answers with the rows that run left
+(`refreshed: false`). If the running one fails instead, or its process dies,
+the waiting refresh runs the queries itself. A refresh that finds the lease
+free but a run of the same key finished after it was asked for answers with
+that run's rows too. A refresh that skips the fetches (the agent API reading
+one entry) never joins one that runs them, nor the reverse. Other readers and
+other reports are not affected. A lease left by a process that died expires
+on its own, and the next refresh runs. If the coordination backend is
+unavailable the refresh runs unguarded.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`

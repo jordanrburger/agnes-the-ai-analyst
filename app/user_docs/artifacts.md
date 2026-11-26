@@ -1670,7 +1670,9 @@ your local time, when it becomes available again; it turns back on by itself
 at that time. While a refresh is running, *Refresh data* says *Refreshing
 data…* and stays off until it finishes. Pressing it again, reloading the page
 or opening the report in a second tab waits for that refresh instead of
-starting another one.
+starting another one. If it runs longer than a few minutes, the other tab
+stops waiting and shows the numbers it has so far; refresh it again once the
+first refresh is done.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
