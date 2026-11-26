@@ -94,7 +94,7 @@ export const shareNote = (page: CollectionPage): string =>
 export const deleteFileMessage = 'It stops being searchable immediately, and this cannot be undone.'
 
 export const deleteCollectionMessage = (page: CollectionPage): string =>
-  `It holds ${pluralize(page.files_total_all, 'file')}. They stop being searchable by your agents immediately, and this cannot be undone.`
+  `It holds ${pluralize(page.files_total_all, 'file')}. They stop being searchable by your agents immediately, and their text, stored copies and graph facts are deleted in the background. This cannot be undone.`
 
 export const REINDEX_FAILED = 'the reindex did not finish, try again or tell an admin'
 
