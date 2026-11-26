@@ -1555,6 +1555,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "semantic_source_add",
     "semantic_source_list",
     "semantic_source_sync",
+    "semantic_source_update",
+    "semantic_source_preview",
     "semantic_source_remove",
     "semantic_model_detach",
     "semantic_dataset_links_list",
@@ -2400,6 +2402,8 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "semantic_source_add",
         "semantic_source_remove",
         "semantic_source_sync",
+        "semantic_source_update",
+        "semantic_source_preview",
         "wallet_catalog_status",
         "workflow_grant_job",
         "workflow_revoke_job",
@@ -12291,6 +12295,102 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 # A sync clones a repository or queries an upstream system;
                 # the CLI gives it room and so does this.
+                timeout=300,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def semantic_source_update(
+        source_id: str,
+        name: str | None = None,
+        enabled: bool | None = None,
+        include_models: list[str] | None = None,
+        exclude_models: list[str] | None = None,
+        exclude_objects: dict[str, dict[str, list[str]]] | None = None,
+        sync_interval_hours: int | None = None,
+        clear_include_models: bool = False,
+    ) -> dict:
+        """Change a semantic source's name, which models it syncs, what it leaves out of them, and how often it syncs (admin only).
+
+        Destructive: a model or object the source leaves out is removed on its
+        next sync, with its metrics, glossary terms and column descriptions,
+        and stays out until it is let back in. Run ``semantic_source_preview``
+        first to see the upstream model names and what each exclusion takes
+        along.
+
+        Args:
+            source_id: The source's id, from ``semantic_source_list``.
+            name: New display name.
+            enabled: False excludes the source from every sync.
+            include_models: Sync only these model names; models added upstream
+                later are not synced. Replaces the current list.
+            exclude_models: Never sync these model names. Replaces the current
+                list; an empty list clears it.
+            exclude_objects: Per model name, the objects left out of it:
+                ``{"<model>": {"datasets": [...], "fields": ["dataset.field"],
+                "metrics": [...], "relationships": [...], "glossary": [...]}}``.
+                Replaces the current map; ``{}`` clears it. A left-out dataset
+                also removes the relationships and metrics that use it.
+            sync_interval_hours: Hours between scheduled syncs, one of 1, 6,
+                12, 24, 168; 0 means manual sync only.
+            clear_include_models: True syncs every upstream model again.
+
+        Mirrors ``PUT /api/admin/semantic-sources/{source_id}`` and
+        ``agnes admin semantic source update``.
+
+        Requires an admin PAT.
+        """
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if enabled is not None:
+            body["enabled"] = enabled
+        if include_models is not None:
+            body["include_models"] = include_models
+        elif clear_include_models:
+            body["include_models"] = None
+        if exclude_models is not None:
+            body["exclude_models"] = exclude_models
+        if exclude_objects is not None:
+            body["exclude_objects"] = exclude_objects
+        if sync_interval_hours is not None:
+            body["sync_interval_hours"] = sync_interval_hours
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/semantic-sources/{_path_segment(source_id)}",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def semantic_source_preview(source_id: str) -> dict:
+        """List the models a semantic source sees upstream, without importing anything (admin only).
+
+        Each model carries its datasets with their fields and metrics, its
+        model-level metrics (with the datasets and fields each reads), its
+        relationships and glossary terms, whether the source syncs it
+        (``selected``), what is left out of it (``excluded``) and everything
+        that exclusion removes (``removed``). Use it before
+        ``semantic_source_update`` to pick names exactly as upstream spells
+        them.
+
+        Args:
+            source_id: The source's id, from ``semantic_source_list``.
+
+        Mirrors ``POST /api/admin/semantic-sources/preview`` and
+        ``agnes admin semantic source preview``.
+
+        Requires an admin PAT.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/semantic-sources/preview",
+                headers=headers_fn(),
+                json={"source_id": source_id},
                 timeout=300,
             )
             _raise_for_status_with_detail(r)

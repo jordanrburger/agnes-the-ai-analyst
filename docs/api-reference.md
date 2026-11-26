@@ -8220,6 +8220,7 @@ apply to the model (see *Semantic annotations* below).
 - /api/admin/semantic-sources/{source_id}
 - /api/admin/semantic-sources/{source_id}/secret
 - /api/admin/semantic-sources/{source_id}/sync
+- /api/admin/semantic-sources/preview
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
 - /api/semantic-models/{slug}/objects/{object_id}
@@ -8241,6 +8242,23 @@ would otherwise silently revert the change. `POST
 .../semantic-sources/{id}/sync` fetches and imports one source now; a
 failed fetch imports nothing and is recorded on the source, never mistaken
 for "upstream went empty".
+
+`POST`/`PUT /api/admin/semantic-sources` take four optional fields that choose
+what a source imports and how often: `include_models` (only these model
+names; `null` syncs every model), `exclude_models`, `exclude_objects`
+(`{"<model>": {"datasets": [...], "fields": ["dataset.field"], "metrics":
+[...], "relationships": [...], "glossary": [...]}}`) and `sync_interval_hours`
+(1, 6, 12, 24 or 168; 0 is manual sync only). They are stored in the source's
+`config`, merged into it on `PUT`, and refused with `400
+invalid_model_settings` when malformed. A model or object a source leaves out
+is pruned on its next sync and stays out; the sync report lists
+`models_skipped` and counts detached models in `models_detached`. `POST
+/api/admin/semantic-sources/preview` (`{"source_id": ...}`, or `kind`,
+`adapter` and `config` for a source not saved yet, plus any of the four
+fields) fetches the source's upstream documents without importing them and
+returns each model with its datasets, fields, metrics (with the datasets and
+fields each reads), relationships and glossary terms, whether it is
+`selected`, what is `excluded` and everything that removes (`removed`).
 
 `PUT /api/admin/semantic-sources/{id}/secret` (`{"value": "<token>"}`, `204`)
 stores the git access token of a private-repository `git` source in the

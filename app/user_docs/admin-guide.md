@@ -344,6 +344,21 @@ compute anything, so this step pays off quickly.
   **Remove token** deletes it. This needs the setting "Store semantic source
   git tokens in the vault" to be on. Changing the repository's host or
   deleting the source removes the token.
+- **Choosing what a source syncs.** When you add a source, **Preview models**
+  lists the models it would import without importing anything; **Edit** on a
+  source's row shows the same list for a source you already have. Untick a
+  model to stop syncing it, or open **Choose what to keep** to leave out
+  tables, columns, metrics, relationships or glossary terms of a model you
+  keep. Leaving out a table also leaves out the relationships that join it and
+  the metrics that read it, and the list shows them. Turn off **Also sync
+  models added upstream later** to sync only the models you ticked. What you
+  leave out is removed on the next sync and stays out, and the sync result
+  names the models it left out. The same form sets how often the scheduled
+  sync runs: every hour, every 6 hours (the default), every 12 hours, every
+  day, every week, or only when you click **Sync now**. From the command line:
+  `agnes admin semantic source preview <id>` and `agnes admin semantic source
+  update <id> --exclude <model> --exclude-object <model>:dataset:<table>
+  --interval 24`.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables

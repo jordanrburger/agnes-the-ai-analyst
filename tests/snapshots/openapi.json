@@ -143082,6 +143082,197 @@
         "title": "SemanticOverviewRelationship",
         "type": "object"
       },
+      "SemanticPreviewDataset": {
+        "properties": {
+          "fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "metrics": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticPreviewDataset",
+        "type": "object"
+      },
+      "SemanticPreviewMetric": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reads_datasets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reads Datasets",
+            "type": "array"
+          },
+          "reads_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reads Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticPreviewMetric",
+        "type": "object"
+      },
+      "SemanticPreviewModel": {
+        "properties": {
+          "datasets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "excluded": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Excluded",
+            "type": "object"
+          },
+          "glossary": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "metrics": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relationships": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewRelationship"
+            },
+            "title": "Relationships",
+            "type": "array"
+          },
+          "removed": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Removed",
+            "type": "object"
+          },
+          "selected": {
+            "default": true,
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticPreviewModel",
+        "type": "object"
+      },
+      "SemanticPreviewRelationship": {
+        "properties": {
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "from_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "From Columns",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "to_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "To Columns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "from",
+          "to"
+        ],
+        "title": "SemanticPreviewRelationship",
+        "type": "object"
+      },
       "SemanticQueryValidate": {
         "properties": {
           "expected": {
@@ -143177,6 +143368,54 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "exclude_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Models"
+          },
+          "exclude_objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Objects"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -143184,6 +143423,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "sync_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Hours"
           }
         },
         "required": [
@@ -143191,6 +143441,178 @@
           "name"
         ],
         "title": "SemanticSourceCreate",
+        "type": "object"
+      },
+      "SemanticSourcePreview": {
+        "properties": {
+          "exclude_models": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Models",
+            "type": "array"
+          },
+          "exclude_objects": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "default": {},
+            "title": "Exclude Objects",
+            "type": "object"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
+          "models": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticPreviewModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "sync_interval_hours": {
+            "title": "Sync Interval Hours",
+            "type": "integer"
+          },
+          "unreadable_documents": {
+            "default": 0,
+            "title": "Unreadable Documents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sync_interval_hours"
+        ],
+        "title": "SemanticSourcePreview",
+        "type": "object"
+      },
+      "SemanticSourcePreviewRequest": {
+        "properties": {
+          "adapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "exclude_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Models"
+          },
+          "exclude_objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Objects"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "sync_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Hours"
+          }
+        },
+        "title": "SemanticSourcePreviewRequest",
         "type": "object"
       },
       "SemanticSourceProjectionReport": {
@@ -143433,12 +143855,25 @@
             "title": "Invalid",
             "type": "array"
           },
+          "models_detached": {
+            "default": 0,
+            "title": "Models Detached",
+            "type": "integer"
+          },
           "models_pruned": {
             "default": [],
             "items": {
               "type": "string"
             },
             "title": "Models Pruned",
+            "type": "array"
+          },
+          "models_skipped": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Models Skipped",
             "type": "array"
           },
           "models_unchanged": {
@@ -143512,6 +143947,54 @@
             ],
             "title": "Enabled"
           },
+          "exclude_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Models"
+          },
+          "exclude_objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Objects"
+          },
+          "include_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Models"
+          },
           "name": {
             "anyOf": [
               {
@@ -143522,6 +144005,17 @@
               }
             ],
             "title": "Name"
+          },
+          "sync_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Hours"
           }
         },
         "title": "SemanticSourceUpdate",
@@ -143555,6 +144049,11 @@
           "skipped_not_configured": {
             "default": 0,
             "title": "Skipped Not Configured",
+            "type": "integer"
+          },
+          "skipped_not_due": {
+            "default": 0,
+            "title": "Skipped Not Due",
             "type": "integer"
           },
           "skipped_running": {
@@ -216052,6 +216551,71 @@
           }
         },
         "summary": "Create Semantic Source",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/admin/semantic-sources/preview": {
+      "post": {
+        "operationId": "preview_semantic_source_api_admin_semantic_sources_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticSourcePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourcePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Semantic Source",
         "tags": [
           "semantic-models"
         ]

@@ -423,6 +423,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/semantic-sources": ("admin semantic source list", "semantic_source_list"),
     "/api/admin/semantic-sources/{source_id}": ("admin semantic source rm", "semantic_source_remove"),
     "/api/admin/semantic-sources/{source_id}/sync": ("admin semantic source sync", "semantic_source_sync"),
+    "/api/admin/semantic-sources/preview": ("admin semantic source preview", "semantic_source_preview"),
     # Taking a source-owned model off the sync path so it can be edited, and
     # handing it back.
     "/api/admin/semantic-models/{model_id}/detach": ("admin semantic detach", "semantic_model_detach"),

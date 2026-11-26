@@ -692,8 +692,17 @@ def _enumerate_master_sources() -> list[dict]:
     return sources
 
 
+def _source_model_filter(source_ref: str | None):
+    from src.repositories import semantic_source_repo
+    from src.semantic.model_filter import model_filter
+
+    source_id = semantic_source_id(source_ref) if source_ref else LEGACY_CREDENTIALS_SOURCE_ID
+    row = semantic_source_repo().get(source_id)
+    return model_filter((row or {}).get("config"))
+
+
 def _store_ossie_documents(
-    documents: list[str], *, source: str, source_ref: str | None
+    documents: list[str], *, source: str, source_ref: str | None, filtered: bool = False
 ) -> tuple[list[tuple[str, dict]], str | None]:
     import hashlib
     from datetime import datetime
@@ -782,7 +791,7 @@ def _store_ossie_documents(
             "skipping the prune so the stored models keep their rows, package links and grants.",
             source_ref,
         )
-    elif not documents and existing_by_slug:
+    elif not documents and existing_by_slug and not filtered:
         skipped_reason = "The Metastore returned no documents."
         logger.warning(
             "Keboola semantic layer: the Metastore returned no documents for source %s while %d stored "
@@ -976,8 +985,11 @@ def _sync_one_source(
             "source_ref": source_ref,
         }
 
+    from src.semantic.model_filter import split_documents
+
+    ossie_documents, filtered_models = split_documents(ossie_documents, _source_model_filter(source_ref))
     parsed_documents, prune_skipped = _store_ossie_documents(
-        ossie_documents, source="keboola_metastore", source_ref=source_ref
+        ossie_documents, source="keboola_metastore", source_ref=source_ref, filtered=bool(filtered_models)
     )
 
     # `_store_ossie_documents` logs-and-drops any single composed document
@@ -1017,7 +1029,11 @@ def _sync_one_source(
     for doc in projected:
         merged["semantic_model"].extend(doc.get("semantic_model") or [])
     report = project_document(
-        merged, source="keboola_metastore", source_ref=source_ref, safe_prune=True, partial=partial_composition
+        merged,
+        source="keboola_metastore",
+        source_ref=source_ref,
+        safe_prune=not (filtered_models and not parsed_documents),
+        partial=partial_composition,
     )
 
     # `unresolved_tables` is a plain fact for the admin Semantic layer page: the

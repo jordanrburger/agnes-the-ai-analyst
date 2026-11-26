@@ -259,12 +259,56 @@ is the only way to give a source a credential.
 ### Scheduled refresh
 
 Every registered source — regardless of kind — is also synced automatically by
-`POST /api/admin/run-semantic-sources-refresh`, on a cadence set by
-`SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL` (default 6 h). One failing
+`POST /api/admin/run-semantic-sources-refresh`. The sweep runs on the cadence
+set by `SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL` (default 1 h) and syncs
+each source only when it is due: `config.sync_interval_hours` (1, 6, 12, 24 or
+168; default 6) after its last successful sync, or at once after a failed or
+skipped one. `0` means the sweep never syncs it and only a manual sync does. A
+source that is not due is reported as `skipped_not_due` with the time of its
+next sync, and its row is left as it was. One failing
 source never stops the sweep over the rest; each source's own
 `last_sync_at`/`last_sync_status`/`last_sync_error` (surfaced on `GET
 /api/admin/semantic-sources` and in Health, below) still reflects only its own
 outcome.
+
+### Choosing which models a source syncs
+
+A source imports every model its upstream holds unless its config narrows it
+(`src/semantic/model_filter.py`):
+
+| Key | Effect |
+|---|---|
+| `include_models` | only these model names are imported; a model added upstream later is not |
+| `exclude_models` | these model names are never imported |
+| `exclude_objects` | per model name, the `datasets`, `fields` (`dataset.field`), `metrics`, `relationships` and `glossary` terms left out of the stored document |
+
+The filter runs on the fetched documents before the importer sees them, in both
+writers of a Keboola source's rows: `import_source` and the Keboola
+login-triggered sync (`_sync_one_source`). A left-out model is therefore
+treated as a model upstream no longer has: `delete_missing` prunes it and the
+projection drops its metrics, glossary terms and column descriptions. The
+full-wipe guard (`safe_prune`) does not hold back that prune when the filter
+removed every model, because the empty batch is the admin's choice, not an
+upstream answering with nothing. A detached model the filter leaves out keeps
+its row and is not marked missing.
+
+A left-out object is removed from the model's document, which is then dumped
+back to YAML and stored like any other content change. A left-out dataset also
+removes the relationships that join it and the metrics that read it: a metric
+reads a dataset when an expression in any dialect names it as `dataset.` or its
+Agnes extension binds it to the dataset's `source`. A left-out field removes
+the relationships that join on it and the metrics that read it as
+`dataset.field`. `POST /api/admin/semantic-sources/preview` returns each
+model's objects with the datasets and fields each metric reads, so the admin
+page shows what an exclusion takes along before it is saved.
+
+The settings are written as top-level fields of `POST`/`PUT
+/api/admin/semantic-sources` (merged into the stored config, so a settings-only
+update keeps the transport config and the Agnes-managed `provenance`), by
+`agnes admin semantic source update` and by the MCP tool
+`semantic_source_update`; `agnes admin semantic source preview` and
+`semantic_source_preview` show the result. They are stripped from the config
+before it reaches an adapter.
 
 ### Did the sync actually bring anything back?
 
@@ -1332,6 +1376,9 @@ agnes admin semantic link-package|unlink-package <slug> <package-id>
 agnes admin semantic source add --kind git|upload|connection --name "..." [...]
 agnes admin semantic source list [--enabled-only] [--json]
 agnes admin semantic source sync <id>
+agnes admin semantic source preview <id> [--detail] [--json]   # upstream models, nothing imported
+agnes admin semantic source update <id> [--name] [--only M]... [--all-models] [--exclude M]... [--restore M]...
+    [--exclude-object M:KIND:NAME]... [--restore-object M:KIND:NAME]... [--interval HOURS] [--enable|--disable]
 agnes admin semantic source rm <id> [--yes]     # unregisters the source; keeps its models
 
 agnes admin semantic coverage [--source <id>] [--json]   # PER SOURCE × domain grid
@@ -1380,7 +1427,7 @@ the Postgres-only refusals stay in one place.
 | `validate_semantic_query` | `agnes semantic-model validate-query` |
 | `apply_semantic_model` | `agnes semantic-model apply` |
 | `flag_semantic_issue` | `agnes semantic-model feedback submit` |
-| `semantic_source_add` / `_list` / `_sync` / `_remove` | `agnes admin semantic source add\|list\|sync\|rm` |
+| `semantic_source_add` / `_list` / `_sync` / `_update` / `_preview` / `_remove` | `agnes admin semantic source add\|list\|sync\|update\|preview\|rm` |
 | `semantic_model_detach` / `semantic_model_reattach` | `agnes admin semantic detach` / `reattach` |
 | `semantic_model_link_package` / `_unlink_package` | `agnes admin semantic link-package` / `unlink-package` |
 | `semantic_model_coverage[_tag/_untag]`, `admin_semantic_coverage`, `admin_semantic_layer_coverage` | `agnes admin semantic coverage*` / `keboola-import` |

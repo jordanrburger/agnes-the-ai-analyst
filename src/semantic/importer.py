@@ -97,6 +97,8 @@ class ImportReport:
     #: `invalid` alone answers only half of it.
     detached_excluded: bool = False
     prune_skipped: str | None = None
+    models_skipped: list[str] = field(default_factory=list)
+    models_detached: int = 0
 
 
 def _content_hash(text: str) -> str:
@@ -410,6 +412,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     src_name = source["source"]
     src_ref = source.get("source_ref")
     safe_prune = bool(source.get("safe_prune"))
+    report.models_skipped = sorted(name for name in source.get("models_skipped") or [] if name)
+    filtered_out = bool(source.get("models_skipped"))
 
     # One scoped read for the whole batch rather than a per-document lookup:
     # `semantic_model_repo().get_by_slug` is not scoped by source, so two
@@ -487,7 +491,7 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             if content_hash != existing.get("source_content_hash"):
                 repo.update_source_content_hash(existing["id"], content_hash)
             if status == "valid":
-                report.models_unchanged += 1
+                report.models_detached += 1
                 report.detached_excluded = True
             continue
 
@@ -532,6 +536,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     for existing in existing_rows:
         if existing.get("sync_mode") != "detached":
             continue
+        if _model_name(existing.get("document_json")) in report.models_skipped:
+            continue
         if existing["slug"] in keep_slugs:
             if existing.get("source_missing_since") is not None:
                 repo.clear_source_missing(existing["id"])
@@ -547,7 +553,7 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             src_ref,
             len(report.invalid),
         )
-    elif safe_prune and not keep_slugs and existing_rows:
+    elif safe_prune and not keep_slugs and existing_rows and not filtered_out:
         report.prune_skipped = "The source returned no valid documents."
         # Full-wipe guard, the document-level twin of ``project_document``'s
         # own (see the module docstring): this run carried no valid document
@@ -571,6 +577,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
 
+    if not valid_documents and filtered_out and not report.prune_skipped and not report.detached_excluded:
+        report.projection = project_document({"semantic_model": []}, source=src_name, source_ref=src_ref)
     if valid_documents:
         projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
         merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}

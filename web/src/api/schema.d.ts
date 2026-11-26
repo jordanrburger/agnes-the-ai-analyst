@@ -5743,6 +5743,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/semantic-sources/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_semantic_source_api_admin_semantic_sources_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-sources/{source_id}": {
         parameters: {
             query?: never;
@@ -49351,6 +49367,39 @@ export interface components {
             to_linkable: boolean;
             to_name: string;
         };
+        SemanticPreviewDataset: {
+            fields: string[];
+            metrics: components["schemas"]["SemanticPreviewMetric"][];
+            name: string;
+            source?: string | null;
+        };
+        SemanticPreviewMetric: {
+            name: string;
+            reads_datasets: string[];
+            reads_fields: string[];
+        };
+        SemanticPreviewModel: {
+            datasets: components["schemas"]["SemanticPreviewDataset"][];
+            description?: string | null;
+            excluded: {
+                [key: string]: string[];
+            };
+            glossary: string[];
+            metrics: components["schemas"]["SemanticPreviewMetric"][];
+            name: string;
+            relationships: components["schemas"]["SemanticPreviewRelationship"][];
+            removed: {
+                [key: string]: string[];
+            };
+            selected: boolean;
+        };
+        SemanticPreviewRelationship: {
+            from: string;
+            from_columns: string[];
+            name: string;
+            to: string;
+            to_columns: string[];
+        };
         SemanticQueryValidate: {
             expected?: {
                 [key: string]: unknown;
@@ -49372,8 +49421,44 @@ export interface components {
                 [key: string]: unknown;
             };
             enabled: boolean;
+            exclude_models?: string[] | null;
+            exclude_objects?: {
+                [key: string]: {
+                    [key: string]: string[];
+                };
+            } | null;
+            include_models?: string[] | null;
             kind: string;
             name: string;
+            sync_interval_hours?: number | null;
+        };
+        SemanticSourcePreview: {
+            exclude_models: string[];
+            exclude_objects: {
+                [key: string]: {
+                    [key: string]: string[];
+                };
+            };
+            include_models?: string[] | null;
+            models: components["schemas"]["SemanticPreviewModel"][];
+            sync_interval_hours: number;
+            unreadable_documents: number;
+        };
+        SemanticSourcePreviewRequest: {
+            adapter?: string | null;
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            exclude_models?: string[] | null;
+            exclude_objects?: {
+                [key: string]: {
+                    [key: string]: string[];
+                };
+            } | null;
+            include_models?: string[] | null;
+            kind?: string | null;
+            source_id?: string | null;
+            sync_interval_hours?: number | null;
         };
         SemanticSourceProjectionReport: {
             columns_written: number;
@@ -49419,7 +49504,9 @@ export interface components {
             invalid: {
                 [key: string]: unknown;
             }[];
+            models_detached: number;
             models_pruned: string[];
+            models_skipped: string[];
             models_unchanged: number;
             models_written: number;
             projection?: components["schemas"]["SemanticSourceProjectionReport"] | null;
@@ -49431,7 +49518,15 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             enabled?: boolean | null;
+            exclude_models?: string[] | null;
+            exclude_objects?: {
+                [key: string]: {
+                    [key: string]: string[];
+                };
+            } | null;
+            include_models?: string[] | null;
             name?: string | null;
+            sync_interval_hours?: number | null;
         };
         SemanticSourcesRefreshResult: {
             failed: number;
@@ -49439,6 +49534,7 @@ export interface components {
             skipped_disabled: number;
             skipped_duplicate_project: number;
             skipped_not_configured: number;
+            skipped_not_due: number;
             skipped_running: number;
             sources?: {
                 [key: string]: unknown;
@@ -75280,6 +75376,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SemanticSourceSummary"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_semantic_source_api_admin_semantic_sources_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SemanticSourcePreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticSourcePreview"];
                 };
             };
             401: {
