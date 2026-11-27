@@ -13083,6 +13083,21 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination_titles": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of each destination in content.destination that is an artifact the reader can open, keyed like content.destination. A destination the reader cannot open has no entry; null when none has one.",
+            "title": "Destination Titles"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -13095,6 +13110,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "markdown_fields": {
+            "description": "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's markdown), so a client may show a rendered preview of them beside the exact text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Markdown Fields",
+            "type": "array"
           },
           "origins": {
             "anyOf": [
@@ -13280,6 +13303,21 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination_titles": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of each destination in content.destination that is an artifact the reader can open, keyed like content.destination. A destination the reader cannot open has no entry; null when none has one.",
+            "title": "Destination Titles"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -13292,6 +13330,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "markdown_fields": {
+            "description": "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's markdown), so a client may show a rendered preview of them beside the exact text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Markdown Fields",
+            "type": "array"
           },
           "origins": {
             "anyOf": [

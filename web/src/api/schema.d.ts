@@ -30348,9 +30348,13 @@ export interface components {
             } | null;
             contract?: string | null;
             created_at: string;
+            destination_titles?: {
+                [key: string]: string;
+            } | null;
             evidence_digest: string;
             expires_at: string;
             id: string;
+            markdown_fields?: string[];
             origins?: components["schemas"]["FieldOriginOut"][] | null;
             owner_routed: boolean;
             payload_hash: string;
@@ -30377,9 +30381,13 @@ export interface components {
             } | null;
             contract?: string | null;
             created_at: string;
+            destination_titles?: {
+                [key: string]: string;
+            } | null;
             evidence_digest: string;
             expires_at: string;
             id: string;
+            markdown_fields?: string[];
             origins?: components["schemas"]["FieldOriginOut"][] | null;
             owner_routed: boolean;
             payload_hash: string;

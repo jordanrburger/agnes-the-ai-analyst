@@ -2,29 +2,28 @@ import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import {
   actionLabel,
+  artifactLead,
   UNAVAILABLE_HEADING,
   UNAVAILABLE_NEXT,
   unavailableSentence,
 } from './approvalModel'
-import { approvalOriginFacts, DestinationView, SentView } from './ApprovalContent'
+import { approvalOriginFacts, ArtifactLeadLine, DestinationView, SentView } from './ApprovalContent'
 import { ORIGINS_LABEL, ORIGINS_UNAVAILABLE, type StepTitles } from './present'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { ApprovalAnswer, WorkflowApproval } from './types'
 
 export function ActionName({ contract }: { contract: string | null | undefined }) {
-  if (!contract) return <>—</>
-  const label = actionLabel(contract)
+  return <>{contract ? actionLabel(contract) : '—'}</>
+}
+
+function AskedLine({ approval, exact }: { approval: WorkflowApproval; exact: boolean }) {
   return (
-    <>
-      {label}
-      {label !== contract && (
-        <>
-          <br />
-          <code>{contract}</code>
-        </>
-      )}
-    </>
+    <span className="tw:text-muted-foreground tw:text-xs">
+      Asked <Timestamp value={approval.created_at} /> · expires{' '}
+      <Timestamp value={approval.expires_at} />
+      {exact ? ' · sent exactly as shown' : ''}
+    </span>
   )
 }
 
@@ -40,22 +39,17 @@ export function ApprovalDetail({
   titles?: StepTitles
 }) {
   const content = approval.content
+  const lead = artifactLead(approval.contract, content, approval.destination_titles)
   const facts: Fact[] = [
-    ...(showAction
+    ...(showAction && !lead
       ? [{ label: 'Action', value: <ActionName contract={approval.contract} /> }]
       : []),
-    { label: 'Waits since', value: <Timestamp value={approval.created_at} /> },
-    { label: 'Expires', value: <Timestamp value={approval.expires_at} /> },
     ...(approval.owner_routed ? [{ label: 'Asked of', value: 'The owner' }] : []),
-    ...(content
+    ...(content && !lead
       ? [
           {
             label: 'Where it goes',
             value: <DestinationView destination={content.destination} />,
-          },
-          {
-            label: 'Exactly what is sent',
-            value: <SentView content={content} />,
           },
         ]
       : []),
@@ -79,9 +73,28 @@ export function ApprovalDetail({
           {`${unavailableSentence(stuck.agent_name)} ${UNAVAILABLE_NEXT}`}
         </Note>
       )}
-      <FactList facts={facts} layout="properties" label="About this approval" />
+      {lead && <ArtifactLeadLine lead={lead} />}
+      {facts.length > 0 && (
+        <FactList facts={facts} layout="properties" label="About this approval" />
+      )}
+      {content && (
+        <FactList
+          facts={[
+            {
+              label: 'What is sent',
+              value: <SentView content={content} markdownFields={approval.markdown_fields} />,
+            },
+          ]}
+          layout="stacked"
+          label="What is sent"
+        />
+      )}
       {content && approval.origins?.length !== 0 && (
-        <SectionCard id={`approval-origins-${approval.id}`} title={ORIGINS_LABEL}>
+        <SectionCard
+          id={`approval-origins-${approval.id}`}
+          title={ORIGINS_LABEL}
+          collapsible="closed"
+        >
           <FactList
             facts={
               approval.origins
@@ -121,6 +134,7 @@ export function ApprovalDetail({
           </Button>
         </div>
       )}
+      <AskedLine approval={approval} exact={Boolean(content) && !stuck} />
     </div>
   )
 }

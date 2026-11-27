@@ -16,6 +16,7 @@ from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.approval_policy import parse_policy, uses_escalation
+from src.workflows.contracts import markdown_inputs
 from src.workflows.engine.executors import ApprovalSpec, ApprovalState, EffectPlan, StepContext
 from src.workflows.errors import (
     ApprovalClosed,
@@ -1124,6 +1125,7 @@ def item_view(
         if shown is not None
         else None,
         "origins": _origins_of(context, shown, definitions) if shown is not None else None,
+        "markdown_fields": markdown_inputs((context or {}).get("contract_name")),
         "approver_unavailable": {"agent_name": approver_name(row), "reason": row.get("decision_reason")}
         if is_unavailable(row)
         else None,

@@ -355,6 +355,12 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
 TITLE_CAP = 80
 
 
+def visible_title(user: Any, artifact: dict[str, Any] | None) -> str | None:
+    if artifact is None or effective_level(user, artifact) is None:
+        return None
+    return " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] or None
+
+
 def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     from copy import deepcopy
 
@@ -376,9 +382,7 @@ def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     for key, entry in entries:
         artifact_id = str(entry["destination"]["value"])
         if artifact_id not in titles:
-            artifact = repo.get(artifact_id)
-            visible = artifact is not None and effective_level(user, artifact) is not None
-            titles[artifact_id] = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] if visible else None
+            titles[artifact_id] = visible_title(user, repo.get(artifact_id))
         title = titles[artifact_id]
         if not title:
             continue

@@ -74,6 +74,30 @@ export function envelopeInput(payload: unknown): [string, unknown][] | null {
   return Object.entries(payload.input)
 }
 
+export interface ArtifactLead {
+  artifact: string
+  title: string | null
+  note: string | null
+}
+
+export function artifactLead(
+  contract: string | null | undefined,
+  content: Record<string, unknown> | null | undefined,
+  titles: Record<string, string> | null | undefined,
+): ArtifactLead | null {
+  if (contract !== 'artifact.update' || !content || !isObj(content.destination)) return null
+  const artifact = content.destination.artifact
+  if (typeof artifact !== 'string' || !artifact) return null
+  const input = isObj(content.payload) && isObj(content.payload.input) ? content.payload.input : {}
+  const note = typeof input.note === 'string' ? input.note : ''
+  const title = titles?.artifact?.trim() || null
+  return {
+    artifact,
+    title: title && hasHiddenChars(title) ? escapeHidden(title) : title,
+    note: note && isPlainLine(note) && !hasHiddenChars(note) ? note : null,
+  }
+}
+
 export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null'
 }

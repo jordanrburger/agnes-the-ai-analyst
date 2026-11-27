@@ -32,6 +32,7 @@ class InputField:
     required: bool = True
     destination: bool = False
     schema: str = "string"
+    markdown: bool = False
 
 
 @dataclass(frozen=True)
@@ -469,7 +470,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         destinations=(DestinationField("artifact", ("artifact",)),),
         inputs=(
             InputField("artifact", destination=True),
-            InputField("markdown"),
+            InputField("markdown", markdown=True),
             InputField("note", required=False),
         ),
         output_schema={
@@ -817,6 +818,11 @@ def in_flight_contract(name: str) -> ActionContract | None:
 
 def available_contract(name: str) -> ActionContract | None:
     return get_contract(name)
+
+
+def markdown_inputs(name: str | None) -> list[str]:
+    contract = REGISTRY.get(name or "")
+    return [field.name for field in contract.inputs if field.markdown] if contract else []
 
 
 def list_contracts() -> list[ActionContract]:
