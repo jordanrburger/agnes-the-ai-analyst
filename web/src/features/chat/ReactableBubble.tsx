@@ -160,7 +160,7 @@ export const ReactableBubble = ({
               label: 'Copy',
               icon: <CopyIcon />,
               onSelect: () =>
-                void copyText(plainAnswerText(target.text) || target.text, {
+                void copyText(plainAnswerText(target.copy) || target.copy, {
                   copied: 'Message copied',
                 }),
             },

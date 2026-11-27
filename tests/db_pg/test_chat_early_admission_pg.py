@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Iterator
 
 import pytest
@@ -1110,7 +1111,10 @@ def test_early_socket_admission_quotes_the_replied_bubble_and_keeps_only_its_has
                     sa.text("SELECT admission_payload -> 'dispatch' FROM chat_turns WHERE chat_id = :c"),
                     {"c": chat.id},
                 ).scalar_one()
-            assert set(dispatch["reply_to"]) == {"turn_id", "text_sha256"}
+            assert dispatch["reply_to"] == {
+                "turn_id": "t-answer",
+                "text_sha256": hashlib.sha256(payload["text"].encode("utf-8")).hexdigest(),
+            }
         finally:
             await manager.shutdown(budget_s=2)
 

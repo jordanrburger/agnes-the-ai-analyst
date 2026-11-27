@@ -4,6 +4,7 @@ export interface BubbleTarget {
   turnId: string
   anchor: string
   text: string
+  copy: string
 }
 
 export interface BubbleActionsApi {
@@ -47,8 +48,8 @@ export const clipExcerpt = (text: string) => {
 export const bubbleTarget = (
   turnId: string | undefined,
   text: string,
-  identity: string = text,
+  shown: string = text,
 ): BubbleTarget | null => {
   if (!turnId || !plainBubbleText(text)) return null
-  return { turnId, anchor: bubbleAnchor(identity), text: text.trim() }
+  return { turnId, anchor: bubbleAnchor(text), text: text.trim(), copy: shown.trim() }
 }

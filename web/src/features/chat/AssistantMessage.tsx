@@ -449,14 +449,14 @@ export const AssistantMessage = ({
         <ViewHostProvider key={segment.key} host={viewHost}>
           <AnswerCardBody
             card={card}
-            text={linkArtifactIds(segment.text, claims)}
+            text={segment.text}
+            linkText={(raw) => linkArtifactIds(raw, claims)}
             chooser={identity.name}
             claims={claims}
             citations={citations}
             anchor={message.id}
             tile={!viewed}
             turnId={message.id.startsWith('local-') ? undefined : message.turnId}
-            identityText={segment.text}
           />
         </ViewHostProvider>
       )
@@ -490,7 +490,7 @@ export const AssistantMessage = ({
                 key={at}
                 target={
                   settled && raw?.kind === 'prose'
-                    ? bubbleTarget(message.turnId, piece.text, raw.text)
+                    ? bubbleTarget(message.turnId, raw.text, piece.text)
                     : null
                 }
               >
