@@ -40,6 +40,7 @@ class PurgeReport:
     memory_usage: int = 0
     decision_usage: int = 0
     schedule_proposals: int = 0
+    agent_schedules: int = 0
     proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
@@ -111,6 +112,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agent_run_shadows_repo,
         agent_runs_repo,
         agent_schedule_proposals_repo,
+        agent_schedules_repo,
         agents_repo,
         chat_card_facts_repo,
         company_decision_usage_repo,
@@ -152,6 +154,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     )
     report.data_request_reports += _delete_found_reports(report, thread_keys)
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
+    report.agent_schedules += _attempt(
+        report, "agent_schedules", lambda: agent_schedules_repo().clear_home_sessions(ids)
+    )
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
