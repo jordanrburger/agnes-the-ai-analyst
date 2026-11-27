@@ -20,6 +20,7 @@ save still notices the file changed on disk and reloads, no restart needed.
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -134,7 +135,22 @@ class TestOverlayChangeObservedWithoutRestart:
                 raise PermissionError(path)
             return read_text(path, *args, **kwargs)
 
+        stat = Path.stat
+
+        def with_a_ctime_that_never_moves(path, *args, **kwargs):
+            real = stat(path, *args, **kwargs)
+            if path != overlay_path:
+                return real
+            return SimpleNamespace(
+                st_mode=real.st_mode,
+                st_size=real.st_size,
+                st_mtime=real.st_mtime,
+                st_mtime_ns=real.st_mtime_ns,
+                st_ctime_ns=0,
+            )
+
         monkeypatch.setattr(Path, "read_text", respect_overlay_mode)
+        monkeypatch.setattr(Path, "stat", with_a_ctime_that_never_moves)
         with patch("config.loader.load_instance_config", return_value={}):
             assert reviewed_manifest_digest("drive") == digest
             try:

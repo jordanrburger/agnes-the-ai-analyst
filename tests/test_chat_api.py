@@ -2910,6 +2910,7 @@ def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_
     from app.api.chat import _read_during_attach
 
     async def run():
+        events: list[str] = []
         with anyio.CancelScope() as scope:
 
             async def reader():
@@ -2920,13 +2921,16 @@ def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_
                     await asyncio.Event().wait()
                 except asyncio.CancelledError:
                     scope.cancel()
+                    await asyncio.sleep(0)
+                    events.append("attach stopped")
                     raise
 
             await _read_during_attach(attach, reader)
+            events.append("returned")
             await asyncio.sleep(0)
-        return scope.cancelled_caught
+        return scope.cancelled_caught, events
 
-    assert asyncio.run(run())
+    assert asyncio.run(run()) == (True, ["attach stopped", "returned"])
 
 
 def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):

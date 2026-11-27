@@ -164,7 +164,9 @@ def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.Monke
         "FROM wheel\n"
         "FROM ${NEW_BASE}\n"
         "FROM alpine:3@sha256:" + "a" * 64 + " AS ok\n"
-        "COPY --from=ok /x /y\n",
+        "RUN <<EOF\nFROM heredoc-body\nEOF\n"
+        "COPY --from=ok /x /y\n"
+        "FROM after-heredoc\n",
         encoding="utf-8",
     )
     problems = _unpinned_references("Dockerfile")
@@ -175,6 +177,7 @@ def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.Monke
         "alpine:latest",
         "wheel",
         "${NEW_BASE}",
+        "after-heredoc",
     ]
 
 
