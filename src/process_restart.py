@@ -15,7 +15,8 @@ clock, ``services/scheduler/__main__.py``) imports it as well as the app.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from datetime import datetime
 
 TARGET_SCHEDULER = "scheduler"
 TARGET_WORKER = "worker"
@@ -49,7 +50,14 @@ RESTART_EXIT_CODE = 75
 
 OUTCOME_RESTARTING = "restarting"
 OUTCOME_SKIPPED_UNSUPERVISED = "skipped_unsupervised"
-OUTCOMES: tuple[str, ...] = (OUTCOME_RESTARTING, OUTCOME_SKIPPED_UNSUPERVISED)
+OUTCOME_RETURNED = "returned"
+OUTCOMES: tuple[str, ...] = (OUTCOME_RESTARTING, OUTCOME_SKIPPED_UNSUPERVISED, OUTCOME_RETURNED)
+
+TURN_TIMEOUT_SECONDS = 300
+
+TURN_LOOKBACK_SECONDS = 86_400
+
+RETURN_SETTLE_SECONDS = 10.0
 
 
 def supervisor_detected() -> bool:
@@ -83,3 +91,44 @@ def request_matches(
     if lane is None:
         return True
     return target == TARGET_WORKER and lane in set(lanes)
+
+
+def _acked_at(entry: Mapping[str, object]) -> datetime | None:
+    value = entry.get("acknowledged_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def turn_held_by_other(
+    acks: Iterable[Mapping[str, object]], process_id: str, *, now: datetime, timeout_s: float
+) -> bool:
+    """Whether a process still holds the restart turn in ``acks``.
+
+    One process restarts at a time, so replicas behind a load balancer never
+    all stop together: a process holds the turn from its ``restarting``
+    answer until it answers ``returned`` once it is ready again, or for at
+    most ``timeout_s``.
+    """
+    acks = list(acks)
+    returned = {a.get("process_id") for a in acks if a.get("outcome") == OUTCOME_RETURNED}
+    for entry in acks:
+        holder = entry.get("process_id")
+        if entry.get("outcome") != OUTCOME_RESTARTING or holder in returned:
+            continue
+        acked_at = _acked_at(entry)
+        if acked_at is not None and (now - acked_at).total_seconds() < timeout_s:
+            return True
+    return False
+
+
+def awaits_return(acks: Iterable[Mapping[str, object]], process_id: str) -> bool:
+    """Whether ``process_id`` took its turn on a request and has not yet
+    answered that it serves again."""
+    acks = list(acks)
+    restarted = any(a.get("outcome") == OUTCOME_RESTARTING and a.get("process_id") == process_id for a in acks)
+    returned = any(a.get("outcome") == OUTCOME_RETURNED and a.get("process_id") == process_id for a in acks)
+    return restarted and not returned

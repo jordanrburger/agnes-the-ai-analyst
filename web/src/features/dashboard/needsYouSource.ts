@@ -22,15 +22,12 @@ export type NeedsYouList = DayGroup & {
   agentsFailed?: boolean
   inboxFailed?: boolean
   inboxTotal?: number
+  fixing?: number
 }
 
 export function needsYouTotal(group: NeedsYouList, counts: BellCounts | undefined): number {
-  if (!counts) return group.counts.agent + group.counts.signal + group.counts.inbox
-  return (
-    counts.needs_you +
-    (counts.agents_need_you ?? group.counts.agent) +
-    (counts.admin_signals ?? group.counts.signal)
-  )
+  if (!counts) return group.counts.agent + group.counts.inbox
+  return counts.needs_you + (counts.agents_need_you ?? group.counts.agent)
 }
 
 export function useNeedsYou(
@@ -78,6 +75,7 @@ export function useNeedsYou(
     ...needsYouGroup(summary),
     inboxFailed: notifications.isError,
     inboxTotal: counts.data?.needs_you,
+    fixing: counts.data?.needs_fixing ?? undefined,
   }
   const settled = group.state === 'ready' && (!isAdmin || !signals.isPending)
   const total = needsYouTotal(group, counts.data)

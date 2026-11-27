@@ -1505,6 +1505,7 @@ data_apps:
   allow_same_origin: false
   default_idle_timeout_s: 1800
   default_sleep_mode: recreate  # recreate | pause
+  stop_paused_after_s: 14400
   default_mem_limit: 1g
   default_cpus: 1.0
   max_apps_per_user: 3

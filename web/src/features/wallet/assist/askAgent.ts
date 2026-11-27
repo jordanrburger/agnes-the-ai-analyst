@@ -1,4 +1,5 @@
 import { NOTICE_KIND_IDS, RELATED_TEXT } from '../notices/kinds'
+import { serverSearchTerm } from '../../../patterns/listState'
 import {
   PAYMENT_STATES,
   isPlainDate,
@@ -84,6 +85,11 @@ export function analyzePurchasesPrompt(search: PurchaseSearch, now: Date): strin
   }
   if (present(raw.sort) && !oneOf(SORTS, raw.sort)) return null
   if (present(raw.order) && !oneOf(ORDERS, raw.order)) return null
+  if (present(raw.q)) {
+    const q = serverSearchTerm(typeof raw.q === 'string' ? raw.q : undefined)
+    if (q === undefined) return null
+    args.push(`q=${JSON.stringify(q)}`)
+  }
   if (since) args.push(`since=${since}`)
   args.push(`until=${until}`)
   args.push(`sort=${(raw.sort as string | undefined) ?? 'reserved_at'}`)

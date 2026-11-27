@@ -30537,6 +30537,7 @@ export interface components {
             agent_id?: string | null;
             mandate_id?: string | null;
             merchant_id?: string | null;
+            q?: string | null;
             since?: string | null;
             state?: ("reserved" | "signed" | "settled" | "released" | "refused")[] | null;
             until?: string | null;
@@ -34928,6 +34929,7 @@ export interface components {
             folder_root: string;
             id: string;
             is_admin: boolean;
+            is_folder: boolean;
             name: string;
             opens_as_file: boolean;
             owner_name?: string | null;
@@ -35253,6 +35255,7 @@ export interface components {
             kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "setup_needed" | "not_registered";
             logo?: string | null;
             name: string;
+            oauth_setup_href?: string | null;
             owner: boolean;
             redirect: boolean;
             session_id: string;
@@ -36075,6 +36078,7 @@ export interface components {
         };
         CreateCollectionRequest: {
             description?: string | null;
+            is_folder?: boolean | null;
             name: string;
             slug?: string | null;
         };
@@ -36101,6 +36105,7 @@ export interface components {
             size?: string | null;
             sleep_mode?: string | null;
             slug: string;
+            stop_paused_after_s?: number | null;
         };
         CreateDataPackageRequest: {
             category?: string | null;
@@ -36597,6 +36602,7 @@ export interface components {
             state: string;
             state_detail?: string | null;
             state_label: string;
+            stop_paused_after_s?: number | null;
             trashed_at?: string | null;
             updated_at?: string | null;
             url: string;
@@ -36806,6 +36812,7 @@ export interface components {
             state: string;
             state_detail?: string | null;
             state_label: string;
+            stop_paused_after_s?: number | null;
             trashed_at?: string | null;
             updated_at?: string | null;
             url: string;
@@ -36859,6 +36866,7 @@ export interface components {
             state: string;
             state_detail?: string | null;
             state_label: string;
+            stop_paused_after_s?: number | null;
             trashed_at?: string | null;
             updated_at?: string | null;
             url: string;
@@ -36939,6 +36947,8 @@ export interface components {
         DataAppSleepLimits: {
             max_idle_timeout_s: number;
             owner_pause_allowed: boolean;
+            stop_paused_after_per_app: boolean;
+            stop_paused_after_s: number;
         };
         DataAppStopOut: {
             state: "created" | "stopped";
@@ -43861,7 +43871,6 @@ export interface components {
             metric_owner: boolean;
             question_decide?: boolean | null;
             questions?: boolean | null;
-            review_status?: boolean | null;
             skill_proposals?: boolean | null;
             team_hint?: boolean | null;
             topic_findings?: boolean | null;
@@ -44568,6 +44577,7 @@ export interface components {
         };
         MoveFileBody: {
             target_collection_id: string;
+            target_is_folder?: boolean | null;
         };
         MoveRequest: {
             parent_id: string;
@@ -44874,6 +44884,7 @@ export interface components {
             target_id?: string | null;
             target_type?: string | null;
             title: string;
+            upkeep: boolean;
             url?: string | null;
         };
         NotificationList: {
@@ -46099,6 +46110,7 @@ export interface components {
             idle_timeout_s?: number | null;
             size?: string | null;
             sleep_mode?: string | null;
+            stop_paused_after_s?: number | null;
             unset_env?: string[] | null;
             usage_tracking?: boolean | null;
         };
@@ -54101,6 +54113,7 @@ export interface components {
             admin_signals?: number | null;
             agents_need_you?: number | null;
             count: number;
+            needs_fixing: number;
             needs_you: number;
             needs_you_badge: number;
             needs_you_new: number;
@@ -67465,6 +67478,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -79400,6 +79414,7 @@ export interface operations {
                 resource_id?: string | null;
                 limit?: number;
                 skip?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -83657,6 +83672,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -100306,7 +100322,9 @@ export interface operations {
     };
     upload_files_api_collections__collection_id__files_post: {
         parameters: {
-            query?: never;
+            query?: {
+                target_is_folder?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -109138,6 +109156,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -109182,6 +109201,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -109226,6 +109246,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -142659,6 +142680,7 @@ export interface operations {
                 adapter?: string | null;
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -143178,6 +143200,7 @@ export interface operations {
                 funding_user_id?: string | null;
                 limit?: number;
                 offset?: number;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -143789,6 +143812,7 @@ export interface operations {
                 user_id?: string | null;
                 agent_id?: string | null;
                 mandate_id?: string | null;
+                q?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -143973,6 +143997,7 @@ export interface operations {
                 state?: ("reserved" | "signed" | "settled" | "released" | "refused")[];
                 since?: string | null;
                 until?: string | null;
+                q?: string | null;
                 sort?: "reserved_at" | "amount";
                 order?: "desc" | "asc";
                 cursor?: string | null;
@@ -144747,6 +144772,7 @@ export interface operations {
                 status?: string | null;
                 before?: string | null;
                 before_id?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;

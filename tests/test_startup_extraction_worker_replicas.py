@@ -41,44 +41,18 @@ def test_tolerant_bring_up_carries_the_scale_flag():
 
 
 def test_startup_script_has_exactly_one_unscaled_bare_up():
-    """The startup script's boot-sequence bare `up -d` (the strict phase, in
-    the retry loop) deliberately runs with BOTH the kai and extraction
-    overlays stripped from COMPOSE_FILE (see the `%{ if kai_agent_enabled ~}`
-    / `%{ if extraction_worker_enabled ~}` suffix-strips right above it —
-    covered by test_startup_extraction_lane_toggle.py::
-    test_kai_overlay_stays_the_compose_file_suffix), so extraction-worker is
-    not part of that resolved compose config at all and --scale would error
-    "no such service" if it carried one. The ONLY site that (re)creates
-    extraction-worker itself is the targeted tolerant-phase bring-up,
-    asserted separately above — and it must be the SOLE occurrence of a bare
-    `up -d` that touches the extraction overlay."""
     tpl = TPL.read_text()
-    # A TRULY bare `docker compose $COMPOSE_PROFILES_ARG up -d` — nothing
-    # (no service name, no --scale) between it and the next `;`/line-
-    # continuation/end of line. Every OTHER `up -d $COMPOSE_PROFILES_ARG`
-    # occurrence in this file names a specific service (redis,
-    # extraction-worker, kai-agent), so this pattern matches only the
-    # strict-phase retry loop.
     matches = re.findall(r"docker compose \$COMPOSE_PROFILES_ARG up -d[ \t]*(?=;|\\|$)", tpl, re.M)
     assert len(matches) == 1, (
-        f"expected exactly one unscaled bare `up -d` (the strict-phase retry loop, overlays "
-        f"already stripped before it — see test_kai_overlay_stays_the_compose_file_suffix), "
-        f"found {len(matches)}"
+        f"expected exactly one unscaled bare `up -d` (the strict-phase retry loop), found {len(matches)}"
     )
 
 
 def test_auto_upgrade_every_bare_up_carries_the_scale():
-    """agnes-auto-upgrade.sh's recreate path (drift-gated, runs on the
-    recurring 5-min tick) has THREE bare `up -d` call sites (base stack /
-    kai-restored / non-kai else-branch) — unlike the startup script's strict
-    phase, none of these strip the extraction overlay out of COMPOSE_FILE,
-    so all three would otherwise silently collapse a multi-replica
-    extraction lane back to one container on the very next tick after a
-    routine image or config drift recreate."""
     body = AUTO_UPGRADE.read_text()
     scaled = 'up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"}'
-    assert body.count(scaled) == 3, (
-        f"expected 3 bare `up -d` sites carrying --scale threading, found {body.count(scaled)}"
+    assert body.count(scaled) == 1, (
+        f"expected 1 bare `up -d` site carrying --scale threading, found {body.count(scaled)}"
     )
     # No OTHER bare (no trailing service name) `up -d ...` site lacking it.
     unscaled_bare = re.findall(

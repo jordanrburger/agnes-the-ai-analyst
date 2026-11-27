@@ -41,6 +41,7 @@ type Item = {
   resolved_at: string | null
   resolution?: string | null
   needs_you: boolean
+  upkeep?: boolean
 }
 
 let countOverride: (() => unknown) | null = null
@@ -159,7 +160,8 @@ function mount(
       ? json(countOverride())
       : json({
           count: 0,
-          needs_you: needsYou.length,
+          needs_you: needsYou.filter((row) => !row.upkeep).length,
+          needs_fixing: needsYou.filter((row) => row.upkeep).length,
           needs_you_new: needsYouNew,
           updates_unread: updatesUnread,
         }),
@@ -208,6 +210,7 @@ const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
     url: '/admin/store/submissions',
     target_type: 'store_submissions',
     needs_you: true,
+    upkeep: true,
     read_at: '2026-10-07T08:00:00Z',
     ...extra,
   })
@@ -717,8 +720,8 @@ describe('Inbox', () => {
       const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
       expect(headings).toEqual([
         expect.stringMatching(/^For you/),
-        expect.stringMatching(/^Issue reports/),
-        expect.stringMatching(/^Store submissions/),
+        expect.stringMatching(/^Needs fixing · Issue reports/),
+        expect.stringMatching(/^Needs fixing · Store submissions/),
       ])
       expect(rowTitles()).toEqual([
         'Lucie wants access',
@@ -731,12 +734,15 @@ describe('Inbox', () => {
     it('puts the true total in the header and a quiet row at the end of the group', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
-      const header = screen.getByRole('heading', { level: 2, name: /^Store submissions/ })
-      expect(header.textContent).toBe('Store submissions5')
+      const header = screen.getByRole('heading', {
+        level: 2,
+        name: /^Needs fixing · Store submissions/,
+      })
+      expect(header.textContent).toBe('Needs fixing · Store submissions5')
       expect(screen.queryByText('3 store submissions were already waiting')).not.toBeInTheDocument()
       expect(screen.queryByText(/from before the Inbox/)).not.toBeInTheDocument()
       const more = screen.getByRole('link', { name: /3 older store submissions/ })
-      expect(more.closest('section')).toHaveAccessibleName('Store submissions')
+      expect(more.closest('section')).toHaveAccessibleName('Needs fixing · Store submissions')
       await userEvent.click(more)
       expect(
         await screen.findByRole('region', { name: '3 older store submissions' }),
@@ -747,10 +753,13 @@ describe('Inbox', () => {
       mount([backlog('b1', '2 issue reports were already waiting', 'issue_reports')], [[]], {
         admin: true,
       })
-      const header = await screen.findByRole('heading', { level: 2, name: /^Issue reports/ })
-      expect(header.textContent).toBe('Issue reports2')
+      const header = await screen.findByRole('heading', {
+        level: 2,
+        name: /^Needs fixing · Issue reports/,
+      })
+      expect(header.textContent).toBe('Needs fixing · Issue reports2')
       const link = screen.getByRole('link', { name: /2 older issue reports/ })
-      expect(link.closest('section')).toHaveAccessibleName('Issue reports')
+      expect(link.closest('section')).toHaveAccessibleName('Needs fixing · Issue reports')
       expect(rowTitles()).toEqual([])
     })
 
@@ -767,7 +776,7 @@ describe('Inbox', () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
       const first = screen.getByRole('button', { name: /^For you/ })
-      const later = screen.getByRole('button', { name: /^Issue reports/ })
+      const later = screen.getByRole('button', { name: /^Needs fixing · Issue reports/ })
       expect(later).toHaveStyle({ height: '28px', borderRadius: '6px', padding: '0 12px' })
       expect(later.querySelector('[data-chevron]')?.getAttribute('width')).toBe('12')
       const sectionOf = (button: HTMLElement) => button.closest('section') as HTMLElement
@@ -783,7 +792,7 @@ describe('Inbox', () => {
     it('keeps the header hover quiet: only the colours change, with no box', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
-      const header = screen.getByRole('button', { name: /^Issue reports/ })
+      const header = screen.getByRole('button', { name: /^Needs fixing · Issue reports/ })
       expect(header).toHaveStyle({ background: 'transparent', color: 'var(--ds-text-secondary)' })
       await userEvent.hover(header)
       expect(header).toHaveStyle({ background: 'transparent', color: 'var(--ds-text-primary)' })
@@ -793,7 +802,7 @@ describe('Inbox', () => {
     it('folds a group from its header, remembers it, and skips it with the arrow keys', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
-      const header = screen.getByRole('button', { name: /^Store submissions/ })
+      const header = screen.getByRole('button', { name: /^Needs fixing · Store submissions/ })
       expect(header).toHaveAttribute('aria-expanded', 'true')
       await userEvent.click(header)
       expect(header).toHaveAttribute('aria-expanded', 'false')
@@ -818,7 +827,7 @@ describe('Inbox', () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
       expect(screen.queryByText('#4 Chart is broken')).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /^Issue reports/ })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: /^Needs fixing · Issue reports/ })).toHaveAttribute(
         'aria-expanded',
         'false',
       )
@@ -970,7 +979,7 @@ describe('Inbox', () => {
   })
 
   describe('empty pane', () => {
-    it('tells an admin how the waiting work splits', async () => {
+    it('counts only the admin’s own items and points at Needs fixing', async () => {
       mount(
         [
           request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
@@ -980,8 +989,12 @@ describe('Inbox', () => {
         [[]],
         { admin: true },
       )
-      expect(await screen.findByText('3 need you')).toBeInTheDocument()
-      expect(screen.getByText('1 for you, 2 in admin queues.')).toBeInTheDocument()
+      expect(await screen.findByText('1 needs you')).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'Needs fixing is shared with other admins and doesn’t count toward your number.',
+        ),
+      ).toBeInTheDocument()
       expect(screen.getByText('move')).toBeInTheDocument()
       expect(screen.getByText('open')).toBeInTheDocument()
       expect(screen.getByText('close')).toBeInTheDocument()

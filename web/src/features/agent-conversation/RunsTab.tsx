@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
@@ -20,7 +19,7 @@ import { RunDetail } from './RunDetail'
 import { RunsIndex } from './RunsIndex'
 import { runFacets, runMoment, type IndexRun } from './runIndex'
 import { SchedulesList } from './SchedulesList'
-import { humanError } from '../../api/errorMessages'
+import { useScheduleActions } from '../agent-schedules/useScheduleActions'
 
 const RUNS_KEY = 'conversation-runs'
 
@@ -83,7 +82,6 @@ export function RunsTab({
 }) {
   const [selection, setSelection] = useState<FacetSelection>({})
   const [stopping, setStopping] = useState<string | null>(null)
-  const [removing, setRemoving] = useState<ScheduleRow | null>(null)
   const queryClient = useQueryClient()
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
@@ -105,21 +103,13 @@ export function RunsTab({
     initialData: () => runs.find((r) => r.id === factsId),
     retry: false,
   })
-  const runNow = useMutation({
-    mutationFn: (s: ScheduleRow) => scheduleClient.runNow(slug, s.id),
-    onSuccess: (_, s) => {
-      toast(`Started “${s.name}”. It shows up under runs as it goes.`, 'success')
-      onSchedulesChanged()
-      void queryClient.invalidateQueries({ queryKey: [RUNS_KEY, slug] })
-    },
-    onError: (e: Error, s) =>
-      toast(
-        e instanceof ApiError && e.status === 409
-          ? `“${s.name}” is already running.`
-          : 'Could not start the run: ' + humanError(e),
-        e instanceof ApiError && e.status === 409 ? 'warning' : 'error',
-      ),
+  const schedule = useScheduleActions({
+    slug,
+    client: scheduleClient,
+    onChanged: onSchedulesChanged,
+    onStarted: () => void queryClient.invalidateQueries({ queryKey: [RUNS_KEY, slug] }),
   })
+  const runNow = schedule.runNow
 
   const stop = useMutation({
     mutationFn: (runId: string) => client.stopRun(runId),
@@ -138,46 +128,19 @@ export function RunsTab({
       void queryClient.invalidateQueries({ queryKey: ['conversation-run', slug] })
     },
   })
-  const toggle = useMutation({
-    mutationFn: (s: ScheduleRow) => scheduleClient.update(slug, s.id, { enabled: !s.enabled }),
-    onSuccess: (_, s) => {
-      toast(s.enabled ? `Paused “${s.name}”.` : `Resumed “${s.name}”.`, 'success')
-      onSchedulesChanged()
-    },
-    onError: (e: Error) => toast('Could not change the schedule: ' + humanError(e), 'error'),
-  })
-  const remove = useMutation({
-    mutationFn: (s: ScheduleRow) => scheduleClient.remove(slug, s.id),
-    onSuccess: (_, s) => {
-      toast(`Deleted “${s.name}”.`, 'success')
-      onSchedulesChanged()
-    },
-    onError: (e: Error) => toast('Could not delete the schedule: ' + humanError(e), 'error'),
-  })
-  const canManage = !recipient && agent.editable && !agent.is_default
+  const canManage = !recipient && agent.editable
+  const canEdit = canManage && !agent.is_default
   const schedulesHref = `${builderHref(agent)}&section=schedules`
   const scheduleMenu = (s: ScheduleRow): OverflowMenuItem[] =>
     canManage
       ? [
-          { label: 'Edit…', href: `${schedulesHref}&schedule=${encodeURIComponent(s.id)}` },
-          { label: s.enabled ? 'Pause' : 'Resume', onSelect: () => toggle.mutate(s) },
-          { label: 'Delete…', danger: true, onSelect: () => setRemoving(s) },
+          ...(canEdit
+            ? [{ label: 'Edit…', href: `${schedulesHref}&schedule=${encodeURIComponent(s.id)}` }]
+            : []),
+          ...schedule.menu(s),
         ]
       : []
-  const confirmRemove = (
-    <ConfirmAction
-      open={removing !== null}
-      title={removing ? `Delete “${removing.name}”?` : 'Delete this schedule?'}
-      body="It stops running. Past runs stay in the history."
-      confirmLabel="Delete schedule"
-      busy={remove.isPending}
-      onCancel={() => setRemoving(null)}
-      onConfirm={() => {
-        if (removing) remove.mutate(removing)
-        setRemoving(null)
-      }}
-    />
-  )
+  const confirmRemove = schedule.confirmRemove
   const confirmStop = (
     <ConfirmAction
       open={stopping !== null}
@@ -317,7 +280,7 @@ export function RunsTab({
           <SectionHead
             label="Schedules"
             actions={
-              canManage ? [{ label: 'Add schedule', href: `${schedulesHref}&new_schedule=1` }] : []
+              canEdit ? [{ label: 'Add schedule', href: `${schedulesHref}&new_schedule=1` }] : []
             }
           />
           {schedulesLoading && schedules.length === 0 ? (
@@ -327,10 +290,8 @@ export function RunsTab({
           ) : (
             <SchedulesList
               schedules={sortSchedules(schedules)}
-              canRun={(s) =>
-                s.enabled && s.last_run?.status !== 'running' && s.last_run?.status !== 'queued'
-              }
-              runPending={(s) => runNow.isPending && runNow.variables?.id === s.id}
+              canRun={(s) => s.enabled && schedule.canRun(s)}
+              runPending={schedule.runPending}
               onRun={(s) => runNow.mutate(s)}
               onStop={runStop.enabled ? setStopping : undefined}
               stopOff={runStop.offText}

@@ -47,7 +47,8 @@ or an email address.
   member also gets a Needs you item when a report is assigned to their team
   and when its reporter replies.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
-  its status and who holds it.
+  its status and who holds it, searched by title, message, reporter or
+  number (`#42`).
 - [Issue triage](/admin/issues/triage), for admins: each team's open reports
   and oldest wait, the reports waiting for triage, and how often triage was
   unsure or failed. Its **Responder history** lists every move between teams

@@ -178,7 +178,7 @@ export function commentsApi(api: ApiClient, id: string) {
 }
 
 const UNPUBLISHED_QUOTE =
-  'Readers don’t have this text yet, so a comment can’t point at it. Publish first, or comment on the whole page.'
+  'This exact text isn’t in the published version, so a comment can’t point at it. Select a shorter passage or comment on the whole page. If you just edited it, publish first.'
 
 function detailText(error: unknown): string | null {
   const detail = (error as { detail?: unknown } | undefined)?.detail

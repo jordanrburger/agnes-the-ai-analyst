@@ -7,6 +7,7 @@ export interface BellCounts {
   updates_unread: number
   agents_need_you?: number | null
   admin_signals?: number | null
+  needs_fixing?: number | null
 }
 
 export interface RailBell {
@@ -41,8 +42,7 @@ function bellLabel(needsYou: number, fresh: number, unread: number): string {
 }
 
 function railBell(counts: BellCounts): RailBell {
-  const waiting = (counts.agents_need_you ?? 0) + (counts.admin_signals ?? 0)
-  const needsYou = (counts.needs_you || 0) + waiting
+  const needsYou = (counts.needs_you || 0) + (counts.agents_need_you ?? 0)
   const fresh = counts.needs_you_new || 0
   const unread = counts.updates_unread || 0
   return {

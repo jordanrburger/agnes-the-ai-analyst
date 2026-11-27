@@ -21,11 +21,12 @@ def enabled() -> bool:
         return False
 
 
-def holds_telemetry_token(user_id: str) -> bool:
-    return any(
-        token.get("scopes") == TELEMETRY_SCOPE and not pat_is_expired(token)
-        for token in access_token_repo().list_for_user(user_id, include_revoked=False)
-    )
+def telemetry_token_holders(user_ids: Iterable[str]) -> set[str]:
+    return {
+        token["user_id"]
+        for token in access_token_repo().list_for_users(list(user_ids), include_revoked=False)
+        if token.get("scopes") == TELEMETRY_SCOPE and not pat_is_expired(token)
+    }
 
 
 def _received_telemetry(user_ids: list[str], since: datetime) -> set[str]:
@@ -42,7 +43,8 @@ def upload_only(user_ids: Iterable[str], since: datetime) -> dict[str, bool] | N
     ids = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
     try:
         received = _received_telemetry(ids, since)
-        return {user_id: user_id not in received and not holds_telemetry_token(user_id) for user_id in ids}
+        holders = telemetry_token_holders(user_id for user_id in ids if user_id not in received)
+        return {user_id: user_id not in received and user_id not in holders for user_id in ids}
     except Exception:
         logger.warning("telemetry token lookup failed", exc_info=True)
         return None

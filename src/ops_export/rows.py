@@ -30,6 +30,8 @@ INSTANCE_TABLES = (
     "memory_impact_nodes",
     "llm_routes",
     "graph_size",
+    "graph_coverage",
+    "graph_onboarding",
     "graph_reads_daily",
     "fast_path_daily",
     "search_index",

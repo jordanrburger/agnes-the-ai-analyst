@@ -7,4 +7,4 @@
 - **Search results name a SharePoint file by its source name and type**, `Offer.pdf` with a PDF badge, instead of the indexed copy's `Offer.md` or `Offer.pdf.md`. Copied links and "Ask about these" use the same name.
 
 ### Internal
-- Alembic `0684_source_modified_by` adds `corpus_file_sources.source_modified_by` (Postgres-only table, no DuckDB step).
+- Alembic `0686_source_modified_by` adds `corpus_file_sources.source_modified_by` (Postgres-only table, no DuckDB step).

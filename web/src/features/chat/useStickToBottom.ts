@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const NEAR_BOTTOM_PX = 80
 const REVEAL_MARGIN_PX = 16
+const USER_GROWTH_MS = 1000
 
 export const useStickToBottom = (contentKey: unknown, followKey: number) => {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -52,6 +53,41 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     const el = ref.current
     if (el && atBottom && !held.current) el.scrollTop = el.scrollHeight
   }, [contentKey, atBottom])
+
+  const following = useRef(atBottom)
+  following.current = atBottom
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let touchedAt = -Infinity
+    const touched = () => {
+      touchedAt = performance.now()
+    }
+    const resize = new ResizeObserver(() => {
+      if (held.current) return
+      if (!following.current || performance.now() - touchedAt < USER_GROWTH_MS) {
+        setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX)
+        return
+      }
+      el.scrollTop = el.scrollHeight
+    })
+    const watch = () => {
+      resize.disconnect()
+      resize.observe(el)
+      for (const child of el.children) resize.observe(child)
+    }
+    watch()
+    const children = new MutationObserver(watch)
+    children.observe(el, { childList: true })
+    const inputs = ['pointerdown', 'click', 'keydown'] as const
+    for (const type of inputs) el.addEventListener(type, touched, true)
+    return () => {
+      resize.disconnect()
+      children.disconnect()
+      for (const type of inputs) el.removeEventListener(type, touched, true)
+    }
+  }, [])
 
   return { ref, atBottom, onScroll, jump, reveal }
 }

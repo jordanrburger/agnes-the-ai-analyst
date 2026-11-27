@@ -170,11 +170,14 @@ async def list_share_requests(
     resource_id: Optional[str] = None,
     limit: int = 100,
     skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     user: dict = Depends(require_admin),
 ):
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
     e.g. ``?status=pending``. Omitted returns every decision, newest first —
-    the queue is also the audit trail of past approve/reject calls."""
+    the queue is also the audit trail of past approve/reject calls. ``q`` keeps
+    the requests whose agent or template name, its description or the person
+    who asked holds every word, ignoring case and accents."""
     statuses: Optional[List[str]] = None
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
@@ -185,7 +188,7 @@ async def list_share_requests(
     skip = max(0, int(skip))
 
     items, total = share_requests_repo().list_for_admin(
-        status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip
+        status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip, q=q
     )
     return {
         "data": _with_member_counts([_serialize(r) for r in items]),

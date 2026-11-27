@@ -188,6 +188,12 @@ const MESSAGES: Record<string, Message> = {
       : 'That idle time is longer than owners can set. Ask an admin to set it.'
   },
   admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
+  stop_paused_after_above_limit: (info) => {
+    const limit = idleLimit(Number(info.stop_paused_after_s))
+    return limit
+      ? `Choose ${limit} or less, or ask an admin to keep the app's memory longer.`
+      : "Only an admin can keep a paused app's memory that long. Ask an admin to set it."
+  },
   invalid_env_name: `Variable names ${NAME_RULES}.`,
   reserved_env_name: reservedName,
   env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',

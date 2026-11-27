@@ -16,22 +16,6 @@
       "kind": "bounded",
       "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
     },
-    "features/wallet/access/AccessPanel.tsx": {
-      "kind": "debt",
-      "reason": "Offset paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/mandates/MandatesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/notices/NoticesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/purchases/PurchasesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
     "routes/admin/artifact-handover.tsx": {
       "kind": "bounded",
       "reason": "The list endpoint pages by cursor and has no search; Find a person above the list opens anyone's artifacts by name or email."
@@ -44,21 +28,9 @@
       "kind": "bounded",
       "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states; Is it running holds the one row of loop facts."
     },
-    "routes/admin/issues.tsx": {
-      "kind": "debt",
-      "reason": "Issue reports grow without bound; only a status filter exists."
-    },
-    "routes/admin/store/index.tsx": {
-      "kind": "debt",
-      "reason": "Pending agent shares and verification requests are fetched 200 at a time; needs a server-side search (server: true)."
-    },
     "routes/documentation/index.tsx": {
       "kind": "debt",
       "reason": "Has its own submit-to-search box against the server instead of the pattern's search (server: true)."
-    },
-    "routes/me/issues.tsx": {
-      "kind": "debt",
-      "reason": "A person's own reports grow without bound; only a status filter exists."
     }
   },
   "destructive-confirms": {
@@ -1701,6 +1673,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/agent-panel-compact/ScheduleCard.tsx": {
+      "kind": "not-a-page",
+      "reason": "Finds a schedule inside the agent's side panel; the term ends with the panel."
     },
     "features/data-app-detail/AgentAccess.tsx": {
       "kind": "not-a-page",

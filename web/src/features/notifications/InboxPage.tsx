@@ -26,7 +26,7 @@ import { Button } from '@keboola/design'
 import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
-import { isHandled, type CellState } from './state'
+import { type CellState } from './state'
 import { InboxLeadRow, InboxList, type InboxLeadGroup } from './InboxList'
 import { RowMenu, RowSheet } from './RowMenu'
 import { itemLink, UNDO_MS, type RowActions, type RowMenuTarget } from './rowActions'
@@ -153,13 +153,13 @@ export function emptyPaneText({
   isAdmin,
   needsYou,
   updatesUnread,
-  forYou,
+  fixing = 0,
 }: {
   tab: InboxTab
   isAdmin: boolean
   needsYou: number
   updatesUnread: number
-  forYou: number
+  fixing?: number
 }): PaneText {
   if (tab === 'updates')
     return updatesUnread > 0
@@ -168,20 +168,26 @@ export function emptyPaneText({
           message: 'Pick one to read it here.',
         }
       : { title: 'Pick an update to see it here' }
-  if (needsYou <= 0) return { title: 'Nothing needs you right now' }
+  const shared =
+    isAdmin && fixing > 0
+      ? 'Needs fixing is shared with other admins and doesn’t count toward your number.'
+      : null
+  if (needsYou <= 0)
+    return shared
+      ? { title: 'Nothing needs you right now', message: shared }
+      : { title: 'Nothing needs you right now' }
   const title = `${cappedCount(needsYou)} ${pluralWord(needsYou, 'needs', 'need')} you`
-  if (!isAdmin) return { title, message: 'Pick one to act on it here.' }
-  const mine = Math.min(forYou, needsYou)
-  return { title, message: `${mine} for you, ${needsYou - mine} in admin queues.` }
+  return { title, message: shared ?? 'Pick one to act on it here.' }
 }
 
 export function firstInboxTab(
   needsYouTotal: number | undefined,
   updates: { pages: { items: unknown[] }[] } | undefined,
   updatesFailed: boolean,
+  fixing = 0,
 ): InboxTab | null {
   if (needsYouTotal === undefined) return null
-  if (needsYouTotal > 0 || updatesFailed) return 'needs_you'
+  if (needsYouTotal > 0 || fixing > 0 || updatesFailed) return 'needs_you'
   if (!updates) return null
   return updates.pages.some((page) => page.items.length > 0) ? 'updates' : 'needs_you'
 }
@@ -245,7 +251,12 @@ export function InboxPage({
   const counts = needs.counts
   const firstTab = useRef<InboxTab | null>(null)
   if (firstTab.current === null)
-    firstTab.current = firstInboxTab(needs.total, updates.data, updates.isError)
+    firstTab.current = firstInboxTab(
+      needs.total,
+      updates.data,
+      updates.isError,
+      isAdmin ? (counts.data?.needs_fixing ?? 0) + needs.group.counts.signal : 0,
+    )
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const bellAt = counts.dataUpdatedAt
@@ -532,7 +543,6 @@ export function InboxPage({
         }
       }),
   })).filter((group) => group.rows.length > 0)
-  const agentCount = lead.find((group) => group.key === 'lead-agents')?.rows.length ?? 0
 
   const [folded, toggleGroup] = useFoldedGroups()
   const leadOrder = lead
@@ -866,8 +876,8 @@ export function InboxPage({
   ).length
   const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
   const listedIds = new Set([
-    ...needsRows.map((item) => item.id),
-    ...leadItems.map((item) => `lead:${item.id}`),
+    ...needsRows.filter((item) => !item.upkeep).map((item) => item.id),
+    ...leadItems.filter((item) => item.kind === 'agent').map((item) => `lead:${item.id}`),
   ])
   const resolvedListed = [...resolve.leaving].filter((id) => listedIds.has(id)).length
   const needsYouCount = Math.max(0, (needs.total ?? counts.data?.needs_you ?? 0) - resolvedListed)
@@ -966,9 +976,6 @@ export function InboxPage({
     />
   ) : null
 
-  const forYou =
-    agentCount +
-    visibleNeeds.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
   const allClear =
     !narrow &&
     !decidingTab &&
@@ -995,7 +1002,7 @@ export function InboxPage({
         isAdmin,
         needsYou: needsYouCount,
         updatesUnread,
-        forYou,
+        fixing: counts.data?.needs_fixing ?? 0,
       })}
     />
   ) : null

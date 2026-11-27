@@ -380,7 +380,12 @@ page, and its **...** menu has **Open in a new tab** and **Settings** (**Details
 if you only view the app); for an app you manage it also has Deploy, Share, Copy
 link, Stop and Move to trash. Settings opens in a panel beside the app, grouped
 as About, Access, Data, Agents, Operations, Variables & secrets, Runtime and
-Alerts, and the address keeps the open section. Details shows About and the
+Alerts, and the address keeps the open section. About starts with the app's status. For people who manage
+an app, a stopped app that ran before has **Start** and a failed one has
+**View logs**. **Who sees what** says who can open
+the app (**Change sharing**), who can change it (**See everyone** opens Access)
+and whose data it reads (**Change data access** opens Data); a list of details
+follows. Details shows About and the
 app's Code; the other groups are for people who manage the app, as on the
 app's own page. Operations opens deployments,
 logs, jobs and usage full width in place of the app, with **Back** to the app;
@@ -1249,7 +1254,11 @@ sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab),
 set the longest time an owner may choose and keep pause mode for admins
 (**Longest idle time an owner can set** and **Owners can choose pause mode** in
 the server settings); choices you cannot make are marked in the list, and an
-admin can set them for you. An app that already has such a setting keeps it. Plain
+admin can set them for you. An app that already has such a setting keeps it. A
+paused app keeps its memory only for a while: after **Free its memory after**
+(4 hours unless your admin changed it) it is removed, and its next visit starts it
+again, as a recreated app does. You can choose a shorter time for your app; only
+an admin can keep a paused app's memory longer than the instance allows. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.

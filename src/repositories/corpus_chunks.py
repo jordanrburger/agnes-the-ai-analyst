@@ -381,6 +381,35 @@ class CorpusChunksRepository:
             updated += 1 if row else 0
         return updated
 
+    def list_files_missing_pages(self, *, after_file_id: str | None, limit: int) -> list[str]:
+        """File ids with at least one page-less chunk, ascending, keyset-paginated."""
+        rows = self.conn.execute(
+            "SELECT f.id FROM corpus_files f WHERE f.id > ? "
+            "AND EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.file_id = f.id AND c.page IS NULL) "
+            "ORDER BY f.id LIMIT ?",
+            [after_file_id or "", limit],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def list_chunk_pages(self, file_id: str) -> list[dict[str, Any]]:
+        """One file's chunks as ``id``/``ordinal``/``text``/``page``, by ordinal — no embeddings."""
+        rows = self.conn.execute(
+            "SELECT id, ordinal, text, page FROM corpus_chunks WHERE file_id = ? ORDER BY ordinal",
+            [file_id],
+        ).fetchall()
+        return [{"id": r[0], "ordinal": r[1], "text": r[2], "page": r[3]} for r in rows]
+
+    def set_missing_pages(self, pages: dict[str, int]) -> int:
+        """Set ``page`` on chunks that have none; a chunk that already has one is left alone."""
+        updated = 0
+        for chunk_id, page in pages.items():
+            row = self.conn.execute(
+                "UPDATE corpus_chunks SET page = ? WHERE id = ? AND page IS NULL RETURNING id",
+                [int(page), chunk_id],
+            ).fetchone()
+            updated += 1 if row else 0
+        return updated
+
     def search_candidates(
         self,
         scope: RetrievalScope,

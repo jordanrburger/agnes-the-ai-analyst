@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from scripts.ci.nightly_report import bounded
-from scripts.ci.shadow_recall import coverage_complete
+from scripts.ci.shadow_recall import coverage_complete, window_line
 from scripts.ci.test_data import missing_config
 from scripts.rc.slack_message import escape, field, link, message
 
@@ -111,7 +111,9 @@ def slack_payload(
         colour, verdict = red, "incomplete"
     else:
         colour, verdict = green, "green"
+    window = report.get("window")
     sections = [
+        *([field("Window", escape(window_line(window)))] if window else []),
         field(f"Impacted selector, last {report['window_days']} days", event_lines(current, report["by_event"])),
         field(
             "Impacted selector misses",
@@ -125,7 +127,13 @@ def slack_payload(
                 f"Coverage selector ({basis})",
                 event_lines(section["overall"], section["by_event"])
                 + f"\n• evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
-                f"(cap {section['green_sample_cap']}); the rest not evaluated: {section['runs_not_evaluated']}",
+                f"(cap {section['green_sample_cap']}); the rest not evaluated: {section['runs_not_evaluated']}"
+                + (
+                    f"\n• runs with a real defect left out by the cap of {section['defect_run_cap']}: "
+                    f"{section['defect_runs_over_cap']}"
+                    if section.get("defect_runs_over_cap")
+                    else ""
+                ),
             ),
             field("Coverage selector evaluation failures", error_lines(section, withhold_details)),
             field(

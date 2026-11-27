@@ -1326,10 +1326,13 @@ fabricated one is dropped rather than corrected.
   serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
   `heavy`/`light`/`extraction`/`agent`, only with `worker`) to restart itself. It only
   records the request and answers `202 {request, affects_serving_process}`;
-  each addressed app process sees it within ~10 s, acks it in the row and
+  the addressed app processes see it within ~10 s and restart one at a time:
+  each claims the turn (none starts while another app process restarts, for
+  at most 300 s), acks it in the row,
   shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
   hard exit 60 s later by default), and its container's restart policy
-  starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
+  starts it again; once it has been ready for 10 s it answers `returned`,
+  which lets the next one go. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
   once per tick and acks through `POST /api/admin/processes/restarts/{request_id}/ack`.
   A process that is not its container's main process (PID 1) declines, and
   acks `skipped_unsupervised`. On a single-process instance `worker`, `api`
@@ -2017,6 +2020,8 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
 - /api/admin/observability/views/{view_id}
 
 ### `/api/admin/adoption` — Adoption dashboard (admin)
+
+`top-users` takes `limit` up to 2000, so one call per window returns every person; fewer rows than `limit` means the list is complete. A row counts the same tokens and prompts as that person's `users/{user_id}/kpis`, except sessions under a username that several people's emails share, which only `kpis` counts.
 
 - /api/admin/adoption/kpis
 - /api/admin/adoption/series
@@ -10850,7 +10855,16 @@ means it answered and named the problem (`image_not_found`,
 second into the first blames a healthy, responding process; `GET /{slug}/logs`
 reports the same pair the same way. `POST /reap-idle` is `require_admin`-gated (the
 scheduler's shared-secret token resolves to a synthetic Admin user) and
-stops any `running` app idle longer than its own `idle_timeout_s`.
+stops any `running` app idle longer than its own `idle_timeout_s`, counting
+from its last request or its last deploy, whichever is newer (an app nobody
+has opened since its deploy sleeps too). A `sleeping` app in `pause` mode that
+has been asleep longer than its `stop_paused_after_s` (the app's own value, else
+`data_apps.stop_paused_after_s`, default 14400; `0` keeps it paused) has its
+container removed to free its memory: the row stays `sleeping` and its next
+request starts it again, as for `recreate` (an app job runs in its own
+container and does not wake it). The response and the
+`data_app.reap_idle` audit entry list those apps under `released`, beside
+`reaped`, `timed_out`, `recovered`, `reconciled` and `gone`.
 
 `POST /rotate-credentials` is an admin/scheduler maintenance sweep, scheduled daily at 06:30
 in the scheduler's configured timezone. Runtime and container clone tokens expire after
@@ -10965,7 +10979,13 @@ value from the person's browser to `PUT /{slug}/secrets/{name}` and then offers
 `POST /{slug}/deploy`; the tool reads only `GET /{slug}/secrets`.
 
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
-(60-172800), `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too) and `files_cache_ttl_s`
+(60-172800), `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too), `stop_paused_after_s`
+(how long a paused app keeps its memory before its container is removed: `0`,
+or 60-172800; `null` returns the app to the instance's
+`sleep_limits.stop_paused_after_s`; an owner may set at most that, and `0` only
+where the instance value is `0`, else `403 {"error":
+"stop_paused_after_above_limit", "stop_paused_after_s": <limit>}`; on create
+too; Postgres app-state only, typed `501` otherwise) and `files_cache_ttl_s`
 (0-86400, `0` = off - the `Cache-Control` max-age the app's own `/_files/*`
 route sends for Files-feature content), which apply live and the last of
 which needs the Postgres app-state backend (typed `501` otherwise), and `env`
@@ -11893,7 +11913,7 @@ route answers `200` for any signed-in caller, `401` otherwise, and is exempt
 from audit as UI support.
 
 `GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
-`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?}`: the caller's memory review roles for the Improvement pages.
 `GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
@@ -13722,8 +13742,9 @@ filtered slice. `agnes query` prints these tables on stderr as one machine-reada
 [{slug, name}]}` (no reason text), for every output format; `agnes describe` prints it too.
 The web chat reads every such line from a Bash `agnes query` or `agnes describe` result,
 and `row_scope` from an MCP `query` or `describe` result, to show its access card; a client
-that does not find them shows no card. With the access-request switch off, the entry of a
-`no_access` sample has no `card` and the note makes no statement about packages. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
+that does not find them shows no card. A `no_access` table is listed whether or not the `package_access_requests` switch is on; with it off, the entry is
+only `{table, restricted_by, state}` (no `card`, no `request_access_packages`) and the note makes no statement about
+packages. A `partial` table is listed only with the switch on. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
 returns no rows for such a table with `state: no_access` and answers with the same
 `row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
 `report.recommendations` (the first 3 of the report), `report.recommendation_count` and

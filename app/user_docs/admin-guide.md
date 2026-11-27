@@ -525,6 +525,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Salesforce org (an External Client App) or Snowflake account (a security
   integration) and enter it on the source page.
 
+  When a chat needs a service whose source takes a personal token, its card
+  asks the person for one. If you are an admin and the service can sign
+  people in with their own account (OAuth), the card also tells you so, with
+  **Set up sign-in**. The button opens the source to change, or another
+  source at the same address that already signs in with OAuth but still
+  needs its **Member Access**. People who are not admins, and admins who
+  paused Admin mode, don't see this.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last
@@ -854,7 +862,11 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. You can restart only the workers that run one lane: `heavy` (data
+minute. When several processes run the same part, such as API replicas,
+they restart one at a time: the next one waits until the previous one
+is ready again, so the others keep answering and a restart of ten replicas
+takes about ten minutes. If a process is not back within five minutes, the
+next one restarts anyway. You can restart only the workers that run one lane: `heavy` (data
 syncs), `light` (scheduled maintenance), `agent` (background agent
 responses) or `extraction` (document extraction). On an instance that runs
 everything in one process, restarting
@@ -1695,8 +1707,9 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps
-  its state in DuckDB, on the day the session started); sessions and hours
-  count sessions that started in the window. The trend charts count prompts
+  its state in DuckDB, on the day the session started), plus any of their
+  sessions recorded under their username without an account, which carry no
+  cost; sessions and hours count sessions that started in the window. The trend charts count prompts
   and tokens the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop

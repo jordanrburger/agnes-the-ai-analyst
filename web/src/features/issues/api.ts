@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { withSearch } from '../../patterns/listState'
 import { unwrap } from '../../api/errors'
 import type {
   IssueComment,
@@ -47,28 +48,28 @@ function toPage(envelope: {
 
 export function issuesApi(api: ApiClient) {
   return {
-    list: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    list: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/admin/issues', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
-    mine: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    mine: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/issues/mine', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
-    assigned: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    assigned: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/issues/assigned', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
-    shared: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    shared: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/issues/shared', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
     addParticipant: (id: string, email: string): Promise<IssueParticipantAdded> =>
