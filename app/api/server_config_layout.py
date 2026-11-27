@@ -6151,6 +6151,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The longest time an app owner can let an idle app stay awake before it sleeps; 7200 is two "
         "hours. Admins can set a longer time on any app, and apps already above the limit keep their setting.",
     },
+    "data_apps.stop_paused_after_s": {
+        "label": "Free a paused app's memory after",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long an app asleep in pause mode keeps its memory before it is removed to free it; 14400 is "
+        "four hours, 0 keeps paused apps paused. Its next visit starts it again, as in recreate mode. An owner "
+        "can set a shorter time on an app, an admin any time.",
+    },
     "features.data_app_owner_pause": {
         "label": "Owners can choose pause mode",
         "area": "integrations",
