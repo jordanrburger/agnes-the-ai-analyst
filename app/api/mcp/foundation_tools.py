@@ -3819,6 +3819,9 @@ def register_foundation_tools(
         dates in filenames. word counts case-insensitive whole words in the complete prepared text.
         On status="complete" report the returned totals, by_month and source links. On "incomplete"
         report the reason and withhold totals.
+        If truncated, the totals are complete. For missing links page collection_get with q=name, advancing offset
+        by the number of files returned until files_total. Reapply the title and date filters. If a
+        spelling variant is missing, omit q.
         """
         from cli.lib.document_query import document_counts_for_tool, document_counts_payload
 

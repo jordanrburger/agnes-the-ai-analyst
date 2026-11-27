@@ -67,19 +67,26 @@ def protect_document_counts(result: dict) -> dict:
 
 
 def document_counts_for_tool(result: dict) -> dict:
-    from src.mcp_tooling import compact_nested_lists
+    from src.mcp_tooling import MCPOutputTooLarge, compact_nested_lists, search_max_chars, wire_size
 
-    return compact_nested_lists(
-        protect_document_counts(result),
-        "collections_document_counts",
-        trim=("files",),
-        next_step=(
-            "Totals cover all matches. For source links call collection_get for the same Collection "
-            "with q set to the title or prefix. Advance offset by the number of files returned until "
-            "files_total is reached. Apply the original filename and date filters. Use the unfiltered "
-            "inventory if a spelling variant is missing."
-        ),
-    )
+    payload = protect_document_counts(result)
+    budget = search_max_chars()
+    try:
+        return compact_nested_lists(
+            payload,
+            "collections_document_counts",
+            trim=("files",),
+            budget=budget,
+            next_step="Page collection_get for the omitted file links.",
+        )
+    except MCPOutputTooLarge:
+        totals = {**payload, "files": [], "truncated": True}
+        if wire_size(totals) <= budget:
+            return totals
+        raise MCPOutputTooLarge(
+            f"Exact totals and month buckets exceed the {budget:,}-character tool output budget. "
+            "Narrow the filename or date range."
+        ) from None
 
 
 def private_document_query_card(collection_id: str, payload: dict) -> dict:
