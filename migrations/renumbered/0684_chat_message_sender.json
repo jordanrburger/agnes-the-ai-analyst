@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0683_chat_message_reactions"
+  ],
+  "stamp": "0685_chat_message_sender"
+}

@@ -889,16 +889,22 @@ prepare its matching sandbox before application adoption, using the private-base
 credentials described under [Chat](#chat).
 
 Automatic upgrades resolve the chat provider from the `AGNES_CHAT_PROVIDER`
-deployment pin first, then the writable `${STATE_DIR}/instance.yaml`, defaulting
-to `docker` when neither specifies a provider. YAML is read in the selected
-application image with a read-only state mount; host Python needs no PyYAML and
-the serving API need not be healthy. An unreadable or invalid configuration,
-unsupported provider, or unavailable parser runtime holds the running release
-and sends the configured upgrade alert with a corrective action.
+deployment pin first, then the writable `${STATE_DIR}/instance.yaml`. When
+neither specifies a provider, the updater treats the host as one without chat
+and skips the docker sandbox preparation, although the application itself
+reads a missing provider as `docker`. A host that serves chat must therefore
+pin `docker` in one of the two. YAML is read in the selected application image
+with a read-only state mount; host Python needs no PyYAML and the serving API
+need not be healthy. An unreadable or invalid configuration, an unsupported
+provider (including the removed `kai-agent`), or an unavailable parser runtime
+holds the running release and sends the configured upgrade alert with a
+corrective action.
 
 When an older standard installed updater receives this host bundle through the
 shared compose resolver, it first installs the current driver and ends that
-tick. The serving release, database schema and applied-configuration markers
+tick. This includes an updater from a release that still accepted `kai-agent`
+whenever it resolved that provider, so a host still pinned to `kai-agent` is
+refused by the current driver before its serving release is replaced. The serving release, database schema and applied-configuration markers
 remain unchanged. The next allowed scheduled tick runs the current driver and
 prepares the matching sandbox and sidecar before migration. A failed driver
 installation holds the upgrade for a later retry. No manual restart or extra

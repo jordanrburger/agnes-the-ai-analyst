@@ -60,7 +60,15 @@ export const UserMessage = ({
             : undefined
       }
       collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={blocks.quote ?? message.quote}
+      quote={
+        blocks.replyTo !== null ? (
+          <span className="tw:line-clamp-2" title={blocks.replyTo}>
+            {blocks.replyTo}
+          </span>
+        ) : (
+          (blocks.quote ?? message.quote)
+        )
+      }
       actions={
         failed ? (
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>

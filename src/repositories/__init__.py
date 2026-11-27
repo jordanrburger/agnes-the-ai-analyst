@@ -289,6 +289,7 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "chat_message_reactions_repo",
     "past_conversations_repo",
     "agent_conversation_repo",
     "chat_channel_repo",
@@ -1074,6 +1075,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # reasoning as the entry above.
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
+    },
+    "chat_message_reactions": {
+        PG: ("src.repositories.chat_message_reactions_pg", "ChatMessageReactionsPgRepository"),
     },
     "past_conversations": {
         PG: ("src.repositories.past_conversations_pg", "PastConversationsPgRepository"),
@@ -2546,6 +2550,10 @@ def llm_calls_repo() -> Any:
 # posture as llm_calls_repo above.
 def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
+
+
+def chat_message_reactions_repo() -> Any:
+    return _build("chat_message_reactions")
 
 
 def past_conversations_repo() -> Any:

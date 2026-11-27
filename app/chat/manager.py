@@ -51,6 +51,7 @@ from app.chat import (
     slack_post_approval,
     turn_record,
 )
+from app.chat import reactions as chat_reactions
 from app.chat.action_mode import (
     ACTION_MODE_CLAUDE_MD,
     ACTION_MODE_ENV,
@@ -10100,6 +10101,7 @@ class ChatManager:
         computer_notice: str | None = None
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
+        reactions_to_tell: list[dict[str, Any]] = []
         posts_consumed_upto: Any = None
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
@@ -10126,6 +10128,9 @@ class ChatManager:
                     text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
                     if app_edits:
                         text = data_app_edit_notes.note_for(app_edits) + text
+                    reactions_to_tell = await asyncio.to_thread(chat_reactions.untold, live.chat_id)
+                    if reactions_to_tell:
+                        text = chat_reactions.note_for(reactions_to_tell) + text
                     text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                     text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
                     if brain_page and not live.brain_page_told:
@@ -10240,6 +10245,8 @@ class ChatManager:
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
+                if reactions_to_tell:
+                    await asyncio.to_thread(chat_reactions.mark_told, live.chat_id, reactions_to_tell)
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)

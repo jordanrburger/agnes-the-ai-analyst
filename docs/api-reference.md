@@ -1326,10 +1326,13 @@ fabricated one is dropped rather than corrected.
   serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
   `heavy`/`light`/`extraction`/`agent`, only with `worker`) to restart itself. It only
   records the request and answers `202 {request, affects_serving_process}`;
-  each addressed app process sees it within ~10 s, acks it in the row and
+  the addressed app processes see it within ~10 s and restart one at a time:
+  each claims the turn (none starts while another app process restarts, for
+  at most 300 s), acks it in the row,
   shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
   hard exit 60 s later by default), and its container's restart policy
-  starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
+  starts it again; once it has been ready for 10 s it answers `returned`,
+  which lets the next one go. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
   once per tick and acks through `POST /api/admin/processes/restarts/{request_id}/ack`.
   A process that is not its container's main process (PID 1) declines, and
   acks `skipped_unsupervised`. On a single-process instance `worker`, `api`
@@ -9249,6 +9252,7 @@ field ever being non-empty.
   `{"archived": false}` tears nothing down and is never refused for it.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
+- /api/chat/sessions/{chat_id}/reactions
 - /api/chat/sessions/{chat_id}/next-actions/accept
 - /api/chat/sessions/{chat_id}/open-in-full-chat — `POST`. Legacy only:
   copies an `artifact-companion` conversation (the retired "Ask Agnes"
@@ -13975,6 +13979,17 @@ repository is resolved as a dependency, so a DuckDB-backed instance answers
 the typed `501 requires_postgres_backend` before the body is even validated.
 The comment never enters the audit trail or the structured log line — only
 `session_id`, `turn_id` and `verdict` do.
+
+`GET /api/chat/sessions/{chat_id}/reactions` lists the caller's emoji
+reactions on the bubbles of their own conversation (`{reactions: [{turn_id,
+anchor, emoji}], choices, quick}`); `PUT` with `{turn_id, anchor, emoji,
+excerpt}` sets one (`emoji: null` takes it back). `anchor` names one bubble of
+the turn's answer and `excerpt` is that bubble's text. Only the emoji in
+`choices` are accepted (422 otherwise). Owner only, 404 for a stranger or a
+turn of another session. A 👍 or 👎 also records the turn's verdict, as
+`/feedback` does. The agent is told about new and taken-back reactions in a
+note at the start of its next turn and is asked not to answer them.
+Postgres-only: a DuckDB-backed instance answers `501 requires_postgres_backend`.
 
 `GET /api/chat/sessions/{chat_id}/cost` is the self-service counterpart of
 the admin-only `GET /api/admin/telemetry/chat-cost` — what one of the

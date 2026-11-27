@@ -2617,6 +2617,9 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.session.model_set", "mutation", "The model a person chose for a chat session was set or cleared."
     ),
     "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
+    "chat.reaction.set": AuditEvent(
+        "chat.reaction.set", "mutation", "A user reacted to one bubble of an agent's answer, or took the reaction back."
+    ),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),

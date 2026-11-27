@@ -28,6 +28,7 @@ export type AdminChangeView = components['schemas']['AdminChangeView']
 export type AdminChangeDecision = components['schemas']['AdminChangeDecisionResponse']
 export type OutsideContent = components['schemas']['OutsideContentState']
 export type OutsideContentCleared = components['schemas']['OutsideContentCleared']
+export type BubbleReactions = components['schemas']['BubbleReactions']
 
 export interface HistoryPage {
   messages: HistoryMessage[]
@@ -380,6 +381,24 @@ export const chatApi = (api: ApiClient) => {
             verdict,
             ...(comment ? { comment } : {}),
             ...(reasons.length > 0 ? { reasons: [...reasons] } : {}),
+          },
+        }),
+      )
+    },
+    reactions: (chatId: string): Promise<BubbleReactions> =>
+      call(api.GET('/api/chat/sessions/{chat_id}/reactions', { params: { path: path(chatId) } })),
+    setReaction: async (
+      chatId: string,
+      reaction: { turnId: string; anchor: string; emoji: string | null; excerpt: string },
+    ): Promise<void> => {
+      await call(
+        api.PUT('/api/chat/sessions/{chat_id}/reactions', {
+          params: { path: path(chatId) },
+          body: {
+            turn_id: reaction.turnId,
+            anchor: reaction.anchor,
+            emoji: reaction.emoji,
+            excerpt: reaction.excerpt,
           },
         }),
       )

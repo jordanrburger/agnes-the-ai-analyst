@@ -3439,7 +3439,6 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
   - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
-  - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
   - ← `apiRender` Render service — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
   - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
@@ -3714,7 +3713,6 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `dataMigrate` DuckDB-to-Postgres copy — Copies its rows into Postgres [SQL]
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
-  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
   - ← `dbBackupJobs` Database backup jobs — Dumps the database and restores it into scratch databases [Docker socket]
   - ← `hostCollector` Host telemetry collector — Reads database-level statistics as the monitoring role [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
@@ -3908,7 +3906,6 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `telegramBot` Telegram bot — Linked chat ids and pending verification codes as JSON [File]
   - ← `scheduler` Scheduler — Last-run timestamps; reads the instance.yaml overlay [File]
   - ← `appsRunner` apps-runner — Data-app config.json, live memory reserve and shared admission lock [File]
-  - ← `nativeRuntimeHost` Native runtime host operations — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
   - ← `hostCollector` Host telemetry collector — Reads the heartbeat and backup marker ages [File]
   - ← `dbBackupJobs` Database backup jobs — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
   - ← `apiConfig` Runtime configuration, switches and secrets — Reads instance.yaml and its overlay; writes the .env overlay [File]
@@ -3943,17 +3940,6 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `wkSessionCollector` Session collector — Copies home-directory transcripts into /data/user_sessions [File]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Packaged knowledge files under DATA_DIR/knowledge [File]
   - ← `wkMarketplaceSync` Marketplace sync — Marketplace clones [File]
-
-### Native runtime host operations — `nativeRuntimeHost`
-
-*Container · Python, systemd, Docker CLI*
-
-Operator-invoked portable migration with quiescence, verified backups, complete workspace import and controlled provider reconciliation. An explicitly migrated dedicated host restores its pinned topology through a boot service and root-controlled records; ordinary instances retain their existing startup and upgrade path.
-
-- Uses:
-  - → `stateDisk` Instance data disk — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
-  - → `appState` App state — Verifies conversation revisions and backup restoration [SQL]
-  - → `appsRunner` apps-runner — Recreates the pinned runner as part of the selected host topology [Docker socket]
 
 ## Analyst workstation — `workstation`
 

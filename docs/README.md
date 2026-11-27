@@ -110,7 +110,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`chat-keyless-auth.md`](chat-keyless-auth.md) — keyless LLM auth for chat via
   Workload Identity Federation (no static `ANTHROPIC_API_KEY`); opt-in.
 - [`native-runtime-workspace-transfer.md`](native-runtime-workspace-transfer.md) —
-  preparing existing Kai conversations for native mode, validation and recovery.
+  how migrated Kai conversations continue on native chat, and checking that none
+  is left waiting for its workspace.
 
 ## For developers
 

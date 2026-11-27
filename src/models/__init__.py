@@ -110,6 +110,7 @@ from src.models.chat_channels import (
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_card_facts import ChatCardFact
+from src.models.chat_reactions import ChatMessageReaction
 from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -570,6 +571,7 @@ __all__ = [
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
+    "ChatMessageReaction",
     "ChatOutsideContent",
     "ChatOutsideValue",
     "ChatSession",

@@ -1,7 +1,7 @@
 """drop the agent exchange, agent handoff and thread watch tables
 
-Revision ID: 0683_drop_agent_messaging
-Revises: 0682_agent_schedule_home_chat
+Revision ID: 0684_drop_agent_messaging
+Revises: 0683_chat_message_reactions
 Create Date: 2026-11-27
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0683_drop_agent_messaging"
-down_revision: str | Sequence[str] | None = "0682_agent_schedule_home_chat"
+revision: str = "0684_drop_agent_messaging"
+down_revision: str | Sequence[str] | None = "0683_chat_message_reactions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
