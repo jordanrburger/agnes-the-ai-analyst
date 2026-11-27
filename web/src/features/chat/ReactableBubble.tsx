@@ -103,8 +103,8 @@ export const ReactableBubble = ({
       >
         {children}
         {chosen && (
-          <div className="tw:absolute tw:bottom-0 tw:left-2 tw:rounded-full tw:bg-background tw:p-0.5">
-            <div className="tw:overflow-hidden tw:rounded-full tw:bg-info-subtle">
+          <div className="tw:absolute tw:bottom-0 tw:left-2 tw:rounded-full tw:bg-background">
+            <div className="tw:overflow-hidden tw:rounded-full tw:bg-info-subtle tw:p-0.5">
               <IconButton
                 label={removeLabel(chosen)}
                 variant="invisible"

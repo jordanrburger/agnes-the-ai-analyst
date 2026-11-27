@@ -85,7 +85,7 @@ function Trigger({
     if (!tap) return
     const touch = isTouchOrPen(event.pointerType)
     tap.mousePressAt.current = event.pointerType === 'mouse' ? event.timeStamp : null
-    tap.touchPointer.current = touch ? event.pointerId : null
+    tap.touchPointer.current = touch && event.button === 0 ? event.pointerId : null
     if (event.pointerType !== 'mouse') event.preventDefault()
   }
   const released = (event: PointerEvent<HTMLButtonElement>) => {
