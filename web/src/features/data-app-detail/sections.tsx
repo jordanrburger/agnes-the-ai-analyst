@@ -227,6 +227,11 @@ const SERVICE_ACCOUNT_OPTION: SelectOption = {
   hint: IDENTITY_COPY.service_account.oneLiner,
 }
 
+export function identityNote(app: DataAppDetail): string {
+  if (app.service_account) return identityNoteServiceAccount(app.service_account)
+  return app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)
+}
+
 function errMessage(error: unknown): string {
   return humanError(error)
 }
@@ -1001,9 +1006,22 @@ function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail })
         columns={columns}
         rows={list.data?.tables ?? []}
         rowKey={(t) => t.id}
-        state={list.isPending ? 'loading' : 'ready'}
+        state={
+          list.isPending
+            ? 'loading'
+            : list.isError
+              ? 'failed'
+              : (list.data?.tables ?? []).length === 0
+                ? 'empty'
+                : 'ready'
+        }
+        onRetry={() => void list.refetch()}
         tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No tables declared yet.' }}
+        messages={{
+          loading: 'Loading…',
+          empty: 'No tables declared yet.',
+          failed: list.isError ? `Couldn't load the tables: ${errMessage(list.error)}` : undefined,
+        }}
         view="table"
       />
     </div>
@@ -1148,9 +1166,22 @@ export function FilesSection({
           columns={columns}
           rows={list.data?.files ?? []}
           rowKey={(f) => f.path}
-          state={list.isPending ? 'loading' : 'ready'}
+          state={
+            list.isPending
+              ? 'loading'
+              : list.isError
+                ? 'failed'
+                : (list.data?.files ?? []).length === 0
+                  ? 'empty'
+                  : 'ready'
+          }
+          onRetry={() => void list.refetch()}
           tableClassName="ds-table"
-          messages={{ loading: 'Loading…', empty: 'No files yet.' }}
+          messages={{
+            loading: 'Loading…',
+            empty: 'No files yet.',
+            failed: list.isError ? `Couldn't load the files: ${errMessage(list.error)}` : undefined,
+          }}
           view="table"
         />
       )}
@@ -1264,12 +1295,12 @@ function Block({ title, icon, children }: { title: string; icon: ReactNode; chil
   )
 }
 
-function reachText(app: DataAppDetail, instanceName: string): string {
+export function reachText(app: DataAppDetail, instanceName: string): string {
   const who = whoCanOpen(app.visibility)
   return app.visibility === 'workspace' ? `${who} in ${instanceName}` : who
 }
 
-function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string } {
+export function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string } {
   if (app.kind === 'linked')
     return { tone: 'neutral', text: 'OK — it runs elsewhere; nothing to check here.' }
   if (app.state === 'running') return { tone: 'neutral', text: 'OK — the app is running.' }
@@ -1286,7 +1317,7 @@ function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string }
   return { tone: 'neutral', text: 'Not published yet. Deploy it to open it.' }
 }
 
-const ROLE_LABELS = {
+export const ROLE_LABELS = {
   owner: 'Owner',
   admin: 'Admin',
   collaborator: 'Collaborator',
