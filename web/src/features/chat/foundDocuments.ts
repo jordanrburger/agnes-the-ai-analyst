@@ -87,6 +87,14 @@ export const searchTerms = (query: string): string[] => [
   ),
 ]
 
+const WORD = /[\p{L}\p{N}]+/gu
+
+const wordsOf = (value: string) => value.toLowerCase().match(WORD) ?? []
+
+const coverageTerms = (query: string): string[] => [
+  ...new Set(wordsOf(query).filter((word) => word.length > 1 && !STOP_WORDS.has(word))),
+]
+
 const sentencesOf = (body: string) =>
   [...body.matchAll(/[^.!?\n]+[.!?]?/g)].map((match) => ({
     text: match[0],
@@ -142,7 +150,9 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
   if (part.state !== 'output-available' || !DOCUMENT_TOOLS.has(plainToolName(part.tool))) return []
   const value = part.result === undefined ? undefined : unwrapped(part.result)
   const hits = isRecord(value) && Array.isArray(value.results) ? value.results : []
-  const terms = searchTerms(typeof part.args.query === 'string' ? part.args.query : '')
+  const query = typeof part.args.query === 'string' ? part.args.query : ''
+  const terms = searchTerms(query)
+  const wanted = coverageTerms(query)
   const seen = new Map<string, FoundDocument>()
   for (const hit of hits) {
     if (!isRecord(hit)) continue
@@ -152,9 +162,10 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     const nameOnly =
       hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename'
     const body = text(hit.text)
-    const where = [body, name, text(hit.path), text(hit.collection_name)].join(' ').toLowerCase()
-    const partial =
-      !nameOnly && hit.truncated !== true && terms.some((term) => !where.includes(term))
+    const found = new Set(
+      wordsOf([body, name, text(hit.path), text(hit.collection_name)].join(' ')),
+    )
+    const partial = !nameOnly && hit.truncated !== true && wanted.some((term) => !found.has(term))
     const previous = seen.get(key)
     if (
       previous &&

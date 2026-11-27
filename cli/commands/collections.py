@@ -244,6 +244,9 @@ def search_collections(
             typer.echo("   or `agnes collections show <id> --q <term>` to see the real paths.)")
         else:
             typer.echo("No matches.")
+        if format_clean:
+            listed = ", ".join(f.lstrip(".").upper() for f in format_clean)
+            typer.echo(f"  (searched only {listed} files. Drop --format to search every format.)")
         return
     lines = []
     for r in results:

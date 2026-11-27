@@ -380,6 +380,10 @@ class TestFolderScoping:
         assert {r["filename"] for r in txt["results"]} == {"acme-sow.txt", "globex-sow.TXT"}
         assert txt["searched_in"]["formats"] == ["txt"]
 
+        none = _search(seeded_app, tok, "statement of work", format="pdf")
+        assert none["results"] == []
+        assert "Searched only PDF files" in none["hint"]
+
         two = _search(seeded_app, tok, "statement of work", format=["txt", "md"])
         assert {r["filename"] for r in two["results"]} == {
             "acme-sow.txt",
@@ -415,7 +419,9 @@ class TestFolderScoping:
         for junk in ["pdf'; DROP TABLE x;--", "a/b", "waytoolongextension", "p%"]:
             r = client.get("/api/collections/search", params={"q": "x", "format": junk}, headers=_auth(tok))
             assert r.status_code == 422, (junk, r.text)
-        many = [f"e{i}" for i in range(21)]
+        from app.api.collections import MAX_FORMATS
+
+        many = [f"e{i}" for i in range(MAX_FORMATS + 1)]
         r = client.get("/api/collections/search", params={"q": "x", "format": many}, headers=_auth(tok))
         assert r.status_code == 422
 

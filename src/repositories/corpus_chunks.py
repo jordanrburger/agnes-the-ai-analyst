@@ -593,7 +593,8 @@ class CorpusChunksRepository:
         metacharacters are escaped, because ``_`` is ordinary in a real
         folder name (``00_Customers/…``) and unescaped it is a wildcard.
         ``formats`` are extensions without the dot, matched case-insensitively
-        against the end of the filename (after the last dot).
+        against the file's recorded type, or its filename's extension when no
+        type was recorded, the rule the Library's File format filter uses.
         """
         prefix = (path_prefix or "").strip()
         exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]
@@ -608,9 +609,6 @@ class CorpusChunksRepository:
             where += " AND path LIKE ? ESCAPE '\\'"
             params.append(f"{escaped}%")
         if exts:
-            # Same rule as the Library's File format filter (`_file_ext` in
-            # app/library_model.py): the recorded file_type wins, the
-            # filename's extension stands in when none was recorded.
             marks = ", ".join("?" for _ in exts)
             by_name = " OR ".join("lower(filename) LIKE ? ESCAPE '\\'" for _ in exts)
             where += (

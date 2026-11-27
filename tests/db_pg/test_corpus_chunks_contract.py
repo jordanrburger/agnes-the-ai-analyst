@@ -1041,9 +1041,7 @@ def test_search_candidates_and_filename_formats_narrow_by_extension(repo_and_fil
     ]
     assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"], path_prefix="a/")) == ["cf_pdf", "cf_scan"]
     assert len(repo.search_candidates(scope, q, limit=10, formats=[])) == 5
-    # Multi-term (any-term / per-term path).
     assert ids(repo.search_candidates(scope, "statement zzznomatch", limit=10, formats=["docx"])) == ["cf_doc"]
-    # Filename path.
     assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
     assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["md"], path_prefix="a/")) == ["cf_tricky"]
 

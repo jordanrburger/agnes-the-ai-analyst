@@ -356,7 +356,9 @@ def list_collections(
     }
 
 
-def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: int = 0) -> str:
+def _empty_search_hint(
+    searched: int, corpus_id: str | None, *, still_indexing: int = 0, formats: list[str] | None = None
+) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
     Two different diagnoses share one empty ``results``:
@@ -390,6 +392,13 @@ def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: 
         if still_indexing
         else ""
     )
+    if formats:
+        listed = ", ".join(ext.upper() for ext in formats)
+        return indexing + (
+            f"Searched only {listed} files in {scope} and found no match. Files in other "
+            "formats were not searched, so the document may be one of them: search again "
+            "without the format filter before concluding it is not there."
+        )
     return indexing + (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "
@@ -649,7 +658,7 @@ async def search_collections(
         if syncing:
             payload["still_indexing"] = len(syncing)
             payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing))
+        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing), formats=formats)
     return payload
 
 
@@ -679,15 +688,11 @@ def _attach_paths(results: list[dict]) -> None:
             hit["collection_name"] = names[corpus_id]
 
 
-MAX_FORMATS = 20
+MAX_FORMATS = 64
 _FORMAT_RE = re.compile(r"^[a-z0-9]{1,10}$")
 
 
 def _clean_formats(raw: list[str] | None) -> list[str] | None:
-    """Normalise the repeated ``format`` query param: lower-case, strip a
-    leading dot, drop blanks, de-duplicate. ``None`` means no filter.
-    Anything that is not a short alphanumeric extension is a 422 rather than
-    a value that reaches SQL."""
     out: list[str] = []
     for value in raw or []:
         ext = (value or "").strip().lstrip(".").lower()

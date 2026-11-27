@@ -762,7 +762,6 @@ def test_search_formats_narrow_body_and_filename_paths(e2e_env):
         "brief-sow.docx",
     }
     assert len(search(scope, "statement of work", formats=[])) == 3
-    # Filename fallback (query only matches names, not bodies).
     by_name = search(scope, "brief sow", formats=["docx"])
     assert by_name and all(r["filename"] == "brief-sow.docx" for r in by_name)
 

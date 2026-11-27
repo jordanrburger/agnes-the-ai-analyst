@@ -112,6 +112,20 @@ describe('found documents', () => {
     ])
   })
 
+  it('needs every search word as a whole word, short ones included', () => {
+    const documents = documentsOf({
+      ...search([
+        { file_id: 'f1', filename: 'a.md', text: 'The Q1 budget for the implant line.' },
+        { file_id: 'f2', filename: 'b.md', text: 'The Q4 budget for the plant.' },
+      ]),
+      args: { query: 'Q4 budget plant' },
+    })
+    expect(documents.map((d) => [d.name, d.partial])).toEqual([
+      ['b.md', false],
+      ['a.md', true],
+    ])
+  })
+
   it('drops filler words from the search terms', () => {
     expect(searchTerms('What is the renewal fee for Acme?')).toEqual(['renewal', 'fee', 'acme'])
   })
