@@ -98,7 +98,9 @@ def test_a_remembered_admin_answer_does_not_reach_a_view_as_subject(granted):
 
 
 @pytest.fixture
-def counted_user_reads(seeded_app_both, monkeypatch):
+def counted_user_reads(seeded_app_both, state_backend, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("repository reads are memoized on the Postgres backend")
     from src.repositories import users_repo
     from src.request_memo import memoized_repo_read
 

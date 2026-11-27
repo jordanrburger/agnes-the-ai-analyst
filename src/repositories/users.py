@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
-from src.request_memo import ends_memoized_reads, memoized_repo_read
+from src.request_memo import ends_memoized_reads
 
 # The report projects these columns and no others. `users` also carries
 # `password_hash`, `setup_token` and `reset_token`: a `SELECT *` here would put
@@ -124,7 +124,6 @@ class UserRepository:
         columns = [desc[0] for desc in self.conn.description]
         return dict(zip(columns, row))
 
-    @memoized_repo_read("users")
     def get_by_id(self, user_id: str) -> dict[str, Any] | None:
         result = self.conn.execute("SELECT * FROM users WHERE id = ?", [user_id]).fetchone()
         return self._row_to_dict(result)

@@ -20,7 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from uuid import uuid4
 
 import duckdb
-from src.request_memo import ends_memoized_reads, memoized_repo_read
+from src.request_memo import ends_memoized_reads
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,6 @@ class UserGroupsRepository:
         columns = [d[0] for d in self.conn.description]
         return dict(zip(columns, row))
 
-    @memoized_repo_read("user_group")
     def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute(
             f"SELECT {self._SELECT_COLS} FROM user_groups WHERE name = ?",

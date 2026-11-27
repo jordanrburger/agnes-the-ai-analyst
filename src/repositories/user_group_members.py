@@ -33,7 +33,7 @@ import duckdb
 
 from src.repository_errors import RequiresPostgresBackend
 from src.service_accounts import refuse_service_account_right
-from src.request_memo import ends_memoized_reads, memoized_repo_read
+from src.request_memo import ends_memoized_reads
 
 # Same-user concurrent logins both rewrite the user's google_sync rows. The
 # shared singleton connection (get_system_db) gives each request its own
@@ -64,7 +64,6 @@ class UserGroupMembersRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    @memoized_repo_read("user_group")
     def list_groups_for_user(self, user_id: str) -> List[str]:
         """Group IDs this user belongs to (any source)."""
         rows = self.conn.execute(
