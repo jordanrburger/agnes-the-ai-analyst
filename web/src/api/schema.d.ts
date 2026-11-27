@@ -495,6 +495,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/adoption/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["adoption_home_api_admin_adoption_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/adoption/kpis": {
         parameters: {
             query?: never;
@@ -29602,6 +29618,34 @@ export interface components {
             tokens: number;
             wall_hours: number;
         };
+        AdoptionHomeKind: {
+            item: "number" | "needs_you";
+            kind: string | null;
+            opens: number;
+            people: number;
+        };
+        AdoptionHomePerson: {
+            days: number;
+            email: string | null;
+            last_seen: string | null;
+            name: string | null;
+            opens: number;
+            user_id: string | null;
+            visits: number;
+        };
+        AdoptionHomeResponse: {
+            acted_people: number;
+            available: boolean;
+            kinds: components["schemas"]["AdoptionHomeKind"][];
+            opens: number;
+            people: number;
+            persons: components["schemas"]["AdoptionHomePerson"][];
+            pins_added: number;
+            pins_removed: number;
+            recording: boolean;
+            visits: number;
+            window: "24h" | "7d" | "30d";
+        };
         AdoptionKpisResponse: {
             active_hours: number;
             active_seconds: number;
@@ -57370,6 +57414,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivitySyncResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoption_home_api_admin_adoption_home_get: {
+        parameters: {
+            query?: {
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptionHomeResponse"];
                 };
             };
             401: {

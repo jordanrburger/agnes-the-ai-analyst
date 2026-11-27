@@ -330,3 +330,42 @@ def test_me_home_events_is_quiet_while_reporting_is_off(env, monkeypatch):
     assert env.c.post("/api/me/home-events", json=body, headers=env.analyst).status_code == 204
     window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
     assert list(product_events_repo().export_rows(**window)) == []
+
+
+def test_adoption_home_counts_people_opens_and_pins(env, monkeypatch):
+    from src.product_events import emit
+
+    def home(headers: dict, body: dict) -> None:
+        assert env.c.post("/api/me/home-events", json=body, headers=headers).status_code == 204
+
+    home(env.analyst, {"event": "home.viewed", "layout": "focus"})
+    home(env.analyst, {"event": "home.item_opened", "item": "needs_you", "kind": "review"})
+    home(env.analyst, {"event": "home.item_opened", "item": "needs_you", "kind": "review"})
+    home(env.analyst, {"event": "home.item_opened", "item": "number", "kind": "artifact"})
+    home(env.admin, {"event": "home.viewed", "layout": "classic"})
+    for change in ("added", "added", "removed"):
+        emit.record(
+            "home.pin_changed",
+            actor="ana@example.com",
+            attrs={"kind": "metric", "change": change},
+            source_ref=("pin-test", change + str(datetime.now(UTC).timestamp())),
+        )
+
+    assert env.c.get("/api/admin/adoption/home", headers=env.analyst).status_code == 403
+    body = env.c.get("/api/admin/adoption/home?window=7d", headers=env.admin).json()
+    assert body["recording"] is True and body["available"] is True
+    assert (body["people"], body["visits"], body["acted_people"], body["opens"]) == (2, 2, 1, 3)
+    assert (body["pins_added"], body["pins_removed"]) == (2, 1)
+    assert body["kinds"] == [
+        {"item": "needs_you", "kind": "review", "opens": 2, "people": 1},
+        {"item": "number", "kind": "artifact", "opens": 1, "people": 1},
+    ]
+    persons = {p["email"]: p for p in body["persons"]}
+    analyst = next(p for email, p in persons.items() if email and "admin" not in email)
+    assert (analyst["days"], analyst["visits"], analyst["opens"]) == (1, 1, 3)
+    assert analyst["user_id"] and analyst["last_seen"]
+    assert len(body["persons"]) == 2
+
+    monkeypatch.setattr("src.product_events.emit.enabled", lambda: False)
+    off = env.c.get("/api/admin/adoption/home", headers=env.admin).json()
+    assert off["recording"] is False and off["opens"] == 3

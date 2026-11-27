@@ -28,9 +28,12 @@ from app.api.activity import _should_audit
 from app.auth.access import require_admin
 from app.services import usage_stats
 from src import connector_activity
+from src.product_events import emit
 from src.repositories import (
     audit_repo,
+    product_events_repo,
     usage_repo,
+    use_pg,
     users_repo,
 )
 from src.session_telemetry.upload_only import upload_only
@@ -550,6 +553,94 @@ def adoption_top_skills(
     window = _norm_window(window)
     rows = usage_repo().adoption_top_skills(_cutoff(window), limit=limit)
     return {"window": window, "rows": rows}
+
+
+class AdoptionHomeKind(BaseModel):
+    item: Literal["number", "needs_you"]
+    kind: str | None
+    opens: int
+    people: int
+
+
+class AdoptionHomePerson(BaseModel):
+    user_id: str | None
+    name: str | None
+    email: str | None
+    days: int
+    visits: int
+    opens: int
+    last_seen: str | None
+
+
+class AdoptionHomeResponse(BaseModel):
+    window: AdoptionWindow
+    available: bool
+    recording: bool
+    people: int
+    visits: int
+    acted_people: int
+    opens: int
+    pins_added: int
+    pins_removed: int
+    kinds: list[AdoptionHomeKind]
+    persons: list[AdoptionHomePerson]
+
+
+_NO_HOME_USAGE: dict = {
+    "people": 0,
+    "visits": 0,
+    "acted_people": 0,
+    "opens": 0,
+    "pins_added": 0,
+    "pins_removed": 0,
+    "kinds": [],
+    "persons": [],
+}
+
+
+def _home_persons(rows: list[dict]) -> list[dict]:
+    """Name the people behind the hashed ids product events carry: the hash is
+    the same one ``emit`` computes from an e-mail address, so it maps back to a
+    current account; someone no longer in the users table stays unnamed."""
+    by_hash = {emit.person_id_for(u["email"]): u for u in users_repo().list_all() if u.get("email")}
+    named = []
+    for r in rows:
+        u = by_hash.get(r["person_id"]) or {}
+        named.append(
+            {
+                "user_id": u.get("id"),
+                "name": u.get("name"),
+                "email": u.get("email"),
+                "days": r["days"],
+                "visits": r["visits"],
+                "opens": r["opens"],
+                "last_seen": r["last_at"].isoformat() if r["last_at"] else None,
+            }
+        )
+    return named
+
+
+@router.get("/home", response_model=AdoptionHomeResponse)
+def adoption_home(
+    window: str = Query("7d"),
+    _user: dict = Depends(require_admin),
+):
+    """How people use Home in the window: who opened it and on how many days, who
+    opened a number or a Needs you item from it, which kinds, and pins added or
+    removed. Read from the product events: ``available`` is false on an instance
+    without Postgres, where nothing is recorded, and ``recording`` is false while
+    product events are off (rows recorded before still count)."""
+    window = _norm_window(window)
+    if not use_pg():
+        return {"window": window, "available": False, "recording": False, **_NO_HOME_USAGE}
+    usage = product_events_repo().home_usage(_cutoff(window))
+    return {
+        "window": window,
+        "available": True,
+        "recording": emit.enabled(),
+        **usage,
+        "persons": _home_persons(usage["persons"]),
+    }
 
 
 # ===========================================================================

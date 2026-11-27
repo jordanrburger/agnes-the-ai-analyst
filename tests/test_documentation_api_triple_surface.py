@@ -4532,6 +4532,7 @@ _EXEMPT: dict[str, str] = {
     # and renders the prompt read-only.
     "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/adoption/home": _ADOPTION_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,

@@ -43,6 +43,9 @@ function Harness({
       <button type="button" {...needsYouTrack('finding')}>
         Bank balance does not match
       </button>
+      <a href="/inbox/review-1" {...needsYouTrack('review')}>
+        Quarterly review
+      </a>
       <button type="button">Customize</button>
     </div>
   )
@@ -110,15 +113,15 @@ describe('useHomeEvents', () => {
     ])
   })
 
-  it('counts a middle-click open, but not a right-click', () => {
+  it('counts a middle-click only on a link, never a right-click or a button', () => {
     const { api, POST } = fakeApi()
     render(<Harness api={api} />)
-    const row = screen.getByRole('button', { name: 'Bank balance does not match' })
-    fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
-    fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 2 }))
-    expect(opened(POST)).toEqual([
-      { event: 'home.item_opened', item: 'needs_you', kind: 'finding' },
-    ])
+    const link = screen.getByRole('link', { name: 'Quarterly review' })
+    const button = screen.getByRole('button', { name: 'Bank balance does not match' })
+    fireEvent(link, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    fireEvent(link, new MouseEvent('auxclick', { bubbles: true, button: 2 }))
+    fireEvent(button, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(opened(POST)).toEqual([{ event: 'home.item_opened', item: 'needs_you', kind: 'review' }])
   })
 
   it('records nothing while Home is being arranged', () => {

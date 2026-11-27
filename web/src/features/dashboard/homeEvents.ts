@@ -92,7 +92,10 @@ export function useHomeEvents(
       if (pausedRef.current) return
       if (event.type === 'auxclick' && event.button !== 1) return
       const opened = homeItemOf(event.target)
-      if (opened) send(api, { event: 'home.item_opened', ...opened })
+      if (!opened) return
+      // A middle-click only opens something when it lands on a real link.
+      if (event.type === 'auxclick' && !(event.target as Element).closest('a[href]')) return
+      send(api, { event: 'home.item_opened', ...opened })
     }
     document.addEventListener('click', onClick, true)
     document.addEventListener('auxclick', onClick, true)

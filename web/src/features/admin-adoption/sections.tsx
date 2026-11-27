@@ -28,6 +28,7 @@ import {
   type AdoptionWindow,
 } from './api'
 import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
+import { HomeUsage } from './HomeUsage'
 
 const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
@@ -295,6 +296,13 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
       frame: false,
       actions: <TimeRange value={window} options={WINDOW_OPTIONS} onChange={onWindowChange} />,
       body: <KpiTiles label="Adoption in the selected window" tiles={kpiTiles(kpis)} columns={4} />,
+    },
+    {
+      id: 'home',
+      title: 'Home',
+      meta: 'Who opens Home, on how many days, and what they open from it',
+      frame: false,
+      body: <HomeUsage api={api} window={window} />,
     },
     {
       id: 'trends',

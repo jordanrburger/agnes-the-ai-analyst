@@ -72,12 +72,19 @@ receiver can tell instances apart.
 
 **Home**
 
-- You open Home, and which layout it shows. Opening it again in the same
-  15-minute window counts once.
+- You open Home, and which layout it shows. Opening it again within the same
+  quarter of an hour (for example 10:00 to 10:15) counts once.
 - You open a number or a Waiting on you item from Home, and its kind from a
   fixed list (for example a metric, a check, an approval or a finding). Its
   title and value are never recorded.
 - You pin a number to Home or unpin it, and which metric or artifact it is.
+
+Administrators see these counted on the [Adoption](/admin/adoption) page under
+**Home**: how many people opened Home, how many of them opened something from
+it, what they opened and how many numbers were pinned or unpinned, and for each
+person the days they opened Home and how many items they opened from it. The
+page names people the same way its other tables do. Opening an item counts;
+approving or answering it right on Home is not counted separately.
 
 **Data access**
 

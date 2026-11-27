@@ -167,7 +167,7 @@ def record_home_event(body: HomeEventRecord, user: Any = Depends(get_current_use
     """Record that a person opened Home, or opened a number or a Needs you item
     from it. The server stamps the time and the person; only the layout, what
     was opened and its kind travel, never a title, an id or a value. Opening Home
-    again in the same 15-minute window counts once. Credentials that are not a
+    again in the same quarter of an hour counts once. Credentials that are not a
     person's are ignored, and so is every call where product events are off
     (including an instance without Postgres). 600 per user per hour."""
     if not emit.enabled():
