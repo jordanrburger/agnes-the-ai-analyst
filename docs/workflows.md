@@ -995,7 +995,7 @@ Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_
 the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the
 step run (a unique key, so a repeated pass finds it), with the assignee resolved from the pinned person binding
 (never from a model; for `human: $run.starter`, the run's `initiator_user_id` when it is a person, which a
-nested run inherits from its parent, else the `fallback` binding, else the owner), the rendered `task` text (at most 10,000 characters), the answer schema, the authority
+nested run inherits from its parent, else the `fallback` binding, else the owner), the rendered `task` text (at most 10,000 characters), the same task split into passages and labelled values (`task_parts`, from the template's `Label: $ref` lines, resolved with the same references; `src/workflows/task_parts.py`; null when the template has no such line or the parts would not fit the same limit), the answer schema, the authority
 epoch and an expiry of `workflows.approval_ttl_hours` or the step deadline, whichever is earlier. Every pass
 returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
 `StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"

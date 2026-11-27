@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { answerRows, decisionAnswer, decisionOf, taskFields } from './taskAnswer'
+import {
+  answerRows,
+  decisionAnswer,
+  decisionOf,
+  taskFields,
+  taskPartsOf,
+  withLineBreaks,
+} from './taskAnswer'
 
 const free = taskFields({
   type: 'object',
@@ -22,17 +29,65 @@ describe('a person step that asks for a decision', () => {
     expect(decisionOf(flagged)).toEqual({
       field: 'approved',
       kind: 'boolean',
+      choices: [],
       note: 'note',
     })
   })
 
+  it('is one required pick of a few options with an optional note', () => {
+    const pick = taskFields({
+      type: 'object',
+      properties: { decision: { enum: ['pass on', 'stop'] }, note: { type: 'string' } },
+      required: ['decision'],
+    })
+    expect(decisionOf(pick)).toEqual({
+      field: 'decision',
+      kind: 'choice',
+      choices: ['pass on', 'stop'],
+      note: 'note',
+    })
+    const optional = taskFields({
+      type: 'object',
+      properties: { decision: { enum: ['pass on', 'stop'] } },
+    })
+    expect(decisionOf(optional)).toBeUndefined()
+  })
+
+  it('is a step without an answer shape whose name says approve or OK', () => {
+    const decision = decisionOf(free, 'ok_intake')
+    expect(decision).toEqual({ field: 'answer', kind: 'named', choices: [], note: undefined })
+    expect(decisionOf(free, 'approveReply')?.kind).toBe('named')
+    expect(decisionOf(free, 'book_flight')).toBeUndefined()
+    expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
+    expect(decisionAnswer(decision!, false, 'Wrong car')).toEqual({ answer: 'Rejected: Wrong car' })
+  })
+
   it('answers in the shape its schema asks for', () => {
-    const flag = { field: 'approved', kind: 'boolean', note: 'note' } as const
+    const flag = { field: 'approved', kind: 'boolean', choices: [], note: 'note' } as const
     expect(decisionAnswer(flag, false, 'Wrong price')).toEqual({
       approved: false,
       note: 'Wrong price',
     })
     expect(decisionAnswer(flag, true, '')).toEqual({ approved: true })
+  })
+})
+
+describe('the question a person reads', () => {
+  it('keeps the line breaks of the task, not of lists or tables', () => {
+    expect(withLineBreaks('Check it.\nCustomer: Acme\nCar: VW')).toBe(
+      'Check it.\\\nCustomer: Acme\\\nCar: VW',
+    )
+    expect(withLineBreaks('- one\n- two')).toBe('- one\n- two')
+    expect(withLineBreaks('First.\n\nSecond.')).toBe('First.\n\nSecond.')
+  })
+
+  it('takes only well-formed parts', () => {
+    expect(taskPartsOf([{ text: 'Check it.' }, { label: 'Car', value: 'VW' }])).toEqual([
+      { text: 'Check it.' },
+      { label: 'Car', value: 'VW' },
+    ])
+    expect(taskPartsOf(null)).toBeNull()
+    expect(taskPartsOf([{ label: 'Car' }])).toBeNull()
   })
 })
 

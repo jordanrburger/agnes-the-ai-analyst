@@ -159,6 +159,14 @@ YAML or JSON. Keep it small.
   `[]` or `{}`, so say what the message looks like when the result is empty. Never tell the user a workflow
   cannot compose its own text, or lacks any other capability, before you have
   read `workflow_dsl` for it.
+- A `human` step's `task` is the card the person reads before answering:
+  one or two sentences saying what to decide, then one line per value they
+  need, written `Label: $<step>.output.<field>` (each such line shows as a
+  labelled row and long values are shortened), the summary first and only the
+  values the decision needs; never paste whole outputs. A pick between a few
+  options is `output_schema: {decision: [<option>, <option>], "note?": string}`
+  (two to five options, one button each); a text answer is only for a
+  question the person answers in words.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
 - `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
   international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or

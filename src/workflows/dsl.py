@@ -849,7 +849,8 @@ def editor_catalogue(
                     step,
                     "task",
                     "Task",
-                    "What the person is asked; it may use values from earlier steps.",
+                    "What the person is asked; it may use values from earlier steps. A line written "
+                    "Label: $step.output.field shows as a labelled row.",
                     "text_with_refs",
                 ),
                 _field(

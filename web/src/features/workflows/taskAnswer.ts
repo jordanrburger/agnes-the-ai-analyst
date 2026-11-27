@@ -105,32 +105,118 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
 
 export interface TaskDecision {
   field: string
-  kind: 'boolean'
+  kind: 'boolean' | 'choice' | 'named'
+  choices: readonly string[]
   note: string | undefined
 }
 
-export function decisionOf(fields: TaskField[]): TaskDecision | undefined {
-  const flags = fields.filter((field) => field.kind === 'boolean')
-  const flag = flags.length === 1 ? flags[0] : undefined
-  if (flag && fields.length <= 2) {
-    const note = fields.find((field) => field !== flag)
-    if (!note) return { field: flag.name, kind: 'boolean', note: undefined }
-    return note.kind === 'text' && !note.required
-      ? { field: flag.name, kind: 'boolean', note: note.name }
+export const MAX_CHOICE_BUTTONS = 5
+
+const DECISION_WORDS = new Set(['approve', 'approval', 'approved', 'ok', 'okay'])
+
+function decides(field: TaskField): boolean {
+  if (field.kind === 'boolean') return true
+  return (
+    field.kind === 'choice' &&
+    field.required &&
+    field.choices.length >= 2 &&
+    field.choices.length <= MAX_CHOICE_BUTTONS
+  )
+}
+
+export function namesADecision(step: string | undefined): boolean {
+  if (!step) return false
+  return step
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((word) => DECISION_WORDS.has(word))
+}
+
+export function decisionOf(fields: TaskField[], step?: string): TaskDecision | undefined {
+  const deciding = fields.filter(decides)
+  const flag = deciding.length === 1 ? deciding[0] : undefined
+  if (!flag) {
+    const only = fields.length === 1 ? fields[0] : undefined
+    return only && only.name === 'answer' && only.kind === 'text' && namesADecision(step)
+      ? { field: only.name, kind: 'named', choices: [], note: undefined }
       : undefined
   }
-  return undefined
+  if (fields.length > 2) return undefined
+  const kind = flag.kind === 'boolean' ? 'boolean' : 'choice'
+  const note = fields.find((field) => field !== flag)
+  if (!note) return { field: flag.name, kind, choices: flag.choices, note: undefined }
+  return note.kind === 'text' && !note.required
+    ? { field: flag.name, kind, choices: flag.choices, note: note.name }
+    : undefined
+}
+
+export function takesNote(decision: TaskDecision): boolean {
+  return decision.kind === 'named' || decision.note !== undefined
 }
 
 export function decisionAnswer(
   decision: TaskDecision,
-  approved: boolean,
+  value: boolean | string,
   note: string,
 ): Record<string, unknown> {
   const text = note.trim()
+  if (decision.kind === 'named') {
+    const word = value === true ? 'Approved' : 'Rejected'
+    return { [decision.field]: text ? `${word}: ${text}` : word }
+  }
   return decision.note && text
-    ? { [decision.field]: approved, [decision.note]: text }
-    : { [decision.field]: approved }
+    ? { [decision.field]: value, [decision.note]: text }
+    : { [decision.field]: value }
+}
+
+export function choiceLabel(choice: string): string {
+  const text = choice.replace(/[_-]+/g, ' ').trim()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : choice
+}
+
+const BLOCK_START = /^\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~)/
+
+export function withLineBreaks(source: string): string {
+  const lines = source.split('\n')
+  let fenced = false
+  return lines
+    .map((line, index) => {
+      if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
+      const next = lines[index + 1]
+      if (
+        fenced ||
+        next === undefined ||
+        line.trim() === '' ||
+        next.trim() === '' ||
+        BLOCK_START.test(line) ||
+        BLOCK_START.test(next) ||
+        line.endsWith('  ') ||
+        line.endsWith('\\')
+      )
+        return line
+      return `${line}\\`
+    })
+    .join('\n')
+}
+
+export type TaskPart = { text: string } | { label: string; value: string }
+
+export function taskPartsOf(parts: unknown): TaskPart[] | null {
+  if (!Array.isArray(parts) || parts.length === 0) return null
+  const out: TaskPart[] = []
+  for (const part of parts) {
+    if (part === null || typeof part !== 'object') return null
+    const item = part as { text?: unknown; label?: unknown; value?: unknown }
+    if (typeof item.label === 'string' && typeof item.value === 'string') {
+      out.push({ label: item.label, value: item.value })
+    } else if (typeof item.text === 'string') {
+      out.push({ text: item.text })
+    } else {
+      return null
+    }
+  }
+  return out
 }
 
 export interface AnswerRow {
