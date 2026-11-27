@@ -28,6 +28,8 @@ _ATTACHMENT_ID = re.compile(r"(?:att)?[0-9]{1,32}")
 _SUFFIX = re.compile(r"\.[a-z0-9]{1,16}")
 _JSON_LIMIT = 16 * 1024 * 1024
 _RICH_TEXT_MACROS = frozenset({"expand", "info", "note", "panel", "tip", "warning"})
+_PLAIN_TEXT_MACROS = frozenset({"code", "noformat"})
+_RENDER_VERSION = 2
 
 
 class ConfluenceSourceError(RuntimeError):
@@ -97,8 +99,16 @@ def _render_storage(content: bytes) -> str:
     for macro in reversed(soup.find_all("ac:structured-macro")):
         name = str(macro.get("ac:name") or "unknown")
         body = macro.find("ac:rich-text-body", recursive=False)
+        plain = macro.find("ac:plain-text-body", recursive=False)
+        label = macro.find("ac:parameter", {"ac:name": "title"})
         if name in _RICH_TEXT_MACROS and body is not None:
             macro.replace_with(*body.contents)
+        elif name in _PLAIN_TEXT_MACROS and plain is not None:
+            block = soup.new_tag("pre")
+            block.string = plain.get_text()
+            macro.replace_with(block)
+        elif name == "status" and label is not None:
+            macro.replace_with(label.get_text())
         else:
             placeholder = soup.new_tag("p")
             placeholder.string = f"[Confluence macro unavailable: {_segment(name)}]"
@@ -125,7 +135,9 @@ class _Item:
         return page
 
     def fingerprint(self, profile: str) -> str:
-        return _hash((self.path, self.title, self.version, self.modified_at.isoformat(), self.mime, profile))
+        return _hash(
+            (self.path, self.title, self.version, self.modified_at.isoformat(), self.mime, profile, _RENDER_VERSION)
+        )
 
 
 def _item(page: Mapping[str, Any], attachment: Mapping[str, Any] | None = None) -> _Item:

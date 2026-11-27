@@ -291,6 +291,8 @@ def search_collections(
         typer.echo(json_lib.dumps(mark_knowledge_json(body), indent=2, default=str))
         return
     results = body.get("results", [])
+    if note := (body.get("indexing") or {}).get("note"):
+        typer.echo(note, err=True)
     if not results:
         # Name the narrowing that was in effect. The command-UX standard's
         # "silent partial scope is forbidden" rule applies here even though

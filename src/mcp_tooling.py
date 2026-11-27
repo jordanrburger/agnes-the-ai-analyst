@@ -179,6 +179,8 @@ SEARCH_ENVELOPE_FIELDS: tuple[str, ...] = ("query", "hint", "note")
 #: the response still does not fit, whole hits are dropped from the tail
 #: instead — ten unreadable stubs are worth less than five readable prefixes.
 SEARCH_TEXT_FLOOR = 200
+SEARCH_WHOLE_HITS = 2
+SEARCH_WHOLE_REST_FLOOR = 800
 
 #: Appended to every shortened field, so the cut is visible inline as well as
 #: in the hit's ``truncated_fields``.
@@ -216,7 +218,9 @@ def _shorten(value: str, cap: int) -> str:
     return value[:cap].rstrip() + SEARCH_TRUNCATED_MARK
 
 
-def _apply_cap(hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEARCH_TEXT_FIELDS) -> list[Any]:
+def _apply_cap(
+    hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEARCH_TEXT_FIELDS, whole: int = 0
+) -> list[Any]:
     """Every prose field (:data:`SEARCH_TEXT_FIELDS` by default, or a
     caller-supplied ``text_fields`` for a non-search listing —
     :func:`compact_listing`) longer than ``cap`` becomes a marked prefix.
@@ -225,8 +229,8 @@ def _apply_cap(hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEAR
     shorter cap re-cuts the full text and the mark is appended exactly once.
     """
     out: list[Any] = []
-    for hit in hits:
-        if not isinstance(hit, dict):
+    for index, hit in enumerate(hits):
+        if not isinstance(hit, dict) or index < whole:
             out.append(hit)
             continue
         fields = [f for f in text_fields if isinstance(hit.get(f), str) and len(hit[f]) > cap]
@@ -718,9 +722,15 @@ def _compact_search_results(
     hits = list(results)
     total = len(hits)
 
-    def _candidate(kept: list[Any], cap: int) -> dict:
+    def _candidate(kept: list[Any], cap: int, whole: int = 0) -> dict:
         return finish(
-            _with_results(_cap_envelope(payload, cap), tool_name, _apply_cap(kept, cap), total=total, budget=effective)
+            _with_results(
+                _cap_envelope(payload, cap),
+                tool_name,
+                _apply_cap(kept, cap, whole=whole),
+                total=total,
+                budget=effective,
+            )
         )
 
     def _fits(candidate: dict) -> bool:
@@ -738,18 +748,25 @@ def _compact_search_results(
         {len(h[f]) for h in hits if isinstance(h, dict) for f in SEARCH_TEXT_FIELDS if isinstance(h.get(f), str)}
         | {len(payload[f]) for f in SEARCH_ENVELOPE_FIELDS if isinstance(payload.get(f), str)}
     )
-    bounds = [SEARCH_TEXT_FLOOR] + [n for n in lengths if n > SEARCH_TEXT_FLOOR]
-    for j in range(len(bounds) - 2, -1, -1):
-        lo, hi = bounds[j], bounds[j + 1] - 1
-        if not _fits(_candidate(hits, lo)):
-            continue
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if _fits(_candidate(hits, mid)):
-                lo = mid
-            else:
-                hi = mid - 1
-        return _candidate(hits, lo)
+
+    def _largest_cap(whole: int, floor: int) -> dict | None:
+        bounds = [floor] + [n for n in lengths if n > floor]
+        for j in range(len(bounds) - 2, -1, -1):
+            lo, hi = bounds[j], bounds[j + 1] - 1
+            if not _fits(_candidate(hits, lo, whole)):
+                continue
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if _fits(_candidate(hits, mid, whole)):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            return _candidate(hits, lo, whole)
+        return None
+
+    for whole, floor in ((SEARCH_WHOLE_HITS, SEARCH_WHOLE_REST_FLOOR), (0, SEARCH_TEXT_FLOOR)):
+        if (fitted := _largest_cap(whole, floor)) is not None:
+            return fitted
 
     # Even the floor does not fit: drop lowest-ranked hits until it does.
     kept = hits

@@ -4,4 +4,3 @@
 - **The Library Facts section no longer serves a cached summary across a change in document access.** While any Collection is reader scoped, a view-as request and a reader whose access ended get a freshly computed result.
 - A permission change on `instance.yaml` that follows another one within the same instant is now picked up.
 - The help of `agnes admin graph collection extract` and the admin guide name the `agnes auth login` command.
-- The disabled **Sync now** button of a Confluence connection without a token shows why on hover and keyboard focus.

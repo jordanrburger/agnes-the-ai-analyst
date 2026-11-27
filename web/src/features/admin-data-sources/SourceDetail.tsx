@@ -133,7 +133,7 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
   if (s.source_type === 'google_drive' || s.source_type === 'confluence_service') {
     facts.push({
       label: s.source_type === 'google_drive' ? 'Service account key' : 'Service account token',
-      value: c.has_secret ? 'Stored in the vault' : 'Not stored. Edit the connection to add it.',
+      value: c.has_secret ? 'Stored in the vault' : 'Storage could not be confirmed.',
       tone: c.has_secret ? undefined : 'warn',
     })
     facts.push({ label: 'Created', value: <Timestamp value={c.created_at ?? null} /> })
@@ -426,7 +426,13 @@ export function SourceDetail({
         <SharePointLegacy connectionId={source.id} client={client} />
       )}
       {collectionSync && (
-        <CollectionSyncDetail source={source} client={client} connection={connection} />
+        <CollectionSyncDetail
+          source={source}
+          client={client}
+          connection={connection}
+          api={api}
+          retryCredentials={actions.connectionState.retry}
+        />
       )}
       {!collectionSync && (
         <SidePanelSection title="Pipeline">

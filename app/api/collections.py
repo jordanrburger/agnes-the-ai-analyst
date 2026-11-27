@@ -628,6 +628,7 @@ async def search_collections(
         {"collection_id": corpus_id},
         description="A search across the collections this member can read.",
     )
+    from src.ingest.index_progress import index_progress
     from src.ingest.retrieval import (
         BROAD_CORPUS_HINT,
         SearchQueryTooBroad,
@@ -752,6 +753,8 @@ async def search_collections(
             meta["cap"], payload["truncated_source"], timed_out=bool(meta.get("timed_out"))
         )
         payload["candidates_capped"] = True
+    if allowed and (progress := await asyncio.to_thread(index_progress, allowed)):
+        payload["indexing"] = progress
     if not results:
         payload["searched_collections"] = len(allowed)
         payload["hint"] = _empty_search_hint(len(allowed), corpus_id)

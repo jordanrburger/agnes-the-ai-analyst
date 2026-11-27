@@ -2,6 +2,7 @@ import type { SourceCardProps, StatusTone, StripFact } from '../../patterns'
 import { DOCUMENT_SOURCES, isDocumentSource } from './documentSources'
 import { relativeAgo } from '../../patterns/moment'
 import { driveStatus, scheduleLabel } from './googleDrive'
+import { providerLogo, providerSeed } from './providers'
 import { contentSyncStale } from './spOps'
 import type { DataSource } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -148,7 +149,10 @@ function collectionSyncFacts(s: DataSource): StripFact[] {
         value: d.last_run_at ? `Failed ${relativeAgo(d.last_run_at)}` : 'Failed',
         hint: 'Open the connection for the reason.',
       }
-    : { label: 'Last sync', value: d.last_run_at ? relativeAgo(d.last_run_at) : 'Never synced' }
+    : {
+        label: 'Last sync',
+        value: d.last_run_at ? relativeAgo(d.last_run_at) : 'No completed sync yet',
+      }
   return [
     last,
     { label: 'Collection', value: d.collection_name ?? 'Not found' },
@@ -176,7 +180,7 @@ export function sourceCardProps(s: DataSource): SourceCardProps {
     detail:
       [s.subtitle, !s.derived && s.is_default ? 'default' : null].filter(Boolean).join(' · ') ||
       null,
-    logo: { seed: s.source_type },
+    logo: { src: providerLogo(s.source_type), seed: providerSeed(s.source_type) },
     status: status?.tone,
     reason: status?.reason,
     pipeline: sourcePipeline(s),
