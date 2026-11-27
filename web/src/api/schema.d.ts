@@ -98164,6 +98164,7 @@ export interface operations {
                 subject?: string | null;
                 version?: number | null;
                 collapse?: boolean;
+                chat?: string | null;
             };
             header?: {
                 authorization?: string | null;
