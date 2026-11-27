@@ -180,7 +180,7 @@ SEARCH_ENVELOPE_FIELDS: tuple[str, ...] = ("query", "hint", "note")
 #: instead — ten unreadable stubs are worth less than five readable prefixes.
 SEARCH_TEXT_FLOOR = 200
 SEARCH_WHOLE_HITS = 2
-SEARCH_WHOLE_REST_FLOOR = 800
+SEARCH_WHOLE_REST_FLOOR = 400
 
 #: Appended to every shortened field, so the cut is visible inline as well as
 #: in the hit's ``truncated_fields``.
