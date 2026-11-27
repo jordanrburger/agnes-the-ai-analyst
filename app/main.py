@@ -3408,6 +3408,9 @@ def create_app() -> FastAPI:
 
     from app.middleware.worker_load import RouteCpuMiddleware
 
+    from src.request_memo import ReadMemoMiddleware
+
+    app.add_middleware(ReadMemoMiddleware)
     app.add_middleware(RouteCpuMiddleware)
     app.add_middleware(SharePointTurnMarksMiddleware)
     app.add_middleware(EnforcementSnapshotMiddleware)

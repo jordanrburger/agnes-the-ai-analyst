@@ -95,3 +95,72 @@ def test_a_remembered_admin_answer_does_not_reach_a_view_as_subject(granted):
                 view_as.reset_for_request(token)
 
     asyncio.run(run())
+
+
+@pytest.fixture
+def counted_user_reads(seeded_app_both, monkeypatch):
+    from src.repositories import users_repo
+    from src.request_memo import memoized_repo_read
+
+    calls = []
+    repo_type = type(users_repo())
+    real = repo_type.get_by_id.__wrapped__
+    monkeypatch.setattr(
+        repo_type,
+        "get_by_id",
+        memoized_repo_read("users")(lambda self, user_id: calls.append(user_id) or real(self, user_id)),
+    )
+    return calls
+
+
+def test_a_row_written_within_the_request_is_read_fresh(counted_user_reads):
+    from src.repositories import users_repo
+
+    original = users_repo().get_by_id("analyst1")["name"]
+
+    async def run():
+        async with _scope():
+            first = users_repo().get_by_id("analyst1")
+            first["name"] = "changed by a caller"
+            assert users_repo().get_by_id("analyst1")["name"] == original
+            assert len(counted_user_reads) == 2
+            users_repo().update("analyst1", name="Renamed in request")
+            assert users_repo().get_by_id("analyst1")["name"] == "Renamed in request"
+            assert len(counted_user_reads) == 3
+
+    try:
+        asyncio.run(run())
+    finally:
+        users_repo().update("analyst1", name=original)
+
+
+def test_the_app_wide_memo_holds_one_get_request_only(counted_user_reads):
+    from src.repositories import users_repo
+    from src.request_memo import ReadMemoMiddleware, active
+
+    async def endpoint(scope, receive, send):
+        users_repo().get_by_id("analyst1")
+        users_repo().get_by_id("analyst1")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        users_repo().get_by_id("analyst1")
+        await send({"type": "http.response.body", "body": b""})
+
+    async def nothing():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def discard(message):
+        return None
+
+    async def request(method):
+        await ReadMemoMiddleware(endpoint)({"type": "http", "method": method}, nothing, discard)
+
+    async def run():
+        await request("GET")
+        assert len(counted_user_reads) == 2
+        await request("GET")
+        assert len(counted_user_reads) == 4
+        await request("POST")
+        assert len(counted_user_reads) == 7
+        assert not active()
+
+    asyncio.run(run())

@@ -98,7 +98,7 @@ def _user_row(user_id: str) -> dict | None:
     from src.repositories import users_repo
     from src.request_memo import memoized
 
-    return memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    return memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id), tables=("users",))
 
 
 def _is_scheduler(row: dict) -> bool:
@@ -117,6 +117,7 @@ def _super_admin_group_id() -> str | None:
     row = memoized(
         ("group_by_name", SYSTEM_SUPER_ADMIN_GROUP),
         lambda: user_groups_repo().get_by_name(SYSTEM_SUPER_ADMIN_GROUP),
+        tables=("user_group",),
     )
     return row["id"] if row and row.get("is_system") else None
 
@@ -131,6 +132,7 @@ def _is_super_admin_member(user_id: str) -> bool:
     memberships = memoized(
         ("group_meta", user_id),
         lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id),
+        tables=("user_group",),
     )
     return any(row["id"] == group_id and row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES for row in memberships)
 
@@ -193,6 +195,7 @@ def _holds_full_data_grant(user_id: str) -> bool:
     memberships = memoized(
         ("group_meta", user_id),
         lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id),
+        tables=("user_group",),
     )
     group_ids = [row["id"] for row in memberships if row.get("source") in _CHOSEN_MEMBERSHIP_SOURCES]
     if not group_ids:

@@ -127,7 +127,7 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
     else:
         from src.request_memo import memoized
 
-        row = memoized(("group_by_name", name), lambda: user_groups_repo().get_by_name(name))
+        row = memoized(("group_by_name", name), lambda: user_groups_repo().get_by_name(name), tables=("user_group",))
     return row["id"] if row else None
 
 
@@ -154,7 +154,11 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
     else:
         from src.request_memo import memoized
 
-        groups = memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id)))
+        groups = memoized(
+            ("group_ids", user_id),
+            lambda: set(user_group_members_repo().list_groups_for_user(user_id)),
+            tables=("user_group",),
+        )
     return groups - _capped_out_groups(user_id, conn)
 
 
@@ -188,7 +192,7 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         return True
     from src.request_memo import memoized
 
-    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id), tables=("users",))
     return reaches_everyone_from_row(row)
 
 
@@ -220,7 +224,7 @@ def everyone_tool_group_for(user_id: str) -> str | None:
     carrier = everyone_tool_group_id()
     if carrier is None:
         return None
-    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id), tables=("users",))
     return carrier if row and reaches_everyone_from_row(row) else None
 
 
@@ -479,6 +483,7 @@ def _memoized_has_grant(
             include_everyone=include_everyone,
             access_level=access_level,
         ),
+        tables=("resource_grants", "user_group"),
     )
 
 
@@ -558,6 +563,7 @@ def _allowed_ids_for_user(
                 None,
                 include_everyone=include_everyone,
             ),
+            tables=("resource_grants", "user_group", "users"),
         )
         rows = [r for r in all_rows if r["resource_type"] == resource_type]
     else:
