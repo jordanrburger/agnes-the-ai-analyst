@@ -6360,16 +6360,16 @@
             "title": "By",
             "type": "string"
           },
-          "next_offset": {
+          "next_cursor": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Next Offset"
+            "title": "Next Cursor"
           },
           "rows": {
             "items": {
@@ -6382,10 +6382,6 @@
             "title": "Since",
             "type": "string"
           },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          },
           "until": {
             "title": "Until",
             "type": "string"
@@ -6395,8 +6391,7 @@
           "since",
           "until",
           "by",
-          "total",
-          "next_offset",
+          "next_cursor",
           "rows"
         ],
         "title": "AdoptionUsageResponse",
@@ -190906,7 +190901,7 @@
     },
     "/api/admin/adoption/usage": {
       "get": {
-        "description": "Every person's tokens, prompts, sessions and cost for the UTC calendar\ndays ``since`` to ``until`` (both inclusive, at most 92 days; ``until``\ndefaults to today). ``by=day`` returns one row per person and day. A\nperson's numbers for a range ending today equal their ``top-users`` row\nfor the same days; ``cost_usd`` is null when the usage cannot be priced.\nAt most ``limit`` rows per call: ``next_offset`` is the ``offset`` of the\nnext page, null on the last one. ``429`` while two reports are being\nbuilt.",
+        "description": "Every person's tokens, prompts, sessions and cost for the UTC calendar\ndays ``since`` to ``until`` (both inclusive, at most 92 days; ``until``\ndefaults to today). ``by=day`` returns one row per person and day. A\nperson's numbers for a range ending today equal their ``top-users`` row\nfor the same days; ``cost_usd`` is null when the usage cannot be priced.\nRows are ordered by day and person; at most ``limit`` per call, and\n``next_cursor``, passed as ``after``, reads the next page (null on the\nlast one). ``429`` while two reports are being built, ``404`` while the\nadoption usage export switch is off.",
         "operationId": "adoption_usage_api_admin_adoption_usage_get",
         "parameters": [
           {
@@ -190964,13 +190959,18 @@
           },
           {
             "in": "query",
-            "name": "offset",
+            "name": "after",
             "required": false,
             "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
             }
           },
           {
@@ -191007,6 +191007,9 @@
           "403": {
             "description": "Insufficient permissions"
           },
+          "404": {
+            "description": "The adoption usage export is switched off on this instance."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -191016,6 +191019,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Two usage reports are being built; try again shortly."
           }
         },
         "summary": "Adoption Usage",

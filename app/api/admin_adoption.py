@@ -16,6 +16,7 @@ dashboard doesn't flood audit_log).
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import threading
@@ -31,6 +32,7 @@ from pydantic import BaseModel
 from app.api.activity import _should_audit
 from app.auth.access import require_admin
 from app.services import usage_stats
+from app.switches import switch_value
 from src import connector_activity
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -127,8 +129,7 @@ class AdoptionUsageResponse(BaseModel):
     since: str
     until: str
     by: Literal["person", "day"]
-    total: int
-    next_offset: int | None
+    next_cursor: str | None
     rows: list[AdoptionUsageRow]
 
 
@@ -654,8 +655,26 @@ def _usage_report(start: datetime, until: date, by_day: bool) -> list[dict]:
     for row in _enrich_with_users(out, users):
         if row["username"] is None and row["email"]:
             row["username"] = _local_part(row["email"])
-    out.sort(key=lambda r: (r["day"] or "", -r["tokens"], r["user_id"] or "", r["username"] or ""))
+    out.sort(key=_usage_key)
     return out
+
+
+def _usage_key(row: dict) -> list[str]:
+    return [row["day"] or "", row["user_id"] or f"username:{row['username']}"]
+
+
+def _usage_cursor(key: list[str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(key).encode()).decode()
+
+
+def _usage_after(cursor: str) -> list[str]:
+    try:
+        key = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+    except ValueError:
+        key = None
+    if not (isinstance(key, list) and len(key) == 2 and all(isinstance(part, str) for part in key)):
+        raise HTTPException(status_code=422, detail="after is not a cursor this endpoint returned")
+    return key
 
 
 _USAGE_MAX_DAYS = 92
@@ -675,13 +694,20 @@ def _usage_body(head: dict, rows: list[dict]) -> Iterator[bytes]:
     yield b"]}"
 
 
-@router.get("/usage", response_model=AdoptionUsageResponse)
+@router.get(
+    "/usage",
+    response_model=AdoptionUsageResponse,
+    responses={
+        404: {"description": "The adoption usage export is switched off on this instance."},
+        429: {"description": "Two usage reports are being built; try again shortly."},
+    },
+)
 def adoption_usage(
     since: date,
     until: date | None = None,
     by: Literal["person", "day"] = "person",
     limit: int = Query(_USAGE_PAGE_ROWS, ge=1, le=_USAGE_PAGE_ROWS),
-    offset: int = Query(0, ge=0),
+    after: str | None = None,
     user: dict = Depends(require_admin),
 ):
     """Every person's tokens, prompts, sessions and cost for the UTC calendar
@@ -689,15 +715,22 @@ def adoption_usage(
     defaults to today). ``by=day`` returns one row per person and day. A
     person's numbers for a range ending today equal their ``top-users`` row
     for the same days; ``cost_usd`` is null when the usage cannot be priced.
-    At most ``limit`` rows per call: ``next_offset`` is the ``offset`` of the
-    next page, null on the last one. ``429`` while two reports are being
-    built."""
+    Rows are ordered by day and person; at most ``limit`` per call, and
+    ``next_cursor``, passed as ``after``, reads the next page (null on the
+    last one). ``429`` while two reports are being built, ``404`` while the
+    adoption usage export switch is off."""
+    if not switch_value("adoption_usage_export"):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "adoption_usage_export_disabled", "message": "The usage export is switched off."},
+        )
     today = datetime.now(UTC).date()
     until = until or today
     if max(since, until) > today:
         raise HTTPException(status_code=422, detail="since and until must not be after today (UTC)")
     if since > until:
         raise HTTPException(status_code=422, detail="since must not be after until")
+    after_key = None if after is None else _usage_after(after)
     if (until - since).days >= _USAGE_MAX_DAYS:
         raise HTTPException(status_code=422, detail=f"the range is at most {_USAGE_MAX_DAYS} days")
     if not _USAGE_BUILDS.acquire(blocking=False):
@@ -709,21 +742,22 @@ def adoption_usage(
         rows = _usage_report(datetime.combine(since, time.min, UTC), until, by == "day")
     finally:
         _USAGE_BUILDS.release()
-    end = offset + limit
+    if after_key is not None:
+        rows = [row for row in rows if _usage_key(row) > after_key]
+    page = rows[:limit]
     head = {
         "since": since.isoformat(),
         "until": until.isoformat(),
         "by": by,
-        "total": len(rows),
-        "next_offset": end if end < len(rows) else None,
+        "next_cursor": _usage_cursor(_usage_key(page[-1])) if len(rows) > limit else None,
     }
     log_safe(
         user_id=user.get("id") or "anonymous",
         action="adoption.usage_report",
-        params={"since": head["since"], "until": head["until"], "by": by, "offset": offset, "rows": len(rows)},
+        params={"since": head["since"], "until": head["until"], "by": by, "after": after, "rows": len(page)},
         result="success",
     )
-    return StreamingResponse(_usage_body(head, rows[offset:end]), media_type="application/json")
+    return StreamingResponse(_usage_body(head, page), media_type="application/json")
 
 
 @router.get("/top-skills", response_model=AdoptionTopSkillsResponse)

@@ -737,9 +737,10 @@ def test_adoption_usage_attributes_sessions_at_the_range_edges(state_backend, se
     spanning = [("s1", _day(4), 200, 1, 0), ("s1", _day(3), 300, 1, 0)]
     assert sorted(days) == sorted(plain + spanning if state_backend == "pg" else plain)
     first = client.get(query + "&by=day&limit=1", headers=admin).json()
-    rest = client.get(query + "&by=day&limit=10&offset=1", headers=admin).json()
-    assert (first["total"], first["next_offset"]) == (len(days), 1 if len(days) > 1 else None)
-    assert (first["rows"] + rest["rows"], rest["next_offset"]) == (body["rows"], None)
+    assert (first["next_cursor"] is None) == (len(days) == 1)
+    if first["next_cursor"]:
+        rest = client.get(query + f"&by=day&after={first['next_cursor']}", headers=admin).json()
+        assert (first["rows"] + rest["rows"], rest["next_cursor"]) == (body["rows"], None)
     people = {r["user_id"]: r["tokens"] for r in client.get(query, headers=admin).json()["rows"]}
     assert people == ({"p1": 50, "s1": 500} if state_backend == "pg" else {"p1": 50})
 
@@ -755,8 +756,12 @@ def test_adoption_usage_rejects_bad_ranges(seeded_app_both, monkeypatch):
     assert client.get("/api/admin/adoption/usage?since=2026-13-01", headers=admin).status_code == 422
     assert client.get(f"/api/admin/adoption/usage?since={_day(91)}", headers=admin).status_code == 200
     assert client.get(f"/api/admin/adoption/usage?since={_day(92)}", headers=admin).status_code == 422
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}&after=x", headers=admin).status_code == 422
     monkeypatch.setattr(admin_adoption, "_USAGE_BUILDS", threading.BoundedSemaphore(1))
     admin_adoption._USAGE_BUILDS.acquire()
     assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin).status_code == 429
     analyst = _h(seeded_app_both["analyst_token"])
     assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=analyst).status_code == 403
+    monkeypatch.setattr(admin_adoption, "switch_value", lambda name: name != "adoption_usage_export")
+    off = client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin)
+    assert (off.status_code, off.json()["detail"]["error"]) == (404, "adoption_usage_export_disabled")

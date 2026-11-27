@@ -453,10 +453,10 @@ def adoption_usage(
         _handle_error(resp, "adoption-usage")
         data = resp.json()
         rows.extend(data.get("rows") or [])
-        if data.get("next_offset") is None:
+        if data.get("next_cursor") is None:
             break
-        params["offset"] = data["next_offset"]
-    data = {**data, "rows": rows, "next_offset": None}
+        params["after"] = data["next_cursor"]
+    data = {**data, "rows": rows, "next_cursor": None}
     if json_out:
         typer.echo(json.dumps(data, indent=2, default=str))
         return

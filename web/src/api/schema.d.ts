@@ -29628,10 +29628,9 @@ export interface components {
         };
         AdoptionUsageResponse: {
             by: "person" | "day";
-            next_offset: number | null;
+            next_cursor: string | null;
             rows: components["schemas"]["AdoptionUsageRow"][];
             since: string;
-            total: number;
             until: string;
         };
         AdoptionUsageRow: {
@@ -57746,7 +57745,7 @@ export interface operations {
                 until?: string | null;
                 by?: "person" | "day";
                 limit?: number;
-                offset?: number;
+                after?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -57776,6 +57775,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -57783,6 +57788,12 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

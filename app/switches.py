@@ -1547,6 +1547,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="adoption_usage_export",
+        purpose="kill",
+        config_keys=("features", "adoption_usage_export"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every person's usage for a date range, GET /api/admin/adoption/usage and "
+            "`agnes admin telemetry adoption-usage`. ON by default. Off answers 404 there; the "
+            "Adoption page and its other endpoints keep working."
+        ),
+    ),
+    Switch(
         name="guardrails",
         purpose="kill",
         config_keys=("guardrails", "enabled"),
