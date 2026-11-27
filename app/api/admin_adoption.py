@@ -229,26 +229,30 @@ def _connector_by_day(calls: list[dict], user_id: str | None = None) -> dict[dat
 _ALL_ROWS = 2**62
 
 
-def _fold_username_only(rows: list[dict]) -> tuple[list[dict], dict[str, tuple[int, int]]]:
+def _fold_username_only(rows: list[dict]) -> tuple[list[dict], dict[str, tuple[int, int]], set[str]]:
     people = {r["user_id"]: r for r in rows if r.get("user_id")}
     out = list(people.values())
     legacy: dict[str, tuple[int, int]] = {}
+    unpriced: set[str] = set()
     for r in rows:
-        owner_id = None if r.get("user_id") else r.get("resolved_user_id")
-        if not owner_id:
-            if not r.get("user_id"):
-                out.append(r)
+        if r.get("user_id"):
             continue
-        legacy[owner_id] = (r["tokens"], r["prompts"])
+        owner_id = r["user_id"] = r.get("resolved_user_id")
+        if not owner_id:
+            out.append(r)
+            continue
+        tokens, prompts = legacy.get(owner_id, (0, 0))
+        legacy[owner_id] = (tokens + r["tokens"], prompts + r["prompts"])
         owner = people.get(owner_id)
         if owner is None:
-            people[owner_id] = {**r, "user_id": owner_id}
-            out.append(people[owner_id])
+            people[owner_id] = r
+            unpriced.add(owner_id)
+            out.append(r)
             continue
         for key in ("active_seconds", "sessions", "prompts", "tokens"):
             owner[key] += r[key]
         owner["last_active"] = max(filter(None, (owner["last_active"], r["last_active"])), default=None)
-    return out, legacy
+    return out, legacy, unpriced
 
 
 def _attribute_connector_calls(rows: list[dict], by_user: dict[str, int]) -> set[str]:
@@ -521,7 +525,9 @@ def adoption_top_users(
     cutoff = _cutoff(window)
     connector_rows = _connector_calls(cutoff)
     by_user = _connector_by_user(connector_rows)
-    rows, legacy = _fold_username_only(_enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS)))
+    rows, legacy, unpriced = _fold_username_only(
+        _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    )
     consumed = _attribute_connector_calls(rows, by_user)
     for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
         rows.append(
@@ -558,7 +564,7 @@ def adoption_top_users(
             legacy_tokens, legacy_prompts = legacy.get(r["user_id"], (0, 0))
             r["tokens"] = usage[r["user_id"]]["total"] + legacy_tokens
             r["prompts"] = usage[r["user_id"]]["prompts"] + legacy_prompts
-            r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
+            r["cost_usd"] = None if r["user_id"] in unpriced else usage_stats.summed_cost([usage[r["user_id"]]])
         else:
             r["cost_usd"] = None
     return {"window": window, "rows": rows}

@@ -496,6 +496,7 @@ def test_adoption_top_users_local_part_fallback(seeded_app_both):
     # Unique local-part "analyst" → resolves to analyst@test.com.
     assert rows["analyst"]["registered"] is True
     assert rows["analyst"]["email"] == "analyst@test.com"
+    assert (rows["analyst"]["user_id"], rows["analyst"]["cost_usd"]) == ("analyst1", None)
     # Ambiguous local-part "dup" → left unresolved.
     assert rows["dup"]["registered"] is False
     assert rows["dup"]["email"] is None
