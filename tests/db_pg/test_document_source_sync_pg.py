@@ -20,14 +20,13 @@ CORPUS_ID = "col_wiki"
 EARLIER = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 
 
-@pytest.fixture
-def repos(pg_engine_at_head, monkeypatch, tmp_path):
-    with pg_engine_at_head.begin() as conn:
+def _bind_repos(engine, monkeypatch, tmp_path):
+    with engine.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": CORPUS_ID, "slug": "wiki", "name": "Wiki", "by": "u"},
         )
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(engine.url))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db_pg as db_pg
 
@@ -38,8 +37,7 @@ def repos(pg_engine_at_head, monkeypatch, tmp_path):
     return factory
 
 
-@pytest.fixture
-def indexed(repos, monkeypatch):
+def _stub_ingest(repos, monkeypatch):
     seen: list[str] = []
 
     def fake_ingest_file(file_id, *, preloaded_text=None, image_count=0):
@@ -49,6 +47,31 @@ def indexed(repos, monkeypatch):
 
     monkeypatch.setattr("src.ingest.runner.ingest_file", fake_ingest_file)
     return seen
+
+
+@pytest.fixture
+def repos(pg_engine_at_head, monkeypatch, tmp_path):
+    return _bind_repos(pg_engine_at_head, monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def indexed(repos, monkeypatch):
+    return _stub_ingest(repos, monkeypatch)
+
+
+@pytest.fixture
+def migrated_repos(pg_engine, monkeypatch, tmp_path):
+    from alembic import command
+
+    from tests.db_pg.test_alembic_roundtrip import _alembic_config
+
+    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+    return _bind_repos(pg_engine, monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def migrated_indexed(migrated_repos, monkeypatch):
+    return _stub_ingest(migrated_repos, monkeypatch)
 
 
 def _doc(stable_id: str, markdown: str, **extra) -> IncomingDocument:
@@ -1691,8 +1714,9 @@ def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, in
 
 
 def test_managed_collection_retirement_waits_for_projection_writers_and_drains_legacy_index(
-    repos, indexed, monkeypatch, pg_engine_at_head
+    migrated_repos, migrated_indexed, monkeypatch, pg_engine
 ):
+    repos, indexed, pg_engine_at_head = migrated_repos, migrated_indexed, pg_engine
     from alembic import command
     from fastapi import HTTPException
 
