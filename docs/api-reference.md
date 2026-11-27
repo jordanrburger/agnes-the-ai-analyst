@@ -7350,7 +7350,9 @@ still answers the original.
 - `POST /api/issue-connector/v1/followups`: body `{thread_ref | report_id,
   message_id, body}`, from the answer-first connector, for a report it
   answered, with or without a body. The body is stored as the answer is, and a hold in
-  `solved` waits seven working days from now; nothing else changes. Answers
+  `solved` waits seven working days from now. On a report filed with the
+  support tracker it is then sent there as a person's comment is
+  (`docs/issue-reporting.md`, Automated answers). Answers
   `201 {comment_id, replayed: false}`; the same `message_id` and body answers
   `200` with `replayed: true`. `404 unknown_thread`, `409 not_answered`, `409
   marked_duplicate` (with `original` as on `POST /comments`), `409 replies_closed` (also once the support tracker closed
