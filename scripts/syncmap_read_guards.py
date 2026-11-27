@@ -47,6 +47,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "set_missing_embeddings",
         "has_missing_embeddings",
         "stored_models",
+        "drop_retired_vectors",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))

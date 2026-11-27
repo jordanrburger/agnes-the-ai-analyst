@@ -380,7 +380,6 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # graph feature is off for both arms, same as an instance that hasn't
         # enabled it.
         "graph": {"enabled": False},
-        "ontology": {"terms": []},
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
@@ -409,6 +408,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),
         "data_app_agent_access": {"enabled": False},
+        "ontology": {"terms": []},
     }
     env = make_prompt_env()
     return env.from_string(_TEMPLATE_PATH.read_text(encoding="utf-8")).render(**context)

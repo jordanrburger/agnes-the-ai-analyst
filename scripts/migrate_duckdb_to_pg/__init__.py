@@ -73,10 +73,6 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "agent_responsibilities": ["agent_id", "position"],
-    "document_source_collections": ["collection_id"],
-    "document_reader_access": ["connection_id", "user_id"],
-    "document_reader_files": ["connection_id", "user_id", "file_id"],
-    "document_reader_workbooks": ["file_id"],
     "directory_admin_edits": ["person_id", "field"],
     "directory_scim_resources": ["source", "scim_id"],
     "directory_photos": ["person_id", "provider"],
@@ -109,6 +105,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
+    "document_reader_access": ["connection_id", "user_id"],
+    "document_reader_files": ["connection_id", "user_id", "file_id"],
+    "document_reader_workbooks": ["file_id"],
+    "document_source_collections": ["collection_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
     "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
@@ -123,7 +123,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_card_facts": ["session_id", "request_id"],
     "fast_path_decisions": ["source", "thread_id", "turn_index"],
     "chat_owner": ["chat_id"],
-    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal", "model_fingerprint"],
     "artifact_page_aliases": ["artifact_id", "alias"],
     "artifact_revision_link_scans": ["page_id", "revision"],
     "artifact_revision_links": ["page_id", "revision", "ordinal"],
@@ -371,7 +371,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_annotations": ["session_file"],
     # Session-analysis clustering (0146_session_topics). Like session_facets
     # above, these are keyed on natural pairs/triples rather than "id".
-    "session_facet_embeddings": ["source", "thread_id"],
+    "session_facet_embeddings": ["source", "thread_id", "embedding_model"],
     "embedding_serving": ["key"],
     "corpus_chunk_vectors": ["chunk_id", "model"],
     "knowledge_repository_chunk_vectors": ["chunk_id", "model"],
@@ -430,6 +430,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
 # ---------------------------------------------------------------------------
 
 
+def primary_key_columns(table) -> list[str]:
+    return _PK_COLUMNS.get(table.name) or [c.name for c in table.primary_key.columns] or ["id"]
+
+
 def build_task_list() -> list[GenericCopyTask]:
     """Return migration tasks for every PG table, ordered by FK depth.
 
@@ -446,7 +450,7 @@ def build_task_list() -> list[GenericCopyTask]:
         if explicit is not None:
             tasks.append(explicit)
         else:
-            pk_cols = _PK_COLUMNS.get(table.name, ["id"])
+            pk_cols = primary_key_columns(table)
             tasks.append(GenericCopyTask(table_name=table.name, pk_columns=pk_cols))
     return tasks
 
