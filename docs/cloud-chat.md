@@ -58,10 +58,15 @@ changed and the server restarted.
 
 What to do:
 
-- Set `chat.provider: docker` in `instance.yaml` (or just delete the key —
-  `docker` is the default), or `chat_provider = "docker"` in the
-  `customer-instance` module's variables, then restart. The module provisions
-  apps-runner, the sandbox image and `AGNES_INTERNAL_URL` for it.
+- Pin the provider explicitly: `chat.provider: docker` in `instance.yaml` (or
+  `AGNES_CHAT_PROVIDER=docker`), or `chat_provider = "docker"` in the
+  `customer-instance` module's variables, then restart. Do not just delete the
+  key: the app reads a missing provider as `docker`, but the host updater
+  (`agnes-auto-upgrade.sh`) still reads it as `kai-agent` and then skips the
+  docker sandbox preparation. The module provisions apps-runner, the sandbox
+  image and `AGNES_INTERNAL_URL` for it. Until the provider is pinned, the
+  admin overview shows chat as off with the removed provider named, and
+  `/api/admin/chat/readiness` lists `chat_provider` under `missing`.
 - History of Kai chats stays readable. A Kai chat is imported into the docker
   provider with the prepared workspace snapshot and continues there on its
   next start; see

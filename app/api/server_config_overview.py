@@ -914,6 +914,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         else:
             off = "Off. Needs its own AI key before it can work"
         areas["chat"] = AreaStatus(status="off", summary=off)
+    elif chat_cfg.provider != "docker":
+        areas["chat"] = AreaStatus(
+            status="bad",
+            summary=f"Off: the {chat_cfg.provider} chat provider was removed. Set chat.provider to docker and restart",
+        )
     elif restart_waits:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart")
     elif main_refusal:

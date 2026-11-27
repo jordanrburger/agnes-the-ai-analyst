@@ -87,6 +87,7 @@ def secret_status(chat_config: Any) -> dict:
         google_creds_ok, _ = credentials_resolvable()
 
     secrets = {
+        "chat_provider": {"set": provider == "docker", "required": enabled},
         "anthropic_api_key": {"set": _is_set(ENV_ANTHROPIC), "required": anthropic_key_needed},
         "jwt_secret_key": {"set": jwt_ok, "required": enabled},
         "apps_runner_token": {"set": _is_set(ENV_APPS_RUNNER_TOKEN), "required": docker_needed},

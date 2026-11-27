@@ -46,6 +46,15 @@ def test_secret_status_ready_when_all_present(monkeypatch):
     assert "runner-secret-xxx" not in str(s)
 
 
+def test_secret_status_names_a_removed_provider_as_missing(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-xxx")
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", "runner-secret-xxx")
+    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
+    s = readiness.secret_status(_cfg(provider="kai-agent"))
+    assert s["ready"] is False
+    assert s["missing"] == ["chat_provider"]
+
+
 def test_secret_status_weak_jwt_is_not_set(monkeypatch):
     monkeypatch.setenv("JWT_SECRET_KEY", "short")  # < 32 bytes
     s = readiness.secret_status(_cfg())

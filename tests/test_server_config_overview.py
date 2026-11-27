@@ -140,6 +140,11 @@ def test_chat_without_key_warns_and_chat_off_does_not(seeded_app, quiet, monkeyp
     assert "chat_no_key" not in _attention(body)
     assert body["areas"]["chat"] == {"status": "ok", "summary": "On"}
     assert {s["id"]: s["done"] for s in body["setup"]}["chat_on"] is True
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "kai-agent")
+    assert _overview(seeded_app)["areas"]["chat"] == {
+        "status": "bad",
+        "summary": "Off: the kai-agent chat provider was removed. Set chat.provider to docker and restart",
+    }
 
 
 _OPENAI = {"provider": "openai", "models": ["gpt-5-mini"]}

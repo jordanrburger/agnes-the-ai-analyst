@@ -24,6 +24,8 @@ const PROVIDER_KEY_NOTE =
 const PROVIDER_KEY_BLOCK = "Add the provider's key under AI providers first."
 
 const CHAT_NEEDS: Record<string, string> = {
+  chat_provider:
+    'chat.provider set to docker (the provider it names was removed, so chat stays off until it is set and Agnes restarts)',
   anthropic_api_key: 'the chat key',
   jwt_secret_key: 'a sign-in secret on the server (JWT_SECRET_KEY)',
   apps_runner_token: 'the sandbox runner token on the server (APPS_RUNNER_TOKEN)',

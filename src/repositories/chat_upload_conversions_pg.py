@@ -11,3 +11,7 @@ class ChatUploadConversionsPgRepository:
     def delete(self, upload_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM chat_upload_conversions WHERE upload_id = :id"), {"id": upload_id})
+
+    def delete_for_chat(self, chat_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM chat_upload_conversions WHERE chat_id = :id"), {"id": chat_id})
