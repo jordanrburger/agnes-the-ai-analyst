@@ -148,3 +148,20 @@ def test_editing_a_sleeping_app_does_not_restart_its_pause_time(env):
 
     r = env["client"].post("/api/data-apps/reap-idle", headers=_auth(env["admin_token"]))
     assert r.json()["released"] == ["survey"]
+
+
+def test_the_sleep_clock_starts_when_an_app_falls_asleep_and_stops_when_it_wakes(env):
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    app_id = repo.get_by_slug("survey")["id"]
+    assert repo.get(app_id)["asleep_since"] is None
+
+    repo.set_state(app_id, "sleeping")
+    fell_asleep = repo.get(app_id)["asleep_since"]
+    assert fell_asleep is not None
+    repo.set_state(app_id, "sleeping", "a new detail")
+    assert repo.get(app_id)["asleep_since"] == fell_asleep
+
+    repo.set_state(app_id, "running")
+    assert repo.get(app_id)["asleep_since"] is None
