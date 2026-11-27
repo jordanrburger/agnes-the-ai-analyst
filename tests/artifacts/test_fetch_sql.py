@@ -31,7 +31,7 @@ ISSUES = {
         {"name": "meta", "type": "JSON"},
     ],
     "rows": [
-        ("open", 3, 1.5, True, datetime.date(2026, 1, 1), datetime.datetime(2026, 1, 2, 3, 4, 5), {"k": "a"}),
+        ("open", 3, 1.5, True, datetime.date(2026, 1, 1), datetime.datetime(2026, 1, 2, 3, 4, 5), {"k": "a"}),  # noqa: DTZ001
         ("open", 5, 2.5, True, "2026-01-03", "2026-01-04T00:00:00+02:00", {"k": "b"}),
         ("closed", 8, None, False, None, None, None),
     ],
