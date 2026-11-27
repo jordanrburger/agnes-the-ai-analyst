@@ -488,10 +488,17 @@ def _prose_attribute(name: str, value: str | None, *, words_only: bool) -> str:
     return ""
 
 
+_NOT_PROSE_WORDS = frozenset({"true", "false", "null", "none", "undefined", "yes", "no", "on", "off"})
+
+
 def _reads_as_prose(text: str) -> bool:
     if " " in text:
         return any(char.isalpha() for char in text)
-    return text.isalpha()
+    if text.lower() in _NOT_PROSE_WORDS:
+        return False
+    if text.isalpha():
+        return True
+    return len(text) <= 24 and text.isalnum() and any(char.isupper() for char in text)
 
 
 class _VisibleText(HTMLParser):

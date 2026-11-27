@@ -397,7 +397,7 @@ class TestAnchorableText:
             '<abbr title="Annual revenue">ARR</abbr> grows'
             '<div id="n1" data-t="Reports via Gateway" data-slide-index="1" data-config=\'{"a": 1}\'>'
             '<img alt="[Draft] chart" src="c.png"><ul><li>Creates read-only access.</li></ul></div>'
-            '<section data-t="Q4"><p>Sales grew.</p></section>'
+            '<section data-t="Q4" data-slide-index="2" data-active="true"><p>Sales grew.</p></section>'
             '<script>x("Script note"); y("Reports via Gateway", "Reports via Gateway")</script>'
         )
         quotes = {
