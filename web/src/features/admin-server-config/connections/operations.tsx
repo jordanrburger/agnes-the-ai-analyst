@@ -83,7 +83,9 @@ function confirmText(target: string, lane: string, serving: RestartList['this_pr
     target === 'scheduler'
       ? 'The scheduler'
       : `Every ${nameOf(target).toLowerCase()}${lane ? ` running ${(LANE_NAMES[lane] ?? lane).toLowerCase()}` : ''}`
-  const parts = [`${who} shuts down cleanly and starts again, usually within a minute.`]
+  const parts = [
+    `${who} shuts down cleanly and starts again, usually within a minute. Several of them restart one at a time, so the rest keep serving.`,
+  ]
   if (target === 'scheduler')
     parts.push(
       'While it is down no scheduled job starts. It waits a minute after coming back, then picks up every schedule as saved.',

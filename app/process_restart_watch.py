@@ -4,11 +4,17 @@ Started from ``app/main.py``'s lifespan on every app process (api, gateway,
 worker, or all three). It reads the newest ``process_restart_requests`` id
 as its baseline — every older request is already satisfied by this process
 having started — then polls for newer rows. The first that addresses this
-process (``src.process_restart.request_matches``) is acked in the row and
-answered with :func:`trigger_self_restart`: the same SIGTERM ``docker stop``
-sends, so uvicorn finishes in-flight requests and the lifespan drains the
-worker exactly as on a deploy, with a hard-exit backstop for a shutdown that
-never finishes. The container's restart policy starts the process again.
+process (``src.process_restart.request_matches``) is answered with
+:func:`trigger_self_restart`: the same SIGTERM ``docker stop`` sends, so
+uvicorn finishes in-flight requests and the lifespan drains the worker
+exactly as on a deploy, with a hard-exit backstop for a shutdown that never
+finishes. The container's restart policy starts the process again.
+
+The processes one request addresses take turns
+(``src.process_restart.turn_held_by_other``): a process claims the turn in
+the row before it restarts and, once it serves again, answers ``returned``,
+which lets the next one go. Replicas behind the load balancer therefore stop
+one at a time while the rest keep serving.
 
 Postgres-only, like the table: on the frozen DuckDB app-state backend the
 loop returns at once. Design:
@@ -30,6 +36,7 @@ from src.process_restart import (
     OUTCOME_RESTARTING,
     OUTCOME_SKIPPED_UNSUPERVISED,
     RESTART_EXIT_CODE,
+    TURN_TIMEOUT_SECONDS,
     request_matches,
     supervisor_detected,
 )
@@ -41,6 +48,13 @@ logger = logging.getLogger(__name__)
 #: 60 s — the containers' ``stop_grace_period``, i.e. when ``docker stop``
 #: would have sent SIGKILL.
 _HARD_EXIT_MARGIN_S = 15.0
+
+_serving = threading.Event()
+
+
+def mark_serving() -> None:
+    """Called by the lifespan once startup is done and the process serves."""
+    _serving.set()
 
 
 def _identity() -> tuple[str, list[str], list[str]]:
@@ -104,6 +118,8 @@ async def restart_watch_loop(
         return
     identity: tuple[str, list[str], list[str]] | None = None
     baseline: int | None = None
+    returned_reported = False
+    waiting_on: int | None = None
     while True:
         try:
             if identity is None:
@@ -111,39 +127,64 @@ async def restart_watch_loop(
             process_id, roles, lanes = identity
             if baseline is None:
                 baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id())
-            else:
-                rows = await to_thread_drain_on_cancel(lambda after=baseline: _repo().list_after(after))
-                for row in rows:
+            if not returned_reported and _serving.is_set():
+                handed_back = await to_thread_drain_on_cancel(lambda pid=process_id: _repo().report_returned(pid))
+                returned_reported = True
+                if handed_back:
+                    logger.info("process restart: %s serves again after request(s) %s", process_id, handed_back)
+            rows = await to_thread_drain_on_cancel(lambda after=baseline: _repo().list_after(after))
+            for row in rows:
+                if not request_matches(row["target"], row["lane"], roles=roles, lanes=lanes):
                     baseline = max(baseline, row["id"])
-                    if not request_matches(row["target"], row["lane"], roles=roles, lanes=lanes):
-                        continue
-                    outcome = OUTCOME_RESTARTING if supervised() else OUTCOME_SKIPPED_UNSUPERVISED
-                    entry = {"process_id": process_id, "roles": roles, "lanes": lanes, "outcome": outcome}
+                    continue
+                entry = {"process_id": process_id, "roles": roles, "lanes": lanes}
+                if not supervised():
+                    baseline = max(baseline, row["id"])
                     try:
-                        await to_thread_drain_on_cancel(lambda rid=row["id"], e=entry: _repo().ack(rid, e))
+                        await to_thread_drain_on_cancel(
+                            lambda rid=row["id"], e=entry: _repo().ack(
+                                rid, {**e, "outcome": OUTCOME_SKIPPED_UNSUPERVISED}
+                            )
+                        )
                     except asyncio.CancelledError:
                         raise
                     except Exception:
-                        # The ack is bookkeeping; the restart is the point.
                         logger.warning("process restart: ack of request %s failed", row["id"], exc_info=True)
-                    if outcome == OUTCOME_SKIPPED_UNSUPERVISED:
-                        logger.warning(
-                            "process restart: request %s (target=%s) addresses this process, but it is not the "
-                            "main process of a container, so nothing would start it again; not restarting",
-                            row["id"],
-                            row["target"],
-                        )
-                        continue
                     logger.warning(
-                        "process restart: request %s (target=%s lane=%s by %s) — restarting %s",
+                        "process restart: request %s (target=%s) addresses this process, but it is not the "
+                        "main process of a container, so nothing would start it again; not restarting",
                         row["id"],
                         row["target"],
-                        row["lane"],
-                        row["requested_by"],
-                        process_id,
                     )
-                    (restart or trigger_self_restart)()
-                    return
+                    continue
+                claimed = await to_thread_drain_on_cancel(
+                    lambda rid=row["id"], e=entry: _repo().claim_turn(
+                        rid, {**e, "outcome": OUTCOME_RESTARTING}, turn_timeout_seconds=TURN_TIMEOUT_SECONDS
+                    )
+                )
+                if claimed is None:
+                    baseline = max(baseline, row["id"])
+                    continue
+                if not claimed:
+                    if waiting_on != row["id"]:
+                        waiting_on = row["id"]
+                        logger.info(
+                            "process restart: request %s waits until the process restarting before %s serves again",
+                            row["id"],
+                            process_id,
+                        )
+                    break
+                baseline = max(baseline, row["id"])
+                logger.warning(
+                    "process restart: request %s (target=%s lane=%s by %s) — restarting %s",
+                    row["id"],
+                    row["target"],
+                    row["lane"],
+                    row["requested_by"],
+                    process_id,
+                )
+                (restart or trigger_self_restart)()
+                return
         except asyncio.CancelledError:
             raise
         except Exception:

@@ -3197,6 +3197,9 @@ async def lifespan(app):
 
     _tune_server_runtime()
     async with streamable_session_manager_lifespan(app):
+        from app.process_restart_watch import mark_serving
+
+        mark_serving()
         yield
     # Start the shared drain budget before cancelling anything: the loops
     # cancelled below drain their in-flight DB call, and they must share one

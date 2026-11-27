@@ -15,13 +15,34 @@ import json
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from src.process_restart import OUTCOME_RETURNED, awaits_return, turn_held_by_other
 
 # One key for every restart request: the cooldown check and the insert are
 # serialised across processes, so two concurrent clicks cannot both pass.
 _ADVISORY_LOCK_KEY = "agnes.process_restart_requests"
 
 _COLUMNS = "id, target, lane, requested_by, requested_at, acks"
+
+_APPEND_ACK = sa.text(
+    """
+    UPDATE process_restart_requests
+    SET acks = acks || jsonb_build_array(
+        CAST(:entry AS jsonb)
+        || jsonb_build_object('acknowledged_at', to_jsonb(CURRENT_TIMESTAMP))
+    )
+    WHERE id = :id
+    """
+)
+
+#: How many of the newest requests a starting process looks through for a
+#: turn it still has to hand back.
+_RETURN_LOOKBACK = 20
+
+
+def _append_ack(conn: Connection, request_id: int, entry: dict[str, Any]) -> int:
+    return conn.execute(_APPEND_ACK, {"id": request_id, "entry": json.dumps(entry)}).rowcount or 0
 
 
 def _row(row: Any) -> dict[str, Any]:
@@ -126,17 +147,37 @@ class ProcessRestartRequestsPgRepository:
         """Append one process's answer (``acknowledged_at`` stamped by the
         database). ``False`` when the request does not exist."""
         with self._engine.begin() as conn:
-            result = conn.execute(
+            return _append_ack(conn, request_id, entry) > 0
+
+    def claim_turn(self, request_id: int, entry: dict[str, Any], *, turn_timeout_seconds: float) -> bool | None:
+        """Append ``entry`` (a ``restarting`` answer) unless another process of
+        the request still holds the turn. The row lock serialises concurrent
+        claimers. ``None`` when the request does not exist."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
                 sa.text(
-                    """
-                    UPDATE process_restart_requests
-                    SET acks = acks || jsonb_build_array(
-                        CAST(:entry AS jsonb)
-                        || jsonb_build_object('acknowledged_at', to_jsonb(CURRENT_TIMESTAMP))
-                    )
-                    WHERE id = :id
-                    """
+                    "SELECT acks, CURRENT_TIMESTAMP AS now FROM process_restart_requests WHERE id = :id FOR UPDATE"
                 ),
-                {"id": request_id, "entry": json.dumps(entry)},
-            )
-        return (result.rowcount or 0) > 0
+                {"id": request_id},
+            ).first()
+            if row is None:
+                return None
+            if turn_held_by_other(
+                list(row.acks or []), entry["process_id"], now=row.now, timeout_s=turn_timeout_seconds
+            ):
+                return False
+            _append_ack(conn, request_id, entry)
+        return True
+
+    def report_returned(self, process_id: str) -> list[int]:
+        """Answer ``returned`` on every recent request where ``process_id``
+        took its turn and has not answered since; returns their ids."""
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, acks FROM process_restart_requests ORDER BY id DESC LIMIT :n FOR UPDATE"),
+                {"n": _RETURN_LOOKBACK},
+            ).all()
+            ids = [int(r.id) for r in rows if awaits_return(list(r.acks or []), process_id)]
+            for request_id in ids:
+                _append_ack(conn, request_id, {"process_id": process_id, "outcome": OUTCOME_RETURNED})
+        return ids

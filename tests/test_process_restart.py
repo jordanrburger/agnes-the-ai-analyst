@@ -83,6 +83,16 @@ class _FakeRepo:
         self.acks.append((request_id, entry))
         return True
 
+    held_by_other = False
+
+    def claim_turn(self, request_id: int, entry: dict, *, turn_timeout_seconds: float) -> bool:
+        if self.held_by_other:
+            return False
+        return self.ack(request_id, entry)
+
+    def report_returned(self, process_id: str) -> list[int]:
+        return []
+
 
 def _row(request_id: int, target: str, lane: str | None = None) -> dict:
     return {"id": request_id, "target": target, "lane": lane, "requested_by": "admin1"}
@@ -141,6 +151,16 @@ def test_watcher_restarts_on_a_newer_matching_request(watch):
             },
         )
     ]
+
+
+def test_watcher_waits_for_its_turn_without_skipping_the_request(watch):
+    repo = _FakeRepo(latest=5, rows=[_row(6, "api")])
+    repo.held_by_other = True
+    assert watch(repo, max_polls=3) == []
+    assert repo.acks == []
+    repo.held_by_other = False
+    assert watch(repo) == ["x"]
+    assert [(rid, e["outcome"]) for rid, e in repo.acks] == [(6, "restarting")]
 
 
 def test_watcher_declines_when_nothing_would_start_it_again(watch):
