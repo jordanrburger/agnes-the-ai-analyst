@@ -708,7 +708,7 @@ def post_participant(send: dict[str, Any]) -> tuple[SendResult, str | None]:
 
 
 def _deliver_participant(send: dict[str, Any]) -> bool:
-    if withheld_from_tracker(send):
+    if send["action"] != "remove" and withheld_from_tracker(send):
         return False
     repo = _repo()
     with repo.claim_participant_send(str(send["id"])) as won:

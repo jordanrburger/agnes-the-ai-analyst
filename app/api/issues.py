@@ -3052,7 +3052,7 @@ async def reassign_issue(
     if target.kind == "support_tracker":
         from app.services.issue_responders import tracker_refusal
 
-        refusal = tracker_refusal(row)
+        refusal = await run_in_threadpool(tracker_refusal, row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
     from app.services.issue_responders import sees_report

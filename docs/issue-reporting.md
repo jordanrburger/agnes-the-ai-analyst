@@ -527,7 +527,8 @@ own problems, the support tracker when the rubric says so. Whether such a
 report may reach the tracker is `support.session_analysis_reports`, because only
 the instance's operator knows whether the support team can read its
 conversations: `auto` (the default) withholds it while super admin mode is on,
-`send` lets it go, `withhold` keeps it inside the instance.
+`send` lets it go, `withhold` keeps it inside the instance. A change applies to
+reports not yet sent or kept back; one already kept back stays on the instance.
 
 **The support tracker is offered only when it would take the report.** For a
 report the sender would refuse (withheld from it, the outbound mirror not
