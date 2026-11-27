@@ -58,38 +58,52 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
     if not chunk_ids:
         return
     params: dict[str, Any] = {"ids": list(chunk_ids), "kind": KIND}
+    models = _fingerprints()
+    held = []
+    for i, (key, fingerprint, dimensions) in enumerate(models):
+        params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})
+        held.append(
+            f"SELECT c.id AS chunk_id, CAST(:fp{i} AS text) AS model FROM corpus_chunks c "
+            f"WHERE c.id = ANY(:ids) AND cardinality(c.embedding) = :dim{i}"
+        )
+        if key is not None:
+            held.append(
+                f"SELECT cv.chunk_id, CAST(:fp{i} AS text) FROM corpus_chunk_vectors cv "
+                f"WHERE cv.chunk_id = ANY(:ids) AND cv.model = :key{i}"
+            )
+    evidence = " UNION ".join(held) if held else "SELECT NULL::text, NULL::text WHERE FALSE"
     conn.execute(
         sa.text(
             "DELETE FROM search_vectors v USING search_documents d "
-            "WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = ANY(:ids)"
+            "WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = ANY(:ids) AND NOT EXISTS "
+            f"(SELECT 1 FROM ({evidence}) e WHERE e.chunk_id = d.source_id AND e.model = v.model)"
         ),
         params,
     )
-    models = _fingerprints()
-    for key, fingerprint, dimensions in models:
-        extra = {**params, "fp": fingerprint, "key": key, "dim": dimensions}
+    for i, (key, _, _) in enumerate(models):
         conn.execute(
             sa.text(
                 "INSERT INTO search_vectors (doc_id, model, embedding) "
-                "SELECT d.id, :fp, c.embedding FROM corpus_chunks c "
+                f"SELECT d.id, :fp{i}, c.embedding FROM corpus_chunks c "
                 "JOIN search_documents d ON d.kind = :kind AND d.source_id = c.id "
-                "WHERE c.id = ANY(:ids) AND c.embedding IS NOT NULL AND cardinality(c.embedding) = :dim "
-                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
+                f"WHERE c.id = ANY(:ids) AND c.embedding IS NOT NULL AND cardinality(c.embedding) = :dim{i} "
+                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding "
+                "WHERE search_vectors.embedding IS DISTINCT FROM EXCLUDED.embedding"
             ),
-            extra,
+            params,
         )
         if key is None:
             continue
         conn.execute(
             sa.text(
                 "INSERT INTO search_vectors (doc_id, model, embedding) "
-                "SELECT d.id, :fp, cv.embedding FROM corpus_chunk_vectors cv "
-                "JOIN corpus_chunks c ON c.id = cv.chunk_id "
-                "JOIN search_documents d ON d.kind = :kind AND d.source_id = c.id "
-                "WHERE c.id = ANY(:ids) AND cv.model = :key "
-                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
+                f"SELECT d.id, :fp{i}, cv.embedding FROM corpus_chunk_vectors cv "
+                "JOIN search_documents d ON d.kind = :kind AND d.source_id = cv.chunk_id "
+                f"WHERE cv.chunk_id = ANY(:ids) AND cv.model = :key{i} "
+                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding "
+                "WHERE search_vectors.embedding IS DISTINCT FROM EXCLUDED.embedding"
             ),
-            extra,
+            params,
         )
 
 

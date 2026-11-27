@@ -212,3 +212,21 @@ def test_a_mirror_that_cannot_be_written_never_blocks_the_collection(pg_app):
             conn.execute(sa.text("ALTER TABLE search_documents_away RENAME TO search_documents"))
     assert len(_ids(pg_app, "cf_1")) == 1
     assert _docs(pg_app) == {}
+
+
+def test_a_sync_leaves_the_vectors_the_chunk_still_holds_untouched(pg_app):
+    repo = corpus_chunks_repo()
+    repo.add_many([_chunk("cf_1", 0, "alpha text", embedding=[0.1] * embedding_dimension())])
+    (chunk,) = _ids(pg_app, "cf_1")
+
+    def written():
+        with pg_app.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT xmin::text FROM search_vectors WHERE model = :m"), {"m": _small()}
+            ).scalar()
+
+    before = written()
+    assert repo.set_missing_embeddings({chunk: [0.3] * 1024}, model="bge-m3") == 1
+
+    assert written() == before
+    assert _vectors(pg_app) == sorted([(chunk, _small()), (chunk, _large())])
