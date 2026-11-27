@@ -33,7 +33,7 @@ export const useHideOnScroll = (railRef: RefObject<HTMLElement | null>, place: s
     }
 
     const report = (source: object, y: number) => {
-      const previous = last.get(source) ?? y
+      const previous = last.get(source) ?? 0
       last.set(source, y)
       show(held() ? false : nextHidden(hidden, previous, y))
     }
