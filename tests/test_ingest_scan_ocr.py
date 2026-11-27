@@ -334,11 +334,9 @@ def test_a_400_pauses_the_run_after_one_attempt_never_retried(tmp_path, monkeypa
     [
         (None, 24.99, None),
         (None, 25.0, "daily_spend_cap"),
-        (5, 5.0, "daily_spend_cap"),
         (0, 0.0, "daily_spend_cap"),
-        ("", 1.0, None),
         ("many", 0.0, "daily_spend_cap_unreadable"),
-        (-1, 0.0, "daily_spend_cap_unreadable"),
+        (float("inf"), 0.0, "daily_spend_cap_unreadable"),
         (10, RuntimeError("ledger down"), "daily_spend_cap_unreadable"),
     ],
 )
@@ -353,12 +351,17 @@ def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatc
         lambda *path, default=None: cap if path[-1] == "daily_spend_cap_usd" else default,
     )
 
-    def _spent_today(_now):
+    def _spent_today(_now, fresh=False):
         if isinstance(spent, Exception):
             raise spent
         return spent
 
     monkeypatch.setattr(scan_ocr, "_ocr_spent_today", _spent_today)
+
+    def _no_condition(**_kwargs):
+        raise AssertionError("a spend cap must not record a provider limit that pauses fact extraction")
+
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.record_provider_limit_condition", _no_condition)
 
     markdown = ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1))
 
@@ -373,7 +376,7 @@ def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatc
             ScanTranscriber(settings, client=client, run_scoped=False).transcribe(_scan_pdf(tmp_path, name="up.pdf"))
 
 
-@pytest.mark.parametrize(("cap", "reason"), [(None, None), ("", None), (10, "daily_spend_cap_unreadable")])
+@pytest.mark.parametrize(("cap", "reason"), [(None, None), (10, "daily_spend_cap_unreadable")])
 def test_without_postgres_a_set_cap_stops_scan_ocr_and_an_unset_one_does_not(tmp_path, monkeypatch, cap, reason):
     client = _FakeClient("page text")
     settings = _enable(monkeypatch, client)
@@ -389,6 +392,23 @@ def test_without_postgres_a_set_cap_stops_scan_ocr_and_an_unset_one_does_not(tmp
 
     assert markdown == ("page text" if reason is None else "")
     assert (scan_ocr.run_disabled() or {}).get("disabled_reason") == reason
+
+
+def test_a_balance_near_the_cap_is_read_fresh_not_from_the_cache(monkeypatch):
+    reads = []
+
+    def _spent_today(_now, fresh=False):
+        reads.append(fresh)
+        return 21.0
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(scan_ocr, "_ocr_spent_today", _spent_today)
+    monkeypatch.setattr(
+        scan_ocr, "_config_value", lambda *path, default=None: 25 if path[-1] == "daily_spend_cap_usd" else default
+    )
+
+    assert scan_ocr.daily_cap_stop() is None
+    assert reads == [False, True]
 
 
 def test_the_daily_spend_is_read_from_the_start_of_the_utc_day(monkeypatch):

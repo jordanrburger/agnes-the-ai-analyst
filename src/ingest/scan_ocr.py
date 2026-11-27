@@ -118,7 +118,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
@@ -448,6 +448,7 @@ OCR_SPEND_PURPOSES = ("scan_ocr", "scan_ocr_retry")
 STOP_DAILY_SPEND_CAP = "daily_spend_cap"
 STOP_DAILY_SPEND_UNREADABLE = "daily_spend_cap_unreadable"
 _SPEND_CHECK_INTERVAL_S = 5.0
+_FRESH_READ_SHARE = 0.8
 _spend_reading: Optional[tuple[float, str, float]] = None
 
 
@@ -455,25 +456,28 @@ def daily_spend_cap_usd() -> float:
     raw = _config_value("extraction", "scan_ocr", "daily_spend_cap_usd", default=None)
     if raw is None or raw == "":
         return DEFAULT_DAILY_SPEND_CAP_USD
+    if isinstance(raw, bool):
+        return math.nan
     try:
         cap = float(raw)
-    except (TypeError, ValueError):
-        return float("nan")
-    return cap if cap >= 0 else float("nan")
+    except (TypeError, ValueError, OverflowError):
+        return math.nan
+    return cap if math.isfinite(cap) and cap >= 0 else math.nan
 
 
 def _utc_day_start(now: datetime) -> datetime:
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _ocr_spent_today(now: datetime) -> float:
+def _ocr_spent_today(now: datetime, *, fresh: bool = False) -> float:
     global _spend_reading
     from src.repositories import llm_calls_repo
 
     day = _utc_day_start(now)
     reading = _spend_reading
     if (
-        reading is not None
+        not fresh
+        and reading is not None
         and reading[1] == day.isoformat()
         and time.monotonic() - reading[0] < _SPEND_CHECK_INTERVAL_S
     ):
@@ -483,11 +487,10 @@ def _ocr_spent_today(now: datetime) -> float:
     return spent
 
 
-def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str, float]]:
+def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str]]:
     from src.repositories import use_pg
 
     now = now or datetime.now(timezone.utc)
-    resets_in = (_utc_day_start(now) + timedelta(days=1) - now).total_seconds()
     if not use_pg():
         if _config_value("extraction", "scan_ocr", "daily_spend_cap_usd", default=None) in (None, ""):
             return None
@@ -495,7 +498,6 @@ def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str, f
             STOP_DAILY_SPEND_UNREADABLE,
             "extraction.scan_ocr.daily_spend_cap_usd is set, but the daily spend cap needs the Postgres app-state "
             "backend, so scan OCR is stopped rather than left uncapped.",
-            resets_in,
         )
     cap = daily_spend_cap_usd()
     if math.isnan(cap):
@@ -503,16 +505,16 @@ def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str, f
             STOP_DAILY_SPEND_UNREADABLE,
             "extraction.scan_ocr.daily_spend_cap_usd is not a usable amount (a number of US dollars, 0 or more). "
             "Scan OCR is stopped until it is fixed.",
-            resets_in,
         )
     try:
         spent = _ocr_spent_today(now)
+        if spent >= cap * _FRESH_READ_SHARE:
+            spent = _ocr_spent_today(now, fresh=True)
     except Exception:  # noqa: BLE001 — an unreadable ledger must not become unlimited spend
         logger.warning("scan OCR: could not read today's OCR spend", exc_info=True)
         return (
             STOP_DAILY_SPEND_UNREADABLE,
             "Today's scan OCR spend could not be read, so scan OCR is stopped until it can be.",
-            resets_in,
         )
     if spent < cap:
         return None
@@ -520,7 +522,6 @@ def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str, f
         STOP_DAILY_SPEND_CAP,
         f"Scan OCR has spent {spent:.2f} of its {cap:.2f} US dollars for today (UTC). It resumes at 00:00 UTC, "
         "or when an admin raises extraction.scan_ocr.daily_spend_cap_usd.",
-        resets_in,
     )
 
 
@@ -1568,7 +1569,7 @@ class ScanTranscriber:
 
         capped = daily_cap_stop()
         if capped is not None:
-            reason, message, retry_after_s = capped
+            reason, message = capped
             if not self.run_scoped:
                 raise ScanOcrUnavailable(message)
             _mark_run_disabled(
@@ -1577,7 +1578,7 @@ class ScanTranscriber:
                 provider=self._resolved_provider or "anthropic",
                 model=self.settings.model,
                 region=self._resolved_region,
-                retry_after_s=retry_after_s,
+                persist_condition=False,
             )
             return ""
 
@@ -1915,7 +1916,7 @@ def _mark_run_disabled(
     provider: str,
     model: str,
     region: Optional[str],
-    retry_after_s: Optional[float] = None,
+    persist_condition: bool = True,
 ) -> None:
     """Pause scan OCR for the REST of this run — the FIRST permanent
     provider refusal wins; a later one (from a concurrent page, or the next
@@ -1947,6 +1948,8 @@ def _mark_run_disabled(
             reason,
             message,
         )
+        if not persist_condition:
+            return
         try:
             from connectors.sharepoint.facts_extraction import record_provider_limit_condition
 
@@ -1956,7 +1959,7 @@ def _mark_run_disabled(
                 model=model,
                 region=region,
                 message=message,
-                retry_after_s=retry_after_s,
+                retry_after_s=None,
             )
         except Exception:  # noqa: BLE001 — observability, never load-bearing
             logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
