@@ -395,11 +395,11 @@ class TestAnchorableText:
 
         html = (
             '<abbr title="Annual revenue">ARR</abbr> grows'
-            '<div id="n1" data-t="Power BI via Gateway"><ul><li>Creates read-only access.</li></ul></div>'
+            '<div id="n1" data-t="Reports via Gateway"><ul><li>Creates read-only access.</li></ul></div>'
             '<script>x("Script note")</script>'
         )
         quotes = {
-            "heading_and_bullet": "Power BI via GatewayCreates read-only access.",
+            "heading_and_bullet": "Reports via GatewayCreates read-only access.",
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
             "absent": "nowhere",
