@@ -5181,7 +5181,7 @@ def create_app() -> FastAPI:
         request_id_var.set(request_id)
         headers = {"x-request-id": request_id} if request_id else None
 
-        logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
+        logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")

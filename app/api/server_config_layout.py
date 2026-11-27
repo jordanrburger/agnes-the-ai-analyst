@@ -5340,7 +5340,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
         "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
-        "next group sync. Off by default: a group appears when its first member is synced.",
+        "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
     "features.inline_agent_output": {

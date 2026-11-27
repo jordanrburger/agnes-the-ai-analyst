@@ -107,7 +107,7 @@ def test_filter_due_tables_handles_naive_last_sync():
     """SyncStateRepository can return naive datetimes from older rows; helper
     must coerce to UTC instead of crashing on tz-aware vs naive comparison."""
     configs = [{"id": "old", "name": "old", "sync_schedule": "every 1h"}]
-    naive_2h_ago = datetime(2026, 5, 1, 8, 0)  # no tzinfo
+    naive_2h_ago = datetime(2026, 5, 1, 8, 0)  # noqa: DTZ001
     repo = _FakeSyncStateRepo({"old": naive_2h_ago})
     out = filter_due_tables(configs, repo, now=_utc(2026, 5, 1, 10, 0))
     assert [c["id"] for c in out] == ["old"]
