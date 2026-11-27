@@ -659,7 +659,7 @@
 
 .org-chart__node .list-row__mark {
   flex: none;
-  max-width: calc(40px * (1 - var(--oc-wf)));
+  max-width: calc(32px * (1 - var(--oc-wf)));
   overflow: hidden;
   opacity: calc(1 - var(--oc-wf) * 1.6);
 }
@@ -669,8 +669,8 @@
 }
 
 .org-chart__node .list-row__title {
-  font-size: calc(13px + 5px * var(--oc-wf));
-  line-height: calc(18px + 4px * var(--oc-wf));
+  font-size: calc(13px + 3px * var(--oc-wf));
+  line-height: calc(18px + 2px * var(--oc-wf));
 }
 
 .org-chart__node:not([data-slim]) .org-chart__name {
@@ -686,6 +686,9 @@
 
 .org-chart__node .list-row__sub {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .org-chart__node .list-row__note,
@@ -706,8 +709,8 @@
 }
 
 .org-chart__detail {
-  font-size: calc(12px * var(--oc-wn));
-  line-height: calc(16px * var(--oc-wn));
+  font-size: calc(11px * var(--oc-wn));
+  line-height: calc(14px * var(--oc-wn));
   opacity: calc(var(--oc-wn) * 1.4 - 0.4);
 }
 

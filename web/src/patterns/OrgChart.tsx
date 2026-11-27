@@ -719,7 +719,11 @@ export function OrgChart(props: OrgChartProps) {
   const [exportError, setExportError] = useState<string | undefined>(undefined)
   const hasMoreAtTop = top !== undefined
   const plain = useMemo(() => ![...tree.nodes.values()].some((node) => node.note), [tree])
-  const weights = useRef<DetailWeights>([0, 1, 0])
+  const detailLines = useMemo(
+    () => Math.max(0, ...[...tree.nodes.values()].map((node) => node.details?.length ?? 0)),
+    [tree],
+  )
+  const weights = useRef<DetailWeights>(detailWeights(1))
   const [, settle] = useState(0)
   const trio = useMemo(
     () =>
@@ -730,8 +734,9 @@ export function OrgChart(props: OrgChartProps) {
         stubs: props.stubs,
         density,
         plain,
+        detailLines,
       }),
-    [tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain],
+    [tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain, detailLines],
   )
   const layout = mixLayouts(trio, weights.current)
   const exportLayout = trio[1]

@@ -139,8 +139,8 @@ export function viewFromScroll(plan: { left: number; top: number }): ChartView {
 
 export type DetailWeights = readonly [number, number, number]
 
-export const FAR_RAMP = [0.4, 0.65] as const
-export const NEAR_RAMP = [1.15, 1.5] as const
+export const FAR_RAMP = [0.35, 0.6] as const
+export const NEAR_RAMP = [0.75, 1] as const
 
 function ramp(k: number, [from, to]: readonly [number, number]): number {
   return Math.min(1, Math.max(0, (k - from) / (to - from)))

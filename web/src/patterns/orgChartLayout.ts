@@ -83,17 +83,17 @@ export interface ChartMetrics {
 
 export const METRICS: Record<OrgChartDensity, ChartMetrics> = {
   detailed: {
-    cardW: 224,
-    cardH: 88,
-    plainH: 60,
-    slimH: 36,
-    moreH: 56,
-    stubW: 96,
-    stubH: 32,
-    gapX: 20,
-    gapY: 48,
-    rowGap: 12,
-    indent: 28,
+    cardW: 200,
+    cardH: 68,
+    plainH: 52,
+    slimH: 32,
+    moreH: 44,
+    stubW: 88,
+    stubH: 28,
+    gapX: 16,
+    gapY: 40,
+    rowGap: 8,
+    indent: 24,
   },
   compact: {
     cardW: 176,
@@ -166,6 +166,7 @@ export interface OrgChartInput {
   density?: OrgChartDensity
   plain?: boolean
   detail?: 'far' | 'mid' | 'near'
+  detailLines?: number
 }
 
 interface Port {
@@ -434,27 +435,37 @@ function place(
   }
 }
 
-export const NEAR_EXTRA_H = 56
+export const DETAIL_LINE_H = 14
+export const NEAR_EXTRA_W = 12
 
-export function metricsFor(input: Pick<OrgChartInput, 'density' | 'detail'>): ChartMetrics {
+export function metricsFor(
+  input: Pick<OrgChartInput, 'density' | 'detail' | 'detailLines'>,
+): ChartMetrics {
   const base = METRICS[input.density ?? 'detailed']
   if (input.detail === 'far')
     return {
       ...base,
-      cardW: 148,
-      cardH: 56,
-      plainH: 56,
-      slimH: 32,
-      moreH: 40,
-      stubW: 110,
-      stubH: 32,
-      indent: 20,
-      gapX: 10,
-      gapY: 32,
-      rowGap: 8,
+      cardW: 132,
+      cardH: 44,
+      plainH: 44,
+      slimH: 28,
+      moreH: 36,
+      stubW: 96,
+      stubH: 28,
+      indent: 16,
+      gapX: 8,
+      gapY: 28,
+      rowGap: 6,
     }
-  if (input.detail === 'near')
-    return { ...base, cardH: base.cardH + NEAR_EXTRA_H, plainH: base.plainH + NEAR_EXTRA_H }
+  if (input.detail === 'near') {
+    const extra = DETAIL_LINE_H * (input.detailLines ?? 0)
+    return {
+      ...base,
+      cardW: base.cardW + (extra > 0 ? NEAR_EXTRA_W : 0),
+      cardH: base.cardH + extra,
+      plainH: base.plainH + extra,
+    }
+  }
   return base
 }
 

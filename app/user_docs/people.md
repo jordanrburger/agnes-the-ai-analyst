@@ -86,8 +86,8 @@ how many people report to that person and, beside the agent mark, how many
 agents they are accountable for; click them to open or close what is under the
 card. Filled numbers mean the card is closed. A person's agents hang under
 their card as a short list of names. What a card says follows the zoom: zoomed
-far out it is the name alone in large type in a smaller box, so more of the
-company fits, and zoomed in close the box grows and adds the
+out it is the name and role in a smaller box, zoomed far out the name alone,
+so more of the company fits, and at normal size the box also holds the
 unit, the email, the counts in words and an absence. If
 you are not in the directory yet, it opens from the top and says so.
 
