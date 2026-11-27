@@ -1854,6 +1854,11 @@ The **Connect** link shows once per tool, however many numbers on the report
 need it. When several numbers hit the daily limit, the artifact viewer dates
 that notice from the oldest of them.
 
+When a tool answers that it has too many requests and says how long to wait,
+the refresh waits that long and asks again, as long as the wait ends within
+the refresh's time limit, so the numbers can take a few seconds longer to
+appear instead of failing.
+
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their
 date; the document menu says they are from an earlier refresh.

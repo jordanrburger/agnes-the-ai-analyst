@@ -1713,9 +1713,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   the call, compared after it, and compared with the reader's admission on
   every serve, without calling the tool. Any failed, refused or incomplete
   input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*. A throttled input fails at
-  once: a refresh never waits for the source, unlike certify, the daily check and a
-  direct run. A failed entry is
+  with the refusal kinds of *Live data from MCP tools*. A throttled input follows
+  the same rule as certify, the daily check and a direct run: the call is repeated
+  after the wait the source names when that wait ends before the run deadline, and
+  fails at once otherwise (see *Throttled calls* below). A failed entry is
   retried after `min_refresh_interval_s`. In an artifact with such entries a
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never
@@ -2396,6 +2397,19 @@ the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
 many fetches run at once; `max_refreshes_per_day`, `max_rows_per_query` and
 `max_result_bytes` apply to the queries as usual.
 
+**Throttled calls.** A call the source throttles (Agnes's own per-tool rate
+limit, or an upstream HTTP 429 with `Retry-After`) releases its page slot,
+waits the time it names, at least one second, and is called again, when that
+wait ends before the run deadline. The repeated call is admitted again and
+reserves the daily budget again. Without a wait, or when the wait would reach
+the deadline, the fetch fails at once as `throttled`. The wait counts towards
+`query_timeout_s`, so it leaves less time for later pages and for the SQL of a
+query over fetches. A certified entry's SQL starts after its inputs are fetched,
+with its own `query_timeout_s`, so a wait shortens only the fetching. A
+source on the legacy SSE transport does not pass `Retry-After` on, so its 429
+is not repeated. A viewer refresh, certify, the daily check and a direct run
+of a certified query all follow this rule.
+
 **Completeness and refusal states.** A query over fetches depends on every
 fetch of the artifact: one failed fetch fails all of them, one incomplete
 fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
@@ -2418,7 +2432,7 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
 | `unavailable` | the switch was turned off, or the call path found the source or the reader's stored sign-in unusable at call time | dropped | `No access to <source> for these numbers.` |
 | `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | `Daily limit reached for these numbers.` |
 
-A throttled call, an upstream error, the deadline or an SQL failure is
+A throttled call whose wait does not fit, an upstream error, the deadline or an SQL failure is
 transient: the last valid result is carried forward and marked stale.
 
 These notices are the reader host's own chrome, not the author's HTML: the
