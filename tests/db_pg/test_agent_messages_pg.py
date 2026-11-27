@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.chat.types import Surface
+from src.agent_messages import service
+from src.agent_messages.service import MessageRefused
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, pg_engine_with_schema):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    for sub in ("extracts", "analytics", "state", "notifications"):
+        (tmp_path / sub).mkdir(parents=True, exist_ok=True)
+
+    from src import db_pg
+
+    db_pg.dispose()
+    from src.repositories import agents_repo, chat_session_repo, users_repo
+
+    users_repo().create(id="jana", email="jana@test.com", name="Jana Nováková")
+    users_repo().create(id="tomas", email="tomas@test.com", name="Tomáš Dvořák")
+    for agent_id, owner, name, slug in (
+        ("a-watch", "jana", "Pipeline Watch", "pipeline-watch"),
+        ("a-cal", "jana", "Calendar Helper", "calendar-helper"),
+        ("a-tomas", "tomas", "Tomas Assistant", "tomas-assistant"),
+    ):
+        agents_repo().create(id=agent_id, owner_user_id=owner, name=name, slug=slug, status="ready")
+    sessions = chat_session_repo()
+    sender = sessions.create_session(user_email="jana@test.com", surface=Surface.WEB, agent_id="a-watch")
+    return {"sessions": sessions, "sender": sender}
+
+
+def test_a_message_reaches_an_own_agent_and_the_answer_goes_back_to_the_sender(world):
+    sessions, sender = world["sessions"], world["sender"]
+    target = service.resolve(sender, "jana", "jana@test.com", "Calendar Helper")
+    assert (target.kind, target.agent["id"], target.owner_email) == ("own", "a-cal", "jana@test.com")
+
+    receiving = sessions.create_session(
+        user_email="jana@test.com", surface=Surface.API, agent_id="a-cal", delegation_depth=1, delegated_from=sender.id
+    )
+    assert sessions.find_agent_message_session(sender.id, "a-cal", "jana@test.com").id == receiving.id
+
+    reply = service.resolve(receiving, "jana", "jana@test.com", "Pipeline Watch")
+    assert (reply.kind, reply.session.id) == ("reply", sender.id)
+
+
+def test_a_colleague_takes_a_message_only_when_their_sharing_rules_allow_it(world):
+    sender = world["sender"]
+    with pytest.raises(MessageRefused) as refused:
+        service.resolve(sender, "jana", "jana@test.com", "Tomáš Dvořák")
+    assert refused.value.code == "colleague_not_accepting"
+
+    from src.sharing_rules import service as sharing
+
+    sharing.set_policy(
+        owner_user_id="tomas", actor_user_id="tomas", agent_ref="tomas-assistant", accept_from="everyone"
+    )
+    target = service.resolve(sender, "jana", "jana@test.com", "Tomáš Dvořák")
+    assert (target.kind, target.agent["id"], target.owner_email) == ("colleague", "a-tomas", "tomas@test.com")
+
+
+def test_a_conversation_stops_taking_messages_from_agents_over_the_hourly_limit(world, monkeypatch):
+    from src.agent_messages import limits
+    from src.repositories import chat_message_repo
+
+    session = world["sender"]
+    monkeypatch.setattr(limits, "max_per_hour", lambda: 2)
+    for index in range(2):
+        chat_message_repo().append_message(
+            session_id=session.id,
+            role="user",
+            content=f"ping {index}",
+            sender_agent_id="a-cal",
+            sender_session_id="chat_other",
+        )
+    assert chat_message_repo().list_messages(session.id)[0].sender_agent_id == "a-cal"
+    with pytest.raises(MessageRefused) as refused:
+        service.check_rate(session.id)
+    assert refused.value.code == "agent_message_limit"
+    assert chat_message_repo().count_agent_messages_since(session.id, datetime.now(UTC) + timedelta(minutes=1)) == 0

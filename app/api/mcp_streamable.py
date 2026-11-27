@@ -391,13 +391,13 @@ def _caller_has_shared_notes() -> bool:
     return caller_has_shared_notes(access.token)
 
 
-def _caller_in_artifact_chat() -> bool:
+def _caller_in_chat_session() -> bool:
     access = get_access_token()
     if access is None or not access.token:
         return False
-    from app.chat.artifact_delegation_guard import token_is_artifact_conversation
+    from app.chat.artifact_delegation_guard import token_is_chat_session_without_agent_ask
 
-    return token_is_artifact_conversation(access.token)
+    return token_is_chat_session_without_agent_ask(access.token)
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -1073,7 +1073,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_id_fn=_current_caller_id,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
-            caller_in_artifact_chat_fn=_caller_in_artifact_chat,
+            caller_in_artifact_chat_fn=_caller_in_chat_session,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,

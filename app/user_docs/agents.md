@@ -1283,7 +1283,7 @@ Sharing Rules are what you allow your agents to share when another person's agen
 - **Your Sharing Rules**: what it may share and what never, in your own words.
 - **Which of your other agents it may consult**, for example your executive assistant for your calendar. When you name none, it may consult any of your agents.
 
-Say "stop answering other agents" to switch it off. From the command line, `agnes agent exchange rules show|set|off` manages the same settings, and `agnes agent exchange colleagues <name>` finds a colleague and says whether their agent takes messages. With the API it is `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
+Another agent's message reaches yours as described in [Agents messaging other agents](/documentation/messaging-agents). Say "stop answering other agents" to switch it off. From the command line, `agnes agent exchange rules show|set|off` manages the same settings, and `agnes agent exchange colleagues <name>` finds a colleague and says whether their agent takes messages. With the API it is `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
 
 ## Tips
 

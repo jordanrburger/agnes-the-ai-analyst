@@ -256,6 +256,10 @@ export interface components {
             turn_ids: string[];
             type: "follow_up_taken";
         };
+        FrameSenderAgent: {
+            id: string;
+            name: string;
+        };
         FullRefreshFrame: {
             id?: string | null;
             seq?: number | null;
@@ -266,6 +270,7 @@ export interface components {
             content: string;
             id?: string | null;
             message_id?: string | null;
+            sender_agent?: components["schemas"]["FrameSenderAgent"] | null;
             sender_email?: string | null;
             seq?: number | null;
             type: "user_msg";
@@ -591,6 +596,7 @@ export type DataAppRefreshDirective = components['schemas']['DataAppRefreshDirec
 export type DoneFrame = components['schemas']['DoneFrame'];
 export type ErrorFrame = components['schemas']['ErrorFrame'];
 export type FollowUpTakenFrame = components['schemas']['FollowUpTakenFrame'];
+export type FrameSenderAgent = components['schemas']['FrameSenderAgent'];
 export type FullRefreshFrame = components['schemas']['FullRefreshFrame'];
 export type HistoryMessageFrame = components['schemas']['HistoryMessageFrame'];
 export type JsonValue = components['schemas']['JsonValue'];

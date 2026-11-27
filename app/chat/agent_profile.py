@@ -833,7 +833,10 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 def with_workspace_rails(rendered: str) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
 
-    return without_views_rails(ensure_provenance_rails(rendered) + _tool_lookup_rails()) + views_rails()
+    return (
+        without_views_rails(ensure_provenance_rails(rendered) + _tool_lookup_rails() + AGENT_MESSAGE_RAILS)
+        + views_rails()
+    )
 
 
 def workspace_prompt_override(
@@ -1079,6 +1082,16 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
+AGENT_MESSAGE_RAILS = """
+
+---
+
+## Messaging other agents
+
+You can send a message to another agent with `message_agent`: one of your person's own agents, an agent shared with them, or a colleague's agent. It is asynchronous, so the call returns at once and the reply arrives later as a new message in this conversation. Use it when your person asks you to involve another agent, or when another agent is better placed to answer. When a message arrives from another agent, answer it with `message_agent` if an answer is expected.
+"""
+
+
 def _tool_lookup_rails() -> str:
     try:
         from app.chat.tool_search import tool_lookup_rails
@@ -1169,6 +1182,7 @@ def build_profile(
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _tool_lookup_rails()
+    claude_md += AGENT_MESSAGE_RAILS
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)

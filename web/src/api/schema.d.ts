@@ -21375,6 +21375,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send_agent_message_api_v1_agent_messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-posts": {
         parameters: {
             query?: never;
@@ -29566,6 +29582,16 @@ export interface components {
             agent_id: string;
             listed: boolean;
         };
+        AgentMessageBody: {
+            message: string;
+            to: string;
+        };
+        AgentMessageOut: {
+            conversation_id: string;
+            note: string;
+            status: string;
+            to: string;
+        };
         AgentOut: {
             id: string;
             name?: string | null;
@@ -33949,6 +33975,7 @@ export interface components {
             id: string;
             parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"])[] | null;
             role: string;
+            sender_agent?: components["schemas"]["SenderAgent"] | null;
             sender_email?: string | null;
             sources?: components["schemas"]["MessageSources"] | null;
             standing_instruction_events?: components["schemas"]["StandingInstructionEvent"][] | null;
@@ -49518,6 +49545,10 @@ export interface components {
             response_format?: {
                 [key: string]: unknown;
             } | null;
+        };
+        SenderAgent: {
+            id: string;
+            name: string;
         };
         SenderCounts: {
             new_senders: number;
@@ -126982,6 +127013,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RailConversationOut"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_agent_message_api_v1_agent_messages_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMessageBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMessageOut"];
                 };
             };
             401: {

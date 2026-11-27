@@ -604,6 +604,27 @@ these references cannot be resumed as Docker sandboxes or cleared to select
 another runtime without proof that their original executor stopped. Resolve
 such a reference through verified retirement before replacing it.
 
+### Agent messages
+
+`message_agent` (REST `POST /api/v1/agent-messages`) is asynchronous. The route resolves the receiving agent and
+conversation (`src/agent_messages/service.py`), opens the receiving conversation when none exists (surface `api`,
+`delegated_from` = the sender's conversation, titled "Message from <agent>", through `ChatManager.create_session`
+or, for an in-process tools-runtime agent, `tool_runtime.open_session`), checks the hourly and depth limits, and
+enqueues one `agent-message-deliver` job on the agent lane (`app/worker/kinds_agent_message.py`); the tool then
+returns `{status: "sent", to, conversation_id, note}`. The job is the durable part: it survives the sender's turn
+ending and a restart of the gateway (an unclaimed or expired job is claimed again, up to 3 attempts, and a job
+queued while no ChatManager runs in the process waits for a gateway-colocated worker).
+
+The job (`app/chat/agent_message_delivery.py::deliver`) attaches a `HeadlessSink` to the receiving conversation when
+nobody else is attached (a person's open browser keeps the primary seat), calls `ChatManager.send_user_message` with
+`sender_agent_id` / `sender_session_id`, which persists the user row with those columns under a `client_msg_id` of
+`agent-message:<uuid>` (a retried job cannot write the message twice), announces it to attached sockets as a `user_msg`
+frame carrying `sender_agent`, and waits until the conversation is idle again or the agent-run timeout passes. A
+message that arrives while a turn runs queues behind it exactly like a typed message. A conversation of an
+in-process tools-runtime agent runs the turn through `tool_runtime` and re-queues the job (15 seconds) while that
+conversation already has a turn running. Because the receiving conversation has no person at the keyboard, approvals
+resolve the way they do for any headless run (`Surface.API`), apart from the `message_agent` reply itself.
+
 ### Tool search and the always-loaded tools
 
 Tool search is always on in chat, on both harnesses: an MCP tool's definition is

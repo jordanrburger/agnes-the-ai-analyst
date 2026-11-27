@@ -3786,6 +3786,16 @@ MESSAGES_DEFAULT_PAGE_SIZE = 200
 MESSAGES_MAX_PAGE_SIZE = 500
 
 
+def _sender_agent(m: Any) -> dict[str, str] | None:
+    agent_id = getattr(m, "sender_agent_id", None)
+    if not agent_id:
+        return None
+    from src.agent_messages.service import sender_agent_view
+    from src.request_memo import memoized
+
+    return memoized(("agent_message.sender", str(agent_id)), lambda: sender_agent_view(str(agent_id)))
+
+
 def _own_client_msg_id(m: Any, user: dict) -> str | None:
     """The submit id the web client sent this user row under (migration
     0133) — for the caller's OWN rows only. It is what lets a tab that lost
@@ -3922,6 +3932,7 @@ def _message_row(
         # answer, which is all the old row can honestly support.
         "parts": _message_history_parts(m),
         "sender_email": m.sender_email,
+        "sender_agent": _sender_agent(m),
         # Raw datetime, not .isoformat() — the app's datetime encoder
         # (app/serialization.py) labels the naive-UTC value `+00:00`;
         # pre-stringified it went out offset-less and the browser

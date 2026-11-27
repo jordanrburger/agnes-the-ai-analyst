@@ -515,6 +515,11 @@ class StandingInstructionEvent(BaseModel):
     undoable: bool
 
 
+class SenderAgent(BaseModel):
+    id: str
+    name: str
+
+
 class ChatMessage(BaseModel):
     """One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only."""
 
@@ -524,6 +529,7 @@ class ChatMessage(BaseModel):
     tool_calls: list[StoredToolCall] | None = None
     parts: list[MessagePart] | None = None
     sender_email: str | None = None
+    sender_agent: SenderAgent | None = None
     created_at: ChatStamp | None = None
     turn_id: str | None = None
     client_msg_id: str | None = None

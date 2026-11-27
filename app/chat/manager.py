@@ -160,6 +160,7 @@ from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
+from src.agent_messages.service import sender_agent_view
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
@@ -7291,13 +7292,14 @@ class ChatManager:
         chat_id = live.chat_id
         if replay_history:
             for msg in self._repo.list_messages(chat_id):
-                await sink.send_json(
-                    {
-                        "type": "assistant_message" if msg.role == "assistant" else "user_msg",
-                        "content": msg.content,
-                        "sender_email": msg.sender_email,
-                    }
-                )
+                replayed = {
+                    "type": "assistant_message" if msg.role == "assistant" else "user_msg",
+                    "content": msg.content,
+                    "sender_email": msg.sender_email,
+                }
+                if msg.sender_agent_id:
+                    replayed["sender_agent"] = await asyncio.to_thread(sender_agent_view, msg.sender_agent_id)
+                await sink.send_json(replayed)
         # Replay the in-progress turn buffer so a mid-turn reconnect/join
         # picks up exactly the frames the runner has already emitted.
         # Snapshot first to avoid racing the pump task.
@@ -9392,6 +9394,7 @@ class ChatManager:
         sender_email: str | None,
         message_id: str,
         client_msg_id: str | None,
+        sender_agent: dict | None = None,
     ) -> None:
         """Show a persisted user message to every socket attached to the session,
         so a second tab sees the question beside the answer it is about to get.
@@ -9403,6 +9406,8 @@ class ChatManager:
         frame: dict = {"type": "user_msg", "content": text, "sender_email": sender_email, "message_id": message_id}
         if client_msg_id:
             frame["client_msg_id"] = client_msg_id
+        if sender_agent:
+            frame["sender_agent"] = sender_agent
         await self._broadcast(live, frame)
 
     @staticmethod
@@ -11817,6 +11822,7 @@ class ChatManager:
                 (None if api else await self._private_artifact_grant(live, frame))
                 or (None if api else await self._autopilot_remember_grant(frame))
                 or (None if api else await self._app_agent_handoff_grant(live, frame))
+                or (await self._agent_message_grant(live, frame))
                 or (await self._live_level_grant(live, frame))
             )
         if grant_key is None:
@@ -11943,6 +11949,22 @@ class ChatManager:
             logger.warning("brain autopilot remember check failed", exc_info=True)
             return None
         return "brain_autopilot_remember" if allowed else None
+
+    async def _agent_message_grant(self, live: LiveSession, frame: dict) -> str | None:
+        if approval_preview.bare_tool_name(frame.get("tool")) != approval_policy.AGENT_MESSAGE_TOOL:
+            return None
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        try:
+            asks = await asyncio.to_thread(
+                approval_policy.agent_message_needs_ok,
+                live.chat_id,
+                approval_level.frame_arguments(frame),
+            )
+        except Exception:
+            logger.warning("agent message approval check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return None if asks else "agent_message"
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"))
@@ -12377,6 +12399,8 @@ class ChatManager:
         client_msg_id: str | None = None,
         response_format: dict | None = None,
         reply_origin: dict | None = None,
+        sender_agent_id: str | None = None,
+        sender_session_id: str | None = None,
     ) -> None:
         """Hand a user message to whichever gateway actually owns
         ``chat_id`` (wave-2F task 4) instead of delivering it locally.
@@ -12414,6 +12438,8 @@ class ChatManager:
             slack_origin=slack_origin,
             client_msg_id=client_msg_id,
             reply_origin=reply_origin,
+            sender_agent_id=sender_agent_id,
+            sender_session_id=sender_session_id,
             **({"response_format": response_format} if response_format is not None else {}),
         )
 
@@ -12985,6 +13011,8 @@ class ChatManager:
         turn_id: str | None = None,
         response_format: dict | None = None,
         reply_origin: dict | None = None,
+        sender_agent_id: str | None = None,
+        sender_session_id: str | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -13141,6 +13169,8 @@ class ChatManager:
                             slack_origin=slack_origin,
                             client_msg_id=client_msg_id,
                             reply_origin=reply_origin,
+                            sender_agent_id=sender_agent_id,
+                            sender_session_id=sender_session_id,
                             **({"response_format": response_format} if response_format is not None else {}),
                         )
                         # The same-process dedup fallback the claim fails
@@ -13233,6 +13263,8 @@ class ChatManager:
                         sender_email=sender_email or live.user_email,
                         turn_id=turn_id,
                         client_msg_id=client_msg_id,
+                        sender_agent_id=sender_agent_id,
+                        sender_session_id=sender_session_id,
                     )
                 # "A question was asked" — recorded HERE, at the persist, because
                 # this is where it is true regardless of who asked or from what.
@@ -15769,6 +15801,8 @@ async def produce_inbound_user_message(
     client_msg_id: str | None = None,
     response_format: dict | None = None,
     reply_origin: dict | None = None,
+    sender_agent_id: str | None = None,
+    sender_session_id: str | None = None,
 ) -> None:
     """Thin-producer forward: enforce limits, persist the user message, emit
     telemetry, and publish to the ``chat-in:{chat_id}`` stream — the
@@ -15849,6 +15883,8 @@ async def produce_inbound_user_message(
                 sender_email=sender,
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
+                sender_agent_id=sender_agent_id,
+                sender_session_id=sender_session_id,
             )
         # Same milestone, the forwarded half of the same ingress — see the note
         # on the direct-owner path above. Both persists, or a role-split

@@ -443,7 +443,43 @@ the `/agents` builder as clients, and run one-shot with
   no memory panel yet.
 - **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
   It is a plain `/api/v1` caller with no privileged backchannel.
-- **Messaging other agents.**
+- **Messaging other agents.** `message_agent(to, message)` (foundation MCP tool, always loaded; REST
+  `POST /api/v1/agent-messages`, `app/api/agent_messages.py`) sends a message to another agent's conversation and
+  returns at once; the receiving agent replies by calling the same tool, and the reply arrives as a new message in
+  the sender's conversation. There is no CLI verb: the route is bound to a live agent session
+  (`require_posting_session`), never a durable credential.
+  - *Who receives it* (`src/agent_messages/service.py::resolve`, in this order). (1) A reply: the calling
+    conversation was opened by another agent's message (`chat_sessions.delegated_from`) and `to` names that
+    agent, so the message goes into the conversation that sent it. (2) An agent the person owns or was granted:
+    the receiving conversation is the one already opened from this one for that agent (`delegated_from` = the
+    caller, agent = target) or a new one, owned by the same person, with `delegation_depth + 1`. It runs as that
+    person, never as the agent owner. (3) A colleague: `to` is a person (same lookup as `colleagues_find`) or an
+    agent the person cannot use that a colleague owns. The receiving conversation belongs to the colleague, shows
+    in their chat list, runs as them under the `agent_exchange` origin, and the agent is the one their Sharing
+    Rules name as answering, or another agent of theirs the rules let consult (`consult_agent_ids`; empty means
+    any of theirs). The colleague's rules must allow the sender (`accept_from`, `allowed_emails`), else
+    `colleague_not_accepting`.
+  - *Identity and audience.* A conversation that read data as a person (private) can message only that
+    person's own agents (`session_audience.delegation_child_private`); a reply may not carry a private
+    child's content into a conversation that is not private. Pause, an owner who left and the monthly token
+    budget of the receiving agent refuse the message. A conversation bound to an artifact cannot message agents.
+  - *Cross-person approval.* In a conversation another person's message opened, the agent may message only the
+    sender and that person's `consult_agent_ids` agents. A message that leaves its person (the reply, or a message
+    to another person's agent) raises the normal approval card unless that person's Sharing Rules approval mode
+    is `when_needed` (`approval_policy.agent_message_needs_ok`, the `_agent_message_grant` hook of
+    `ChatManager._allow_without_prompt`, and the same check in the tools runtime's unattended gate). Every
+    other call runs without a prompt.
+  - *Limits.* A conversation accepts at most `agent_messages.max_per_hour` messages from agents per rolling hour
+    (default 20) and a message opens a new conversation only while `delegation_depth <
+    agent_messages.max_depth` (default 4); over either, the tool answers `agent_message_limit`. Both are
+    `instance.yaml` keys read per call.
+  - *Delivery.* See [`cloud-chat.md`](cloud-chat.md#agent-messages). The receiving conversation gets a user
+    message flagged with `chat_messages.sender_agent_id` / `sender_session_id` whose text starts with one line
+    naming the sending agent (and the person it works for when that is not the receiving person) and how to reply.
+    Brain and session analysis treat it as non-human text (`Message.by_agent`, `src/human_turn.py`), so nothing is
+    learned from it as the person's words.
+  - `agent_ask` stays for external MCP clients and for `data-app-ask` sessions; it is hidden from every other
+    chat session's tool list.
 
 - **Skipped approval card for `agent_ask`.**
   The approval card is skipped, with `chat.approval_auto_allowed` audited

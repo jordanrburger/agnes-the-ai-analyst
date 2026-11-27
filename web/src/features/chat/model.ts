@@ -153,6 +153,7 @@ export interface ChatMessage {
   parts: MessagePart[]
   createdAt?: string
   senderEmail?: string
+  senderAgent?: { id: string; name: string }
   clientMsgId?: string
   producerRunId?: string
   attachedArtifacts?: readonly string[]

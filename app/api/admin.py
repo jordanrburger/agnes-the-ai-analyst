@@ -5418,6 +5418,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "support",
     "issue_triage",
     "issue_answer_first",
+    "agent_messages",
     "jira",
     "group_sources",
     "mcp_edge_identity",
@@ -5868,6 +5869,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
     "issue_answer_first": "live",
+    "agent_messages": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -9712,6 +9714,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "agent_messages": {
+        "max_per_hour": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Loop guard for message_agent: the most messages from other agents one conversation accepts per "
+                "rolling hour. Over it, the sending agent is told to stop and ask its person. Default 20."
+            ),
+        },
+        "max_depth": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Loop guard for message_agent: how many conversations deep a chain of agents messaging agents may "
+                "open new conversations. A reply into a conversation that already exists is never cut by this. "
+                "Default 4."
+            ),
         },
     },
     "session_analysis": {

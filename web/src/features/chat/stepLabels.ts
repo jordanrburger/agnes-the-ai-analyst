@@ -99,6 +99,7 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   crm_forecast: ['Reading the CRM forecast', 'Read the CRM forecast'],
   crm_pipeline_summary: ['Reading the sales pipeline', 'Read the sales pipeline'],
   agent_ask: ['Asking another agent', 'Asked another agent'],
+  message_agent: ['Messaging another agent', 'Messaged another agent'],
   report_cant_answer: ['Noting a gap in the data', 'Noted a gap in the data'],
   flag_semantic_issue: ['Flagging a definition problem', 'Flagged a definition problem'],
   effective_access: ['Checking who can see this', 'Checked who can see this'],
@@ -293,6 +294,10 @@ const settledLabels = (tool: string, args: Record<string, JsonValue>): StepLabel
   if (table) {
     const subject = tableWords(table)
     return { present: `Looking up ${subject}`, past: `Looked up ${subject}` }
+  }
+  if (bare === 'message_agent') {
+    const to = typeof args['to'] === 'string' ? args['to'].trim() : ''
+    if (to) return { present: `Messaging ${to}`, past: `Messaged ${to}` }
   }
   const fixed = STEP_LABELS[bare]
   if (fixed) return { present: fixed[0], past: fixed[1] }

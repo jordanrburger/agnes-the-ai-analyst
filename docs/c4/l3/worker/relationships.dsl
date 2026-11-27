@@ -28,7 +28,7 @@ wkMonitoring -> apiQuery "Resolves and checks metric source dependencies" "in-pr
 wkMonitoring -> apiMarketplaceServer "Resolves the evaluator's currently served skill set" "in-process"
 wkMonitoring -> apiMarketplaceApi "Reads authorized evaluator skill content" "in-process"
 wkRuntime -> gwAgentRuns "Closes agent_runs rows at the terminal seam" "in-process"
-wkRuntime -> gwChatManager "agent_response runs a turn on the live ChatManager" "in-process"
+wkRuntime -> gwChatManager "agent_response and agent-message-deliver run a turn on the live ChatManager" "in-process"
 wkRuntime -> apiTelemetry "Claim, failure, duration and running-job metrics" "in-process"
 wkRuntime -> coordination "Per-job leases such as artifacts-refresh" "in-process or Redis"
 wkRuntime -> wkProductJobs "agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs" "in-process"

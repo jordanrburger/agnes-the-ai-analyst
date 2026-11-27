@@ -2361,6 +2361,10 @@ _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a
 What a person allows their agents to share when another person's agent sends them a message: their own words, together with who may message them and which of their other agents the answering agent may consult. Without them nobody's agent can message that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must.
 _Avoid_: Privacy settings, permissions (those are grants), standing instructions (preferences for how an agent works for its own owner)
 
+**Agent Message**:
+A message one agent sends to another agent's conversation with `message_agent`. It arrives like a message from a person, marked as coming from that agent, and is answered the same way: the receiving agent replies with `message_agent`. Sending never waits; the reply, if any, arrives later as a new message in the sender's conversation. An Agent Message to a colleague's agent runs in the colleague's conversation and under their Sharing Rules.
+_Avoid_: Handoff, delegation (the old synchronous kind), agent exchange, ping
+
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
 _Avoid_: Thread scope, thread permissions

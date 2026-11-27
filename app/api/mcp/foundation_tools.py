@@ -1269,6 +1269,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "wallet_access_share",
     "wallet_access_usage",
     "post_to_conversation",
+    "message_agent",
     "task_continue",
     "agent_task_list",
     "ask_contact",
@@ -5907,6 +5908,30 @@ def register_foundation_tools(
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=False)
+    async def message_agent(to: str, message: str) -> dict:
+        """Send a message to another agent. It is asynchronous: the call returns at once, and the reply, if there is one, arrives later as a new message in this conversation. When a message from another agent reaches you, answer it with this tool.
+
+        `to` is the agent (its name, slug or id) or the colleague (name or email). It can be an agent of your person, an agent shared with them, a colleague's agent, or a colleague whose own agent answers when their Sharing Rules allow it. To answer a message from another agent, pass that agent's name. The receiving agent reads the message as if its person had written it, marked as coming from you, and nothing is sent back unless it chooses to reply. Messages between agents are limited per hour; when the tool says `agent_message_limit`, stop and tell your person. Runs without a prompt, except when you answer for a colleague who has not let you answer alone: then your person is asked first.
+
+        Args:
+            to: The agent to message (name, slug or id), or a colleague (name or email).
+            message: What to tell or ask the other agent, complete enough that it can act without this conversation.
+
+        Mirrors ``POST /api/v1/agent-messages``.
+        """
+        status, data = await _wallet_call("POST", "/api/v1/agent-messages", json_body={"to": to, "message": message})
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            denied: dict[str, Any] = {"status": "denied", "reason": detail.get("code") or f"http_{status}"}
+            for key in ("hint", "candidates"):
+                if detail.get(key):
+                    denied[key] = detail[key]
+            return denied
+        return {"status": "denied", "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}"}
 
     @tool(read_only=False, idempotent=True)
     async def task_continue(subject_id: str, label: str = "") -> dict:

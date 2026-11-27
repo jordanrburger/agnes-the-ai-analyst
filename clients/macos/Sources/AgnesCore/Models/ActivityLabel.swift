@@ -46,7 +46,7 @@ public enum ActivityLabel {
     "skill_read": "Reading a skill", "monitoring_brief": "Checking what changed",
     "monitoring_findings": "Checking what changed", "crm_forecast": "Reading the CRM forecast",
     "crm_pipeline_summary": "Reading the sales pipeline",
-    "agent_ask": "Asking another agent", "report_cant_answer": "Noting a gap in the data",
+    "agent_ask": "Asking another agent", "message_agent": "Messaging another agent", "report_cant_answer": "Noting a gap in the data",
     "flag_semantic_issue": "Flagging a definition problem", "effective_access": "Checking who can see this",
     "data_app_deploy": "Publishing a data app", "workflow_run": "Starting a workflow", "search": "Searching",
     "fetch": "Opening a page", "artifact_create": "Creating an artifact",

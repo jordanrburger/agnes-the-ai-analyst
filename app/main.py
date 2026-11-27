@@ -1120,6 +1120,7 @@ from app.api.scim import scim_error_handler
 from src.directory.scim import ScimError
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
+from app.api.agent_messages import router as agent_messages_router
 from app.api.sharing_rules import router as sharing_rules_router
 from app.api.slack import router as slack_router
 from app.api.teams import router as teams_router
@@ -4167,6 +4168,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_triggers_public_router)
     app.include_router(agent_execution_profile_router)
     app.include_router(agent_credentials_router)
+    app.include_router(agent_messages_router)
     app.include_router(sharing_rules_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)

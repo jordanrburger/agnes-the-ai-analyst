@@ -1342,6 +1342,14 @@ _CHAT_CHANNEL_REASON = (
     "No MCP tool by design in this version: management is a person's act, and posting or reading as an "
     "MCP client acting for its person is later work"
 )
+_AGENT_MESSAGE_REASON = (
+    "the running agent's own messaging tool (`message_agent`) — a sandbox-internal "
+    "RPC reachable only by a live turn's own session-scoped credential, so it has "
+    "no CLI verb (a terminal is not an agent conversation); the same call is the "
+    "`message_agent` MCP tool for session-bound callers, and the sending agent and "
+    "person come from the session, never from the request"
+)
+
 _AGENT_POST_REASON = (
     "the running agent's own posting tool (`post_to_conversation`) — a "
     "sandbox-internal RPC reachable only by a live turn's own session-scoped "
@@ -4059,6 +4067,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
     "/api/v1/agent-posts": _AGENT_POST_REASON,
+    "/api/v1/agent-messages": _AGENT_MESSAGE_REASON,
     "/api/v1/conversational-agents": (
         "creates an agent for the person in their live chat turn: it needs that turn's session-scoped "
         "credential and a verified human message, which a terminal never holds, so it has no CLI verb; the "

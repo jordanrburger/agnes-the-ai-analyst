@@ -7717,6 +7717,55 @@
         "title": "AgentListingResponse",
         "type": "object"
       },
+      "AgentMessageBody": {
+        "properties": {
+          "message": {
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "to": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "message"
+        ],
+        "title": "AgentMessageBody",
+        "type": "object"
+      },
+      "AgentMessageOut": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "to",
+          "conversation_id",
+          "note"
+        ],
+        "title": "AgentMessageOut",
+        "type": "object"
+      },
       "AgentOut": {
         "properties": {
           "id": {
@@ -39678,6 +39727,16 @@
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "sender_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SenderAgent"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sender_email": {
             "anyOf": [
@@ -143804,6 +143863,24 @@
           "input"
         ],
         "title": "SendSessionMessageBody",
+        "type": "object"
+      },
+      "SenderAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SenderAgent",
         "type": "object"
       },
       "SenderCounts": {
@@ -302694,6 +302771,72 @@
         "summary": "List Agent Conversations",
         "tags": [
           "agent-conversations"
+        ]
+      }
+    },
+    "/api/v1/agent-messages": {
+      "post": {
+        "description": "Send a message to another agent from the running agent's conversation, asynchronously: the call returns at once and the reply, if any, arrives later as a new message in the calling conversation. `to` is an agent (slug, id or name) the person owns or may use, a colleague's agent, or a colleague by name or email (their own agent answers when their Sharing Rules allow it); when the calling conversation was opened by another agent's message, `to` naming that agent replies into its conversation. The receiving agent sees the message as if its person wrote it, marked as from the sending agent. The sender is the calling session, never the body. Refusals: `422 to_required|message_empty|message_too_long`, `403 requires_agent_session`, `409 agent_not_runnable` (with `candidates`) / `colleague_not_accepting` / `colleague_ambiguous` / `session_private` / `companion_session` / `agent_paused` / `budget_exhausted`, `429 agent_message_limit` / `recipient_busy`.",
+        "operationId": "send_agent_message_api_v1_agent_messages_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentMessageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Agent Message",
+        "tags": [
+          "agent-messages"
         ]
       }
     },

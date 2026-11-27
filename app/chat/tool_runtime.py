@@ -217,7 +217,7 @@ def tool_turn(
     )
 
 
-def record_prompt(turn: ToolTurn) -> None:
+def record_prompt(turn: ToolTurn, *, sender_agent_id: str | None = None, sender_session_id: str | None = None) -> None:
     from app.chat.audit import write_audit
     from app.chat.manager import _fenced_by_agent, _record_message_sent, emit_chat_message_event
     from app.chat.types import Surface
@@ -230,6 +230,8 @@ def record_prompt(turn: ToolTurn) -> None:
             content=turn.prompt,
             sender_email=turn.caller_email,
             turn_id=turn.turn_id,
+            sender_agent_id=sender_agent_id,
+            sender_session_id=sender_session_id,
         )
     chars = len(turn.prompt)
     write_audit(

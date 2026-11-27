@@ -1321,6 +1321,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
     "post_to_conversation": "Report To A Person's Conversation",
+    "message_agent": "Send A Message To Another Agent",
     "task_continue": "Open Or Continue A Task For A Subject",
     "agent_task_list": "List My Agent's Tasks",
     "colleagues_find": "Find A Colleague In Agnes",

@@ -2258,7 +2258,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming, uploads, session f
 
 *Component · FastAPI, SSE*
 
-The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), answers to a session's approval and question cards (POST /api/v1/sessions/{id}/approvals/{request_id} and /questions/{request_id}, first answer wins, optional Idempotency-Key), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
+The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), answers to a session's approval and question cards (POST /api/v1/sessions/{id}/approvals/{request_id} and /questions/{request_id}, first answer wins, optional Idempotency-Key), run reads and attention, and the running agent's own message to another agent's conversation (POST /api/v1/agent-messages, which opens or finds the receiving conversation under the right person's identity and queues one agent-message-deliver job). A coordination lease serializes turns per session.
 
 - Uses:
   - → `gwChatManager` ChatManager — create_session, turns and cancel [in-process]
@@ -2266,7 +2266,7 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
   - → `appState` App state — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - → `apiBroker` Secret broker — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - → `apiLlmObservability` LLM observability and cost — Reconciles run costs and usage from scoped physical call records [in-process]
-  - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job [job queue]
+  - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job [job queue]
   - → `gwAgentRuns` Agent runs — Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output [in-process]
   - → `objectStore` Object store — Downloads a session's harvested artifacts [S3]
   - → `cliSharedContracts` CLI and server shared contracts — Transcript-part caps [in-process]
@@ -2317,7 +2317,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `gwChatChannels` Chat Channels — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
   - ← `gwAgentRuns` Agent runs — Attaches headless and streaming sinks for one turn [in-process]
   - ← `gwSlackBot` Slack bot — Runs a direct message or mention as a chat turn [in-process]
-  - ← `wkRuntime` Job runtime — agent_response runs a turn on the live ChatManager [in-process]
+  - ← `wkRuntime` Job runtime — agent_response and agent-message-deliver run a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
 
@@ -2633,7 +2633,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
   - → `wkMonitoring` Indicator evaluation — Dispatches sweep and evaluation jobs with current lease claims [in-process]
   - → `gwAgentRuns` Agent runs — Closes agent_runs rows at the terminal seam [in-process]
-  - → `gwChatManager` ChatManager — agent_response runs a turn on the live ChatManager [in-process]
+  - → `gwChatManager` ChatManager — agent_response and agent-message-deliver run a turn on the live ChatManager [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [in-process or Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
@@ -2666,7 +2666,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
-  - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
+  - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
 ##### Agent, support, voice and wallet jobs — `wkProductJobs`

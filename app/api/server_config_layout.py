@@ -4008,6 +4008,22 @@ FIELDS: dict[str, _Field] = {
         "help": "A reporter's reply on this list resolves a report waiting on them after an automated answer. Any "
         "other reply sends it to its responder. Blank uses the built-in list.",
     },
+    "agent_messages.max_per_hour": {
+        "label": "Messages from agents a conversation takes per hour",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The most messages from other agents one conversation accepts in a rolling hour. Over it, the sending "
+        "agent is told to stop and ask its person. Default 20.",
+    },
+    "agent_messages.max_depth": {
+        "label": "Depth of a chain of agents messaging agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many conversations deep agents may open new conversations for each other. A reply into a "
+        "conversation that already exists is never cut by this. Default 4.",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

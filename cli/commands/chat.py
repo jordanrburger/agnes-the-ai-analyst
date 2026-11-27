@@ -2113,6 +2113,9 @@ def _print_resume_history(messages: list[dict]) -> None:
         if not content:
             continue
         prefix = "you" if role == "user" else "agnes" if role == "assistant" else str(role)
+        sender_agent = msg.get("sender_agent")
+        if role == "user" and isinstance(sender_agent, dict) and sender_agent.get("name"):
+            prefix = f"{sender_agent['name']} (agent)"
         typer.echo(f"{prefix}: {content}")
     typer.echo("")
 
@@ -3425,6 +3428,7 @@ _TOOL_LABELS: dict[str, str] = {
     "fact_neighbors": "Walked related nodes",
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
+    "message_agent": "Messaged another agent",
     "wallet_discover": "Search paid services (x402 catalog)",
     "wallet_paid_fetch": "Buy with company wallet",
     "paid_fetch": "Buy with company wallet",
@@ -3581,6 +3585,9 @@ def render_transcript(
     for msg in messages:
         role = msg.get("role", "")
         who = _TRANSCRIPT_ROLE_LABELS.get(role, role)
+        sender_agent = msg.get("sender_agent")
+        if role == "user" and isinstance(sender_agent, dict) and sender_agent.get("name"):
+            who = f"{sender_agent['name']} (agent)"
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
