@@ -779,12 +779,6 @@ class CorpusChunksPgRepository:
 
         ``alias`` is the ``corpus_chunks`` alias to correlate on (``""`` for
         an unaliased table, ``"cc"`` inside the filename JOIN).
-
-        ``formats`` (extensions without the dot) additionally restrict to
-        files of that recorded type, or whose filename ends in ``.<ext>`` when
-        no type was recorded, case-insensitively — the
-        same file-id subquery, so every candidate path honours it exactly
-        like the prefix. Mirrored by the DuckDB sibling.
         """
         prefix = (path_prefix or "").strip()
         exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]

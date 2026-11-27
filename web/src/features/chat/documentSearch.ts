@@ -71,12 +71,15 @@ const mergeSearchedIn = (all: readonly SearchedIn[]): SearchedIn | null => {
   if (all.length === 0) return null
   const names = [...new Set(all.flatMap((where) => where.names))].sort()
   const scoped = all.every((where) => where.folders.length > 0)
-  const narrowed = all.every((where) => where.formats?.length)
+  const formatsKey = (where: SearchedIn) => [...(where.formats ?? [])].sort().join(',')
+  const first = all[0]?.formats ?? []
+  const narrowed =
+    first.length > 0 && all.every((where) => formatsKey(where) === formatsKey(all[0] ?? where))
   return {
     count: Math.max(...all.map((where) => where.count), names.length),
     names,
     folders: scoped ? [...new Set(all.flatMap((where) => where.folders))] : [],
-    ...(narrowed ? { formats: [...new Set(all.flatMap((where) => where.formats ?? []))] } : {}),
+    ...(narrowed ? { formats: first } : {}),
   }
 }
 

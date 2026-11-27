@@ -382,7 +382,7 @@ class TestFolderScoping:
 
         none = _search(seeded_app, tok, "statement of work", format="pdf")
         assert none["results"] == []
-        assert "Searched only PDF files" in none["hint"]
+        assert none["searched_in"]["formats"] == ["pdf"]
 
         two = _search(seeded_app, tok, "statement of work", format=["txt", "md"])
         assert {r["filename"] for r in two["results"]} == {

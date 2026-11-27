@@ -584,17 +584,13 @@ class CorpusChunksRepository:
         formats: list[str] | None = None,
     ) -> tuple[str, list[Any]]:
         """``(extra WHERE fragment, positional params)`` narrowing to files
-        under ``path_prefix`` and/or whose filename extension is one of
-        ``formats`` — ``("", [])`` when neither is given.
+        under ``path_prefix`` — ``("", [])`` when no prefix is given.
 
         Mirrors ``CorpusChunksPgRepository._path_prefix_clause`` (see it for
         why corpus scoping exists) with DuckDB's positional placeholders and
         ``IN (...)`` corpus list. The prefix is matched literally: LIKE
         metacharacters are escaped, because ``_`` is ordinary in a real
         folder name (``00_Customers/…``) and unescaped it is a wildcard.
-        ``formats`` are extensions without the dot, matched case-insensitively
-        against the file's recorded type, or its filename's extension when no
-        type was recorded, the rule the Library's File format filter uses.
         """
         prefix = (path_prefix or "").strip()
         exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]

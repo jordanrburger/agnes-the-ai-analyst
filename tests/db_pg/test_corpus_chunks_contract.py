@@ -1009,11 +1009,6 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
 
 
 def test_search_candidates_and_filename_formats_narrow_by_extension(repo_and_files):
-    """``formats`` is honoured on every candidate path (body, per-term,
-    filename), case-insensitively, and composes with ``path_prefix`` —
-    identically on both backends. The recorded ``file_type`` decides, as the
-    Library's File format filter does; the filename's extension (after the
-    last dot) stands in only when no type was recorded."""
     repo, add_file = repo_and_files
     add_file("cf_pdf", "brief.pdf", "a/brief.pdf", "pdf")
     add_file("cf_up", "brief-two.PDF", "b/brief-two.PDF", None)
