@@ -752,6 +752,7 @@ def run_index_job(payload: dict) -> dict:
                 log.exception("artifacts: indexing %s failed", one)
     if exhausted:
         repair_vector_column()
+        sync_search_index(svc)
     config = semantic_indexing() if exhausted else None
     if config is not None:
         sectioned, section_errors = _sweep_sections(svc, config)
@@ -772,6 +773,16 @@ def run_index_job(payload: dict) -> dict:
     if indexed:
         enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
+
+
+def sync_search_index(svc: Any) -> None:
+    from src.repositories import artifact_search_sections_repo
+
+    try:
+        repo = artifact_search_sections_repo()
+        repo.sync_search_index(repo.artifacts_out_of_sync_with_search_index(SWEEP_BATCH))
+    except Exception:
+        log.exception("artifacts: syncing the search index failed")
 
 
 def _detect_templates(config: EmbeddingsConfig) -> None:

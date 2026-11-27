@@ -9,6 +9,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.artifacts import search_mirror
+
 
 @dataclass(frozen=True)
 class SectionRow:
@@ -366,6 +368,7 @@ class ArtifactSearchSectionsPgRepository:
                 except sa.exc.DBAPIError:
                     return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections"))
+            search_mirror.mirror_safely(conn, lambda: search_mirror.delete_all(conn))
             conn.execute(
                 sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
             )
@@ -532,6 +535,7 @@ class ArtifactSearchSectionsPgRepository:
                     ),
                     rows,
                 )
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, [artifact_id]))
         return True
 
     def delete(self, artifact_id: str, *, generation: int) -> bool:
@@ -549,6 +553,7 @@ class ArtifactSearchSectionsPgRepository:
                 ),
                 {"id": artifact_id, "gen": generation},
             )
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, [artifact_id]))
         return True
 
     def mark_stale(self, artifact_id: str, *, generation: int) -> bool:
@@ -588,6 +593,7 @@ class ArtifactSearchSectionsPgRepository:
                     ),
                     {"id": artifact_id, "gen": generation, "stamp": cleared},
                 )
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, [artifact_id]))
         return True
 
     def has_missing_embeddings(self, model: str) -> bool:
@@ -612,13 +618,29 @@ class ArtifactSearchSectionsPgRepository:
 
     def drop_other_fingerprints(self, keep_fingerprint: str, limit: int) -> int:
         with self._engine.begin() as conn:
-            return conn.execute(
-                sa.text(
-                    "DELETE FROM artifact_search_sections WHERE ctid IN (SELECT ctid FROM artifact_search_sections "
-                    "WHERE model_fingerprint NOT IN ('', :fp) LIMIT :limit)"
-                ),
-                {"fp": keep_fingerprint, "limit": int(limit)},
-            ).rowcount
+            dropped = list(
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_search_sections WHERE ctid IN ("
+                        "SELECT ctid FROM artifact_search_sections WHERE model_fingerprint NOT IN ('', :fp) "
+                        "LIMIT :limit) RETURNING artifact_id"
+                    ),
+                    {"fp": keep_fingerprint, "limit": int(limit)},
+                ).scalars()
+            )
+            touched = sorted(set(dropped))
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, touched))
+        return len(dropped)
+
+    def sync_search_index(self, artifact_ids: Sequence[str]) -> int:
+        for artifact_id in artifact_ids:
+            with self._engine.begin() as conn:
+                conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+                search_mirror.sync_artifacts(conn, [artifact_id])
+        return len(artifact_ids)
+
+    def artifacts_out_of_sync_with_search_index(self, limit: int) -> list[str]:
+        return search_mirror.artifacts_out_of_sync(self._engine, limit)
 
     def stale_ids(
         self, fingerprint: str, limit: int, exclude: Collection[str] = (), *, pages: bool = False

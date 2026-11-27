@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+import sqlalchemy as sa
+
+from src.repositories.artifact_search_sections_pg import SectionRow, index_stamp
+from tests.db_pg.test_artifact_vectors_transition import _artifacts_env, _fingerprints  # noqa: F401
+from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
+
+pytestmark = pytest.mark.pg_only
+
+
+def _make(seeded_app_both) -> str:
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    return c.post("/api/artifacts", json={"markdown": "# Doc\n\nbody", "title": "Doc"}, headers=me).json()["id"]
+
+
+def _write(repo, artifact_id, fingerprint, texts, *, keep=None, dims=4):
+    return repo.replace(
+        artifact_id,
+        version_number=1,
+        fingerprint=fingerprint,
+        generation=repo.next_generation(),
+        sections=[
+            SectionRow(
+                page_id="", ordinal=i, heading_path="", text=text, embedding=[0.1 * (i + 1)] * dims, page_version=1
+            )
+            for i, text in enumerate(texts)
+        ],
+        stamp=index_stamp([]),
+        current_fingerprint=lambda: fingerprint,
+        keep_fingerprint=keep,
+    )
+
+
+def _docs(pg_engine, artifact_id):
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT source_id, content_hash FROM search_documents "
+                "WHERE kind = 'artifact_section' AND owner_ref = :id ORDER BY source_id"
+            ),
+            {"id": artifact_id},
+        )
+        return {r.source_id: r.content_hash for r in rows}
+
+
+def _vectors(pg_engine, artifact_id):
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT d.source_id, v.model FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id "
+                "WHERE d.kind = 'artifact_section' AND d.owner_ref = :id ORDER BY 1, 2"
+            ),
+            {"id": artifact_id},
+        )
+        return [(r.source_id, r.model) for r in rows]
+
+
+def _hash(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_a_write_reaches_the_mirror_with_a_vector_per_model_and_a_rewrite_replaces_it(
+    state_backend, seeded_app_both, pg_engine
+):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, large = _fingerprints()
+
+    assert _write(repo, made, small, ["alpha", "beta"])
+    assert _docs(pg_engine, made) == {f"{made}/#0": _hash("alpha"), f"{made}/#1": _hash("beta")}
+    assert _vectors(pg_engine, made) == [(f"{made}/#0", small), (f"{made}/#1", small)]
+
+    assert _write(repo, made, large, ["alpha"], keep=small, dims=6)
+    assert _vectors(pg_engine, made) == [(f"{made}/#0", large), (f"{made}/#0", small), (f"{made}/#1", small)]
+
+    assert _write(repo, made, large, ["alpha changed"])
+    assert _docs(pg_engine, made) == {f"{made}/#0": _hash("alpha changed")}
+    assert _vectors(pg_engine, made) == [(f"{made}/#0", large)]
+
+
+def test_a_delete_a_stale_mark_and_dropping_the_old_model_reach_the_mirror(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, large = _fingerprints()
+    assert _write(repo, made, small, ["alpha"])
+    assert _write(repo, made, large, ["alpha"], keep=small, dims=6)
+
+    assert repo.drop_other_fingerprints(large, 10) == 1
+    assert _vectors(pg_engine, made) == [(f"{made}/#0", large)]
+
+    assert repo.delete(made, generation=repo.next_generation())
+    assert _docs(pg_engine, made) == {}
+    assert _vectors(pg_engine, made) == []
+
+
+def test_the_reconcile_repairs_drift_and_removes_documents_of_a_deleted_artifact(
+    state_backend, seeded_app_both, pg_engine
+):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["alpha", "beta"])
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE kind = 'artifact_section'"))
+    assert repo.artifacts_out_of_sync_with_search_index(10) == [made]
+    repo.sync_search_index([made])
+    assert set(_docs(pg_engine, made)) == {f"{made}/#0", f"{made}/#1"}
+    assert len(_vectors(pg_engine, made)) == 2
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_vectors"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO search_documents (kind, source_id, owner_ref, content, content_hash, tsv) "
+                "VALUES ('artifact_section', 'gone/#0', 'gone', 'x', 'h', to_tsvector('simple', 'x'))"
+            )
+        )
+    assert sorted(repo.artifacts_out_of_sync_with_search_index(10)) == sorted([made, "gone"])
+    repo.sync_search_index([made, "gone"])
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+    assert len(_vectors(pg_engine, made)) == 2
+
+
+def test_a_failing_mirror_never_fails_the_section_write(state_backend, seeded_app_both, pg_engine, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import search_mirror
+    from src.repositories import artifact_search_sections_repo
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("mirror down")
+
+    monkeypatch.setattr(search_mirror, "sync_artifacts", boom)
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+
+    assert _write(repo, made, small, ["alpha"])
+    assert _docs(pg_engine, made) == {}
