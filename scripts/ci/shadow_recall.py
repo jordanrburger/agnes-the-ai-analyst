@@ -48,6 +48,7 @@ DEFAULT_MISSES_SHOWN = 15
 DEFAULT_COVERAGE_DEFECT_RUNS = 200
 DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 DEFAULT_SHARED_BREAKAGE_HOURS = 24
+RUN_TIME_LIMIT = timedelta(hours=6)
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
@@ -69,10 +70,25 @@ class Run:
     recorded_at: str
     failing: set[str]
     pr_number: str = ""
+    run_attempt: str = ""
 
 
 def attempt_number(attempt: Attempt) -> int:
     return int(attempt.run_attempt) if attempt.run_attempt.isdigit() else 0
+
+
+def within_window(by_test: dict[str, list[Result]], index: RunIndex, since: datetime) -> dict[str, list[Result]]:
+    kept: dict[str, list[Result]] = {}
+    for test_id, rows in by_test.items():
+        inside = [
+            row
+            for row in rows
+            if row.attempt in index.attempts
+            or ((moment := recorded_moment(row.recorded_at)) is not None and moment >= since)
+        ]
+        if inside:
+            kept[test_id] = inside
+    return kept
 
 
 def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: frozenset[str]) -> list[Run]:
@@ -96,6 +112,7 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
             attempt.recorded_at,
             set(),
             attempt.pr_number,
+            attempt.run_attempt,
         )
         for attempt in latest.values()
     }
@@ -199,7 +216,12 @@ def classify_miss(
     if run.run_id in complete_runs:
         return {"class": CLASS_REAL_GAP, "evidence": "failed in a complete run with no rerun or base failure"}
     for row in by_test.get(test, []):
-        if row.run_id == run.run_id and row.failed and index.recorded_shard(row.attempt, row.job, row.shard):
+        if (
+            row.run_id == run.run_id
+            and row.run_attempt == run.run_attempt
+            and row.failed
+            and index.recorded_shard(row.attempt, row.job, row.shard)
+        ):
             return {
                 "class": CLASS_REAL_GAP,
                 "evidence": (
@@ -533,6 +555,7 @@ def coverage_complete(section: dict[str, Any]) -> bool:
         section["runs_evaluated"] > 0
         and section["defect_runs_with_errors"] == 0
         and (section["defect_runs"] == 0 or section["defect_runs_evaluated"] > 0)
+        and not section.get("defect_runs_over_cap")
     )
 
 
@@ -890,9 +913,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     since = window_start(args.days)
     started = time.monotonic()
-    by_test = load_results(source, since)
+    by_test = load_results(source, since - RUN_TIME_LIMIT)
     changed = load_changed(source, since)
     index = load_runs(source, since)
+    by_test = within_window(by_test, index, since)
     started = log_phase("load test data", started, len(by_test))
     if args.flaky_report and args.flaky_report.is_file():
         flaky_ids = set(json.loads(args.flaky_report.read_text(encoding="utf-8"))["flaky_test_ids"])

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -317,6 +317,7 @@ def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> 
     assert section["overall"]["runs_with_missed_tests"] == 2
     assert section["evaluation_errors"] == 0
     assert shadow_recall.coverage_complete(section)
+    assert not shadow_recall.coverage_complete({**section, "defect_runs_over_cap": 1})
 
 
 def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evidence() -> None:
@@ -337,26 +338,57 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
     cut_short = flakiness_score.RunIndex(
         [
             flakiness_score.Attempt(
-                "1", "1", "merge_group", "a" * 40, "b" * 40, "01", {("test-shard", "3"), ("test-shard", "4")}
-            )
+                "1",
+                "1",
+                "merge_group",
+                "a" * 40,
+                "b" * 40,
+                "01",
+                {("test-shard", "3"), ("test-shard", "4")},
+                empty_jobs={("test-shard", "4")},
+            ),
+            flakiness_score.Attempt("1", "2", "merge_group", "a" * 40, "b" * 40, "02", {("test-shard", "5")}),
         ]
     )
-    cut_short.attempts[("1", "1")].empty_jobs.add(("test-shard", "4"))
+    complete = {attempt.run_id for attempt in cut_short.complete}
+    assert complete == set()
+    queued.run_attempt = "1"
 
-    def failed_in(shard: str) -> dict[str, list[flakiness_score.Result]]:
+    def failed_in(shard: str, attempt: str = "1") -> dict[str, list[flakiness_score.Result]]:
         row = flakiness_score.Result(
-            "1", "1", "merge_group", "a" * 40, "b" * 40, "test-shard", shard, "failed", False, "01"
+            "1", attempt, "merge_group", "a" * 40, "b" * 40, "test-shard", shard, "failed", False, "01"
         )
         return {"t/test_t.py::real": [row]}
 
-    def classify_cut_short(shard: str) -> str:
+    def classify_cut_short(shard: str, attempt: str = "1") -> str:
         return shadow_recall.classify_miss(
-            "t/test_t.py::real", queued, failed_in(shard), {}, cut_short, {}, [], set(), span
+            "t/test_t.py::real", queued, failed_in(shard, attempt), {}, cut_short, {}, [], complete, span
         )["class"]
 
     assert classify_cut_short("3") == "real_gap"
+    assert classify_cut_short("5", attempt="2") == "unknown"
     assert classify_cut_short("4") == "unknown"
     assert classify_cut_short("9") == "unknown"
+
+
+def test_a_run_crossing_the_window_start_keeps_its_failures() -> None:
+    since = datetime(2026, 11, 9, 6, 10, tzinfo=UTC)
+
+    def result(run_id: str, recorded_at: str) -> flakiness_score.Result:
+        return flakiness_score.Result(
+            run_id, "1", "merge_group", "a" * 40, "b" * 40, "test-shard", "3", "failed", False, recorded_at
+        )
+
+    index = flakiness_score.RunIndex(
+        [flakiness_score.Attempt("7", "1", "merge_group", "a" * 40, "b" * 40, "2026-11-09T06:14:00+00:00")]
+    )
+    by_test = {
+        "t/test_t.py::early": [result("7", "2026-11-09T06:08:00+00:00"), result("8", "2026-11-09T06:08:00+00:00")],
+        "t/test_t.py::late": [result("8", "2026-11-09T06:20:00+00:00")],
+    }
+    kept = shadow_recall.within_window(by_test, index, since)
+    assert [row.run_id for row in kept["t/test_t.py::early"]] == ["7"]
+    assert [row.run_id for row in kept["t/test_t.py::late"]] == ["8"]
 
     def row(run_id: str, pr: str, classes: dict) -> dict:
         return {
