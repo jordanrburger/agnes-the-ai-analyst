@@ -91,6 +91,10 @@ const CATALOGUE = {
   insertable: [{ kind: 'agent', label: 'Agent' }],
 }
 const DSL = () => json({ contracts: [], editor: CATALOGUE })
+const addNote = (dialog: HTMLElement, value: string) => {
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add a note to this activation' }))
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value } })
+}
 const PREVIEWS = async (req: Request) => {
   const body = (await req.json()) as { ops: unknown[] }
   return json({
@@ -354,9 +358,9 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
-    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
-    expect(confirm).toBeDisabled()
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await within(dialog).findByRole('checkbox')
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
     expect(
       within(dialog).getByText('What changes compared with the active version 1'),
     ).toBeInTheDocument()
@@ -368,25 +372,30 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
     expect(
       within(dialog).getByText(
-        'Scheduled runs (every 3 hours, counted from activation) will use this version.',
+        'This version will run with your rights: 4 steps, every 3 hours (counted from activation) and when you press Run now. A later version has to be activated again.',
       ),
     ).toBeInTheDocument()
     expect(within(dialog).queryByText(/webhook/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/will no longer start runs/)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Where data goes (required)')).toBeInTheDocument()
+    expect(within(dialog).getByRole('region', { name: 'Where data goes' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Support Desk')).toBeInTheDocument()
+    expect(within(dialog).getByText('#support-alerts')).toBeInTheDocument()
     expect(
-      within(dialog).getByText(
-        'Tick each place to confirm what may reach it. Activate stays off until all are ticked.',
-      ),
+      within(dialog).getByText('Anyone who can read this channel could see that data.'),
     ).toBeInTheDocument()
+    expect(within(dialog).queryByText('Why are you activating it? (optional)')).toBeNull()
+    addNote(dialog, '  Ship it  ')
     expect(within(dialog).getByText('Why are you activating it? (optional)')).toBeInTheDocument()
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Ship it  ' } })
-    expect(confirm).toBeDisabled()
-    fireEvent.click(within(dialog).getByRole('checkbox'))
-    await waitFor(() => expect(confirm).toBeEnabled())
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', {
+        name: 'I understand that data from this Linear project may appear in this Slack channel.',
+      }),
+    )
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)
-    fireEvent.click(confirm)
+    fireEvent.click(confirm())
     await waitFor(() =>
       expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(1),
     )
@@ -396,6 +405,105 @@ describe('Workflow detail', () => {
       note: 'Ship it',
       expected_active_activation_id: 'a-1',
     })
+  })
+
+  const TWO_PAGES = (reusable: string[]) => ({
+    ...READINESS_RED,
+    reusable_acknowledgements: reusable,
+    disclosure: {
+      acknowledgements_required: [],
+      blocked: [],
+      acknowledgements: [
+        {
+          acknowledgement_id: 'ack-brief',
+          pair_ids: ['pair-a', 'pair-b'],
+          destination: { kind: 'artifact', value: 'art-brief' },
+          destination_title: 'Weekly CFO brief',
+          destination_sharing: { level: 'groups', groups: ['Finance'], people: 0 },
+          sources: [
+            { kind: 'agnes_table', value: 'tbl_margin', label: 'ax_margin_monthly' },
+            { kind: 'agnes_table', value: 'tbl_freight', label: 'ax_freight_costs' },
+          ],
+          text: 'Data from the tables … may be shared in the artifact “Weekly CFO brief”.',
+        },
+        {
+          acknowledgement_id: 'ack-staged',
+          pair_ids: ['pair-c'],
+          destination: { kind: 'artifact', value: 'art-staged' },
+          destination_title: 'Staged list prices',
+          destination_sharing: { level: 'private' },
+          sources: [{ kind: 'agnes_table', value: 'tbl_margin', label: 'ax_margin_monthly' }],
+          text: 'Data from the table … may be shared in the artifact “Staged list prices”.',
+        },
+      ],
+    },
+  })
+
+  async function openActivation() {
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('checkbox')
+    return dialog
+  }
+
+  it('confirms every place with one checkbox after naming the sources and who can open each page', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () => json(TWO_PAGES([])),
+      [`POST /api/workflows/${WF_ID}/activation`]: () =>
+        json({ id: 'a-2', artifact_id: WF_ID, version_number: 2, acknowledgements: [] }),
+    })
+    const dialog = await openActivation()
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1)
+    expect(within(dialog).getByText('2 tables')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('ax_margin_monthly')).toHaveLength(1)
+    expect(within(dialog).getByText('Weekly CFO brief')).toBeInTheDocument()
+    expect(within(dialog).getByText('Finance')).toBeInTheDocument()
+    expect(within(dialog).getByText('Private')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Anyone who can open these pages could read that data.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/tbl_margin|art-brief/)).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Which tables reach which page' }))
+    expect(within(dialog).getAllByText('ax_margin_monthly')).toHaveLength(3)
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', {
+        name: 'I understand that data from these tables may appear on these pages.',
+      }),
+    )
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(confirm())
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activation`)).toMatchObject({
+      acknowledged: ['ack-brief', 'ack-staged'],
+    })
+  })
+
+  it('keeps the box ticked only when every place was confirmed at the active version', async () => {
+    let reusable = ['ack-brief', 'ack-staged']
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () => json(TWO_PAGES(reusable)),
+    })
+    let dialog = await openActivation()
+    expect(within(dialog).getByRole('checkbox')).toBeChecked()
+    expect(
+      within(dialog).getByText('You confirmed this when version 1 was activated.'),
+    ).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    reusable = ['ack-brief']
+    dialog = await openActivation()
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText('New since version 1 was activated: Staged list prices.'),
+      ).toBeInTheDocument(),
+    )
+    expect(within(dialog).getByRole('checkbox')).not.toBeChecked()
   })
 
   it('returns to an earlier version from the versions table and shows its note afterwards', async () => {
@@ -446,14 +554,12 @@ describe('Workflow detail', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Activate this version' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Return to version 1?')).toBeInTheDocument()
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    fireEvent.change(within(dialog).getByRole('textbox'), {
-      target: { value: 'Back to the stable one' },
-    })
-    const confirm = within(dialog).getByRole('button', { name: 'Return to version 1' })
-    await waitFor(() => expect(confirm).toBeEnabled())
-    fireEvent.click(confirm)
+    addNote(dialog, 'Back to the stable one')
+    const confirm = () => within(dialog).getByRole('button', { name: 'Return to version 1' })
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(confirm())
     await waitFor(() =>
       expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(1),
     )
@@ -496,8 +602,11 @@ describe('Workflow detail', () => {
         'action slack.post_message has changed since the version was saved',
       ),
     ).toBeInTheDocument()
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Back' } })
-    expect(within(dialog).getByRole('button', { name: 'Return to version 1' })).toBeDisabled()
+    addNote(dialog, 'Back')
+    expect(within(dialog).getByRole('button', { name: 'Return to version 1' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('says so when the version to activate cannot be loaded to list what changes', async () => {
@@ -517,7 +626,9 @@ describe('Workflow detail', () => {
     expect(
       await within(dialog).findByText('Could not load version 1 to list what changes.'),
     ).toBeInTheDocument()
-    expect(within(dialog).getByRole('textbox')).toBeEnabled()
+    expect(
+      within(dialog).getByRole('button', { name: 'Add a note to this activation' }),
+    ).toBeEnabled()
   })
 
   describe.each([
@@ -578,8 +689,11 @@ describe('Workflow detail', () => {
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('The check could not run')).toBeInTheDocument()
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
-    expect(within(dialog).getByRole('button', { name: 'Activate version 2' })).toBeDisabled()
+    addNote(dialog, 'Go')
+    expect(within(dialog).getByRole('button', { name: 'Activate version 2' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('counts the note in characters, not UTF-16 units', async () => {
@@ -588,15 +702,16 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    addNote(dialog, '😀'.repeat(500))
     const note = within(dialog).getByRole('textbox')
-    fireEvent.change(note, { target: { value: '😀'.repeat(500) } })
+    expect(note).toHaveFocus()
     expect(within(dialog).getByText('500 / 500')).toBeInTheDocument()
-    await waitFor(() => expect(confirm).toBeEnabled())
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
     fireEvent.change(note, { target: { value: '😀'.repeat(501) } })
-    await waitFor(() => expect(confirm).toBeDisabled())
+    await waitFor(() => expect(confirm()).toHaveAttribute('aria-disabled', 'true'))
   })
 
   it('disables activation with the reason while a check is red', async () => {
@@ -693,7 +808,7 @@ describe('Workflow detail', () => {
     })
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     expect(within(dialog).getByRole('checkbox')).not.toBeChecked()
     await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('activate'))
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
@@ -739,12 +854,12 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
-    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
-    await waitFor(() => expect(confirm).toBeEnabled())
-    fireEvent.click(confirm)
+    addNote(dialog, 'Go')
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(confirm())
     for (const text of [
       'Slack did not answer',
       'Connect Slack again',
@@ -783,7 +898,7 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     fireEvent.click(within(dialog).getByRole('checkbox'))
     expect(within(dialog).queryByText('The active version changed; review again')).toBeNull()
     baseline = 'a-9'
@@ -820,20 +935,20 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
-    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
-    await waitFor(() => expect(confirm).toBeEnabled())
-    fireEvent.click(confirm)
+    addNote(dialog, 'Go')
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(confirm())
     expect(await within(dialog).findByText('Slack did not answer')).toBeInTheDocument()
-    expect(confirm).toBeDisabled()
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
     refusedBlocker = false
     fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(within(dialog).queryByText('Slack did not answer')).toBeNull())
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('probe') === 'true')).toBe(true)
-    await waitFor(() => expect(confirm).toBeEnabled())
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
   })
 
   const refusal = () =>
@@ -853,12 +968,12 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(activateButton).toBeEnabled())
     fireEvent.click(activateButton)
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByRole('checkbox')
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
-    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
-    await waitFor(() => expect(confirm).toBeEnabled())
-    fireEvent.click(confirm)
+    addNote(dialog, 'Go')
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(confirm())
     await within(dialog).findByText('Slack did not answer')
     return { dialog, confirm }
   }
@@ -879,11 +994,11 @@ describe('Workflow detail', () => {
     await waitFor(() =>
       expect(within(dialog).getByRole('button', { name: 'Check again' })).toBeEnabled(),
     )
-    expect(confirm).toBeDisabled()
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
     expect(within(dialog).getByText('Slack did not answer')).toBeInTheDocument()
     probeDown = false
     fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
-    await waitFor(() => expect(confirm).toBeEnabled())
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
     expect(within(dialog).queryByText('Slack did not answer')).toBeNull()
   })
 
@@ -914,12 +1029,12 @@ describe('Workflow detail', () => {
       expect(within(dialog).getByRole('button', { name: 'Check again' })).toBeEnabled(),
     )
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
-    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
-    expect(confirm).toBeDisabled()
+    addNote(dialog, 'Go')
+    const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
     probeDown = false
     fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
-    await waitFor(() => expect(confirm).toBeEnabled())
+    await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
   })
 
   it('does not let an unrelated local refresh clear a refusal', async () => {
@@ -947,7 +1062,7 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(answered).toBeGreaterThan(0))
     await act(async () => {})
     expect(within(dialog).getByText('Slack did not answer')).toBeInTheDocument()
-    expect(confirm).toBeDisabled()
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('lets a successful live recheck stand in for a failed local refresh', async () => {
@@ -969,9 +1084,11 @@ describe('Workflow detail', () => {
     localDown = true
     fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
     fireEvent.click(await within(dialog).findByRole('checkbox'))
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
+    addNote(dialog, 'Go')
     await waitFor(() =>
-      expect(within(dialog).getByRole('button', { name: 'Activate version 2' })).toBeEnabled(),
+      expect(
+        within(dialog).getByRole('button', { name: 'Activate version 2' }),
+      ).not.toHaveAttribute('aria-disabled', 'true'),
     )
   })
 

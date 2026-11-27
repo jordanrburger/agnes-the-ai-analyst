@@ -388,6 +388,19 @@ export function stepTitles(definition: Definition | null | undefined): StepTitle
   return out
 }
 
+export function allStepNames(definition: Definition | null | undefined): string[] {
+  const out = new Set<string>()
+  if (!definition) return []
+  const visit = (entries: [string, Obj][]) => {
+    for (const [name, body] of entries) {
+      out.add(name)
+      for (const [, nested] of children(body)) visit(nested)
+    }
+  }
+  visit(items(definition.do))
+  return [...out]
+}
+
 const TITLE_CACHE = new WeakMap<object, StepTitles>()
 
 export function titlesOf(definition: Definition): StepTitles {
