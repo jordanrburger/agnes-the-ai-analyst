@@ -261,9 +261,10 @@ bearer token, and a data-app preview token through its opt-in scope,
 `resolve_token_to_user` (`app/auth/pat_resolver.py`); for a file link, a preview
 grant or an OAuth refresh token, the module that verifies it
 (`app/auth/agent_file_link.py`, `app/render/grants.py`, `app/auth/mcp_oauth.py`).
-That decision only says the parent is live: the consumer still checks the
-credential's audience and the resource it is bound to (a preview's app slug, a
-file link's session owner), its expiry and, where it has one, one-time use. Either way the decision lives in one function, never in one transport,
+That decision only says the parent is live: the consumer (or the shared
+verifier for it) keeps every other check that kind defines, such as an audience
+or bound resource (a preview's app slug, a file link's session owner), an expiry
+or one-time use. Either way the decision lives in one function, never in one transport,
 so REST, MCP and the CLI agree; a refresh that races a revocation or sign-out
 ends revoked. Credentials issued by different actors never share a
 storage slot, and a client's logout attempts to revoke every credential that

@@ -235,7 +235,9 @@ next correct step, not just echo the server error:
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
 - A tool that reads a document or other growing text returns bounded parts with
-  an explicit continuation, each within the tool-output cap after serialization
+  an explicit continuation while another part can be read (and says the result
+  is incomplete when the source is cut beyond its read window), each within the
+  tool-output cap after serialization
   (a typed error when the cap cannot hold one part);
   its description says how to continue and how the end is marked. Verify by
   reading the longest real document to the end.

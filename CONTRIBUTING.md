@@ -276,11 +276,13 @@ blocking work elsewhere, so review holds the line there ([`REVIEW.md`](REVIEW.md
 
 An endpoint or tool whose output grows with data caps its serialized size, and a
 collection of rows caps its row count too. Pageable output (a collection, or a
-document read by offset) reports truncation with a continuation (`total`,
-`next`, `next_offset`, or the fields it already has), so its cap comes with
-paging, never a refusal, unless the budget cannot hold one page (a typed error
-that names the setting). A bounded result that cannot be paged (an ad-hoc SQL
-result) says it was cut (`truncated`).
+document read by offset) reports truncation, and while another page exists the
+response carries what the next request needs (`next`, `next_cursor`,
+`next_offset`, or the fields it already has; `total` is only a count), so its
+cap comes with paging, never a refusal, unless the budget cannot hold one page
+(a typed error that names the setting). A result cut where no further page can
+be read (an ad-hoc SQL result, the end of a server's read window) says it is
+incomplete (`truncated`) and, where there is one, how to reach the rest.
 One that materialises server-side data in memory also has a concurrency limit.
 A streaming export or download keeps its response format and instead bounds its
 working memory and concurrency and stops when the client disconnects. Background work in the API process

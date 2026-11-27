@@ -33,9 +33,9 @@ Otherwise return `OUT_OF_SCOPE` and stop.
 2. A new or changed derived-credential issuer, redemption, revocation or
    logout: the credential stores its parent, the one shared parent check for
    its kind refuses it once the parent is revoked, on REST, MCP and CLI alike,
-   and the consumer (or the shared verifier for it) still checks audience,
-   resource binding, expiry and, where the kind has it, one-time consumption
-   (security.md section 14).
+   and the consumer (or the shared verifier for it) keeps every check that kind
+   defines (audience, resource binding, expiry, one-time consumption, as
+   applicable; security.md section 14).
 3. Error paths: no exception text in a response; refusals of an invisible
    resource answer as missing unless `docs/RBAC.md` names the exception
    (section 15).
