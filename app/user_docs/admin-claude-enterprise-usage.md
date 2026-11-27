@@ -101,6 +101,9 @@ without names. With the row rule from the setup above a person sees their own
 seat. Without it, everyone who has the package sees the totals of everyone. The
 heading says how many people the numbers cover.
 
+A section is left out while its table has not synced, or when a column rule
+removes a column the section adds up, such as `email`.
+
 Claude Code appears for reference and is left out of the section's token total.
 The sections show when the data was last refreshed and which days it covers.
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,6 +13,8 @@ from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import table_registry_repo
 from src.sql_ident import quote_ident
+
+logger = logging.getLogger(__name__)
 
 SOURCE_TYPE = "claude_enterprise"
 USAGE_SOURCE_TABLE = "usage_daily"
@@ -47,7 +50,8 @@ def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.D
                 continue
             try:
                 found[key] = read(analytics, row, user, params)
-            except duckdb.CatalogException:
+            except (duckdb.CatalogException, duckdb.BinderException):
+                logger.warning("claude enterprise section left out: cannot read %s", row["id"], exc_info=True)
                 continue
             found["table_ids"].append(row["id"])
     finally:
