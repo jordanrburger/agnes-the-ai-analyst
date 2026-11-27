@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Callable, Hashable, Iterable, Iterato
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from functools import lru_cache, wraps
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeGuard, TypeVar
 
 from fastapi import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -21,6 +21,7 @@ class _ReadStore(dict[Hashable, Any]):
     def __init__(self) -> None:
         super().__init__()
         self.open = True
+        self.switched_on: bool | None = None
         self.generation = 0
         self.nested: list[dict[Hashable, Any]] = []
         self.closed_tables: set[str] = set()
@@ -42,7 +43,19 @@ class _ReadStore(dict[Hashable, Any]):
             return True
         return not any(table.startswith(prefix) for prefix in tables for table in self.closed_tables)
 
+    def decide(self) -> bool:
+        if self.switched_on is None:
+            self.switched_on = True
+            from app.switches import switch_value
+
+            if not switch_value("request_read_memo"):
+                self.switched_on = False
+                self.close()
+        return self.switched_on
+
     def lookup(self, key: Hashable, compute: Callable[[], T], tables: frozenset[str] | None) -> T:
+        if self.switched_on is None:
+            self.decide()
         if not self.caches(tables):
             return compute()
         if key in self:
@@ -85,16 +98,20 @@ def _tables(tables: Iterable[str] | None) -> frozenset[str] | None:
 
 
 def _install(store: dict[Hashable, Any]) -> Token[dict[Hashable, Any] | None]:
-    reads = _request_reads.get()
+    reads = _request_read_store()
     if reads is not None:
         reads.nested.append(store)
     return _memo.set(store)
 
 
+def _live_read_store(store: object) -> TypeGuard[_ReadStore]:
+    return isinstance(store, _ReadStore) and store.decide()
+
+
 @contextmanager
 def request_memo() -> Iterator[dict[Hashable, Any]]:
     current = _memo.get()
-    if isinstance(current, _ReadStore):
+    if _live_read_store(current):
         yield current
         return
     store: dict[Hashable, Any] = {}
@@ -107,7 +124,7 @@ def request_memo() -> Iterator[dict[Hashable, Any]]:
 
 @contextmanager
 def ensure_request_memo() -> Iterator[None]:
-    if isinstance(_memo.get(), _ReadStore) or active():
+    if _live_read_store(_memo.get()) or active():
         yield
         return
     with request_memo():
@@ -116,7 +133,8 @@ def ensure_request_memo() -> Iterator[None]:
 
 @contextmanager
 def operation_memo() -> Iterator[None]:
-    if isinstance(_memo.get(), (_OperationStore, _ReadStore)):
+    current = _memo.get()
+    if isinstance(current, _OperationStore) or _live_read_store(current):
         yield
         return
     token = _install(_OperationStore())
@@ -220,7 +238,7 @@ def _backing_store(repo: object) -> _Identity | None:
         return None
     if _is_backing(repo):
         return _Identity(repo)
-    for attribute in ("_engine", "engine", "conn", "_conn"):
+    for attribute in ("_memo_backing", "_engine", "engine", "conn", "_conn"):
         target = vars(repo).get(attribute) if hasattr(repo, "__dict__") else None
         if target is not None:
             return _Identity(target)
@@ -238,7 +256,7 @@ def memoized_repo_read(
         @wraps(read)
         def wrapped(self: S, /, *args: P.args, **kwargs: P.kwargs) -> T:
             store = _memo.get()
-            if not isinstance(store, _ReadStore) or kwargs.get("conn") is not None:
+            if not isinstance(store, _ReadStore) or kwargs.get("conn") is not None or not store.decide():
                 return read(self, *args, **kwargs)
             backing = _backing_store(self)
             if backing is None:
@@ -275,10 +293,12 @@ def memoized_repo_read(
 
 def _request_read_store() -> _ReadStore | None:
     store = _request_reads.get()
-    if store is not None:
-        return store
-    current = _memo.get()
-    return current if isinstance(current, _ReadStore) else None
+    if store is None:
+        current = _memo.get()
+        store = current if isinstance(current, _ReadStore) else None
+    if store is None or store.switched_on is False:
+        return None
+    return store
 
 
 def _clear_nested_store(reads: _ReadStore | None) -> None:
@@ -631,7 +651,7 @@ def clear() -> None:
 def active() -> bool:
     store = _memo.get()
     if isinstance(store, _ReadStore):
-        return store.open
+        return store.open and store.switched_on is not False
     return store is not None and not isinstance(store, _OperationStore)
 
 
@@ -643,7 +663,7 @@ def prime(key: Hashable, value: Any, *, tables: Iterable[str] | None = None, on:
     key = keyed
     if isinstance(store, _ReadStore):
         prefixes = _tables(tables)
-        if store.caches(prefixes):
+        if store.decide() and store.caches(prefixes):
             store[key] = value
             if prefixes:
                 store.entry_tables[key] = prefixes
@@ -685,18 +705,12 @@ async def read_memo_scope(request: Request) -> AsyncIterator[None]:
         _request_reads.set(None)
 
 
-def _memo_switched_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("request_read_memo"))
-
-
 class ReadMemoMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("method") not in ("GET", "HEAD") or not _memo_switched_on():
+        if scope["type"] != "http" or scope.get("method") not in ("GET", "HEAD"):
             await self.app(scope, receive, send)
             return
         store = _ReadStore()
