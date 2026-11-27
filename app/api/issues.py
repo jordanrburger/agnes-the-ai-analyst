@@ -2975,7 +2975,7 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
+    REFUSED_RESTRICTED: "This instance keeps #{n} inside it, so it does not go to the support tracker.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
         "was filed before the cutover."
@@ -3052,7 +3052,7 @@ async def reassign_issue(
     if target.kind == "support_tracker":
         from app.services.issue_responders import tracker_refusal
 
-        refusal = tracker_refusal(row)
+        refusal = await run_in_threadpool(tracker_refusal, row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
     from app.services.issue_responders import sees_report

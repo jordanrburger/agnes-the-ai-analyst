@@ -704,6 +704,20 @@ FIELDS: dict[str, _Field] = {
         "help": "How often, in seconds, this instance pulls support tracker changes. "
         "Use a multiple of 60, at least 60. Default 300.",
     },
+    "support.session_analysis_reports": {
+        "label": "Send failure reports to support",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The failure reports session analysis files. Choose send only if "
+        "the support team may read this instance's conversations.",
+        "control": "radio",
+        "option_labels": {
+            "auto": ["Follow super admin mode", "Kept here while super admin mode is on, sent otherwise"],
+            "send": ["Send them", "Triage and the support mirror treat them like a person's report"],
+            "withhold": ["Keep them here", "They never reach the support tracker"],
+        },
+    },
     "group_sources.okta.enabled": {
         "label": "Okta group sync on",
         "area": "access",
