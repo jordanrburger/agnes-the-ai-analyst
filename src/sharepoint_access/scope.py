@@ -272,7 +272,6 @@ def _and(*clauses: str) -> str:
 
 @dataclass(frozen=True)
 class ManagedReads:
-    reserved: bool = False
     readers: tuple[str, ...] = ()
     authority_params: Mapping[str, Any] = field(default_factory=dict)
     original_access: str = "FALSE"
@@ -801,11 +800,9 @@ class ReadScope:
     def _resolve_managed_reads(self) -> ManagedReads:
         from src.ingest.document_source_access import reserved_collection_ids
 
-        if not reserved_collection_ids():
-            return ManagedReads()
-        readers = self._managed_reader_ids()
+        readers = self._managed_reader_ids() if reserved_collection_ids() else ()
         if not readers:
-            return ManagedReads(reserved=True)
+            return ManagedReads()
         from app.auth.access import accessible_collection_ids
         from src.request_memo import without_request_memo
         from src.sharepoint_access.managed_authority import managed_reader_authority_params
@@ -818,7 +815,7 @@ class ReadScope:
             if readable is not None:
                 params["rs_sp_original"] = sorted(without_anchor_collections(readable))
                 original_access = "sp_original.id = ANY(:rs_sp_original)"
-        return ManagedReads(True, readers, params, original_access)
+        return ManagedReads(readers, params, original_access)
 
     @contextmanager
     def pinned_managed_reads(self) -> Iterator[None]:
@@ -881,8 +878,6 @@ class ReadScope:
         if not self.managed_documents:
             return _TRUE
         managed = self._managed_reads()
-        if not managed.reserved:
-            return _TRUE
         ordinary = f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {corpus_col})"
         readers = managed.readers
         if self._exclude_managed_files or not readers:

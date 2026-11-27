@@ -1636,6 +1636,22 @@ def test_cached_library_facts_do_not_outlive_or_cross_a_managed_readers_access(r
     assert facts_seen_by(reader) == 0
 
 
+def test_a_collection_reserved_during_a_read_stays_hidden_from_it(repos, indexed):
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    repos.users_repo().create("u", "owner@example.org", "Owner")
+    repos.source_connections_repo().create(
+        id="managed", name="Managed", source_type="google_drive_documents", config={}
+    )
+    scope = read_scope_for_request({"id": "u", "email": "owner@example.org"}).widened_by_file_grant(CORPUS_ID)
+    with scope.pinned_managed_reads():
+        assert repos.document_reader_access_repo().reserve_collection("managed", CORPUS_ID)
+        CollectionSink(managed_connection_id="managed").ingest(CORPUS_ID, _doc("record", "Protected record"))
+        files = scope.readable_files("rf")
+        with repos.corpus_files_repo()._engine.connect() as conn:
+            assert conn.execute(sa.text(f"SELECT rf.id FROM {files.text}"), files.params).all() == []
+
+
 def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, indexed, monkeypatch):
     from cryptography.fernet import Fernet
     from fastapi import BackgroundTasks, HTTPException, Response
