@@ -82,21 +82,46 @@ it('keeps watching a 31-minute first sync and reports the result for its job', a
 
 it('keeps the action pending through a temporary outage and releases a superseded result', async () => {
   let available = false
+  const cache = new QueryClient()
   const { result, unmount } = watch((path) => {
     if (!available) return Response.json({ detail: 'unavailable' }, { status: 503 })
     if (path === '/api/jobs/run') return Response.json({ job: { id: 'run', status: 'done' } })
     return Response.json({ config: { sync: { last_job_id: 'later', last_result: { added: 99 } } } })
-  })
+  }, cache)
   await advance(1)
-  expect(result.current).toMatchObject({ running: false, pending: true, expired: true })
+  expect(result.current).toMatchObject({
+    running: false,
+    pending: true,
+    expired: true,
+    superseded: false,
+  })
   available = true
   await advance(30_001)
   expect(result.current).toMatchObject({
     running: false,
     pending: false,
     finished: false,
-    expired: true,
+    expired: false,
+    superseded: true,
     sync: {},
   })
+  expect(cache.getQueryData(['admin-source-connection', 'source'])).toMatchObject({
+    config: { sync: { last_job_id: 'later', last_result: { added: 99 } } },
+  })
   unmount()
+  const reopened = watch(
+    () => {
+      throw new Error('The superseded job should be released')
+    },
+    cache,
+    'source',
+    null,
+  )
+  await advance(1)
+  expect(reopened.result.current).toMatchObject({
+    expired: false,
+    pending: false,
+    superseded: false,
+  })
+  reopened.unmount()
 })

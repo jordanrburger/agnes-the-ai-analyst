@@ -25,7 +25,10 @@ export function syncRecord(connection: SourceConnection | undefined): SyncRecord
   return sync && typeof sync === 'object' ? (sync as SyncRecord) : {}
 }
 
-type WatchedSync = { phase: 'in-flight' | 'unavailable' | 'finished'; sync?: SyncRecord }
+type WatchedSync = {
+  phase: 'in-flight' | 'unavailable' | 'superseded' | 'finished'
+  sync?: SyncRecord
+}
 
 function inaccessible(error: unknown) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status)
@@ -82,7 +85,8 @@ export function useSyncWatch(
       if (currentIdentity() === identity)
         queryClient.setQueryData(['admin-source-connection', connectionId], connection)
       const sync = syncRecord(connection)
-      return sync.last_job_id === job.id ? { phase: 'finished', sync } : { phase: 'unavailable' }
+      if (sync.last_job_id === job.id) return { phase: 'finished', sync }
+      return { phase: sync.last_job_id ? 'superseded' : 'unavailable' }
     },
     refetchInterval: ({ state }) => {
       if (state.error) return inaccessible(state.error) ? false : 30_000
@@ -93,17 +97,19 @@ export function useSyncWatch(
   const phase = query.data?.phase
   const finished = watching && !query.isError && phase === 'finished'
   const expired = watching && (query.isPaused || query.isError || phase === 'unavailable')
-  const running = watching && !finished && !expired
+  const superseded = watching && !query.isError && phase === 'superseded'
+  const running = watching && !finished && !expired && !superseded
   useEffect(() => {
-    if (!finished && phase !== 'unavailable' && !inaccessible(query.error)) return
+    if (!finished && !superseded && phase !== 'unavailable' && !inaccessible(query.error)) return
     queryClient.setQueryData<string | null>(receiptKey, (current) =>
       current === jobId ? null : current,
     )
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
-  }, [finished, phase, query.error, receiptKey, jobId, queryClient])
+  }, [finished, superseded, phase, query.error, receiptKey, jobId, queryClient])
   return {
     sync: query.data?.sync ?? {},
     finished,
+    superseded,
     running,
     pending:
       running || (watching && (query.isPaused || (query.isError && !inaccessible(query.error)))),

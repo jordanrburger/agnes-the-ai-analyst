@@ -136,7 +136,7 @@ describe('driveStatus', () => {
     expect(driveStatus(undefined)).toBeNull()
     expect(driveStatus(cell({}))).toEqual({
       tone: 'scheduled',
-      reason: 'Awaiting first sync result',
+      reason: 'No completed sync yet',
     })
     expect(driveStatus(cell({ last_run_at: new Date().toISOString() }))?.tone).toBe('ready')
     expect(driveStatus(cell({ last_run_at: 'x', last_error: 'boom' }))).toEqual({

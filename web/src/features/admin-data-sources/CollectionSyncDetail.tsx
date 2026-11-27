@@ -95,7 +95,12 @@ function CollectionReach({
       {data?.can_share && sharing && (
         <ShareDialog
           api={api}
-          request={{ resourceType: 'collection', resourceId: data.id, title: data.name }}
+          request={{
+            resourceType: 'collection',
+            resourceId: data.id,
+            title: data.name,
+            isAdmin: true,
+          }}
           onClose={() => setSharing(false)}
           onDeclinesSeen={() => undefined}
           onSaved={() => {
@@ -112,11 +117,13 @@ export function CollectionSyncDetail({
   source,
   client,
   connection,
+  retryCredentials,
   api,
 }: {
   source: DataSource
   client: AdminDataSourcesClient
   connection: SourceConnection | undefined
+  retryCredentials: () => void
   api: ApiClient
 }) {
   const drive = source.drive_sync
@@ -150,11 +157,8 @@ export function CollectionSyncDetail({
   const syncing = busy || watch.pending
   const latest = watch.finished ? watch.sync : cell
   const canSync = connection?.has_secret === true
-  const missingCredential = connection
-    ? drive
-      ? 'Edit the connection to add its Google service account key.'
-      : 'Edit the connection to add its scoped API token.'
-    : 'Connection credentials have not been checked yet.'
+  const credential = drive ? 'Google service account key' : 'scoped API token'
+  const missingCredential = `Agnes could not confirm a stored ${credential}. Check again, or edit the connection if it still needs one.`
   const title = drive ? 'Google Drive folder' : 'Confluence space'
   const editHref = drive ? driveEditHref(source.id) : confluenceEditHref(source.id)
   const scope = drive ? 'folder' : 'space'
@@ -214,7 +218,7 @@ export function CollectionSyncDetail({
       ) : watch.expired ? (
         'Couldn’t check this sync'
       ) : (
-        <Timestamp value={latest.last_run_at ?? null} empty="No completed sync recorded" />
+        <Timestamp value={latest.last_run_at ?? null} empty="No completed sync yet" />
       ),
     },
   ]
@@ -263,7 +267,11 @@ export function CollectionSyncDetail({
           </Button>
         }
       >
-        {!canSync && <Note tone="neutral">{missingCredential}</Note>}
+        {!canSync && (
+          <Note tone="neutral" actions={[{ label: 'Check again', onClick: retryCredentials }]}>
+            {missingCredential}
+          </Note>
+        )}
         <FactList facts={facts} layout="properties" label={title} />
       </SidePanelSection>
       {cell.collection_slug && (

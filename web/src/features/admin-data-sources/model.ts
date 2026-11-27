@@ -149,7 +149,10 @@ function collectionSyncFacts(s: DataSource): StripFact[] {
         value: d.last_run_at ? `Failed ${relativeAgo(d.last_run_at)}` : 'Failed',
         hint: 'Open the connection for the reason.',
       }
-    : { label: 'Last sync', value: d.last_run_at ? relativeAgo(d.last_run_at) : 'No completed run' }
+    : {
+        label: 'Last sync',
+        value: d.last_run_at ? relativeAgo(d.last_run_at) : 'No completed sync yet',
+      }
   return [
     last,
     { label: 'Collection', value: d.collection_name ?? 'Not found' },

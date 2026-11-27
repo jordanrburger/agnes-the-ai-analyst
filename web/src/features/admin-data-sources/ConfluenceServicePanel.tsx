@@ -94,6 +94,8 @@ function SetupResult({ client, setup }: { client: AdminDataSourcesClient; setup:
                   label: 'First sync',
                   value: watch.running ? (
                     <StatusMark tone="running" />
+                  ) : watch.superseded ? (
+                    'Completed. Open the connection details for the latest sync result.'
                   ) : watch.expired ? (
                     'Couldn’t check this sync. Open the connection details to check again.'
                   ) : watch.sync.last_error ? (

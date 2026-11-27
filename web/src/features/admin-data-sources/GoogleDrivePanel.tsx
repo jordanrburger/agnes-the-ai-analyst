@@ -81,6 +81,8 @@ function SetupSummary({
     ) : (
       'Done'
     )
+  ) : watch.superseded ? (
+    'Completed. Open the connection details for the latest sync result.'
   ) : watch.expired ? (
     'Couldn’t check this sync. Open the connection details to check again.'
   ) : (

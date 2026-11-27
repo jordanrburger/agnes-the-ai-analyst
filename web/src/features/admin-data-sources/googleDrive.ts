@@ -176,7 +176,7 @@ export function driveStatus(cell: CollectionSyncCell | null | undefined): {
   if (!cell) return null
   if (cell.deletion_refused) return { tone: 'needs-you', reason: 'Sync stopped' }
   if (cell.last_error) return { tone: 'failed', reason: 'Last sync failed' }
-  if (!cell.last_run_at) return { tone: 'scheduled', reason: 'Awaiting first sync result' }
+  if (!cell.last_run_at) return { tone: 'scheduled', reason: 'No completed sync yet' }
   return { tone: 'ready', reason: `Synced ${relativeAgo(cell.last_run_at)}` }
 }
 
