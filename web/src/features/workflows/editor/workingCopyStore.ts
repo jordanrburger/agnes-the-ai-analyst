@@ -15,6 +15,7 @@ export interface StoredCopy {
   from: number
   definition?: Definition
   edited?: boolean
+  madeOn?: { version: number; count: number }
   ops: EditOp[]
   units: StoredUnit[]
 }
@@ -34,6 +35,16 @@ const unitOf = (value: unknown): StoredUnit | null => {
   }
 }
 
+const madeOnOf = (
+  value: unknown,
+  head: number,
+  total: number,
+): { version: number; count: number } | undefined => {
+  if (!isRecord(value) || !version(value.version) || !version(value.count)) return undefined
+  if (value.version > head || value.count > total) return undefined
+  return { version: value.version, count: value.count }
+}
+
 export function parseCopy(raw: string | null): StoredCopy | null {
   if (!raw) return null
   try {
@@ -48,12 +59,14 @@ export function parseCopy(raw: string | null): StoredCopy | null {
     if (kept.reduce((sum, unit) => sum + unit.size, 0) !== ops.length) return null
     const definition = isRecord(value.definition) ? (value.definition as Definition) : undefined
     const edited = value.edited === true
+    const madeOn = madeOnOf(value.madeOn, value.head, ops.length)
     if (ops.length === 0 && !edited) return null
     return {
       head: value.head,
       from: value.from,
       ...(definition ? { definition } : {}),
       ...(edited ? { edited } : {}),
+      ...(madeOn ? { madeOn } : {}),
       ops: ops as EditOp[],
       units: kept,
     }

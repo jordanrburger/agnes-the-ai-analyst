@@ -329,6 +329,37 @@ describe('useWorkflowEditor', () => {
     expect(newer.result.current.ops).toEqual([setTitle('draft', 'D')])
   })
 
+  it('keeps the version the changes were made on across a reload after a rebase', async () => {
+    window.sessionStorage.clear()
+    const stub = stubClient()
+    const persistedOn = (head: number) => () =>
+      useWorkflowEditor({
+        client: stub.client,
+        id: 'wf-1',
+        start: { head, from: head },
+        persist: 'wf-1',
+      })
+    const first = renderHook(persistedOn(7))
+    await settle(stub.calls[0], previewOf([]))
+    act(() => first.result.current.apply(setTitle('draft', 'D')))
+    act(() => first.result.current.rebase(9))
+    first.unmount()
+    window.sessionStorage.setItem(
+      'agnes.workflows.working-copy.wf-1',
+      JSON.stringify({
+        head: 9,
+        from: 9,
+        madeOn: { version: 7, count: 1 },
+        ops: [setTitle('draft', 'D')],
+        units: [{ size: 1 }],
+      }),
+    )
+    const reloaded = renderHook(persistedOn(9))
+    expect(reloaded.result.current.restored).toBe(true)
+    const last = stub.calls[stub.calls.length - 1]!
+    expect(last.body).toMatchObject({ base_version: 9, made_on: { version: 7, count: 1 } })
+  })
+
   it('keeps working when the browser refuses its storage', () => {
     const refuse = () => {
       throw new DOMException('denied', 'SecurityError')

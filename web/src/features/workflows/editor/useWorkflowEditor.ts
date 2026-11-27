@@ -141,6 +141,7 @@ function restoredCore(stored: StoredCopy | null, start: EditorStart): Core | nul
       ...(stored.edited ? { edited: true } : {}),
     }),
     ops: stored.ops,
+    madeOn: stored.madeOn ?? null,
     units: stored.units.map((unit) => ({
       size: unit.size,
       key: unit.turn ? { turn: unit.turn } : unit.grouped ? {} : null,
@@ -154,6 +155,7 @@ function storedOf(c: Core): StoredCopy {
     from: c.start.from,
     ...(c.start.definition ? { definition: c.start.definition } : {}),
     ...(c.start.edited ? { edited: true } : {}),
+    ...(c.madeOn ? { madeOn: c.madeOn } : {}),
     ops: c.ops,
     units: c.units.map((unit): StoredUnit => {
       const turn = turnOf(unit.key)
