@@ -102,3 +102,14 @@ def test_reap_idle_frees_a_paused_app_after_its_own_time(env):
     assert r.json()["released"] == ["survey"]
     assert env["runner"].stop_calls == [("survey", "recreate")]
     assert data_apps_repo().get_by_slug("survey")["state"] == "sleeping"
+
+
+def test_switching_a_sleeping_paused_app_to_recreate_frees_its_memory(env):
+    from src.repositories import data_apps_repo
+
+    _asleep_for("survey", 0)
+
+    r = _patch(env, env["owner_token"], {"sleep_mode": "recreate"})
+    assert r.status_code == 200, r.text
+    assert env["runner"].stop_calls == [("survey", "recreate")]
+    assert data_apps_repo().get_by_slug("survey")["state"] == "sleeping"

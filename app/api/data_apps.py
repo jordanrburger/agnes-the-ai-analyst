@@ -3417,6 +3417,9 @@ async def patch_data_app(
                 repo.set_stop_paused_after_s(slug, runtime_updates.pop("stop_paused_after_s"))
             if runtime_updates:
                 repo.update(row["id"], **runtime_updates)
+            left_pause_mode = runtime_changes.get("sleep_mode", {}).get("from") == "pause"
+            if left_pause_mode and row.get("state") == "sleeping":
+                await run_in_threadpool(_free_paused_container, repo, row, only_in_pause_mode=False)
             log_safe(
                 user_id=user["id"],
                 action="data_app.settings_update",
@@ -5280,6 +5283,30 @@ def _idle_since(row: dict) -> datetime | None:
     return max(stamps, default=None)
 
 
+def _free_paused_container(repo: Any, row: dict, *, only_in_pause_mode: bool) -> bool:
+    acquired, holder = try_acquire_op_lease(row["slug"])
+    if not acquired:
+        logger.info("leaving paused %s for the next sweep; another operation is in flight", row["slug"])
+        return False
+    try:
+        fresh = repo.get(row["id"])
+        if fresh is None or fresh["state"] != "sleeping":
+            return False
+        if only_in_pause_mode and fresh.get("sleep_mode") != "pause":
+            return False
+        try:
+            if _runner().status(row["slug"]).get("container") != "paused":
+                return False
+            _runner().stop(row["slug"], "recreate")
+        except (RunnerUnavailable, RunnerError) as exc:
+            logger.warning("could not free paused %s: %s", row["slug"], exc)
+            return False
+        repo.set_state(row["id"], "sleeping", PAUSE_RELEASED_DETAIL)
+        return True
+    finally:
+        release_op_lease(row["slug"], holder)
+
+
 def _release_long_paused(repo: Any, now: datetime) -> list[str]:
     cfg = _effective_config()
     released: list[str] = []
@@ -5290,26 +5317,9 @@ def _release_long_paused(repo: Any, now: datetime) -> list[str]:
         asleep_since = row.get("updated_at")
         if hold <= 0 or asleep_since is None or (now - _aware_utc(asleep_since)).total_seconds() <= hold:
             continue
-        acquired, holder = try_acquire_op_lease(row["slug"])
-        if not acquired:
-            logger.info("reap-idle: leaving paused %s for the next sweep; another operation is in flight", row["slug"])
-            continue
-        try:
-            fresh = repo.get(row["id"])
-            if fresh is None or fresh["state"] != "sleeping" or fresh.get("sleep_mode") != "pause":
-                continue
-            try:
-                if _runner().status(row["slug"]).get("container") != "paused":
-                    continue
-                _runner().stop(row["slug"], "recreate")
-            except (RunnerUnavailable, RunnerError) as exc:
-                logger.warning("reap-idle: could not free paused %s: %s", row["slug"], exc)
-                continue
-            repo.set_state(row["id"], "sleeping", PAUSE_RELEASED_DETAIL)
+        if _free_paused_container(repo, row, only_in_pause_mode=True):
             released.append(row["slug"])
             logger.info("reap-idle: %s was paused past %ds; container removed", row["slug"], hold)
-        finally:
-            release_op_lease(row["slug"], holder)
     return released
 
 
