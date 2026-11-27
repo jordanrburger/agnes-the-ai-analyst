@@ -141,23 +141,22 @@ def test_a_failing_mirror_never_fails_the_section_write(state_backend, seeded_ap
     from src.artifacts import search_mirror
     from src.repositories import artifact_search_sections_repo
 
-    def boom(*_args, **_kwargs):
-        raise RuntimeError("mirror down")
+    def broken(conn, *_args, **_kwargs):
+        conn.execute(sa.text("SELECT 1 FROM no_such_table"))
 
-    monkeypatch.setattr(search_mirror, "sync_artifacts", boom)
+    monkeypatch.setattr(search_mirror, "sync_artifacts", broken)
     repo = artifact_search_sections_repo()
     made = _make(seeded_app_both)
     small, _ = _fingerprints()
 
     assert _write(repo, made, small, ["alpha"])
+
     assert _docs(pg_engine, made) == {}
     with pg_engine.connect() as conn:
-        assert (
-            conn.execute(
-                sa.text("SELECT count(*) FROM artifact_search_sections WHERE artifact_id = :i"), {"i": made}
-            ).scalar()
-            == 1
-        )
+        rows = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_search_sections WHERE artifact_id = :i"), {"i": made}
+        ).scalar()
+    assert rows == 1
 
 
 def test_two_models_with_different_text_converge_and_the_newest_text_wins(state_backend, seeded_app_both, pg_engine):
@@ -258,6 +257,23 @@ def test_the_sweep_hook_repairs_drift_and_never_raises(state_backend, seeded_app
     links.sync_search_index(None)
 
 
+def _waits_on_an_advisory_lock(pg_engine) -> bool:
+    import time
+
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        with pg_engine.connect() as conn:
+            waiting = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'"
+                )
+            ).scalar()
+        if waiting:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def test_the_repair_waits_for_the_artifact_lock_of_a_writer(state_backend, seeded_app_both, pg_engine):
     import threading
 
@@ -282,7 +298,8 @@ def test_the_repair_waits_for_the_artifact_lock_of_a_writer(state_backend, seede
         )
         thread = threading.Thread(target=repair)
         thread.start()
-        assert not finished.wait(2.0)
+        assert _waits_on_an_advisory_lock(pg_engine)
+        assert not finished.is_set()
     assert finished.wait(60.0)
     thread.join()
     assert set(_docs(pg_engine, made)) == {f"{made}/#0"}
@@ -302,3 +319,93 @@ def test_converting_the_column_clears_the_mirror_and_a_later_sync_fills_it(state
     assert _docs(pg_engine, made) == {}
     assert _write(repo, made, small, ["alpha"])
     assert len(_vectors(pg_engine, made)) == 1
+
+
+def test_purging_an_artifact_takes_its_text_and_vectors_out_of_the_mirror(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo, artifacts_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["secret words"])
+    assert _docs(pg_engine, made) and _vectors(pg_engine, made)
+
+    with pg_engine.begin() as conn:
+        artifacts_repo().delete_in(conn, made)
+
+    assert _docs(pg_engine, made) == {}
+    assert _vectors(pg_engine, made) == []
+
+
+def test_a_template_flag_and_a_surplus_vector_left_behind_are_found_and_repaired(
+    state_backend, seeded_app_both, pg_engine
+):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["alpha"])
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_sections SET template = true WHERE artifact_id = :i"), {"i": made})
+    assert repo.artifacts_out_of_sync_with_search_index(10) == [made]
+    repo.sync_search_index([made])
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO search_vectors (doc_id, model, embedding) "
+                "SELECT id, 'a retired model', ARRAY[0.5]::real[] FROM search_documents WHERE owner_ref = :i"
+            ),
+            {"i": made},
+        )
+    assert repo.artifacts_out_of_sync_with_search_index(10) == [made]
+    repo.sync_search_index([made])
+    assert [m for _, m in _vectors(pg_engine, made)] == [small]
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+
+def test_a_full_batch_of_drift_queues_the_next_sweep_and_a_drifted_mirror_queues_the_first(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links, semantic_search
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    small, _ = _fingerprints()
+    first, second = _make(seeded_app_both), _make(seeded_app_both)
+    for made in (first, second):
+        assert _write(repo, made, small, ["alpha"])
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE kind = 'artifact_section'"))
+    queued = []
+    monkeypatch.setattr(links, "enqueue_index", lambda *args, **kwargs: queued.append(kwargs))
+    monkeypatch.setattr(links, "SWEEP_BATCH", 1)
+    monkeypatch.setattr(links, "_resting", lambda: False)
+    monkeypatch.setattr(links, "semantic_indexing", lambda: None)
+    monkeypatch.setattr(links, "repair_vector_column", lambda: None)
+
+    class _NoStale:
+        def stale_index_ids(self, *_args, **_kwargs):
+            return []
+
+        def has_stale_index(self):
+            return False
+
+    semantic_search._next_mirror_check = 0.0
+    semantic_search.refresh_stale_index(_NoStale())
+    assert queued and queued[-1].get("strict") is True
+
+    queued.clear()
+    monkeypatch.setattr(links, "SWEEP_BATCH", 1)
+
+    class _Svc:
+        repo = _NoStale()
+
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Svc())
+    links.run_index_job({})
+    assert queued and queued[-1].get("continuation") is True

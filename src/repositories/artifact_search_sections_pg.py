@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from sqlalchemy.engine import Engine
 
 from src.artifacts import search_mirror
 from src.search.index_mirror import mirror_safely
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -272,8 +275,8 @@ class ArtifactSearchSectionsPgRepository:
                 ).scalars()
             )
             touched = sorted(set(changed))
-            self._mirror(conn, touched)
-            return len(changed)
+        self._sync_after_commit(touched, with_vectors=False)
+        return len(changed)
 
     def generations(self, timeout_ms: int = 0) -> dict[str, tuple[int, int]]:
         with self._engine.connect() as conn:
@@ -635,17 +638,25 @@ class ArtifactSearchSectionsPgRepository:
                 ).scalars()
             )
             touched = sorted(set(dropped))
-            self._mirror(conn, touched)
+        self._sync_after_commit(touched)
         return len(dropped)
 
     def _mirror(self, conn: sa.Connection, artifact_ids: Sequence[str]) -> None:
         mirror_safely(conn, "the artifact sections", lambda: self._sync_locked(conn, artifact_ids))
 
+    def _sync_after_commit(self, artifact_ids: Sequence[str], *, with_vectors: bool = True) -> None:
+        for artifact_id in artifact_ids:
+            try:
+                with self._engine.begin() as conn:
+                    self._sync_locked(conn, [artifact_id], with_vectors=with_vectors)
+            except Exception:
+                logger.exception("the search index mirror of the artifact sections could not be updated")
+
     @staticmethod
-    def _sync_locked(conn: sa.Connection, artifact_ids: Sequence[str]) -> None:
+    def _sync_locked(conn: sa.Connection, artifact_ids: Sequence[str], *, with_vectors: bool = True) -> None:
         for artifact_id in artifact_ids:
             conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
-        search_mirror.sync_artifacts(conn, artifact_ids)
+        search_mirror.sync_artifacts(conn, artifact_ids, with_vectors=with_vectors)
 
     def sync_search_index(self, artifact_ids: Sequence[str]) -> int:
         for artifact_id in artifact_ids:
