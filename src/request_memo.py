@@ -16,6 +16,10 @@ class _ReadStore(dict[Hashable, Any]):
     open = True
 
 
+class _OperationStore(dict[Hashable, Any]):
+    pass
+
+
 _memo: ContextVar[dict[Hashable, Any] | None] = ContextVar("request_memo", default=None)
 
 
@@ -35,6 +39,18 @@ def ensure_request_memo() -> Iterator[None]:
         return
     with request_memo():
         yield
+
+
+@contextmanager
+def operation_memo() -> Iterator[None]:
+    if isinstance(_memo.get(), _OperationStore):
+        yield
+        return
+    token = _memo.set(_OperationStore())
+    try:
+        yield
+    finally:
+        _memo.reset(token)
 
 
 @contextmanager
@@ -93,7 +109,8 @@ def clear() -> None:
 
 
 def active() -> bool:
-    return _memo.get() is not None
+    store = _memo.get()
+    return store is not None and not isinstance(store, _OperationStore)
 
 
 def prime(key: Hashable, value: Any) -> None:

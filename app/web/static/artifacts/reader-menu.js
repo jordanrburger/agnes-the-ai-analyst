@@ -355,6 +355,35 @@ html.agnes-presenting .pubchip { display: none; }
 .pubchips[hidden] { display: none; }
 .pubchips .pubchip { position: static; }
 html.agnes-presenting .pubchips { display: none; }
+.pubsimilar {
+  position: fixed;
+  z-index: 2147483101;
+  box-sizing: border-box;
+  width: min(22rem, calc(100vw - 1rem));
+  max-height: min(26rem, calc(100dvh - 2rem));
+  overflow: auto;
+  padding: .7rem .85rem;
+  border: 1px solid var(--pubmenu-line);
+  border-radius: 10px;
+  background: var(--pubmenu-panel);
+  color: var(--pubmenu-ink);
+  box-shadow: 0 10px 34px var(--pubmenu-lift-panel);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .85rem;
+  line-height: 1.4;
+}
+.pubsimilar[hidden] { display: none; }
+html.agnes-presenting .pubsimilar { display: none; }
+.pubsimilar-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.pubsimilar-head h2 { margin: 0; font-size: .95rem; font-weight: 650; }
+.pubsimilar-note { margin: .4rem 0 0; color: var(--pubmenu-ink-2); }
+.pubsimilar-list { list-style: none; margin: .5rem 0 0; padding: 0; }
+.pubsimilar-list li { padding: .45rem 0; border-top: 1px solid var(--pubmenu-grid); }
+.pubsimilar-title { color: var(--pubmenu-accent-ink); font-weight: 600; text-decoration: none; }
+.pubsimilar-title:hover { text-decoration: underline; }
+.pubsimilar-title:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 1px; }
+.pubsimilar-heading { margin: .1rem 0 0; color: var(--pubmenu-ink-2); }
+.pubsimilar-snippet { margin: .15rem 0 0; color: var(--pubmenu-muted); }
 @media (max-width: 600px) {
   .pubchip { min-height: 44px; padding: .5rem 1rem; }
 }
@@ -493,6 +522,14 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   var sharingUrl = script.getAttribute("data-sharing") || "";
   if (sharingUrl.indexOf("https:") !== 0 && sharingUrl.indexOf("http:") !== 0) {
     sharingUrl = "";
+  }
+  var similarToken = script.getAttribute("data-similar-token") || "";
+  if (!/^[A-Za-z0-9._-]{1,4096}$/.test(similarToken)) {
+    similarToken = "";
+  }
+  var nearbyUrl = script.getAttribute("data-nearby") || "";
+  if (nearbyUrl.indexOf("https:") !== 0 && nearbyUrl.indexOf("http:") !== 0) {
+    nearbyUrl = "";
   }
   var editUrl = script.getAttribute("data-edit") || "";
   if (editUrl.indexOf("https:") !== 0 && editUrl.indexOf("http:") !== 0) {
@@ -719,8 +756,25 @@ html.agnes-presenting .pubmenu-notice { display: none; }
       " — the author limits how often this data is refreshed.";
   }
 
+  var REFRESH_LABEL = "Refresh data";
+  var REFRESHING_LABEL = "Refreshing data\u2026";
+
+  function setRefreshBusy(busy) {
+    if (busy) {
+      refreshBtn.disabled = true;
+      refreshBtn.setAttribute("aria-busy", "true");
+      refreshBtn.textContent = REFRESHING_LABEL;
+      return;
+    }
+    if (refreshBtn.getAttribute("aria-busy") !== "true") { return; }
+    refreshBtn.removeAttribute("aria-busy");
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = REFRESH_LABEL;
+  }
+
   function renderFreshness() {
     var info = state();
+    setRefreshBusy(!!(info && info.refreshing));
     if (info && info.disconnected) {
       /* The data token could not be renewed: nothing more will load. The
          status bar (always present, unlike this menu) carries the "reload"
@@ -791,20 +845,14 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   }
 
   refreshBtn.addEventListener("click", function () {
-    if (refreshBtn.getAttribute("aria-disabled") === "true") { return; }
+    if (refreshBtn.disabled || refreshBtn.getAttribute("aria-disabled") === "true") { return; }
     if (!window.Agnes || typeof window.Agnes.refresh !== "function") { return; }
-    refreshBtn.disabled = true;
-    refreshBtn.textContent = "Refreshing...";
-    window.Agnes.refresh().then(function () {
-      refreshBtn.textContent = "Refresh data";
-      refreshBtn.disabled = false;
-      renderFreshness();
-    }, function () {
+    window.Agnes.refresh().then(renderFreshness, function () {
       /* Say so rather than reporting a refresh that did not happen. */
-      refreshBtn.textContent = "Refresh failed";
-      refreshBtn.disabled = false;
       renderFreshness();
+      refreshBtn.textContent = "Refresh failed";
     });
+    renderFreshness();
   });
 
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
@@ -817,6 +865,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     window.Agnes.onData(function () { renderFreshness(); });
   });
   document.addEventListener("agnes:data-disconnected", renderFreshness);
+  document.addEventListener("agnes:data-refreshing", renderFreshness);
 
   /* --- primary actions: Copy link, Comment -------------------------------
      Two real buttons/links side by side, the loudest affordances in the
@@ -1157,6 +1206,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     groupRow(readGroup, pagesLink);
     readRows += 1;
   }
+  if (nearbyUrl && !isHidden("nearby")) {
+    var nearbyLink = el("a", "pubmenu-row-title", "Nearby artifacts");
+    nearbyLink.href = nearbyUrl;
+    groupRow(readGroup, nearbyLink, "Other artifacts on a similar topic");
+    readRows += 1;
+  }
   if (readRows) { panel.appendChild(readGroup); }
 
   /* --- group: AI -----------------------------------------------------------
@@ -1315,7 +1370,8 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   var passageApi = window.AgnesPassage;
   var chipComment = script.getAttribute("data-selection-comment") === "1" && mayComment && !isHidden("comment");
   var chipCopy = !!copy && !!passageApi && typeof passageApi.linkFor === "function";
-  if ((chipComment || chipCopy) && passageApi && typeof passageApi.capture === "function" &&
+  var chipSimilar = !!similarToken && !pageId && typeof window.fetch === "function";
+  if ((chipComment || chipCopy || chipSimilar) && passageApi && typeof passageApi.capture === "function" &&
       !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
     (function () {
       var MAX_EXACT = 2000;
@@ -1335,9 +1391,16 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         linkChip.type = "button";
         bar.appendChild(linkChip);
       }
+      var similarChip = null;
+      if (chipSimilar) {
+        similarChip = el("button", "pubchip", "Similar sections");
+        similarChip.type = "button";
+        bar.appendChild(similarChip);
+      }
       (document.body || document.documentElement).appendChild(bar);
       var timer = null;
       var picked = null;
+      var afterPlace = null;
       var copiedTimer = null;
 
       function blocked(node) {
@@ -1400,6 +1463,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         if (chip) { chip.href = reviewUrl(next.review); }
         resetLinkChip();
         place(next.rect);
+        if (afterPlace) { afterPlace(); }
       }
 
       function schedule() {
@@ -1421,6 +1485,199 @@ html.agnes-presenting .pubmenu-notice { display: none; }
             if (copiedTimer !== null) { window.clearTimeout(copiedTimer); }
             copiedTimer = window.setTimeout(resetLinkChip, 2000);
           }, fallback);
+        });
+      }
+      if (similarChip) {
+        var similarBox = el("div", "pubsimilar");
+        similarBox.setAttribute("data-agnes-chrome", "");
+        similarBox.setAttribute("role", "dialog");
+        similarBox.setAttribute("aria-label", "Similar sections");
+        similarBox.hidden = true;
+        var similarHead = el("div", "pubsimilar-head");
+        similarHead.appendChild(el("h2", null, "Similar sections"));
+        var similarClose = el("button", "pubmenu-close", "×");
+        similarClose.type = "button";
+        similarClose.setAttribute("aria-label", "Close similar sections");
+        similarHead.appendChild(similarClose);
+        similarBox.appendChild(similarHead);
+        var similarStatus = el("p", "pubsimilar-note", "");
+        similarStatus.setAttribute("role", "status");
+        similarStatus.setAttribute("aria-live", "polite");
+        similarBox.appendChild(similarStatus);
+        var similarBody = el("div", "pubsimilar-body");
+        similarBox.appendChild(similarBody);
+        (document.body || document.documentElement).appendChild(similarBox);
+        var similarAsk = 0;
+        var similarFrom = null;
+        var SIMILAR_TEXTS = {
+          other_version: "Similar sections are available for the current version only.",
+          not_found: "This passage could not be matched to a section of the document. Try a different selection.",
+          ambiguous: "This passage appears more than once in the document. Select a longer passage.",
+          duplicate_heading: "Another section has the same heading, so this one cannot be compared.",
+          too_short: "Select a longer passage to look for similar sections.",
+          pending: "Similar sections aren't ready for this document yet. Try again in a few minutes.",
+          model_changed: "Similar sections aren't ready for this document yet. Try again in a few minutes.",
+          not_indexable: "This document has no text that can be compared.",
+          deadline: "Looking for similar sections took too long. Try again.",
+          not_configured: "Similar sections aren't available right now.",
+          unavailable: "Similar sections aren't available right now."
+        };
+        var NOTHING_SIMILAR = "Nothing in other documents is similar enough.";
+
+        var closeSimilar = function () {
+          similarAsk += 1;
+          similarBox.hidden = true;
+          if (similarFrom && similarFrom.focus && !bar.hidden) { similarFrom.focus(); }
+          similarFrom = null;
+        };
+
+        var clearSimilar = function () {
+          while (similarBody.firstChild) { similarBody.removeChild(similarBody.firstChild); }
+        };
+
+        var placeSimilar = function (rect) {
+          var vv = window.visualViewport;
+          var width = vv ? vv.width : window.innerWidth;
+          var height = vv ? vv.height : window.innerHeight;
+          var offsetX = vv ? vv.offsetLeft : 0;
+          var offsetY = vv ? vv.offsetTop : 0;
+          similarBox.hidden = false;
+          similarBox.style.maxWidth = Math.max(0, Math.min(352, width - 16)) + "px";
+          similarBox.style.maxHeight = Math.max(0, Math.min(416, height - 16)) + "px";
+          var boxWidth = similarBox.offsetWidth || 320;
+          var boxHeight = similarBox.offsetHeight || 200;
+          var minLeft = offsetX + 8;
+          var minTop = offsetY + 8;
+          var maxLeft = offsetX + width - boxWidth - 8;
+          var maxTop = offsetY + height - boxHeight - 8;
+          var top = rect.bottom + 8;
+          if (top > maxTop) { top = rect.top - boxHeight - 8; }
+          var left = Math.max(minLeft, Math.min(rect.left, maxLeft));
+          top = Math.max(minTop, Math.min(top, maxTop));
+          similarBox.style.left = left + "px";
+          similarBox.style.top = top + "px";
+        };
+
+        var similarAnchor = null;
+        var replaceSimilar = function () {
+          if (similarBox.hidden) { return; }
+          if (!bar.hidden) { similarAnchor = bar.getBoundingClientRect(); }
+          if (similarAnchor) { placeSimilar(similarAnchor); }
+        };
+        afterPlace = replaceSimilar;
+        window.addEventListener("resize", replaceSimilar);
+        window.addEventListener("scroll", replaceSimilar, { passive: true });
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener("resize", replaceSimilar);
+          window.visualViewport.addEventListener("scroll", replaceSimilar);
+        }
+
+        var sourceLine = function (source) {
+          if (!source) { return null; }
+          var heading = String(source.heading || "");
+          var leaf = heading ? heading.split(" > ").pop() : "";
+          var text = leaf ? "Compared from the section “" + leaf + "”" : "Compared from the text before the first heading";
+          if (source.spans) { text += ", where your selection starts"; }
+          return el("p", "pubsimilar-note", text + ".");
+        };
+
+        var showSimilar = function (data) {
+          clearSimilar();
+          var status = data && typeof data.status === "string" ? data.status : "";
+          if (status !== "ok") {
+            similarStatus.textContent = SIMILAR_TEXTS[status] || "Similar sections could not be loaded. Try again.";
+            return;
+          }
+          var source = sourceLine(data.source);
+          if (source) { similarBody.appendChild(source); }
+          var rows = Array.isArray(data.data) ? data.data : [];
+          var list = el("ul", "pubsimilar-list");
+          rows.slice(0, 5).forEach(function (row) {
+            var url = typeof row.url === "string" ? row.url : "";
+            if (!/^\/p\/[A-Za-z0-9_-]{1,128}(?:\/pages\/[A-Za-z0-9_-]{1,128})?$/.test(url)) { return; }
+            var item = el("li", null);
+            var link = el("a", "pubsimilar-title", String(row.title || "Untitled") +
+              (row.page_title ? " · " + String(row.page_title) : ""));
+            link.href = url;
+            item.appendChild(link);
+            var heading = String(row.heading || "");
+            if (heading) { item.appendChild(el("p", "pubsimilar-heading", heading.split(" > ").pop())); }
+            var snippet = String(row.snippet || "");
+            if (snippet) { item.appendChild(el("p", "pubsimilar-snippet", snippet.length > 160 ? snippet.slice(0, 159) + "…" : snippet)); }
+            list.appendChild(item);
+          });
+          var count = list.children.length;
+          if (!count) {
+            similarStatus.textContent = NOTHING_SIMILAR;
+            return;
+          }
+          similarStatus.textContent = count === 1 ? "1 similar section found." : count + " similar sections found.";
+          similarBody.appendChild(list);
+        };
+
+        var refusedText = function (status) {
+          if (status === 404) { return "Similar sections aren't available right now."; }
+          if (status === 429) { return "Too many requests. Try again in a minute."; }
+          if (status === 403) { return "Reload the document to look for similar sections."; }
+          return "Similar sections could not be loaded. Try again.";
+        };
+
+        similarChip.addEventListener("click", function () {
+          if (!picked) { return; }
+          var exact = picked.link.exact;
+          var rect = bar.getBoundingClientRect();
+          similarAsk += 1;
+          var ask = similarAsk;
+          similarFrom = similarChip;
+          clearSimilar();
+          similarStatus.textContent = "Looking for similar sections…";
+          similarAnchor = rect;
+          placeSimilar(rect);
+          similarClose.focus();
+          var call;
+          try {
+            call = fetch("/p/" + encodeURIComponent(share) + "/similar", {
+              method: "POST",
+              credentials: "omit",
+              cache: "no-store",
+              headers: { "Authorization": "Bearer " + similarToken, "Content-Type": "application/json" },
+              body: JSON.stringify({ quote: exact, revision: parseInt(version, 10) })
+            });
+          } catch (err) {
+            call = Promise.reject(err);
+          }
+          call.then(function (response) {
+            if (!response.ok) { throw response.status; }
+            return response.json();
+          }).then(function (data) {
+            if (ask !== similarAsk) { return; }
+            showSimilar(data);
+            replaceSimilar();
+          }, function (status) {
+            if (ask !== similarAsk) { return; }
+            clearSimilar();
+            similarStatus.textContent = refusedText(typeof status === "number" ? status : 0);
+            replaceSimilar();
+          });
+        });
+        similarClose.addEventListener("click", closeSimilar);
+        similarBox.addEventListener("mousedown", function (ev) {
+          if (ev.target && ev.target.closest && ev.target.closest("a")) { return; }
+          ev.preventDefault();
+        });
+        similarBox.addEventListener("keydown", function (ev) {
+          if (ev.key !== "Escape") { return; }
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeSimilar();
+        });
+        document.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape" && !similarBox.hidden) { closeSimilar(); }
+        });
+        document.addEventListener("click", function (ev) {
+          if (similarBox.hidden) { return; }
+          if (similarBox.contains(ev.target) || bar.contains(ev.target)) { return; }
+          closeSimilar();
         });
       }
       Array.prototype.forEach.call(bar.children, function (action) {

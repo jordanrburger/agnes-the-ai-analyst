@@ -1,14 +1,25 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { askInChat } from '../../patterns/askHandoff'
+import { pluralWord } from '../../patterns/pluralize'
+import { withoutFence } from './factsScope'
+import { MAX_STATE } from './genui/viewContext'
 import type { ToolPart } from './model'
 import { plainToolName } from './stepLabels'
 import { unwrapped } from './toolText'
 
 export interface FoundDocument {
   key: string
+  fileId: string
+  collectionId: string
   name: string
   url: string | null
   snippet: string
+  passage: string
   nameOnly: boolean
+  partial: boolean
+  folder: string
+  collectionSlug: string
+  collection: string
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -18,47 +29,300 @@ const SNIPPET_CHARS = 180
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const text = (value: JsonValue | undefined) => (typeof value === 'string' ? value.trim() : '')
+const text = (value: JsonValue | undefined) =>
+  typeof value === 'string' ? withoutFence(value).trim() : ''
 
 const httpUrl = (value: JsonValue | undefined) => {
   const url = text(value)
   return /^https?:\/\//i.test(url) ? url : null
 }
 
+export const folderLabel = (path: string) =>
+  path
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' › ')
+
+const folderOf = (value: JsonValue | undefined, name: string) => {
+  const parts = text(value).split('/').filter(Boolean)
+  if (parts.length > 0 && parts[parts.length - 1] === name) parts.pop()
+  return folderLabel(parts.join('/'))
+}
+
+const PASSAGE_CHARS = 300
+const PASSAGE_MIN_CHARS = 40
+
+const STOP_WORDS: ReadonlySet<string> = new Set([
+  'about',
+  'and',
+  'are',
+  'does',
+  'for',
+  'from',
+  'has',
+  'have',
+  'how',
+  'into',
+  'our',
+  'that',
+  'the',
+  'their',
+  'this',
+  'was',
+  'were',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'with',
+  'your',
+])
+
+export const searchTerms = (query: string): string[] => [
+  ...new Set(
+    (query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !STOP_WORDS.has(word)),
+  ),
+]
+
+const WORD = /[\p{L}\p{N}]+/gu
+
+const wordsOf = (value: string) => value.toLowerCase().match(WORD) ?? []
+
+const QUERY_FILLER: ReadonlySet<string> = new Set([
+  'a',
+  'about',
+  'an',
+  'and',
+  'any',
+  'are',
+  'as',
+  'at',
+  'be',
+  'by',
+  'can',
+  'do',
+  'does',
+  'file',
+  'find',
+  'for',
+  'from',
+  'get',
+  'give',
+  'has',
+  'have',
+  'how',
+  'i',
+  'in',
+  'is',
+  'it',
+  'its',
+  'me',
+  'my',
+  'of',
+  'on',
+  'or',
+  'our',
+  'please',
+  'show',
+  'tell',
+  'that',
+  'the',
+  'their',
+  'there',
+  'these',
+  'this',
+  'to',
+  'was',
+  'were',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'with',
+  'you',
+  'your',
+])
+
+const coverageTerms = (query: string): string[] => [
+  ...new Set(
+    wordsOf(query.replace(/(?<=[\p{L}\p{N}])['’]s\b/giu, '')).filter(
+      (word) => !QUERY_FILLER.has(word) && !STOP_WORDS.has(word),
+    ),
+  ),
+]
+
+const sentencesOf = (body: string) =>
+  [...body.matchAll(/[^.!?\n]+[.!?]?/g)].map((match) => ({
+    text: match[0],
+    start: match.index,
+    end: match.index + match[0].length,
+  }))
+
+const focusOf = (body: string, terms: readonly string[]) => {
+  const pieces = sentencesOf(body)
+  let best = -1
+  let bestHits = 0
+  pieces.forEach((piece, index) => {
+    const lower = piece.text.toLowerCase()
+    const hits = terms.filter((term) => lower.includes(term)).length
+    if (hits > bestHits) {
+      best = index
+      bestHits = hits
+    }
+  })
+  const first = pieces[best]
+  if (!first) return { from: body, passage: body }
+  let end = first.end
+  for (
+    let next = best + 1;
+    body.slice(first.start, end).trim().length < PASSAGE_MIN_CHARS && next < pieces.length;
+    next += 1
+  )
+    end = pieces[next]?.end ?? end
+  return { from: body.slice(first.start), passage: body.slice(first.start, end).trim() }
+}
+
+const clipped = (raw: string) => {
+  const flat = raw.replace(/\s+/g, ' ').trim()
+  if (flat.length <= PASSAGE_CHARS) return flat
+  const cut = flat.slice(0, PASSAGE_CHARS)
+  const space = cut.lastIndexOf(' ')
+  return space > 0 ? cut.slice(0, space) : cut
+}
+
 const snippetOf = (value: JsonValue | undefined) => {
   const line = text(value)
-    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^#{1,6}\s+(.*)$/gm, '$1 ·')
     .replace(/(\*\*|__|`)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
   return line.length > SNIPPET_CHARS ? `${line.slice(0, SNIPPET_CHARS - 1).trimEnd()}…` : line
 }
 
+export const strength = (document: FoundDocument) =>
+  document.nameOnly ? 2 : document.partial ? 1 : 0
+
 export const documentsOf = (part: ToolPart): FoundDocument[] => {
   if (part.state !== 'output-available' || !DOCUMENT_TOOLS.has(plainToolName(part.tool))) return []
   const value = part.result === undefined ? undefined : unwrapped(part.result)
   const hits = isRecord(value) && Array.isArray(value.results) ? value.results : []
+  const query = typeof part.args.query === 'string' ? part.args.query : ''
+  const terms = searchTerms(query)
+  const wanted = coverageTerms(query)
   const seen = new Map<string, FoundDocument>()
   for (const hit of hits) {
     if (!isRecord(hit)) continue
     const name = text(hit.filename)
     if (!name) continue
     const key = text(hit.file_id) || name
-    if (seen.has(key)) continue
+    const nameOnly =
+      hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename'
+    const body = text(hit.text)
+    const found = new Set(
+      wordsOf([body, name, text(hit.path), text(hit.collection_name)].join(' ')),
+    )
+    const partial = !nameOnly && hit.truncated !== true && wanted.some((term) => !found.has(term))
+    const previous = seen.get(key)
+    if (
+      previous &&
+      !(previous.nameOnly && !nameOnly) &&
+      !(previous.partial && !nameOnly && !partial)
+    )
+      continue
+    const focus = focusOf(body, terms)
     seen.set(key, {
       key,
+      fileId: text(hit.file_id),
+      collectionId: text(hit.corpus_id),
       name,
       url: httpUrl(hit.source_url),
-      snippet: snippetOf(hit.text),
-      nameOnly:
-        hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename',
+      snippet: `${focus.from === body ? '' : '…'}${snippetOf(focus.from)}`,
+      passage: nameOnly ? '' : clipped(focus.passage),
+      folder: folderOf(hit.path, name),
+      collectionSlug: text(hit.collection_slug),
+      collection: text(hit.collection_name),
+      nameOnly,
+      partial,
     })
   }
-  return [...seen.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
+  return [...seen.values()].sort((a, b) => strength(a) - strength(b))
 }
+
+export const weaker = (document: FoundDocument) => document.nameOnly || document.partial
+
+export const documentLinksPlain = (documents: readonly FoundDocument[]) =>
+  documents
+    .filter((document) => document.url)
+    .map((document) => `${document.name} – ${document.url}`)
+    .join('\n')
 
 export const documentLinks = (documents: readonly FoundDocument[]) =>
   documents
     .filter((document) => document.url)
     .map((document) => `- [${document.name}](${document.url})`)
     .join('\n')
+
+const chosenFileLabel = (document: FoundDocument) =>
+  [document.collection, document.folder, document.name].filter(Boolean).join(' › ')
+
+const FILE_RECORD_MAX = 300
+
+const chosenFileRecord = (document: FoundDocument) => {
+  const full = chosenFileLabel(document)
+  if (full.length <= FILE_RECORD_MAX) return full
+  const short = [document.collection, '…', document.name].filter(Boolean).join(' › ')
+  if (short.length <= FILE_RECORD_MAX) return short
+  return Array.from(document.name)
+    .slice(0, FILE_RECORD_MAX / 2)
+    .join('')
+}
+
+const SEPARATOR = ' · '
+
+const withinLimit = (labels: readonly string[]) => {
+  const all = labels.join(SEPARATOR)
+  if (all.length <= MAX_STATE) return all
+  const kept: string[] = []
+  for (const label of labels) {
+    const more = `${SEPARATOR}and ${labels.length - kept.length - 1} more not listed`
+    if ([...kept, label].join(SEPARATOR).length + more.length > MAX_STATE) break
+    kept.push(label)
+  }
+  return `${kept.join(SEPARATOR)}${SEPARATOR}and ${labels.length - kept.length} more not listed`
+}
+
+const chosenFilesList = (documents: readonly FoundDocument[]) => {
+  const placed = documents.map(chosenFileLabel).join(SEPARATOR)
+  if (placed.length <= MAX_STATE) return placed
+  return withinLimit(documents.map((document) => document.name))
+}
+
+export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
+  title:
+    documents.length === 1
+      ? (documents[0]?.name ?? 'Chosen file')
+      : `${documents.length} chosen files`,
+  state: chosenFilesList(documents),
+})
+
+export const askAboutFilesLead = (documents: readonly FoundDocument[]) =>
+  pluralWord(documents.length, 'About this file:', 'About these files:')
+
+export const askAboutFilesInChat = (documents: readonly FoundDocument[]) =>
+  askInChat(
+    `${askAboutFilesLead(documents)} `,
+    [],
+    {
+      kind: 'documents',
+      title: chosenFilesContext(documents).title,
+      files: documents.map(chosenFileRecord),
+    },
+    false,
+    null,
+    true,
+  )

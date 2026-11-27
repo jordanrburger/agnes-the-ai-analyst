@@ -318,13 +318,13 @@ def graph_merge(
     applied are skipped. It stops at the next merge if a facts-extraction pass
     starts. Stop extraction workers before a real run. Needs the
     graph_merge_tools switch on and a full-surface admin credential: run
-    `agnes init --as-admin`.
+    `agnes auth elevate` first.
     """
     try:
         entries = _flatten_plan(json_lib.loads(plan.read_text(encoding="utf-8")))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         typer.echo(f"Could not read the plan {plan}: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     results: List[dict] = []
     totals = {"merged": 0, "skipped": 0, "refused": 0}
@@ -401,7 +401,7 @@ def graph_merges(
 
     Merges live on the server and are never pulled locally, so there is
     nothing to scope. Text output ends with `source: server`. Needs a
-    full-surface admin credential: run `agnes init --as-admin`.
+    full-surface admin credential: run `agnes auth elevate` first.
     """
     resp = api_get("/api/admin/graph/merges", params={"limit": limit})
     if resp.status_code != 200:
@@ -429,7 +429,7 @@ def graph_undo(
 
     A merged node comes back under a new id. Undo the newest change to a node
     first. Evidence whose document has since gone is reported, not restored.
-    Needs a full-surface admin credential: run `agnes init --as-admin`.
+    Needs a full-surface admin credential: run `agnes auth elevate` first.
     """
     resp = api_post(f"/api/admin/graph/merges/{merge_id}/undo", timeout=300.0)
     if resp.status_code != 200:
@@ -463,7 +463,7 @@ def graph_separate(
 
     Choose claims with --claim-id or --file-glob. Claims on the node's edges
     cannot be divided automatically: they stay on the original and are reported.
-    Needs a full-surface admin credential: run `agnes init --as-admin`.
+    Needs a full-surface admin credential: run `agnes auth elevate` first.
     """
     body: dict = {"aliases": list(alias), "dry_run": dry_run}
     if claim_id:

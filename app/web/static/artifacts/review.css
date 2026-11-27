@@ -66,11 +66,10 @@ html { background-image: none; }
   font-family: var(--font-mono);
   font-size: .78rem;
   color: var(--ink-2);
-  border-left: 2px solid var(--accent);
   padding: .25rem .55rem;
   margin: 0 0 .5rem;
   background: var(--accent-soft);
-  border-radius: 0 6px 6px 0;
+  border-radius: 6px;
   overflow-wrap: anywhere;
 }
 
@@ -104,8 +103,6 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
 .rv-thread { transition: border-color .15s, box-shadow .15s, background-color .15s; }
 .rv-thread.is-active {
   border-color: var(--accent);
-  border-left-width: 4px;
-  padding-left: calc(.7rem - 3px);
   background: var(--accent-soft);
   box-shadow: 0 0 0 1px var(--accent), 0 4px 14px -6px var(--accent);
 }
@@ -159,7 +156,7 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
   border-left: 2px solid var(--line);
 }
 .rv-replies li { margin-bottom: .35rem; }
-.rv-replies li.is-target { border-left: 3px solid var(--accent); padding-left: .4rem; background: var(--panel); }
+.rv-replies li.is-target { padding: .2rem .4rem; border-radius: 6px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
 .rv-mentions {
   list-style: none; margin: .2rem 0 0; padding: 0;
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
@@ -282,7 +279,7 @@ button.rv-who-btn {
 }
 button.rv-who-btn:hover, button.rv-who-btn[aria-pressed="true"] { color: var(--accent); }
 .rv-who.is-match { color: var(--accent); font-weight: 700; }
-.rv-replies li.is-match { border-left: 3px solid var(--accent); padding-left: .4rem; background: var(--accent-soft); }
+.rv-replies li.is-match { padding: .2rem .4rem; border-radius: 6px; background: var(--accent-soft); }
 
 /* "A newer version was published" banner: an offer, never an automatic swap
    while somebody is mid-sentence (see `safeToSwap` in review.js). */

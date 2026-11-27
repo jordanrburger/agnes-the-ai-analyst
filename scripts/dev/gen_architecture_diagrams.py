@@ -551,7 +551,7 @@ def figure_poster() -> str:
     p.row(
         [
             (
-                "sandbox   Docker | kai-agent",
+                "sandbox   Docker",
                 [
                     "one per chat or agent session",
                     "workspace = the caller's stack:",

@@ -1140,6 +1140,13 @@ def set_shares(
                 notified=notified_users,
             )
 
+    if resource_type == ResourceType.MEMORY_DOMAIN.value and (to_add or to_remove):
+        from src.brain_pages.access import close_tokens
+        from src.brain_pages.sync import request_sync
+
+        close_tokens(resource_id)
+        request_sync()
+
     if conn is not None:
         end_state = (existing - to_remove) | written
         return {

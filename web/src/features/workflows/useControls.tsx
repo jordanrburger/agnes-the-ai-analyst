@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
+import { usePauseResume } from './usePauseResume'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
 import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
 import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
@@ -42,14 +43,16 @@ export function mayOperate(
 }
 
 export function disclosuresOf(readiness: WorkflowReadiness | undefined): Disclosure[] {
-  const required = (readiness?.disclosure as { acknowledgements_required?: unknown } | undefined)
-    ?.acknowledgements_required
-  if (!Array.isArray(required)) return []
-  return required.flatMap((entry) => {
-    const pair = entry as { pair_id?: unknown; text?: unknown }
-    return typeof pair.pair_id === 'string' && typeof pair.text === 'string'
-      ? [{ pair_id: pair.pair_id, text: pair.text }]
-      : []
+  const disclosure = readiness?.disclosure as
+    | { acknowledgements?: unknown; acknowledgements_required?: unknown }
+    | undefined
+  const grouped = Array.isArray(disclosure?.acknowledgements)
+  const entries = grouped ? disclosure?.acknowledgements : disclosure?.acknowledgements_required
+  if (!Array.isArray(entries)) return []
+  return entries.flatMap((entry) => {
+    const item = entry as { acknowledgement_id?: unknown; pair_id?: unknown; text?: unknown }
+    const id = grouped ? item.acknowledgement_id : item.pair_id
+    return typeof id === 'string' && typeof item.text === 'string' ? [{ id, text: item.text }] : []
   })
 }
 
@@ -81,6 +84,8 @@ export interface WorkflowControls {
   activateChecking: boolean
   blockingCount: number
   readinessFailed: boolean
+  checks: WorkflowCheck[]
+  canRecheck: boolean
   recheck: () => void
   canDeactivate: boolean
   canPause: boolean
@@ -106,6 +111,7 @@ export function useWorkflowControls(
   const [activating, setActivating] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set())
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState<string | undefined>()
   const [target, setTarget] = useState<number | null>(null)
   const [note, setNote] = useState('')
@@ -155,6 +161,7 @@ export function useWorkflowControls(
     if (baseline === undefined) return
     if (seenBaseline !== undefined && seenBaseline !== baseline) {
       setAcknowledged(new Set())
+      setUnticked(new Set())
       setNote('')
       setBaselineChanged(true)
     }
@@ -162,6 +169,14 @@ export function useWorkflowControls(
   }, [baseline, seenBaseline])
   const judged = probeReport ?? dialogReadiness.data
   const required = disclosuresOf(judged)
+  const confirmedBefore = new Set(
+    activating && role === 'owner' && show?.needs_reactivation !== true
+      ? (judged?.reusable_acknowledgements ?? [])
+      : [],
+  )
+  const carried = required.filter((item) => confirmedBefore.has(item.id))
+  const ticked = (itemId: string) =>
+    acknowledged.has(itemId) || (confirmedBefore.has(itemId) && !unticked.has(itemId))
   const changes = judged?.changes
   const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
   const shownBlockers = refused.length > 0 ? refused : dialogBlocking
@@ -198,6 +213,7 @@ export function useWorkflowControls(
     onSuccess: (result) => {
       setActivating(false)
       setAcknowledged(new Set())
+      setUnticked(new Set())
       setNote('')
       setSeenBaseline(undefined)
       setProblem(undefined)
@@ -231,22 +247,7 @@ export function useWorkflowControls(
       toast.error(workflowError(error))
     },
   })
-  const pause = useMutation({
-    mutationFn: () => client.pause(id),
-    onSuccess: () => {
-      toast.success('Paused. Nothing is dispatched while it is paused.')
-      return refresh()
-    },
-    onError: (error: unknown) => toast.error(workflowError(error)),
-  })
-  const resume = useMutation({
-    mutationFn: () => client.resume(id),
-    onSuccess: () => {
-      toast.success('Resumed')
-      return refresh()
-    },
-    onError: (error: unknown) => toast.error(workflowError(error)),
-  })
+  const pausing = usePauseResume(api)
 
   const paused = state.kind === 'paused'
   const hasVersion = latest !== null
@@ -261,10 +262,10 @@ export function useWorkflowControls(
     role === 'admin'
       ? paused && mayOperate(show, role, 'resume')
       : canResume(state, show?.paused ? show.paused.reason : null, role)
-  const allAcknowledged = required.every((pair) => acknowledged.has(pair.pair_id))
+  const allAcknowledged = required.every((item) => ticked(item.id))
   const noteText = note.trim()
   const noteChars = noteLength(noteText)
-  const noteValid = noteChars > 0 && noteChars <= NOTE_LIMIT
+  const noteValid = noteChars <= NOTE_LIMIT
   const returning = target !== null && show?.active_version != null && target < show.active_version
   const verb = returning ? 'Return to' : 'Activate'
   const targetLabel = `${verb} version ${target ?? ''}`
@@ -290,6 +291,7 @@ export function useWorkflowControls(
     setSeenBaseline(undefined)
     setNote('')
     setAcknowledged(new Set())
+    setUnticked(new Set())
     setProblem(undefined)
     resetRecovery()
     setBaselineChanged(false)
@@ -301,6 +303,7 @@ export function useWorkflowControls(
     resetRecovery()
     setBaselineChanged(false)
     setAcknowledged(new Set())
+    setUnticked(new Set())
     setNote('')
     setSeenBaseline(undefined)
   }
@@ -366,7 +369,7 @@ export function useWorkflowControls(
         onConfirm={() =>
           activate.mutate({
             version: target as number,
-            acknowledged: [...acknowledged],
+            acknowledged: required.flatMap((item) => (ticked(item.id) ? [item.id] : [])),
             note: noteText,
             expectedActive: baseline ?? null,
           })
@@ -400,7 +403,7 @@ export function useWorkflowControls(
             <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
               {shownBlockers.map((check) => (
                 <li key={`${check.code}-${check.subject ?? ''}-${check.path}`}>
-                  <CheckFix check={check} />
+                  <CheckFix check={check} onAction={close} />
                 </li>
               ))}
             </ul>
@@ -433,7 +436,7 @@ export function useWorkflowControls(
           )
         )}
         <FormGroup>
-          <Label htmlFor={noteId}>Why are you activating it? (required)</Label>
+          <Label htmlFor={noteId}>Why are you activating it? (optional)</Label>
           <FormGroup.Help>Everyone who can open this workflow sees this note.</FormGroup.Help>
           <Textarea id={noteId} minRows={2} maxRows={5} value={note} onValueChange={setNote} />
           <span className="tw:text-sm">{`${noteChars} / ${NOTE_LIMIT}`}</span>
@@ -444,22 +447,26 @@ export function useWorkflowControls(
               Where data goes (required)
             </legend>
             <FormGroup.Help>
-              Tick each item to confirm. Activate stays off until all are ticked.
+              Tick each place to confirm what may reach it. Activate stays off until all are ticked.
             </FormGroup.Help>
-            {required.map((pair) => (
+            {carried.length > 0 && (
+              <FormGroup.Help>
+                {`Places you confirmed when version ${activeNumber} was activated are ticked already.`}
+              </FormGroup.Help>
+            )}
+            {required.map((item) => (
               <Checkbox
-                key={pair.pair_id}
-                checked={acknowledged.has(pair.pair_id)}
-                onCheckedChange={(on) =>
-                  setAcknowledged((current) => {
-                    const next = new Set(current)
-                    if (on === true) next.add(pair.pair_id)
-                    else next.delete(pair.pair_id)
-                    return next
-                  })
-                }
+                key={item.id}
+                checked={ticked(item.id)}
+                onCheckedChange={(on) => {
+                  const add = (current: ReadonlySet<string>) => new Set([...current, item.id])
+                  const drop = (current: ReadonlySet<string>) =>
+                    new Set([...current].filter((entry) => entry !== item.id))
+                  setAcknowledged(on === true ? add : drop)
+                  setUnticked(on === true ? drop : add)
+                }}
               >
-                {pair.text}
+                {item.text}
               </Checkbox>
             ))}
           </fieldset>
@@ -489,16 +496,18 @@ export function useWorkflowControls(
     activateChecking,
     blockingCount,
     readinessFailed,
+    checks: readiness.data?.checks ?? [],
+    canRecheck: watching,
     recheck,
     canDeactivate,
     canPause,
     canResume: canResumeNow,
-    busy: pause.isPending || resume.isPending,
+    busy: pausing.busy,
     activate: open,
     versionBlockedReason,
     deactivate: () => setDeactivating(true),
-    pause: () => pause.mutate(),
-    resume: () => resume.mutate(),
+    pause: () => pausing.pause(id),
+    resume: () => pausing.resume(id),
     dialogs,
   }
 }

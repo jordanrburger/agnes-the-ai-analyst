@@ -76,6 +76,7 @@ def test_action_and_tool_options_come_from_the_contracts():
     tools = {o["value"] for o in _field("agent", "tools")["options"]}
     assert "slack.post_message" in actions and "agent.start" not in actions
     assert tools and all(contract_registry.REGISTRY[name].effect == "read" for name in tools)
+    assert all(o["group"] for o in _field("agent", "tools")["options"])
 
 
 def test_contract_labels_stay_out_of_the_fingerprint():
@@ -161,3 +162,19 @@ def test_every_edit_operation_is_described_once_with_its_fields():
     assert sorted(described) == sorted(OPERATIONS) and len(described) == len(set(described))
     assert all(op["fields"] and op["description"] for op in CATALOGUE["operations"])
     assert '"after"' in CATALOGUE["slot"]
+
+
+def test_the_step_budget_says_what_applies_while_it_is_empty(monkeypatch):
+    from types import SimpleNamespace
+
+    from app import agent_execution_policy
+
+    def default_of_step_budget() -> float:
+        fields = service.dsl_description()["editor"]["kinds"]["agent"]["fields"]
+        return next(field for field in fields if field["key"] == "budget.usd")["default"]
+
+    assert default_of_step_budget() == 5.0
+    monkeypatch.setattr(
+        agent_execution_policy, "get_execution_policy", lambda: SimpleNamespace(run_budget_usd_ceiling=2.0)
+    )
+    assert default_of_step_budget() == 2.0

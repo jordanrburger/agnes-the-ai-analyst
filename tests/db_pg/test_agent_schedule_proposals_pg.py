@@ -269,6 +269,75 @@ def test_a_draft_agent_and_a_taken_name_are_refused(world):
     assert draft.status_code == 409 and draft.json()["detail"]["code"] == "agent_is_draft"
 
 
+def test_a_schedule_set_up_in_a_default_agent_chat_reports_its_runs_into_that_chat(world, monkeypatch):
+    from app.chat import copilot_background_runs
+    from src import session_purge
+    from src.repositories import (
+        agent_runs_repo,
+        agent_schedules_repo,
+        agents_repo,
+        chat_message_repo,
+        chat_session_repo,
+    )
+
+    default = agents_repo().get_or_create_default("owner1")
+    world.agent_id = default["id"]
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: False)
+    assert _propose(world, _live_turn(world)).json()["detail"]["code"] == "default_agent"
+
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: True)
+    session = _live_turn(world)
+    proposed = _propose(world, session)
+    assert proposed.status_code == 201
+    url = f"/api/v1/schedule-proposals/{proposed.json()['id']}/confirm"
+    schedule_id = world.client.post(url, headers=_auth(world.owner)).json()["schedule"]["id"]
+
+    def run_now() -> str:
+        started = world.client.post(
+            f"/api/v1/agents/{default['slug']}/schedules/{schedule_id}/runs", headers=_auth(world.owner)
+        )
+        assert started.status_code == 202, started.text
+        return started.json()["run_id"]
+
+    def listed(chat_id: str) -> list[str]:
+        runs = world.client.get(
+            f"/api/chat/agents/{world.agent_id}/runs", params={"session_id": chat_id}, headers=_auth(world.owner)
+        )
+        return [item["run_id"] for item in runs.json()["items"]]
+
+    first = run_now()
+    assert listed(session.id) == [first]
+    assert listed(_live_turn(world).id) == []
+    found = world.client.get(f"/api/chat/agents/{world.agent_id}/runs/{first}/conversation", headers=_auth(world.owner))
+    assert found.json()["session_id"] == session.id
+
+    assert agent_runs_repo().mark_running(first)
+    assert agent_runs_repo().close_run(first, "succeeded")
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE jobs SET status = 'done' WHERE id = :id"), {"id": agent_runs_repo().get(first)["job_id"]}
+        )
+    assert chat_session_repo().hard_delete_session(session.id, require_archived=False)
+    session_purge.purge_chat_sessions([session.id], owner_user_id="owner1")
+    second = run_now()
+    home = agent_schedules_repo().get(schedule_id)["home_session_id"]
+    assert home not in (None, session.id)
+    assert listed(home) == [second]
+    assert [m.role for m in chat_message_repo().list_messages(home)] == ["assistant"]
+
+    agent_schedules_repo().delete(schedule_id)
+    kept = world.client.get(
+        f"/api/chat/agents/{world.agent_id}/runs", params={"session_id": home}, headers=_auth(world.owner)
+    ).json()["items"]
+    assert [(item["run_id"], item["schedule_id"], item["schedule_name"]) for item in kept] == [
+        (second, schedule_id, None)
+    ]
+
+
 def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_proposals(world):
     import sqlalchemy as sa
 

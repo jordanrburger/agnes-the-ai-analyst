@@ -15,6 +15,7 @@ export type UserActivityRow = Schemas['UserActivityRow']
 export type TableAccess = Schemas['TableAccessDiagnosis']
 export type LibraryPreview = Schemas['LibraryPreviewResponse']
 export type LibraryPreviewItem = Schemas['LibraryPreviewItem']
+export type DailyBudget = Schemas['UserDailyBudget']
 
 export interface ViaGroup {
   group_id: string

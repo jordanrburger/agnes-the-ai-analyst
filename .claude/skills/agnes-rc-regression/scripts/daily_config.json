@@ -1,0 +1,58 @@
+{
+  "window_minutes": 60,
+  "agent_stop_minute": 45,
+  "agent_read_until_minute": 47,
+  "report_by_minute": 55,
+  "row_cap_per_charter": 30,
+  "second_row_min_churn": 2000,
+  "persona_prefix": "qad",
+  "persona_domain": "example.com",
+  "answer_timeout_seconds": 150,
+  "poll_seconds": 2,
+  "stream_before_stop_seconds": 4,
+  "browser_channel": "chrome",
+  "checks_deadline_minutes": 15,
+  "health_slow_seconds": 2,
+  "load_cap": {"browsers_per_agent": 1, "concurrent_requests_per_agent": 2},
+  "linear_parent": "TEAG-2310",
+  "skip_paths": "^(tests/|docs/|changelog\\.d/|clients/|app/user_docs/|\\.github/|\\.claude/|\\.agents/|\\.codex/|GLOSSARY|CHANGELOG|scripts/|infra/|.*\\.md$|uv\\.lock|web/pnpm-lock)",
+  "areas": [
+    ["chat", "^(app/chat/|app/api/chat|web/src/features/chat/|services/chat)"],
+    ["agents", "^(app/api/agent|app/agents?/|src/agent|web/src/features/agent|web/src/routes/agents|app/worker/kinds_agent|cli/commands/agent)"],
+    ["notifications", "(notification|inbox|/push/|card_inbox)"],
+    ["auth_rbac", "^(app/auth/|app/api/access|web/src/features/admin-access|app/resource_types)"],
+    ["data_query", "^(connectors/|src/certified|app/api/certified|src/orchestrator|src/db\\.py|app/api/query|app/api/catalog|src/remote_engines|src/semantic/|app/api/semantic|src/ingest)"],
+    ["memory_knowledge", "^(src/corporate_memory/|app/api/memory|src/collections|app/api/collections|src/knowledge|web/src/features/(memory|collections|knowledge))"],
+    ["artifacts_apps", "^(src/artifacts/|app/artifacts/|app/api/artifacts|web/src/features/(artifact|data-app|artifacts-filters)|src/data_apps/|services/apps_runner/|app/api/data_apps)"],
+    ["admin_config", "^(app/switches\\.py|app/instance_config|app/api/admin|app/api/server_config|web/src/routes/admin|web/src/features/admin)"],
+    ["web_shell_pages", "^(web/src/(chrome|patterns|routes|features/dashboard|features/home)|app/web/)"],
+    ["workflows", "(workflow|human_decisions|decision)"],
+    ["people_directory", "^(src/people|src/directory|web/src/features/(people|directory|org)|app/api/(people|directory))"],
+    ["monitoring", "monitoring"],
+    ["mcp_cli", "^(app/api/mcp|cli/|src/_builtin_marketplace)"]
+  ],
+  "title_areas": [
+    ["chat", "\\bchat\\b"],
+    ["workflows", "workflow|decision"],
+    ["people_directory", "people|unit groups|absence"],
+    ["monitoring", "monitoring"],
+    ["artifacts_apps", "artifact|data app"],
+    ["data_query", "sharepoint|semantic|certified|collection"],
+    ["auth_rbac", "sign ?in|signin|access"]
+  ],
+  "charters": [
+    {"id": "D1", "name": "Chat turns and chat surfaces", "areas": ["chat"], "surfaces": "web"},
+    {"id": "D2", "name": "Artifacts and data apps", "areas": ["artifacts_apps"], "surfaces": "web + REST"},
+    {"id": "D3", "name": "Admin config, web shell pages, sign-in and access", "areas": ["admin_config", "web_shell_pages", "auth_rbac"], "surfaces": "web + REST"},
+    {"id": "D4", "name": "Workflows and human decisions", "areas": ["workflows"], "surfaces": "web + REST"},
+    {"id": "D5", "name": "Data, query, connectors, semantic, corporate memory", "areas": ["data_query", "memory_knowledge"], "surfaces": "REST + CLI + web"},
+    {"id": "D6", "name": "People, directory, notifications, monitoring", "areas": ["people_directory", "notifications", "monitoring"], "surfaces": "web + REST"},
+    {"id": "D7", "name": "Agents, MCP tools and CLI", "areas": ["agents", "mcp_cli"], "surfaces": "REST + MCP + CLI"},
+    {"id": "D8", "name": "Server internals without a page (jobs, API infra, telemetry, switches)", "areas": ["other_server"], "surfaces": "REST + what an admin sees"}
+  ],
+  "pages": {
+    "user": ["/home", "/chat", "/apps", "/artifacts", "/agents", "/me/profile", "/workflows", "/inbox", "/people", "/library"],
+    "admin": ["/admin/access", "/admin/server-config", "/admin/activity", "/admin/users", "/workflows", "/apps", "/home"]
+  },
+  "double_send_modes": ["enter", "dblclick", "same_spot_two_clicks", "click_twice_in_one_task"]
+}

@@ -333,7 +333,7 @@ class ArtifactSearchSectionsPgRepository:
                     "SELECT artifact_id, page_id, heading_path, text, version_number, page_version "
                     f"FROM artifact_search_sections {draw}"
                     "WHERE model_fingerprint = :fp AND text <> '') "
-                    "SELECT s.page_id, s.heading_path, s.text, p.title, ap.title AS page_title "
+                    "SELECT s.artifact_id, s.page_id, s.heading_path, s.text, p.title, ap.title AS page_title "
                     "FROM s "
                     "JOIN artifacts p ON p.id = s.artifact_id "
                     "LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id "

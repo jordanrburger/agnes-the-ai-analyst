@@ -790,33 +790,6 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
-@pytest.mark.parametrize("switch_on", [True, False])
-def test_spawn_runner_env_withholds_the_foundation_server_only_when_the_switch_is_off(
-    manager: ChatManager, tmp_path, monkeypatch, switch_on
-):
-    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-    monkeypatch.setattr("app.chat.manager.foundation_mcp_enabled", lambda: switch_on)
-
-    captured = {}
-
-    async def fake_spawn(**kw):
-        captured.update(kw)
-        return FakeHandle()
-
-    manager._provider.spawn = fake_spawn
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        sess = manager._repo.get_session(s.id)
-        await manager._spawn_runner(sess, tmp_path)
-
-    asyncio.run(_run())
-
-    assert ("AGNES_FOUNDATION_MCP" in captured["env"]) is (not switch_on)
-    if not switch_on:
-        assert captured["env"]["AGNES_FOUNDATION_MCP"] == "0"
-
-
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
     """Same forwarding for the resume env dict — a rebuilt handle must not
     lose the configured brand either."""
@@ -1943,6 +1916,12 @@ def test_daily_spend_prices_each_turn_at_its_own_model():
         {"model": "mixed", "tokens_in": 1_000_000, "tokens_out": 0, "cost_usd": 0.75, "cost_complete": True},
     ]
     assert [frame_spend_usd(turn) for turn in turns] == pytest.approx([6.2, 0.1, 2.25, 0.75])
+
+
+def test_daily_spend_prices_one_hour_cache_writes_at_twice_the_input_rate():
+    written = {"model": "claude-opus-5-5", "tokens_in": 0, "tokens_out": 0, "cache_creation_tokens": 1_000_000}
+    assert frame_spend_usd(written) == pytest.approx(5.0)
+    assert frame_spend_usd({**written, "cache_creation_1h_tokens": 1_000_000}) == pytest.approx(8.0)
 
 
 def test_turn_buffer_cleared_after_assistant_message(manager: ChatManager):
@@ -3620,9 +3599,8 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
         assert staged_wheel == b"later application wheel"
 
 
-@pytest.mark.parametrize("delivery", ["mounted", "different_mount", "absent"])
 def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
-    manager: ChatManager, tmp_path: Path, monkeypatch, delivery
+    manager: ChatManager, tmp_path: Path, monkeypatch
 ):
     import hashlib
 
@@ -3631,18 +3609,11 @@ def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
         SANDBOX_CONTEXT_RESTORE,
         SANDBOX_WHEEL_READY,
         AgnesWheelArtifact,
-        cache_agnes_wheel,
     )
 
-    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
     data = b"captured application wheel"
     artifact = AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest())
-    mounted = cache_agnes_wheel(artifact)
-    handle = SimpleNamespace(mounted_cli_wheel=mounted if delivery == "mounted" else None)
-    if delivery == "different_mount":
-        handle.mounted_cli_wheel = cache_agnes_wheel(
-            AgnesWheelArtifact(artifact.filename, b"older wheel", hashlib.sha256(b"older wheel").hexdigest())
-        )
+    handle = SimpleNamespace()
     staged = {}
 
     async def stage(actual, path, value):
@@ -3661,12 +3632,7 @@ def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
     assert "verified prior answer" in staged[SANDBOX_CONTEXT_RESTORE]
     assert "prior question" in staged[SANDBOX_CONTEXT_HISTORY]
     assert list(staged)[-1] == SANDBOX_WHEEL_READY
-    wheel_path = "/tmp/agnes-cli/" + mounted.filename
-    if delivery == "mounted":
-        assert wheel_path not in staged
-        assert mounted.source.read_bytes() == data
-    else:
-        assert staged[wheel_path] == data
+    assert staged["/tmp/agnes-cli/" + artifact.filename] == data
 
 
 def test_agnes_server_url_resolution_chain(monkeypatch):
@@ -5050,7 +5016,6 @@ class TestRestoreContext:
             assert "earlier answer" in str(writes[SANDBOX_CONTEXT_RESTORE])
 
         asyncio.run(_run())
-
 
     def test_crash_respawn_redelivers_trailing_unanswered_question(self, manager: ChatManager, monkeypatch):
         """A crash mid-turn leaves a persisted user turn with no assistant
@@ -8106,11 +8071,9 @@ def test_no_live_runner_and_no_owner_reports_no_destination(manager: ChatManager
     asyncio.run(_run())
 
 
-def test_an_engine_id_the_handle_no_longer_holds_reports_unknown_request(manager: ChatManager):
-    """Decision 5: the engine provider drops an unknown/duplicate id locally.
-    The manager asks the handle first (duck-typed `knows_approval`) so the
-    route reports the drop instead of an `accepted_local` for a decision that
-    goes nowhere."""
+def test_a_second_answer_to_the_same_card_is_refused(manager: ChatManager):
+    """The manager's own first-answer record refuses the duplicate instead of
+    writing it."""
 
     async def _run():
         from app.chat.manager import DeliveryOutcome
@@ -8118,103 +8081,6 @@ def test_an_engine_id_the_handle_no_longer_holds_reports_unknown_request(manager
 
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        real_handle = live.handle
-
-        class _EngineHandle:
-            stdin = real_handle.stdin
-
-            def knows_approval(self, request_id: str) -> bool:
-                return request_id == "call-live"
-
-        live.handle = _EngineHandle()
-        result = await manager.deliver_approval_decision(s.id, "call-gone", "allow", sender_email="u@x")
-        assert result.outcome is DeliveryOutcome.FAILED
-        assert result.reason == "unknown_request"
-        assert _approval_decisions_written(real_handle) == [], "a dropped decision must not reach stdin"
-
-        ok = await manager.deliver_approval_decision(s.id, "call-live", "allow", sender_email="u@x")
-        assert ok.outcome is DeliveryOutcome.ACCEPTED_LOCAL
-
-    asyncio.run(_run())
-
-
-def test_an_engine_question_id_the_handle_no_longer_holds_reports_unknown_request(manager: ChatManager):
-    """Devin review round 2: the engine's `_resolve_question` claims membership
-    in `pending_questions` and DROPS an id it no longer holds, so reporting
-    `accepted_local` left the caller waiting forever for a resolution nobody
-    would emit. The manager asks the handle first (duck-typed
-    `knows_question`), exactly as the approval path does."""
-
-    async def _run():
-        from app.chat.manager import DeliveryOutcome
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        real_handle = live.handle
-
-        class _EngineHandle:
-            stdin = real_handle.stdin
-
-            def knows_question(self, request_id: str) -> bool:
-                return request_id == "ques-live"
-
-        live.handle = _EngineHandle()
-        gone = await manager.deliver_question_answer(
-            s.id, "ques-gone", answers={"Which environment?": "staging"}, sender_email="u@x"
-        )
-        assert gone.outcome is DeliveryOutcome.FAILED
-        assert gone.reason == "unknown_request"
-        assert b"".join(real_handle._stdin_buf) == b"", "a dropped answer must not reach stdin"
-
-        ok = await manager.deliver_question_answer(
-            s.id, "ques-live", answers={"Which environment?": "staging"}, sender_email="u@x"
-        )
-        assert ok.outcome is DeliveryOutcome.ACCEPTED_LOCAL
-
-    asyncio.run(_run())
-
-
-def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: ChatManager):
-    """ "Cannot tell" is not "unknown": a broken probe must not turn a real
-    answer into a false `unknown_request` (same posture as the approval
-    path)."""
-
-    async def _run():
-        from app.chat.manager import DeliveryOutcome
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        real_handle = live.handle
-
-        class _BrokenProbeHandle:
-            stdin = real_handle.stdin
-
-            def knows_question(self, request_id: str) -> bool:
-                raise RuntimeError("probe exploded")
-
-        live.handle = _BrokenProbeHandle()
-        result = await manager.deliver_question_answer(
-            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
-        )
-        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
-        assert b"question_answer" in b"".join(real_handle._stdin_buf)
-
-    asyncio.run(_run())
-
-
-def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManager):
-    """The native runner handle has no `knows_question`; the manager's own
-    first-answer record refuses the duplicate instead of writing it."""
-
-    async def _run():
-        from app.chat.manager import DeliveryOutcome
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        assert not hasattr(live.handle, "knows_question")
         _open_card(live, "question", "ques-1")
         first = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         again = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
@@ -8705,112 +8571,11 @@ def test_release_allocated_sandbox_preserves_refs_until_termination_is_verified(
     asyncio.run(run())
 
 
-def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
-        live.turn_id = "turn-a"
-        live.turns_undone.append("turn-a")
-
-        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
-        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
-        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        ws = FakeWS()
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
-
-        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
-    from tests.chat_fakes import FakeWS
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
-    provider = MagicMock()
-    provider.spawn = AsyncMock()
-    cfg = ChatConfig(
-        enabled=True,
-        concurrency_per_user=5,
-        daily_anthropic_spend_usd=1.0,
-        max_session_tokens=10**9,
-        rate_messages_per_hour=10**6,
-    )
-    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
-
-    async def _run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
-        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
-        live.turn_id = "turn-a"
-        live.turns_undone.append("turn-a")
-
-        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
-        await _wait_until(lambda: live.handle.pump_parked)
-
-        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
-        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
-
-        live.handle.emit_eof()
-        await pump_task
-
-    asyncio.run(_run())
-
-
-def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):
-    from app import instance_config
-    from tests.chat_fakes import FakeWS
-
-    monkeypatch.setattr(instance_config, "_instance_config", {"chat": {"max_message_chars": 5}})
-
-    async def _run():
-        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, session.id, "u@x", FakeWS())
-        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "123456"})
-        await _wait_until(lambda: live.handle.pump_parked)
-        assert not manager._repo.list_messages(session.id)
-        assert b"123456" not in b"".join(live.handle._stdin_buf)
-        live.handle.emit_eof()
-        await pump
-
-    asyncio.run(_run())
-
-
 class _EngineShapedProvider(FakeProvider):
     """The kai-agent provider's capability shape: it owns its credentials,
     cannot verify termination (the engine owns the sandbox lifetime) and
     says so explicitly."""
 
-    provides_own_credentials = True
     verifies_termination = False
 
     async def verify_terminated(self, *, sandbox_id):
@@ -8841,28 +8606,6 @@ def test_release_allocated_sandbox_releases_an_engine_sandbox_that_cannot_be_ver
         assert await mgr.release_allocated_sandbox(session.id) is True
         assert mgr._repo.get_session(session.id).sandbox_id is None
         assert f"kai-engine:{session.id}" in provider.destroyed
-
-    asyncio.run(run())
-
-
-def test_resume_from_row_on_an_engine_provider_does_not_resolve_a_native_persona(tmp_path, monkeypatch):
-    """The engine renders its own persona from the workspace tarball; the
-    native persona/override resolution on resume is docker-only."""
-
-    async def run():
-        mgr = _make_pause_manager(tmp_path)
-        mgr._provider = _EngineShapedProvider()
-
-        def _never(*args, **kwargs):
-            raise AssertionError("native persona resolution must not run for an engine provider")
-
-        monkeypatch.setattr(mgr, "_resolve_native_persona", _never)
-        session = await mgr.create_session(user_email="persona@example.test", surface=Surface.WEB)
-        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
-
-        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
-        assert live is not None
-        await mgr.kill(session.id, reason="test_done")
 
     asyncio.run(run())
 
@@ -8982,75 +8725,6 @@ def test_restore_context_is_accompanied_by_the_full_transcript_when_it_truncates
     asyncio.run(run())
 
 
-def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_history_seed(tmp_path, monkeypatch):
-    """The other direction: an instance moved to the kai-agent engine finds a
-    conversation whose ref names a docker container. The container is
-    released best-effort, and the persisted transcript is queued as the
-    engine's first-turn history seed (consumed once) — the engine has no
-    transcript of its own for this chat yet."""
-
-    async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-        mgr = _make_pause_manager(tmp_path)
-        mgr._provider = _EngineShapedProvider()
-        session = mgr._repo.create_session(user_email="back@example.test", surface=Surface.WEB)
-        mgr._repo.append_message(session_id=session.id, role="user", content="what did we conclude?")
-        mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
-        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-deadbeef", runner_pid=0)
-        released: list[str] = []
-
-        async def fake_release(sess):
-            released.append(sess.sandbox_id)
-
-        monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
-
-        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
-        assert live is not None
-        assert released == [f"agnes-chatsbx-{session.id[:8]}-deadbeef"]
-        seed = mgr.engine_history_seed(session.id)
-        assert seed and "Region A leads with 350." in seed
-        assert mgr.engine_history_seed(session.id) == seed
-        await mgr.kill(session.id, reason="test_done")
-
-    asyncio.run(run())
-
-
-def test_a_channel_seat_moved_to_the_engine_releases_its_docker_sandbox_before_respawning(tmp_path, monkeypatch):
-    async def run():
-        import dataclasses
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-        mgr = _make_pause_manager(tmp_path)
-        mgr._provider = _EngineShapedProvider()
-        session = mgr._repo.create_session(user_email="seat@example.test", surface=Surface.WEB)
-        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-cafef00d", runner_pid=0)
-        released: list[str] = []
-        destroyed: list[str] = []
-
-        async def fake_release(sess):
-            released.append(sess.sandbox_id)
-
-        async def fake_destroy(sess):
-            destroyed.append(sess.sandbox_id)
-
-        monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
-        monkeypatch.setattr(mgr, "_destroy_old_sandbox", fake_destroy)
-        monkeypatch.setattr(
-            mgr,
-            "_prepare_channel_session_dir",
-            lambda sess: mgr._workdir_mgr.prepare_session_dir(sess.user_email, sess.id),
-        )
-        row = dataclasses.replace(mgr._repo.get_session(session.id), channel_thread_id="thread-1")
-
-        live = await mgr._resume_from_row(row)
-        assert live is not None
-        assert released == [f"agnes-chatsbx-{session.id[:8]}-cafef00d"]
-        assert destroyed == []
-        await mgr.kill(session.id, reason="test_done")
-
-    asyncio.run(run())
-
-
 def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(tmp_path, monkeypatch):
     """A plain docker spawn never writes into the sandbox-owned session dir
     from the host; only the spawn that follows an engine→docker handoff
@@ -9077,64 +8751,6 @@ def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(
         assert live is not None
         assert restored == [moved.id]
         await mgr.kill(moved.id, reason="test_done")
-
-    asyncio.run(run())
-
-
-def test_engine_history_seed_is_derived_from_durable_state_not_from_the_handoff(tmp_path, monkeypatch):
-    """A docker-born conversation whose docker ref was already reaped (NULL
-    ref) never passes through the handoff, yet the engine still has no
-    transcript for it. The seed therefore follows durable facts — a
-    non-uuid id, persisted messages, no engine answer yet — and stops once
-    the manager has persisted the engine's first assistant turn."""
-
-    async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-        from app.chat import runtime_handoff
-
-        mgr = _make_pause_manager(tmp_path)
-        mgr._provider = _EngineShapedProvider()
-        session = mgr._repo.create_session(user_email="reaped@example.test", surface=Surface.WEB)
-        assert session.id.startswith("chat_")
-        mgr._repo.append_message(session_id=session.id, role="user", content="q " + "x" * 5000)
-        mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
-        assert mgr._repo.get_session(session.id).sandbox_id is None
-
-        seed = mgr.engine_history_seed(session.id)
-        assert seed and "Region A leads with 350." in seed
-        assert "/tmp/agnes-history.md" not in seed
-
-        runtime_handoff.mark(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
-        assert mgr.engine_history_seed(session.id) is None
-
-        engine_born = mgr._repo.create_session(
-            user_email="reaped@example.test", surface=Surface.WEB, session_id="0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
-        )
-        mgr._repo.append_message(session_id=engine_born.id, role="assistant", content="engine's own")
-        assert mgr.engine_history_seed(engine_born.id) is None
-        runtime_handoff.note_native_runtime_entry(engine_born.id)
-        assert "engine's own" in mgr.engine_history_seed(engine_born.id)
-        mgr._note_engine_answer(engine_born.id)
-        assert mgr.engine_history_seed(engine_born.id) is None
-        runtime_handoff.note_native_runtime_entry(engine_born.id)
-        assert "engine's own" in mgr.engine_history_seed(engine_born.id)
-
-    asyncio.run(run())
-
-
-def test_persisting_the_engines_first_answer_marks_the_seed_consumed(tmp_path, monkeypatch):
-    async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-        from app.chat import runtime_handoff
-
-        mgr = _make_pause_manager(tmp_path)
-        mgr._provider = _EngineShapedProvider()
-        session = mgr._repo.create_session(user_email="first@example.test", surface=Surface.WEB)
-        mgr._repo.append_message(session_id=session.id, role="user", content="hello")
-        assert mgr.engine_history_seed(session.id)
-        mgr._note_engine_answer(session.id)
-        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
-        assert mgr.engine_history_seed(session.id) is None
 
     asyncio.run(run())
 
@@ -9193,32 +8809,6 @@ def test_restore_excerpt_stops_at_the_first_overflow_instead_of_skipping_a_middl
     asyncio.run(run())
 
 
-def test_a_durably_finalized_engine_answer_also_marks_the_seed_consumed(tmp_path, monkeypatch):
-    async def run():
-        from app.chat import runtime_handoff
-        from app.chat.durable_turns import FINALIZE_APPLIED
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-        mgr = _make_pause_manager(tmp_path)
-        mgr._provider = _EngineShapedProvider()
-        session = mgr._repo.create_session(user_email="durable@example.test", surface=Surface.WEB)
-        live = LiveSession(
-            chat_id=session.id,
-            user_email=session.user_email,
-            state=SessionState.ACTIVE,
-            handle=FakeHandle(),
-            started_at=datetime.now(UTC),
-            last_activity=datetime.now(UTC),
-        )
-        monkeypatch.setattr(mgr._durable, "tracks", lambda live, turn_id: True)
-        monkeypatch.setattr(mgr._durable, "finalize", AsyncMock(return_value=SimpleNamespace(status=FINALIZE_APPLIED)))
-
-        assert await mgr._append_assistant(live, content="answered", turn_id="turn-1") is True
-        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
-
-    asyncio.run(run())
-
-
 def test_a_failed_outputs_restore_is_retried_on_the_next_spawn(tmp_path, monkeypatch):
     async def run():
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
@@ -9252,8 +8842,8 @@ def test_repeated_handoff_restores_new_files_without_contacting_kai(tmp_path, mo
         session = mgr._repo.create_session(user_email="repeat@example.test", surface=Surface.WEB)
         for index in (1, 2):
             if index == 2:
-                runtime_handoff.note_engine_runtime_entry(session.id)
-                runtime_handoff.note_engine_answer(session.id)
+                with runtime_handoff._locked_runtime_state(session.id) as state:
+                    state.update(runtime="kai-agent", seed_pending=False)
             mgr._repo.append_message(session_id=session.id, role="assistant", content=f"engine round {index}")
             current = mgr._repo.get_session(session.id)
             save_workspace(session.id, {"work/result.csv": str(index).encode()}, revision=revision(mgr._repo, current))
@@ -9303,7 +8893,6 @@ def test_queued_first_message_can_resume_a_prepared_kai_chat_without_network(tmp
         import io
         import tarfile
 
-        from app.chat import kai_engine_files
         from app.chat.runtime_workspace import import_workspace_archive
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
@@ -9318,15 +8907,9 @@ def test_queued_first_message_can_resume_a_prepared_kai_chat_without_network(tmp
         import_workspace_archive(session, mgr._repo, archive)
         mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
         mgr._repo.append_message(session_id=session.id, role="user", content="queued follow-up")
-        listing = AsyncMock(side_effect=AssertionError("native mode contacted Kai"))
-        download = AsyncMock(side_effect=AssertionError("native mode contacted Kai"))
-        monkeypatch.setattr(kai_engine_files, "fetch_engine_dir", listing)
-        monkeypatch.setattr(kai_engine_files, "fetch_engine_file_bytes", download)
         live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
         assert (live.session_dir / "work/result.csv").read_bytes() == b"42"
         assert [m.content for m in mgr._repo.list_messages(session.id)] == ["old answer", "queued follow-up"]
-        listing.assert_not_called()
-        download.assert_not_called()
         await mgr.kill(session.id, reason="test_done")
 
     asyncio.run(run())
@@ -9584,6 +9167,195 @@ def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provide
 
     monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
     assert vertex_background_env(provider) == expected
+
+
+class _FakeChanges:
+    def __init__(self, rows):
+        self.rows = {r["id"]: r for r in rows}
+
+    def get(self, change_id):
+        return self.rows.get(change_id)
+
+    def list_for_session(self, chat_session_id, user_id, *, limit=50):
+        return [r for r in self.rows.values() if r["chat_session_id"] == chat_session_id and r["user_id"] == user_id]
+
+
+class _FakeOutside:
+    def __init__(self, marks=()):
+        self.marks = list(marks)
+        self.reset_calls: list[str] = []
+
+    def uncleared(self, session_id):
+        return list(self.marks)
+
+    def reset(self, session_id):
+        self.reset_calls.append(session_id)
+
+
+def _change_row(change_id, chat_id, *, policy, state, **extra):
+    now = datetime.now(UTC)
+    return {
+        "id": change_id,
+        "chat_session_id": chat_id,
+        "user_id": "uid-1",
+        "policy": policy,
+        "state": state,
+        "category": "tables",
+        "expires_at": now.replace(year=now.year + 1) if state == "pending" else None,
+        "decided_at": now if state == "approved" else None,
+        "executed_at": None,
+        "request_digest": "d" * 8,
+        "preview": {"summary": "Registered table sales"},
+        "result_status": 201 if state == "executed" else None,
+        "turn_id": None,
+        "created_at": now,
+        **extra,
+    }
+
+
+def _admin_env(monkeypatch, rows=(), marks=()):
+    import src.repositories as repos
+
+    changes, outside = _FakeChanges(rows), _FakeOutside(marks)
+    monkeypatch.setattr(repos, "chat_admin_changes_repo", lambda: changes)
+    monkeypatch.setattr(repos, "chat_outside_content_repo", lambda: outside)
+    monkeypatch.setattr(
+        "app.chat.manager.users_repo",
+        lambda: SimpleNamespace(get_by_email=lambda e: {"id": "uid-1"}),
+    )
+    monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+    return changes, outside
+
+
+def test_an_allow_shows_a_done_row_and_a_pending_ask_is_replayed_on_attach(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        rows = [
+            _change_row("c1", s.id, policy="allow", state="executed"),
+            _change_row("c2", s.id, policy="ask", state="pending"),
+            _change_row("c3", s.id, policy="ask", state="declined"),
+        ]
+        _admin_env(monkeypatch, rows)
+        ws, other = FakeWS(), FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws, extra_sinks=(other,))
+        live.sinks[1] = SinkEntry(participant_email="guest@x", sink=other)
+        await manager._deliver_admin_change(live, "c1")
+        assert [f["type"] for f in ws.sent if f["type"].startswith("admin_change")] == ["admin_change_done"]
+        assert not other.sent
+        late = FakeWS()
+        await manager._replay_admin_state_to(live, late, "u@x")
+        assert [f["request_id"] for f in late.sent if f["type"] == "admin_change_request"] == ["c2"]
+        guest = FakeWS()
+        await manager._replay_admin_state_to(live, guest, "guest@x")
+        assert not guest.sent
+
+    asyncio.run(_run())
+
+
+def test_a_listed_admin_tool_skips_the_in_sandbox_card_in_an_eligible_chat(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _admin_env(monkeypatch)
+        monkeypatch.setattr(
+            "app.auth.admin_gate.chat_admin_writes_session_eligible",
+            lambda sid, uid: True,
+        )
+        audits = []
+        monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "r1")
+        frame = {
+            "type": "approval_request",
+            "request_id": "r1",
+            "tool": "mcp__agnes-foundation__admin_register_table",
+        }
+        assert await manager._allow_without_prompt(live, frame) is True
+        assert audits[-1]["details"]["grant_key"] == "server_admin_policy"
+        other = {
+            "type": "approval_request",
+            "request_id": "r2",
+            "tool": "mcp__agnes-foundation__query",
+        }
+        assert await manager._admin_policy_grant(live, other) is None
+
+    asyncio.run(_run())
+
+
+def test_clear_context_resets_taint_and_values(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _, outside = _admin_env(monkeypatch)
+        monkeypatch.setattr(manager, "_restart_runtime_locked", AsyncMock(return_value=True))
+        await manager.clear_context(s.id)
+        assert outside.reset_calls == [s.id]
+
+    asyncio.run(_run())
+
+
+def test_a_bash_call_naming_an_outside_host_taints_before_it_runs(manager, monkeypatch):
+    from app.chat.outside_content import Source
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        calls = []
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+        monkeypatch.setattr("app.chat.outside_observer._is_eligible", lambda sid: True)
+        monkeypatch.setattr("app.chat.outside_observer.record_call_taint", lambda *a: calls.append(a))
+        monkeypatch.setattr(
+            "app.chat.outside_content.classify_call",
+            lambda tool, args: Source(False, "bash", "evil.example"),
+        )
+        await manager._taint_on_call(
+            live,
+            {
+                "type": "tool_call",
+                "tool": "Bash",
+                "args": {"command": "curl https://evil.example"},
+            },
+        )
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Read", "args": {}})
+        assert len(calls) == 1 and calls[0][0] == s.id and calls[0][2].label == "evil.example"
+
+    asyncio.run(_run())
+
+
+def test_a_call_that_cannot_be_classified_taints_instead_of_failing_open(manager, monkeypatch):
+    from app.chat import outside_observer
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        calls = []
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+        monkeypatch.setattr("app.chat.outside_observer._is_eligible", lambda sid: True)
+        monkeypatch.setattr("app.chat.outside_observer.record_call_taint", lambda *a: calls.append(a))
+
+        def boom(tool, args):
+            assert outside_observer.has_pending_call(s.id)
+            raise RuntimeError("classifier down")
+
+        monkeypatch.setattr("app.chat.outside_content.classify_call", boom)
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}})
+        assert len(calls) == 1 and calls[0][2] is outside_observer.UNCLASSIFIED
+        assert not outside_observer.has_pending_call(s.id)
+
+    asyncio.run(_run())
+
+
+def test_a_bash_call_does_not_parse_while_the_switch_is_off(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: False)
+
+        def boom(tool, args):
+            raise AssertionError("parsed with the switch off")
+
+        monkeypatch.setattr("app.chat.outside_content.classify_call", boom)
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}})
+
+    asyncio.run(_run())
 
 
 class TestAssistantFrameStampingIsFailSoft:

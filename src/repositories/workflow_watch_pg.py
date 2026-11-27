@@ -32,6 +32,7 @@ class WorkflowWatchPgRepository:
                     "PARTITION BY r.artifact_id ORDER BY r.finished_at DESC, r.created_at DESC) AS rn "
                     "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
                     "WHERE r.parent_run_id IS NULL AND r.mode = 'live' AND r.state IN ('failed', 'succeeded') "
+                    "AND r.error_code IS DISTINCT FROM 'not_sent' "
                     "AND w.paused_at IS NULL AND (w.failure_streak_reset_at IS NULL "
                     "OR (r.finished_at > w.failure_streak_reset_at AND r.created_at > w.failure_streak_reset_at))), "
                     "streaks AS (SELECT artifact_id, "
@@ -71,6 +72,7 @@ class WorkflowWatchPgRepository:
                     sa.text(
                         "SELECT state, activation_id FROM workflow_runs WHERE artifact_id = :id "
                         "AND parent_run_id IS NULL AND mode = 'live' AND state IN ('failed', 'succeeded') "
+                        "AND error_code IS DISTINCT FROM 'not_sent' "
                         "AND (CAST(:reset AS TIMESTAMPTZ) IS NULL OR (finished_at > CAST(:reset AS TIMESTAMPTZ) "
                         "AND created_at > CAST(:reset AS TIMESTAMPTZ))) "
                         "ORDER BY finished_at DESC, created_at DESC LIMIT :window"
@@ -191,8 +193,7 @@ class WorkflowWatchPgRepository:
             )
             succeeded_at = conn.execute(
                 sa.text(
-                    "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :id AND parent_run_id IS NULL "
-                    "AND mode = 'live' AND state = 'succeeded'"
+                    "SELECT last_succeeded_at FROM workflow_run_history WHERE artifact_id = :id"
                 ),
                 {"id": artifact_id},
             ).scalar()

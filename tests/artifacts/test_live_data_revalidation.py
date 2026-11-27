@@ -31,6 +31,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
+from app.coordination.memory import MemoryCoordinationBackend
 from src.artifacts.live_data import LiveDataService, _is_authorization_failure
 from tests.helpers.analytics_catalog import GateCatalog
 
@@ -239,8 +240,9 @@ class FakeStore:
         return json.dumps({"schema": 1, "queries": self.queries}).encode() if key == "q.json" else None
 
 
-class FakeCache:
+class FakeCache(MemoryCoordinationBackend):
     def __init__(self) -> None:
+        super().__init__()
         self.values: dict[str, str] = {}
         self.ttls: dict[str, int | None] = {}
 

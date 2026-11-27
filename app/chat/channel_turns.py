@@ -269,18 +269,6 @@ def gate_broker_ticket(row: dict) -> str | None:
     return code
 
 
-def seat_credential_actor(session_id: str) -> tuple[dict | None, str | None]:
-    from src.repositories import users_repo
-
-    turn, code = revalidate_running_turn(session_id)
-    if turn is None:
-        return None, code
-    actor = users_repo().get_by_id(turn["actor_user_id"])
-    if actor is None:
-        return None, "channel_actor_mismatch"
-    return actor, None
-
-
 def running_turn_actor(session_id: str) -> dict | None:
     from src.repositories import chat_channel_repo, users_repo
 

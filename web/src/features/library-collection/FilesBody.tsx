@@ -13,8 +13,8 @@ import {
 import { StateView } from '../../patterns/StateView'
 import { AddFiles } from './AddFiles'
 import type { CollectionClient } from './api'
-import { ContentSearch } from './ContentSearch'
-import { FileRow } from './FileRow'
+import { DocumentHits } from '../library/DocumentHits'
+import { FileRow, fileHref } from './FileRow'
 import { FolderReindex } from './FolderReindex'
 import { FolderRow } from './FolderRow'
 import type { CollectionFile, CollectionPage, CollectionSearch } from './types'
@@ -271,12 +271,17 @@ export const FilesBody = ({
         </>
       )}
       {q && (
-        <ContentSearch
-          client={client}
-          collectionId={page.id}
-          slug={page.slug}
+        <DocumentHits
+          search={(term, signal, narrow) => client.searchDocuments(page.id, term, signal, narrow)}
           q={q}
-          shown={new Set(page.files.map((file) => file.id))}
+          title="Found inside other files"
+          emptyText={`No other file mentions “${q}”.`}
+          collectionId={page.id}
+          minTerm={1}
+          hidden={new Set(page.files.map((file) => file.id))}
+          detailsHref={(document) =>
+            document.fileId ? fileHref(page.slug, document.fileId) : null
+          }
         />
       )}
       {dragging && (

@@ -202,7 +202,6 @@ export const BootstrapSchema = z.object({
     .object({
       web_editor: z.boolean().optional(),
       sheets: z.boolean().optional(),
-      read_aloud: z.boolean().optional(),
       sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
@@ -231,6 +230,7 @@ export const BootstrapSchema = z.object({
       agents: z.boolean(),
       guided_add: z.boolean().optional(),
       monitored_indicators: z.boolean().optional(),
+      focus: z.boolean().optional(),
     })
     .optional(),
   settings: z
@@ -278,7 +278,6 @@ export const BootstrapSchema = z.object({
       knowledge: z.boolean().optional(),
       company_decisions: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
-      agents_inbox_next: z.boolean(),
       agent_data_app_access: z.boolean().optional(),
       data_app_viewer: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
@@ -297,6 +296,7 @@ export const BootstrapSchema = z.object({
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
+      agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
@@ -306,14 +306,13 @@ export const BootstrapSchema = z.object({
       artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
-      claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
       connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
-      computer_site_link: z.boolean().optional(),
+      better_search: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
@@ -322,6 +321,7 @@ export const BootstrapSchema = z.object({
   chat_merge_follow_ups: z.boolean().optional(),
   chat_quick_choices: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
+  chat_decision_offers: z.boolean().optional(),
   chat_message_max_chars: z.number().int().positive().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z

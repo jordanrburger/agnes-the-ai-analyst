@@ -223,9 +223,11 @@ def test_render_states_plainly_that_gaps_are_not_a_clean_result(matrix_env):
 
 @pytest.fixture
 def file_env(matrix_env, tmp_path):
-    from src.repositories import corpus_files_repo, file_corpora_repo
+    from src.repositories import corpus_files_repo, file_corpora_repo, resource_grants_repo, user_groups_repo
 
     corpus_id = file_corpora_repo().create(name="Leak Docs", slug="leak-docs", description=None, created_by="analyst1")
+    readers = user_groups_repo().create(name="Leak Docs readers", description="t", created_by="t")
+    resource_grants_repo().create(readers["id"], "collection", corpus_id, "t", "required")
     blob = tmp_path / "file_corpora" / corpus_id / "leak-note.txt"
     blob.parent.mkdir(parents=True)
     blob.write_text("a note about the leak matrix", encoding="utf-8")

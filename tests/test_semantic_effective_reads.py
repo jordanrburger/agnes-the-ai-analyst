@@ -17,6 +17,10 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ("src/semantic/dataset_links.py", "_model_row"): "validity check of the stored document; no content is served",
     ("src/semantic/dataset_links.py", "unmapped_datasets"): "dataset sources only; annotations never change them",
     ("src/semantic/orphans.py", "_live_dataset_table_ids"): "dataset sources only; annotations never change them",
+    (
+        "connectors/keboola/semantic_layer.py",
+        "_store_ossie_documents",
+    ): "prunes what the source's own previous document projected",
     ("app/api/semantic_models.py", "update_semantic_model"): "admin edit of an Agnes-owned document",
     ("app/api/semantic_models.py", "delete_semantic_model"): "prune of the stored document on delete",
     ("app/api/semantic_models.py", "semantic_models_bundle"): "receives rows _accessible_valid_rows made effective",

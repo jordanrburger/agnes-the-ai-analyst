@@ -204,7 +204,7 @@ def _write_xlsx(path: Path, title: str, paragraphs: list[str]) -> None:
         ws.cell(row=i + 3, column=2, value=p)
     import datetime  # noqa: PLC0415
 
-    fixed = datetime.datetime(1980, 1, 1)
+    fixed = datetime.datetime(1980, 1, 1)  # noqa: DTZ001
     wb.properties.created = fixed
     wb.properties.modified = fixed
     wb.save(str(path))

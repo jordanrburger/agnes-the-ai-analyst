@@ -15,7 +15,7 @@ from src.job_priority import PERSON_WAITING
 from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
 logger = logging.getLogger(__name__)
-PARENT_PROTOCOL_VERSIONS = (2, 3, 4)
+PARENT_PROTOCOL_VERSIONS = (2, 3)
 
 
 def worker_model_policy(limits: dict[str, Any]) -> CopilotModelPolicy:

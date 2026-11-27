@@ -97,3 +97,4 @@ def test_a_missing_artifact_still_gets_the_artifact_hint(monkeypatch):
     result = CliRunner().invoke(app, ["artifact", "query", "A1", "nope"])
     assert result.exit_code == 1
     assert "No artifact A1 that you can read" in result.output
+    assert "may have lost a trailing _ or -" in result.output

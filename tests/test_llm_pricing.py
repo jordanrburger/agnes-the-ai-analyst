@@ -237,3 +237,19 @@ def test_every_default_and_offered_model_has_a_price():
 
     for model in (DEFAULT_MODEL, *MODEL_TIERS.values(), *CURRENT_CLAUDE_MODELS):
         assert known_model(model), model
+
+
+def test_an_answer_is_priced_and_named_after_the_model_the_agent_runs_on(monkeypatch):
+    from app import instance_config
+    from src.llm_pricing import answer_model, model_label
+
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: {"model": "opus"} if keys == ("chat", "llm") else default,
+    )
+    assert answer_model("claude-sonnet-5-5") == "claude-sonnet-5-5"
+    assert answer_model(None) == "claude-opus-5-5"
+    assert model_label(answer_model(None)) == "Claude Opus 5.5"
+    assert model_label("claude-haiku-4-5-20251001") == "Claude Haiku 4.5"
+    assert model_label("gpt-5") == "gpt-5"

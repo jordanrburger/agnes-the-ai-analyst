@@ -8,9 +8,7 @@ unchanged: plan cards and questions are never auto-approved, an attended
 session never reaches this branch, and on the frozen DuckDB backend the
 lookup quietly finds nothing.
 
-Both chat providers go through the one insertion point, so both are driven
-here: the native runner via ``FakeHandle``, the kai engine via a real
-``KaiEngineHandle`` over the ``FakeEngine`` transport.
+The native runner is driven here via ``FakeHandle``.
 """
 
 from __future__ import annotations
@@ -23,9 +21,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, LiveSession, SinkEntry
+from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
-from app.chat.types import SessionState, Surface
+from app.chat.types import Surface
 from app.coordination.factory import reset_coordination_for_tests
 from tests.chat_fakes import _wait_until
 from tests.test_chat_manager import (
@@ -325,140 +323,6 @@ def test_the_real_duckdb_factory_never_crashes_the_turn(manager, approvals, tmp_
     asyncio.run(_run())
 
 
-# ---------------------------------------------------------------------------
-# kai engine provider — same insertion point, engine naming.
-# ---------------------------------------------------------------------------
-
-
-def test_the_kai_engine_forwards_an_auto_allow_as_approved(manager, approvals):
-    """The engine exposes the raw ``exposed_name`` behind its own server
-    prefix; the manager matches the last segment and the handle turns the
-    ``allow`` into ``approved: true`` upstream."""
-    from app.chat.kai_engine_provider import KaiEngineProvider
-    from tests.test_kai_engine_provider import FakeEngine, _mint_factory, _spawn
-
-    manager._provider.provides_own_credentials = True
-
-    async def _run():
-        engine = FakeEngine()
-        gate = asyncio.Event()
-        engine.turns = [
-            {
-                "pre": [
-                    {
-                        "type": "tool-input-available",
-                        "toolCallId": "call-1",
-                        "toolName": "mcp__host__create_pr",
-                        "input": {"title": "fix"},
-                    },
-                    {"type": "tool-approval-request", "toolCallId": "call-1"},
-                ],
-                "gate": gate,
-                "post": [{"type": "finish"}],
-            }
-        ]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await _spawn(provider)
-        from app.chat.headless import HeadlessSink
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.API)
-        from datetime import UTC, datetime
-
-        live = LiveSession(
-            chat_id=s.id,
-            user_email="u@x",
-            state=SessionState.ACTIVE,
-            handle=handle,
-            started_at=datetime.now(UTC),
-            last_activity=datetime.now(UTC),
-            surface=Surface.API.value,
-            sinks=[SinkEntry(participant_email="u@x", sink=HeadlessSink())],
-            agent_id="ag_1",
-        )
-        manager._live[s.id] = live
-        try:
-            handle.stdin.write((json.dumps({"type": "user_msg", "text": "hi"}) + "\n").encode())
-            await handle.stdin.drain()
-            while True:
-                frame = json.loads(await handle.stdout.readline())
-                if frame.get("type") == "approval_request":
-                    break
-            assert frame["tool"] == "mcp__host__create_pr"
-            live.pending_approvals[frame["request_id"]] = frame
-            await manager._resolve_if_unattended(live, frame)
-            await _wait_until(lambda: bool(engine.approvals))
-            assert engine.approvals == [{"toolUseId": "call-1", "approved": True}]
-            auto = [a for a in approvals["audits"] if a["action"] == "chat.approval_auto_allowed"]
-            assert auto and auto[0]["details"]["grant_key"] == "tool:t_gh_pr"
-        finally:
-            gate.set()
-            await handle.kill()
-
-    asyncio.run(_run())
-
-
-def test_the_kai_engine_refuses_an_unapproved_tool(manager, approvals):
-    from app.chat.kai_engine_provider import KaiEngineProvider
-    from tests.test_kai_engine_provider import FakeEngine, _mint_factory, _spawn
-
-    approvals["keys"] = set()
-    manager._provider.provides_own_credentials = True
-
-    async def _run():
-        engine = FakeEngine()
-        gate = asyncio.Event()
-        engine.turns = [
-            {
-                "pre": [
-                    {
-                        "type": "tool-input-available",
-                        "toolCallId": "call-2",
-                        "toolName": "mcp__host__create_pr",
-                        "input": {},
-                    },
-                    {"type": "tool-approval-request", "toolCallId": "call-2"},
-                ],
-                "gate": gate,
-                "post": [{"type": "finish"}],
-            }
-        ]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await _spawn(provider)
-        from datetime import UTC, datetime
-
-        from app.chat.headless import HeadlessSink
-
-        s = await manager.create_session(user_email="u@x", surface=Surface.API)
-        live = LiveSession(
-            chat_id=s.id,
-            user_email="u@x",
-            state=SessionState.ACTIVE,
-            handle=handle,
-            started_at=datetime.now(UTC),
-            last_activity=datetime.now(UTC),
-            surface=Surface.API.value,
-            sinks=[SinkEntry(participant_email="u@x", sink=HeadlessSink())],
-            agent_id="ag_1",
-        )
-        manager._live[s.id] = live
-        try:
-            handle.stdin.write((json.dumps({"type": "user_msg", "text": "hi"}) + "\n").encode())
-            await handle.stdin.drain()
-            while True:
-                frame = json.loads(await handle.stdout.readline())
-                if frame.get("type") == "approval_request":
-                    break
-            live.pending_approvals[frame["request_id"]] = frame
-            await manager._resolve_if_unattended(live, frame)
-            await _wait_until(lambda: bool(engine.approvals))
-            assert engine.approvals[0]["approved"] is False
-        finally:
-            gate.set()
-            await handle.kill()
-
-    asyncio.run(_run())
-
-
 @pytest.fixture
 def levels(monkeypatch):
     from app.chat import approval_level
@@ -603,6 +467,7 @@ def test_slack_reply_approval_requires_a_person_even_with_automatic_approvals(
             return
 
         assert live.pending_approvals["appr-1"]["allow_session"] is False
+        assert live.pending_approvals["appr-1"]["always_asks"] is True
         assert _approval_decisions_written(live.handle) == []
         refused = await manager.deliver_approval_decision(
             live.chat_id, "appr-1", "allow", by_agent=True, sender_email=email

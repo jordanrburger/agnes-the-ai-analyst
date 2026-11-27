@@ -289,6 +289,22 @@ final class OfflineLibrary {
 
   func ready(_ origin: String) async { await loads[origin]?.value }
 
+  func ready(_ origin: String, within limit: Duration) async {
+    guard let load = loads[origin] else { return }
+    let (first, done) = AsyncStream<Void>.makeStream()
+    let loading = Task {
+      await load.value
+      done.finish()
+    }
+    let deadline = Task {
+      try? await Task.sleep(for: limit)
+      done.finish()
+    }
+    for await _ in first {}
+    loading.cancel()
+    deadline.cancel()
+  }
+
   func reloadUnavailable() {
     for shelf in shelves.values where !shelf.loaded { load(shelf) }
   }

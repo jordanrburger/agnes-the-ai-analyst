@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
 import { InfoTip, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { AudienceHintNote } from './AudienceHintNote'
+import { autopilotOn } from './autopilot'
 import { DomainCell } from './DomainCell'
 import { skillChecked } from './check-state'
 import { CheckMark } from './CheckMark'
@@ -113,7 +114,9 @@ export function proposalColumns(
     { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
   ]
   if (showTopic) columns.splice(2, 0, TOPIC_COLUMN)
-  return columns
+  return autopilotOn()
+    ? columns.filter((column) => column.id !== 'domain' && column.id !== 'check')
+    : columns
 }
 
 const titleColumn = (
@@ -166,7 +169,7 @@ export function waitingColumns(
         ) : (
           <span className="tw:inline-flex tw:flex-col tw:gap-1">
             <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
-            {row.domain_ids.length > 0 && (
+            {!autopilotOn() && row.domain_ids.length > 0 && (
               <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
                 <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
                 <DomainCell
@@ -206,9 +209,17 @@ export function decidedColumns(
 ): Column<ProposalSummary>[] {
   return [
     titleColumn(showTarget, linkFor),
-    { id: 'decided_by', header: 'Decided by', cell: (row) => row.decided_by_name || '–' },
+    {
+      id: 'decided_by',
+      header: 'Decided by',
+      cell: (row) => row.decided_by_name || '–',
+    },
     { id: 'decided', header: 'Decided', cell: (row) => <Timestamp value={row.decided_at} /> },
-    { id: 'note', header: 'Note', cell: (row) => <NoteCell note={row.decision_note} /> },
+    {
+      id: 'note',
+      header: 'Note',
+      cell: (row) => <NoteCell note={row.decision_note} />,
+    },
     reachesColumn(domains),
   ]
 }

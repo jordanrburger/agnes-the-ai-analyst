@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { PageSkeleton, SkeletonBlock, SkeletonCards, SkeletonRows } from './PageSkeleton'
 
 const meta = {
@@ -17,6 +18,16 @@ const meta = {
 } satisfies Meta<typeof PageSkeleton>
 
 export default meta
+
+function RememberedStartHere({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const home = ref.current?.querySelector<HTMLElement>('.page-skeleton__home--classic')
+    if (!home) return
+    Object.assign(home.dataset, { shape: 'start', tiles: '3', lead: 'numbers', cells: '2' })
+  })
+  return <div ref={ref}>{children}</div>
+}
 type Story = StoryObj<typeof meta>
 
 export const Page: Story = {}
@@ -27,6 +38,29 @@ export const Detail: Story = { args: { kind: 'detail', label: 'Loading data pack
 
 export const DetailSingle: Story = {
   args: { kind: 'detail', single: true, label: 'Loading your profile…' },
+}
+
+export const Home: Story = { args: { kind: 'home', label: 'Loading Home…' } }
+
+export const HomeClassic: Story = { args: { kind: 'home', classic: true, label: 'Loading Home…' } }
+
+export const HomeClassicStartHere: Story = {
+  args: { kind: 'home', classic: true, label: 'Loading Home…' },
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'The classic Home skeleton when the last visit ended on Start here (remembered in `agnes.home.last`): the Start here column with its tiles, and the section that sat above it. The shell sets the same attributes with an inline script before first paint, so the first frame matches the page the person gets. Its sizes mirror `StartHere`, so a change there changes this too.',
+      },
+    },
+  },
+  decorators: [
+    (Story) => (
+      <RememberedStartHere>
+        <Story />
+      </RememberedStartHere>
+    ),
+  ],
 }
 
 export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }

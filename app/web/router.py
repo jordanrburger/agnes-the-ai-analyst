@@ -15,7 +15,6 @@ from fastapi import Request
 
 from app.instance_config import (
     get_agent_profiles_enabled,
-    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
@@ -84,6 +83,8 @@ from app.web.nav_availability import (
 from app.web.shell_templates import _SilentUndefined, templates
 from app.web.static_assets import static_url
 from app.web.tls_trust import read_agnes_ca_pem
+from src.brain_pages.sync import enabled as brain_pages_enabled
+from src.corporate_memory.autopilot import autopilot_on as brain_autopilot_on
 from src.corporate_memory.delivery import delivery_enabled
 
 
@@ -120,14 +121,32 @@ class _SafeEncoder(_json.JSONEncoder):
 templates.env.policies["json.dumps_function"] = lambda obj, **kw: _json.dumps(obj, cls=_SafeEncoder, **kw)
 
 
-def _issue_screenshot_blocked_paths() -> list[str]:
-    from app.auth.super_admin import super_admin_mode
+def _restricted_page_prefixes() -> list[str]:
     from src.issue_privacy import RESTRICTED_PAGES
 
-    return [prefix for prefix, _right in RESTRICTED_PAGES] if super_admin_mode() else []
+    return [prefix for prefix, _right in RESTRICTED_PAGES]
+
+
+def _issue_screenshot_blocked_paths() -> list[str]:
+    from app.auth.super_admin import super_admin_mode
+
+    return _restricted_page_prefixes() if super_admin_mode() else []
 
 
 templates.env.globals["issue_screenshot_blocked_paths"] = _issue_screenshot_blocked_paths
+
+
+def _issue_thread_connectors() -> dict[str, list[str]]:
+    from src.repositories import RequiresPostgresBackend, issue_connectors_repo
+
+    try:
+        names = issue_connectors_repo().thread_opener_names()
+    except RequiresPostgresBackend:
+        names = []
+    return {"names": names, "withheld_paths": _restricted_page_prefixes()}
+
+
+templates.env.globals["issue_thread_connectors"] = _issue_thread_connectors
 
 _HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
 _MACRO_OWNED_ATTRS = frozenset({"type", "class"})
@@ -210,7 +229,6 @@ templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
-templates.env.globals["agents_inbox_next_enabled"] = get_agents_inbox_next_enabled
 
 
 @jinja2.pass_context
@@ -796,7 +814,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
-        "notifications_bell": _notifications_bell(user, _agents_waiting if get_agents_inbox_next_enabled() else None),
+        "notifications_bell": _notifications_bell(user, _agents_waiting),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -818,6 +836,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # reasoning as `rail_library_bands` above.
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "knowledge_enabled": get_knowledge_enabled(),
+        "brain_pages": brain_pages_enabled(),
+        "brain_autopilot": brain_autopilot_on(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).

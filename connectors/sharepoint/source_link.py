@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from src.source_links import is_older_revision, safe_source_url, sync_source_url
+from src.source_links import safe_source_url, sync_source_url
 
-__all__ = ["is_older_revision", "item_modified_at", "item_source_url", "sync_source_url"]
+__all__ = ["item_modified_at", "item_source_url", "sync_source_url"]
 
 
 def item_source_url(item: Mapping[str, Any], *, anonymize: bool) -> str | None:

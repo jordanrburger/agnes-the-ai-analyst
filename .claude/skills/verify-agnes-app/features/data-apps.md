@@ -19,7 +19,7 @@ the app's own tables; the apps appear in the Library with a detail page.
 - `/library?section=data_app` (`/apps` redirects there); a row opens
   `/apps/detail/<slug>`.
 - `agnes app list|show|create|link|share|deploy|delete`, `agnes app tables …`.
-- In chat, by asking Agnes to build an app (needs the chat engine and the
+- In chat, by asking Agnes to build an app (needs the docker chat provider and the
   runner).
 
 ## Driving it with the browser pane and cli
@@ -72,8 +72,7 @@ Preconditions:
 - **Delete.** `cli app delete verify-bi --yes` prints `Deleted: verify-bi`;
   `cli app list` no longer lists it.
 
-- **Secret card in chat.** Needs a real chat turn (the stub engine never calls
-  a tool): launch with `AGNES_VERIFY_AUTH=real`, `AGNES_DATA_APPS_ENABLED=true`,
+- **Secret card in chat.** Needs a real chat turn (there is no stand-in engine): launch with `AGNES_VERIFY_AUTH=real`, `AGNES_DATA_APPS_ENABLED=true`,
   an `ANTHROPIC_API_KEY`, a Fernet `AGNES_VAULT_KEY`, the `apps_runner` sidecar
   on the host (`uvicorn services.apps_runner.api:app` with `APPS_RUNNER_TOKEN`
   and `CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox`), `APPS_RUNNER_URL`,
@@ -101,8 +100,8 @@ Preconditions:
 - `apps-create` without a runner still creates the git repository, so pushes
   and app-owned tables work; only the container side fails.
 - The git credential URL holds a bearer token: keep it out of evidence files.
-- The chat path (draft, preview pane, publish) needs both the chat engine and
-  the runner; with the stub engine it is not reachable either.
+- The chat path (draft, preview pane, publish) needs both the docker chat provider
+  and the runner; neither runs locally by default.
 - The first chat sandbox start can be killed (`exit_code=137`, `crash 1 of 3`)
   under `docker_mem_limit: 1g` while the laptop is busy; the manager restarts
   it and the turn completes, a few minutes later.

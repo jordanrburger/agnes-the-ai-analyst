@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
+import { SidePanel } from './SidePanel'
 import { ScoreBadge, ScoreBar, ScoreRing } from './ScoreBadge'
 
 const summary = (
@@ -16,14 +18,31 @@ const meta = {
     score: { value: 87.6, max: 100 },
     grade: { label: 'Good', tone: 'good' },
     summary,
-    children: <p>The full report from the producer goes here.</p>,
+    onOpen: () => undefined,
   },
 } satisfies Meta<typeof ScoreBadge>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const WithReport: Story = {}
+export const WithReport: Story = {
+  render: function Render(args) {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <ScoreBadge {...args} onOpen={() => setOpen(true)} />
+        <SidePanel
+          open={open}
+          onOpenChange={setOpen}
+          title={args.name}
+          lead={<ScoreRing score={args.score} tone={args.grade.tone} />}
+        >
+          <p>The full report from the producer opens where the page puts it.</p>
+        </SidePanel>
+      </>
+    )
+  },
+}
 
 export const Provisional: Story = {
   args: { provisional: true, grade: { label: 'Fair', tone: 'warn' } },
@@ -34,7 +53,7 @@ export const GradeOnly: Story = {
 }
 
 export const TableMark: Story = {
-  args: { size: 'sm', summary: undefined, children: undefined },
+  args: { size: 'sm', summary: undefined, onOpen: undefined },
 }
 
 export const Ring: Story = {

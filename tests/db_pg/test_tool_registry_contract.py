@@ -181,6 +181,10 @@ def test_list_for_source_filters_and_excludes_other_sources(repo):
     assert src1_ids == {"t1", "t2"}
     assert src2_ids == {"t3"}
 
+    repo.upsert(tool_id="t4", source_id="src1", original_name="a", exposed_name="a_copy", mode=PASSTHROUGH)
+    assert [r["tool_id"] for r in repo.list_named("src1", "a")] == ["t1", "t4"]
+    assert repo.list_named("src2", "a") == []
+
 
 def test_delete_removes_row(repo):
     from src.repositories.tool_registry import PASSTHROUGH

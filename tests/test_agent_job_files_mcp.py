@@ -51,8 +51,6 @@ def env(tmp_path, monkeypatch, shared_app):
     agent_id = str(uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="owner1", name="Support Bot", slug="support-bot")
 
-    # app/chat/config.py's provider default is "kai-agent", not "docker" —
-    # these tests exercise the host-walk + harvested-fallback download path.
     shared_app.state.chat_config = SimpleNamespace(provider="docker")
 
     app = shared_app

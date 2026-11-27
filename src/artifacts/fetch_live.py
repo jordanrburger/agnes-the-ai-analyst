@@ -75,7 +75,7 @@ def _tool_row(tools_repo: Any, source: dict | None, tool_name: str) -> dict | No
 
     if not isinstance(source, dict):
         return None
-    rows = [t for t in tools_repo.list_for_source(source["id"]) or [] if t.get("original_name") == tool_name]
+    rows = tools_repo.list_named(source["id"], tool_name) or []
     return next((t for t in rows if t.get("mode") == PASSTHROUGH), rows[0] if rows else None)
 
 
@@ -504,6 +504,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
+                honour_retry_after=True,
             )
         )
     )
@@ -664,9 +665,14 @@ def _busy(ctx: Context) -> Batch:
 
 def _wait_for(cache: Any, lease: str, owner: str, deadline: float) -> None:
     done = threading.Event()
+
+    def finished(message: str) -> None:
+        if message == owner:
+            done.set()
+
     unsubscribe = None
     try:
-        unsubscribe = cache.subscribe(_done_channel(lease), lambda _message: done.set())
+        unsubscribe = cache.subscribe(_done_channel(lease), finished)
     except Exception:
         log.warning("artifacts: no completion channel for a fetch run; re-reading the lease", exc_info=True)
     try:

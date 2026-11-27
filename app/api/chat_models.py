@@ -48,7 +48,7 @@ class ToolsetSnapshotFields(BaseModel):
     tools_check: Literal["ok", "failed", "not_supported"] | None = None
     tools_check_message: str | None = None
     tools_checked_at: str | None = None
-    tools_engine: Literal["kai", "docker", "unknown"] | None = None
+    tools_engine: Literal["docker", "unknown"] | None = None
     tools_unavailable: list[ToolsetUnavailableTool] | None = None
     tools_limited: list[ToolsetLimitedTool] | None = None
     tools_hidden_unavailable: int | None = None
@@ -410,6 +410,7 @@ class MessageContextClearedPart(_StoredRecord):
     message_id: str | None = None
     created_at: str | None = None
     sender_email: str | None = None
+    reason: Literal["length_limit"] | None = None
 
 
 MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]

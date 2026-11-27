@@ -109,13 +109,15 @@ import {
   scheduleDefault,
   tabValue,
   valueOf,
+  withReplies,
 } from './viewModel'
 import {
+  currentValues,
   markViewContextSent,
   referToRow,
-  useViewValues,
   type ViewValue,
   type ViewValues,
+  useViewValues,
 } from './viewState'
 
 interface Ctx {
@@ -124,7 +126,7 @@ interface Ctx {
   set: (key: string, value: ViewValue) => void
   host: ViewHost | null
   now: Date
-  ask: ((text: string) => void) | undefined
+  ask: ((text: string, omit?: string) => void) | undefined
   refer: ((row: { title: string; state: string }) => void) | undefined
   expanded: boolean
 }
@@ -255,7 +257,8 @@ function ActionButton({ action, ctx }: { action: ViewAction; ctx: Ctx }) {
       : hasUnfilled(prompt)
         ? 'Pick an option first'
         : undefined
-  const sent = sentPrompts(ctx.values).includes(prompt)
+  const sent =
+    sentPrompts(ctx.values).includes(prompt) || repliesOf(ctx.host?.replied).includes(plain(prompt))
   return (
     <Tooltip
       tooltip={reason ?? (sent ? 'Sent' : `Sends: ${prompt}`)}
@@ -517,6 +520,13 @@ const exportName = (title: string | undefined) =>
 
 const SENT_KEY = '__sent'
 
+const REPLY_SEP = '\u0000'
+
+const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+const repliesOf = (replied: string | undefined): string[] =>
+  replied ? replied.split(REPLY_SEP).map(plain) : []
+
 const sentPrompts = (values: ViewValues): readonly string[] => {
   const sent = values[SENT_KEY]
   return Array.isArray(sent) ? sent : []
@@ -549,7 +559,8 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
     () => activeFilters(ctx.view, ctx.values, block.filters, keys),
     [ctx.view, ctx.values, block.filters, keys],
   )
-  const searchable = block.search ?? block.rows.length > 12
+  const empty = block.rows.length === 0
+  const searchable = !empty && (block.search ?? block.rows.length > 12)
   const rows = useMemo(() => {
     const narrowed = filterRows(block.rows, (row) => row, filters)
     const needle = query.trim().toLowerCase()
@@ -611,7 +622,7 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
           actions={
             <>
               {frame?.switcher}
-              {frame ? (
+              {empty ? null : frame ? (
                 frame.expand
               ) : (
                 <ExpandButton
@@ -620,35 +631,39 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
                   render={(inner) => <TableView block={block} ctx={inner} />}
                 />
               )}
-              <Tooltip tooltip="Copy rows" placement="top" triggerAsChild>
-                <Button
-                  variant="invisible"
-                  size="icon-xs"
-                  aria-label="Copy rows"
-                  onClick={() =>
-                    void copyText(tableTsv(exportOf()), {
-                      copied: 'Rows copied. They paste as columns in Sheets and Excel.',
-                    })
-                  }
-                >
-                  <Copy aria-hidden />
-                </Button>
-              </Tooltip>
-              <Tooltip tooltip="Download CSV" placement="top" triggerAsChild>
-                <Button
-                  variant="invisible"
-                  size="icon-xs"
-                  aria-label="Download CSV"
-                  onClick={() =>
-                    downloadText(
-                      `${exportName(block.title ?? ctx.view.title)}.csv`,
-                      tableCsv(exportOf()),
-                    )
-                  }
-                >
-                  <Download aria-hidden />
-                </Button>
-              </Tooltip>
+              {!empty && (
+                <>
+                  <Tooltip tooltip="Copy rows" placement="top" triggerAsChild>
+                    <Button
+                      variant="invisible"
+                      size="icon-xs"
+                      aria-label="Copy rows"
+                      onClick={() =>
+                        void copyText(tableTsv(exportOf()), {
+                          copied: 'Rows copied. They paste as columns in Sheets and Excel.',
+                        })
+                      }
+                    >
+                      <Copy aria-hidden />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip tooltip="Download CSV" placement="top" triggerAsChild>
+                    <Button
+                      variant="invisible"
+                      size="icon-xs"
+                      aria-label="Download CSV"
+                      onClick={() =>
+                        downloadText(
+                          `${exportName(block.title ?? ctx.view.title)}.csv`,
+                          tableCsv(exportOf()),
+                        )
+                      }
+                    >
+                      <Download aria-hidden />
+                    </Button>
+                  </Tooltip>
+                </>
+              )}
             </>
           }
         />
@@ -677,6 +692,7 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
         key: column.key,
         label: column.label ?? column.key,
         numeric: numeric[at],
+        nowrap: numeric[at] || column.kind === 'date' || column.kind === 'status',
       }))}
       rows={shown.map((row, index) => ({
         key: `${current}-${index}`,
@@ -707,33 +723,35 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
       }))}
       scroll={false}
       cardSort={
-        <ChatViewControl label="Sort by">
-          <Select
-            aria-label="Sort rows by"
-            items={[
-              { value: NO_SORT, label: 'As listed' },
-              ...block.columns.map((column) => ({
-                value: column.key,
-                label: column.label ?? column.key,
-              })),
-            ]}
-            value={sort?.key ?? NO_SORT}
-            onValueChange={(next: string | null) => {
-              setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
-              setPage(0)
-            }}
-          />
-          {sort && (
-            <Button
-              variant="invisible"
-              size="icon-xs"
-              aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
-              onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
-            >
-              {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
-            </Button>
-          )}
-        </ChatViewControl>
+        block.rows.length < 2 ? undefined : (
+          <ChatViewControl label="Sort by">
+            <Select
+              aria-label="Sort rows by"
+              items={[
+                { value: NO_SORT, label: 'As listed' },
+                ...block.columns.map((column) => ({
+                  value: column.key,
+                  label: column.label ?? column.key,
+                })),
+              ]}
+              value={sort?.key ?? NO_SORT}
+              onValueChange={(next: string | null) => {
+                setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
+                setPage(0)
+              }}
+            />
+            {sort && (
+              <Button
+                variant="invisible"
+                size="icon-xs"
+                aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
+                onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
+              >
+                {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
+              </Button>
+            )}
+          </ChatViewControl>
+        )
       }
       sort={sort}
       onSort={(key) => {
@@ -995,8 +1013,8 @@ function ProgressView({ block }: { block: ProgressBlock }) {
 }
 
 function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
-  const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const choose = block.choose
+  const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const ask = ctx.ask
   const criteria = block.criteria ?? []
   return (
@@ -1037,7 +1055,7 @@ function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
               )
               ctx.set(block.id, id)
               ctx.set(SENT_KEY, [...sentPrompts(ctx.values), text])
-              ask(text)
+              ask(text, block.id)
             }
           : undefined
       }
@@ -1404,8 +1422,13 @@ function ParsedView({ view, dropped, viewKey }: { view: View; dropped: number; v
   })
   const onAsk = host?.onAsk
   const ask = onAsk
-    ? (text: string) => {
-        const state = describe(values)
+    ? (text: string, omit?: string) => {
+        const latest = currentValues(viewKey)
+        const state = describe(
+          omit
+            ? Object.fromEntries(Object.entries(latest).filter(([key]) => key !== omit))
+            : latest,
+        )
         if (!state.trim()) markViewContextSent(host?.chatId ?? null)
         onAsk(withViewContext(text, { title: view.title ?? 'the answer', state }))
       }
@@ -1417,7 +1440,12 @@ function ParsedView({ view, dropped, viewKey }: { view: View; dropped: number; v
         focusComposer()
       }
     : undefined
-  const ctx: Ctx = { view, values, set, host, now, ask, refer, expanded: false }
+  const replied = host?.replied
+  const shown = useMemo(
+    () => withReplies(view, values, repliesOf(replied), now),
+    [view, values, replied, now],
+  )
+  const ctx: Ctx = { view, values: shown, set, host, now, ask, refer, expanded: false }
   return (
     <ChatView
       label={view.title ?? 'Answer view'}

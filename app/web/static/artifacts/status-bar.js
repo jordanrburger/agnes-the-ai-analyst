@@ -607,6 +607,16 @@ html.agnes-presenting .pubstatus-badge {
 
   var connectBase = script.getAttribute("data-connect-base") || "";
   var fetchBar = null;
+  function missingColumnsText(columns) {
+    var names = [];
+    Object.keys(columns || {}).forEach(function (input) {
+      columns[input].forEach(function (column) { names.push(input + "." + column); });
+    });
+    if (!names.length) { return ""; }
+    return (names.length === 1 ? "input column " : "input columns ") + names.join(", ") +
+      (names.length === 1 ? " is" : " are") + " missing in every row, so this number is not verified";
+  }
+
   function renderFetchNotice(freshness) {
     var queries = (freshness && freshness.queries) || [];
     var notes = [];
@@ -614,6 +624,8 @@ html.agnes-presenting .pubstatus-badge {
     function note(text) { if (notes.indexOf(text) < 0) { notes.push(text); } }
     for (var i = 0; i < queries.length; i++) {
       var q = queries[i];
+      var missing = missingColumnsText(q && q.missing_columns);
+      if (missing) { note(q.name + ": " + missing + "."); }
       if (!q || !(q.refusal || q.completeness)) { continue; }
       var refusal = q.refusal || null;
       var source = refusal && typeof refusal.source === "string" && refusal.source ? refusal.source : "the source";
@@ -631,7 +643,7 @@ html.agnes-presenting .pubstatus-badge {
       }
     }
     if (!notes.length) {
-      if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; }
+      if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; resize(); }
       return;
     }
     if (!fetchBar) {
@@ -649,6 +661,7 @@ html.agnes-presenting .pubstatus-badge {
       fetchBar.appendChild(el("span", null, " "));
       fetchBar.appendChild(link);
     }
+    resize();
   }
 
   var progressBar = null;

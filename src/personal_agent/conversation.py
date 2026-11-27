@@ -46,14 +46,6 @@ def _person(user_id: str) -> tuple[str, str] | None:
     return str(user["email"]), str(binding["agent_id"])
 
 
-def _new_session_id() -> str | None:
-    from app.chat.config import load_chat_config
-    from app.chat.manager import engine_session_id
-    from app.secrets import _state_dir
-
-    return engine_session_id(load_chat_config(_state_dir() / "instance.yaml"))
-
-
 def resolve_main(user_id: str) -> str | None:
     person = _person(user_id)
     if person is None or not _may_chat(user_id):
@@ -65,7 +57,7 @@ def resolve_main(user_id: str) -> str | None:
 
         assert_email_may_use(email, agent_id)
         session, _ = agent_conversation_repo().ensure_main(
-            user_email=email, agent_id=agent_id, session_id=_new_session_id()
+            user_email=email, agent_id=agent_id
         )
     except Exception:
         log.warning("personal agent: no main conversation to deliver into", exc_info=True)

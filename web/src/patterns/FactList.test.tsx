@@ -47,6 +47,8 @@ describe('FactList', () => {
     expect(screen.getByRole('definition').closest('dl')).toHaveAttribute('data-layout', 'rows')
     rerender(<FactList layout="grid" facts={[{ label: 'Owner', value: 'Ada' }]} />)
     expect(screen.getByRole('definition').closest('dl')).toHaveAttribute('data-layout', 'grid')
+    rerender(<FactList layout="stacked" facts={[{ label: 'Owner', value: 'Ada' }]} />)
+    expect(screen.getByRole('definition').closest('dl')).toHaveAttribute('data-layout', 'stacked')
   })
 
   it('leaves a plain value without a tone', () => {

@@ -112,13 +112,18 @@ class CollectionSink:
         adopt_unmapped_paths: bool = False,
         managed_connection_id: str | None = None,
         atomic_replacement: bool = False,
+        sources: Any = None,
+        origin: str | None = None,
+        connection_owned: bool = False,
     ) -> None:
         from src.repositories import corpus_file_sources_repo
 
-        self._sources = corpus_file_sources_repo()
+        self._sources = corpus_file_sources_repo() if sources is None else sources
         self._adopt_unmapped_paths = adopt_unmapped_paths
         self._managed_connection_id = managed_connection_id
         self._atomic_replacement = atomic_replacement
+        self._origin = origin
+        self._connection_owned = connection_owned
 
     @staticmethod
     def _require_collection(collection_id: str) -> None:
@@ -133,16 +138,22 @@ class CollectionSink:
         from src.db_pg import bound_transaction
         from src.file_storage import store_corpus_bytes
 
-        self._require_collection(collection_id)
+        if not self._connection_owned:
+            self._require_collection(collection_id)
         content_hash = document.content_hash
-        with self._sources.document_write_lock(collection_id, document.stable_id, fenced=False) as stored_modified_at:
+        with self._sources.document_write_lock(
+            collection_id, document.stable_id, fenced=self._connection_owned
+        ) as stored_modified_at:
             current_id = self._sources.resolve(collection_id, document.stable_id)
             if current_id is not None and is_older_revision(document.modified_at, stored_modified_at):
                 return IngestOutcome(current_id, "stale")
-            if not document.markdown.strip():
+            if not self._connection_owned and (not document.markdown or document.markdown.isspace()):
                 raise EmptyDocument(f"{document.stable_id} has no text")
             filename = document.markdown_filename
-            path, moved_aside = self._free_path(collection_id, document, current_id)
+            if self._connection_owned:
+                path, moved_aside = document.path, False
+            else:
+                path, moved_aside = self._free_path(collection_id, document, current_id)
             stored = store_corpus_bytes(collection_id, filename, document.markdown.encode("utf-8"))
             replacing_atomically = self._atomic_replacement and current_id is not None
             with ExitStack() as stack:
@@ -162,6 +173,7 @@ class CollectionSink:
                     storage_path=stored.storage_path,
                     sources_repo=self._sources,
                     managed_connection_id=self._managed_connection_id,
+                    sp_origin=self._origin,
                 )
                 sync_source_url(
                     self._sources,
@@ -179,13 +191,12 @@ class CollectionSink:
             return IngestOutcome(file_id, "added")
         return IngestOutcome(file_id, "updated" if needs_processing else "unchanged")
 
-    @staticmethod
-    def _index(file_id: str, filename: str, document: IncomingDocument) -> None:
+    def _index(self, file_id: str, filename: str, document: IncomingDocument) -> None:
         from src.ingest.runner import ingest_file
         from src.repositories import corpus_files_repo
 
         status = ingest_file(file_id, preloaded_text=document.markdown, image_count=document.image_count)
-        if status != "indexed":
+        if status == "rejected" or (not self._connection_owned and status != "indexed"):
             row = corpus_files_repo().get(file_id)
             detail = (row or {}).get("processing_detail")
             raise (
@@ -224,7 +235,9 @@ class CollectionSink:
         if row is None:
             return False
         _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
-        _sweep_facts_orphans_after_delete(trigger=SYNC_DELETE_TRIGGER)
+        _sweep_facts_orphans_after_delete(
+            trigger=f"{self._origin}_crawl_delete" if self._origin else SYNC_DELETE_TRIGGER
+        )
         return True
 
 

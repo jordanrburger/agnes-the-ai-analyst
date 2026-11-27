@@ -23,6 +23,7 @@ import {
 import { reviewFacets } from '../../../features/improvement/review-facets'
 import { labelledFacetCounts } from '../../../features/improvement/reviewFilters'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
+import { autopilotOn, HELD_FOR_PEOPLE } from '../../../features/improvement/autopilot'
 import { approveHeldBack } from '../../../features/improvement/approveHeldBack'
 import {
   IMPROVEMENT_PATH,
@@ -73,8 +74,13 @@ const SKILL_BULK_REASON =
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
 
+const AUTOPILOT_SUBTITLE =
+  'Agnes decides memory proposals on its own. This is the log: each decision says who decided and why. Proposals held for people, such as conflicts, wait under ' +
+  HELD_FOR_PEOPLE +
+  '.'
+
 const SUBTITLE =
-  'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
+  'What Agnes learned from conversations and proposes to change in company memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
 function validateSearch(raw: Record<string, unknown>): ReviewSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }
@@ -104,8 +110,9 @@ function ReviewRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
-  const statusOn = reviewStatusOn(bootstrap)
-  const checksLead = bootstrap.switches?.learned_check_results === true
+  const autopilot = autopilotOn(bootstrap)
+  const statusOn = reviewStatusOn(bootstrap) || autopilot
+  const checksLead = !autopilot && bootstrap.switches?.learned_check_results === true
 
   const status = VIEW_STATUS[view]
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
@@ -135,7 +142,7 @@ function ReviewRoute() {
   }, [proposals.data, statusOn, waiting])
   const firstPage = proposals.data?.pages[0]
   const counts = firstPage?.counts
-  const stateFacet = !statusOn ? 'check' : waiting ? 'status' : 'none'
+  const stateFacet = !statusOn ? 'check' : waiting && !autopilot ? 'status' : 'none'
   const filteredHere = (selection.status?.length ?? 0) > 0
   const total = !filteredHere ? firstPage?.total : undefined
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
@@ -183,7 +190,7 @@ function ReviewRoute() {
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        subtitle: <UnclampedSubtitle text={autopilot ? AUTOPILOT_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
       tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={IMPROVEMENT_PATH} />}
@@ -196,7 +203,7 @@ function ReviewRoute() {
         <ViewTabs
           views={PROPOSAL_VIEWS.map((v) => ({
             id: v.id,
-            label: v.label,
+            label: autopilot && v.id === 'waiting' ? HELD_FOR_PEOPLE : v.label,
             count: counts ? statusTotal(counts, VIEW_STATUS[v.id]) : undefined,
             href: viewHref(IMPROVEMENT_PATH, search, v.id === 'waiting' ? undefined : v.id),
           }))}
@@ -232,7 +239,7 @@ function ReviewRoute() {
         onChange: setSelection,
         noun: 'proposal',
       }}
-      display={statusOn && waiting ? waitingDisplay(search, update) : undefined}
+      display={statusOn && waiting && !autopilot ? waitingDisplay(search, update) : undefined}
       query={{
         data: rows,
         isPending: proposals.isPending,
@@ -273,7 +280,9 @@ function ReviewRoute() {
           loading: 'Loading proposals',
           empty:
             view === 'waiting'
-              ? (curatorEmptyText(roles, domains.data ?? []) ?? 'Nothing is waiting for review.')
+              ? autopilot
+                ? 'Nothing is held for people.'
+                : (curatorEmptyText(roles, domains.data ?? []) ?? 'Nothing is waiting for review.')
               : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },

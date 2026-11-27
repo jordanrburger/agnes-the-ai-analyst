@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
 import type { ChatApi, SessionRow } from './api'
-import type { DesignerConversation } from './workflowPropose'
 import { cannotContinue, useWorkflowSession, type DesignerClient } from './useWorkflowSession'
 
 const row = (id: string, messages = 1) => ({ id, message_count: messages }) as SessionRow
@@ -22,23 +22,19 @@ function fakeClient(initial: SessionRow[]) {
   return client
 }
 
-function open(client: DesignerClient, conversation: DesignerConversation = 'current') {
-  return renderHook(() => useWorkflowSession(client, 'wf-1', conversation))
+function open(client: DesignerClient) {
+  return renderHook(() => useWorkflowSession(client, 'wf-1'))
 }
 
 const ready = (hook: ReturnType<typeof open>) =>
   waitFor(() => expect(hook.result.current.state.status).toBe('ready'))
 
 describe('useWorkflowSession', () => {
-  it('continues the newest conversation and knows the earlier one', async () => {
+  it('continues the newest conversation', async () => {
     const client = fakeClient([row('current'), row('older')])
     const hook = open(client)
     await ready(hook)
-    expect(hook.result.current.state).toMatchObject({
-      chatId: 'current',
-      earlier: 'older',
-      viewing: 'current',
-    })
+    expect(hook.result.current.state).toMatchObject({ chatId: 'current' })
     expect(client.createWorkflowDesigner).not.toHaveBeenCalled()
   })
 
@@ -53,58 +49,43 @@ describe('useWorkflowSession', () => {
     const client = fakeClient([])
     const hook = open(client)
     await ready(hook)
-    expect(hook.result.current.state).toMatchObject({ chatId: 'new-1', earlier: null })
-  })
-
-  it('starts a new conversation on request, keeping the one it replaces as the earlier one', async () => {
-    const client = fakeClient([row('current'), row('older')])
-    const hook = open(client, 'new')
-    await ready(hook)
-    expect(hook.result.current.state).toMatchObject({
-      chatId: 'new-1',
-      earlier: 'current',
-      viewing: 'current',
-    })
-  })
-
-  it('opens the earlier conversation to read', async () => {
-    const hook = open(fakeClient([row('current'), row('older')]), 'earlier')
-    await ready(hook)
-    expect(hook.result.current.state).toMatchObject({ chatId: 'older', viewing: 'earlier' })
-  })
-
-  it('opens the current conversation when there is no earlier one to read', async () => {
-    const hook = open(fakeClient([row('current')]), 'earlier')
-    await ready(hook)
-    expect(hook.result.current.state).toMatchObject({
-      chatId: 'current',
-      earlier: null,
-      viewing: 'current',
-    })
+    expect(hook.result.current.state).toMatchObject({ chatId: 'new-1' })
   })
 
   it('replaces a conversation that can no longer continue once, never its replacement', async () => {
     const client = fakeClient([row('stuck'), row('older')])
     const hook = open(client)
     await ready(hook)
-    act(() => hook.result.current.startOver())
-    await waitFor(() =>
-      expect(hook.result.current.state).toMatchObject({ chatId: 'new-1', earlier: 'stuck' }),
-    )
-    act(() => hook.result.current.startOver())
+    act(() => hook.result.current.replace())
+    await waitFor(() => expect(hook.result.current.state).toMatchObject({ chatId: 'new-1' }))
+    act(() => hook.result.current.replace())
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(hook.result.current.state).toMatchObject({ status: 'ready', chatId: 'new-1' })
     expect(client.createWorkflowDesigner).toHaveBeenCalledTimes(1)
   })
 
-  it('never replaces the earlier conversation it shows to read', async () => {
-    const client = fakeClient([row('current'), row('older')])
-    const hook = open(client, 'earlier')
+  it('says when the chat limit stops the designer from opening, and opens on Try again', async () => {
+    const client = fakeClient([])
+    vi.mocked(client.createWorkflowDesigner).mockRejectedValueOnce(
+      new ApiError('busy', 429, [], { detail: { kind: 'concurrency_cap', open: 3, cap: 3 } }),
+    )
+    const hook = open(client)
+    await waitFor(() => expect(hook.result.current.state.status).toBe('refused'))
+    expect(hook.result.current.state).toMatchObject({
+      message:
+        "You've reached the limit of 3 chats running at once. Wait for one to finish, then try again.",
+      retry: 'limit',
+    })
+    act(() => hook.result.current.retry())
     await ready(hook)
-    act(() => hook.result.current.startOver())
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(hook.result.current.state).toMatchObject({ chatId: 'older', viewing: 'earlier' })
-    expect(client.createWorkflowDesigner).not.toHaveBeenCalled()
+    expect(hook.result.current.state).toMatchObject({ chatId: 'new-1' })
+  })
+
+  it('offers no Try again when the person may not use the designer', async () => {
+    const client = fakeClient([])
+    vi.mocked(client.createWorkflowDesigner).mockRejectedValueOnce(new ApiError('no', 403))
+    const hook = open(client)
+    await waitFor(() => expect(hook.result.current.state).toMatchObject({ retry: null }))
   })
 
   it.each([

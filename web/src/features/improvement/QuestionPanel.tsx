@@ -55,7 +55,7 @@ function owners(question: OpenQuestion): string {
   if (names.length > 0) return names.join(', ')
   const curators = (question.domain.curators ?? []).map((curator) => curator.name)
   if (curators.length === 0) return 'Admins: nobody has decision rights on this domain yet'
-  return `Admins. Nobody makes company decisions for ${question.domain.name} yet; its curators (${curators.join(', ')}) review memory but can't decide this.`
+  return `Admins. Nobody makes company decisions for ${question.domain.name} yet; its domain owners (${curators.join(', ')}) review company memory but can't decide this.`
 }
 
 function domainFact(

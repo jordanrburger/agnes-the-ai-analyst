@@ -2211,7 +2211,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
-        any_evidence = scope.any_evidence_sql(vis_ec)
+        any_evidence, narrowed = scope.search_evidence(vis_ec, type, bool(filters) and not (q or "").strip())
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2288,14 +2288,14 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
-            candidate_visibility = scope.node_visible("f.id") if not filters else Sql(withheld_sql)
-            params.update(candidate_visibility.params)
+            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql, narrowed, plan.exact_indexes)
+            params.update(merge_params(source, candidate_visibility))
             page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 SELECT f.id AS subject_id, f.type AS subject_type,
                        CAST(NULL AS INTEGER) AS match_tier, CAST(NULL AS INTEGER) AS alias_len
-                FROM nodes f
+                FROM {source} f
                 WHERE {type_sql}
                   AND {candidate_visibility}{plan.narrowing}
                 {page_sql}
@@ -2334,7 +2334,7 @@ class GraphPgRepository:
                     SELECT 1 FROM corrections co
                     WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
                       AND co.verdict IN ('wrong', 'restricted')
-                )
+                ) {any_evidence.endpoint_filter}
             ),
             {any_evidence.cte}visible AS (
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,

@@ -46,7 +46,7 @@ import {
   textChanges,
 } from './agnesMarks'
 import { ChangePill } from '../artifact-viewer/agnesExtras'
-import { useEditorAgnes } from './agnesTab'
+import { passageOf, useEditorAgnes } from './agnesTab'
 import { useFocusBackToAgnes } from '../agnes-panel/panel'
 import { workingCopyKey } from '../agnes-panel/workingCopy'
 import { InsertButton, TableToolbar } from './BlockTools'
@@ -154,6 +154,19 @@ function spaceFromUrl(): SpaceSearch {
 const ArtifactPanels = lazy(() =>
   import('./ArtifactPanels').then((m) => ({ default: m.ArtifactPanels })),
 )
+
+function publishedHas(doc: PmNode, exact: string): boolean {
+  const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+  return flat(doc.textBetween(0, doc.content.size, '\n')).includes(flat(exact))
+}
+
+function atListItemEnd(editor: ScratchEditor): boolean {
+  const { selection } = editor.state
+  if (!selection.empty || (!editor.isActive('listItem') && !editor.isActive('taskItem')))
+    return false
+  const { $from } = selection
+  return $from.parentOffset === $from.parent.content.size
+}
 
 function viewerHref(artifactId: string, search: SpaceSearch): string {
   const params = new URLSearchParams()
@@ -1257,6 +1270,11 @@ export function LiveEditor({
     )
   }
 
+  const openedDoc = useRef<string | null>(null)
+  useEffect(() => {
+    if (embedded && editor && ready && openedDoc.current === null)
+      openedDoc.current = JSON.stringify(editor.getJSON())
+  }, [embedded, editor, ready])
   const reloadDraft = async (marks = true) => {
     const saver = saverRef.current
     if (!saver || !editor) return
@@ -1293,7 +1311,10 @@ export function LiveEditor({
       if (!saver || !ready || recovery !== null || conflict || locked) return false
       return (await saver.flush()) === 'saved'
     },
-    reload: reloadDraft,
+    reload: async (marks) => {
+      await reloadDraft(marks)
+      if (editor && !editor.isDestroyed) openedDoc.current = JSON.stringify(editor.getJSON())
+    },
     revision: () => saverRef.current?.revision ?? revision,
   }
   const lockedReason = !ready
@@ -1595,7 +1616,18 @@ export function LiveEditor({
           value: 'comments',
           label: 'Comments',
           title: 'Comments',
-          body: <EditorComments ctx={comments.ctx} state={comments.state} />,
+          body: (
+            <EditorComments
+              ctx={comments.ctx}
+              state={comments.state}
+              version={baseVersion}
+              page={
+                pageId
+                  ? { id: pageId, title: commentPages[pageId] ?? title, version: baseVersion }
+                  : null
+              }
+            />
+          ),
         }
       : null
   const assistantTab = useAssistantTab(slotContext, agnes)
@@ -1896,6 +1928,10 @@ export function LiveEditor({
     const scroller = scrollerRef.current
     if (scroller && caret?.scrollTop !== undefined) scroller.scrollTop = caret.scrollTop
     const range = caret?.format ? locateQuote(editor.state.doc, caret) : null
+    if (range && caret?.format === 'select') {
+      editor.chain().setTextSelection(range).focus(undefined, { scrollIntoView: false }).run()
+      return
+    }
     if (range && caret?.format) {
       const chain = editor
         .chain()
@@ -1936,18 +1972,53 @@ export function LiveEditor({
         minHeight: 0,
         minWidth: 0,
         flex: embedded ? '1 1 auto' : undefined,
-        height: embedded ? undefined : height ? `${height}px` : '100dvh',
+        height: embedded ? undefined : (height ?? '100dvh'),
       }}
       onKeyDownCapture={
         embedded
           ? (event) => {
-              if (
-                event.key === 'Escape' &&
-                editor &&
-                editor.view.dom.contains(event.target as Node) &&
-                !slashMatch(editor.state)
-              )
+              if (!editor || !editor.view.dom.contains(event.target as Node)) return
+              if (slashMatch(editor.state)) return
+              if (event.key === 'Escape') {
+                const opened = openedDoc.current
+                if (opened !== null && JSON.stringify(editor.getJSON()) !== opened) {
+                  editor.commands.setContent(JSON.parse(opened), { emitUpdate: true })
+                  toast.info('Edit cancelled.')
+                }
                 void exitRef.current()
+                return
+              }
+              if (
+                event.key === 'Enter' &&
+                event.shiftKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.nativeEvent.isComposing &&
+                !editor.isActive('codeBlock')
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                editor.commands.first(({ commands }) => [
+                  () => commands.splitListItem('listItem'),
+                  () => commands.splitBlock(),
+                ])
+                return
+              }
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.nativeEvent.isComposing &&
+                !editor.isActive('codeBlock') &&
+                !atListItemEnd(editor)
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                void exitRef.current()
+              }
             }
           : undefined
       }
@@ -2404,6 +2475,29 @@ export function LiveEditor({
               ? (open) => <AssistantBubbleAction context={slotContext} onOpen={open} />
               : undefined
           }
+          tail={
+            embedded && host?.onComments ? (
+              <Button
+                variant="invisible"
+                size="small"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const passage = passageOf(editor)
+                  if (!passage) return
+                  if (baseDoc && !publishedHas(baseDoc, passage.exact)) {
+                    toast.info(
+                      'Readers don’t have this text yet, so a comment can’t point at it. Publish first, or comment on the whole page.',
+                    )
+                    return
+                  }
+                  comments.state.setPassage(passage)
+                  hostRef.current?.onComments?.()
+                }}
+              >
+                Comment
+              </Button>
+            ) : undefined
+          }
           agnesRow={
             slotContext && (!embedded || hostAgnes)
               ? (back) => <AssistantBubbleRow context={slotContext} onBack={back} />
@@ -2528,6 +2622,7 @@ export function LiveEditor({
             }
             const action = receiptForOpenCopy(copy, result)
             void saverRef.current?.flush()
+            if (editor && !editor.isDestroyed) openedDoc.current = JSON.stringify(editor.getJSON())
             carryPanel(panelKey, result.artifact_id)
             if (action.kind === 'apply') {
               setPublishedRevision(saverRef.current?.revision ?? revision)
@@ -2553,7 +2648,8 @@ export function LiveEditor({
             void queryClient.invalidateQueries({
               queryKey: workingCopyKey(result.artifact_id),
             })
-            if (embedded) hostRef.current?.onPublished?.()
+            if (embedded)
+              hostRef.current?.onPublished?.(action.kind === 'apply' ? action.version : null)
           }}
           onKeepEditing={() => {
             setDialog(null)

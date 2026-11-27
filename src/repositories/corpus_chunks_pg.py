@@ -21,6 +21,7 @@ from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search.words import words
 
 if TYPE_CHECKING:
+    from src.search.scope import RetrievalScope
     from src.sharepoint_access.scope import ReadScope
 
 # Column-pruned SELECT list for the retrieval candidate-set fetch (#2151) —
@@ -71,6 +72,7 @@ _FTS_CONFIG = "simple"
 # in ``src.ingest.retrieval``, which imports THIS module, and a hand-copied
 # second list is the kind of duplication that drifts silently.
 _MAX_FTS_TERMS = 8
+_ANY_TERM_POOL = 64
 
 
 logger = logging.getLogger(__name__)
@@ -86,7 +88,23 @@ def _without_stop_words(terms: list[str]) -> list[str]:
     return [t for t in terms if t not in _QUERY_STOP_TOKENS]
 
 
-def _fts_terms(query: str) -> list[str]:
+def _any_term_cap() -> int:
+    from app.instance_config import get_value
+
+    try:
+        return max(1, int(get_value("collections", "search_any_term_max_terms", default=_MAX_FTS_TERMS)))
+    except (TypeError, ValueError):
+        return _MAX_FTS_TERMS
+
+
+def _longest_terms(terms: list[str], cap: int) -> list[str]:
+    if len(terms) <= cap:
+        return terms
+    kept = sorted(sorted(range(len(terms)), key=lambda i: -len(terms[i]))[:cap])
+    return [terms[i] for i in kept]
+
+
+def _fts_terms(query: str, limit: int = _MAX_FTS_TERMS) -> list[str]:
     """Distinct word tokens of ``query``, order-preserving, bounded."""
     seen: set[str] = set()
     out: list[str] = []
@@ -94,7 +112,7 @@ def _fts_terms(query: str) -> list[str]:
         if tok not in seen:
             seen.add(tok)
             out.append(tok)
-        if len(out) >= _MAX_FTS_TERMS:
+        if len(out) >= limit:
             break
     return out
 
@@ -317,7 +335,7 @@ class CorpusChunksPgRepository:
 
     def list_for_corpora(
         self,
-        scope: ReadScope,
+        scope: RetrievalScope,
         *,
         query_terms: list[str] | None = None,
         limit: int | None = None,
@@ -360,7 +378,7 @@ class CorpusChunksPgRepository:
             out.append(d)
         return out
 
-    def count_for_corpora(self, scope: ReadScope) -> int:
+    def count_for_corpora(self, scope: RetrievalScope) -> int:
         """Cheap ``COUNT(*)`` over the chunks the scope can read (#2151). On
         the search path this is consulted only when a stopword-only query
         filled the candidate cap (the ``SearchQueryTooBroad`` message carries
@@ -389,7 +407,7 @@ class CorpusChunksPgRepository:
             row = conn.execute(sa.text(query), params).first()
         return int(row[0]) if row else 0
 
-    def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
+    def list_embeddings_for_ids(self, scope: RetrievalScope, ids: list[str]) -> dict[str, list[float]]:
         """``{chunk_id: embedding}`` for the given ids that HAVE a stored
         vector (#2151) — phase 2 of the retrieval layer's two-phase hybrid
         fetch. An id with no stored embedding (or that does not exist) is
@@ -529,7 +547,13 @@ class CorpusChunksPgRepository:
         return updated
 
     def search_candidates(
-        self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
+        self,
+        scope: RetrievalScope,
+        query: str,
+        *,
+        limit: int,
+        path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Bounded, server-ranked candidate set for retrieval (P0 OOM fix,
         2026-09).
@@ -678,7 +702,7 @@ class CorpusChunksPgRepository:
         """
         rank_cap = max(limit * _RANK_CANDIDATE_MULTIPLIER, _RANK_CANDIDATE_FLOOR)
         readable = scope.readable_chunks("rc")
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: dict[str, Any] = {
             **readable.params,
             "query": query,
@@ -715,7 +739,8 @@ class CorpusChunksPgRepository:
             if len(out) >= limit:
                 return out
 
-            terms = _fts_terms(query)
+            cap = _any_term_cap()
+            terms = _fts_terms(query, _ANY_TERM_POOL if cap < _MAX_FTS_TERMS else _MAX_FTS_TERMS)
             if len(terms) < 2:
                 # A single-term query's AND pass IS its any-term pass —
                 # re-running it would return the identical rows.
@@ -723,6 +748,7 @@ class CorpusChunksPgRepository:
             terms = _without_stop_words(terms)
             if not terms:
                 return out
+            terms = _longest_terms(terms, cap)
             top_up = self._any_term_candidates_within_budget(
                 conn,
                 scope,
@@ -731,6 +757,7 @@ class CorpusChunksPgRepository:
                 rank_cap=rank_cap,
                 exclude_ids=[str(r["id"]) for r in out],
                 path_prefix=path_prefix,
+                formats=formats,
             )
             if top_up is None:
                 return PartialCandidates(out)
@@ -740,13 +767,14 @@ class CorpusChunksPgRepository:
     def _any_term_candidates_within_budget(
         self,
         conn: Any,
-        scope: ReadScope,
+        scope: RetrievalScope,
         terms: list[str],
         *,
         limit: int,
         rank_cap: int,
         exclude_ids: list[str],
         path_prefix: str | None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]] | None:
         started = time.monotonic()
         try:
@@ -759,6 +787,7 @@ class CorpusChunksPgRepository:
                 rank_cap=rank_cap,
                 exclude_ids=exclude_ids,
                 path_prefix=path_prefix,
+                formats=formats,
             )
         except sa.exc.OperationalError as exc:
             if not exceeded_statement_bound(exc):
@@ -774,7 +803,12 @@ class CorpusChunksPgRepository:
 
     @staticmethod
     def _path_prefix_clause(
-        scope: ReadScope, path_prefix: str | None, *, alias: str, column: str | None = None
+        scope: RetrievalScope,
+        path_prefix: str | None,
+        *,
+        alias: str,
+        column: str | None = None,
+        formats: list[str] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """``(extra WHERE fragment, params)`` narrowing a chunk query to files
         under ``path_prefix`` — ``("", {})`` when no prefix is given.
@@ -797,24 +831,42 @@ class CorpusChunksPgRepository:
         an unaliased table, ``"cc"`` inside the filename JOIN).
         """
         prefix = (path_prefix or "").strip()
-        if not prefix:
+        exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]
+        if not prefix and not exts:
             return "", {}
         col = column or (f"{alias}.file_id" if alias else "file_id")
-        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         files = scope.readable_files("pf")
-        clause = f"AND {col} IN (SELECT id FROM {files.text} WHERE path LIKE :path_prefix ESCAPE '\\')"
-        return clause, {**files.params, "path_prefix": f"{escaped}%"}
+        conds: list[str] = []
+        params: dict[str, Any] = dict(files.params)
+        if prefix:
+            escaped = _like_escape(prefix)
+            conds.append("path LIKE :path_prefix ESCAPE '\\'")
+            params["path_prefix"] = f"{escaped}%"
+        if exts:
+            types = []
+            names = []
+            for i, ext in enumerate(exts):
+                types.append(f":fmt_type{i}")
+                names.append(f"lower(filename) LIKE :fmt{i} ESCAPE '\\'")
+                params[f"fmt_type{i}"] = ext
+                params[f"fmt{i}"] = f"%.{_like_escape(ext)}"
+            conds.append(
+                f"(ltrim(lower(coalesce(file_type, '')), '.') IN ({', '.join(types)})"
+                f" OR (coalesce(file_type, '') = '' AND ({' OR '.join(names)})))"
+            )
+        return f"AND {col} IN (SELECT id FROM {files.text} WHERE {' AND '.join(conds)})", params
 
     def _any_term_candidates(
         self,
         conn: Any,
-        scope: ReadScope,
+        scope: RetrievalScope,
         terms: list[str],
         *,
         limit: int,
         rank_cap: int,
         exclude_ids: list[str],
         path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The any-term top-up pass — see ``search_candidates``'s docstring.
 
@@ -859,7 +911,7 @@ class CorpusChunksPgRepository:
             return []
         per_term = max(1, rank_cap // len(terms))
         readable = scope.readable_chunks("rc")
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: dict[str, Any] = {
             **readable.params,
             "limit": limit,
@@ -926,7 +978,13 @@ class CorpusChunksPgRepository:
         return [dict(r, embedding=None) for r in rows]
 
     def search_by_filename(
-        self, scope: ReadScope, terms: list[str], *, limit: int, path_prefix: str | None = None
+        self,
+        scope: RetrievalScope,
+        terms: list[str],
+        *,
+        limit: int,
+        path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).
@@ -978,7 +1036,9 @@ class CorpusChunksPgRepository:
             key = f"t{i}"
             clauses.append(f"cf.filename ILIKE :{key}")
             params[key] = f"%{term}%"
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", column="cf.id")
+        scope_sql, scope_params = self._path_prefix_clause(
+            scope, path_prefix, alias="", column="cf.id", formats=formats
+        )
         params.update(scope_params)
         matched_terms = " + ".join(f"CAST({clause} AS INTEGER)" for clause in clauses)
         sql = (
@@ -998,3 +1058,7 @@ class CorpusChunksPgRepository:
             scope.tune_search_connection(conn)
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]
+
+
+def _like_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

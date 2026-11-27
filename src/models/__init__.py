@@ -87,6 +87,7 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
     ChatChannel,
     ChatChannelArtifactGrant,
@@ -133,10 +134,11 @@ from src.models.collections import (
     DocumentSourceCollection,
     FileCorpus,
 )
-from src.models.company_decisions import CompanyDecision
+from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -151,6 +153,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryFile,
     KnowledgeRepositoryLink,
 )
+from src.models.search_index import SearchDocument, SearchVector
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.knowledge_repository_share_stops import KnowledgeRepositoryShareStop
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
@@ -205,6 +208,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
+from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.monitoring import (
@@ -392,9 +396,11 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
+from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -576,9 +582,12 @@ __all__ = [
     "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
+    "ChatAdminChange",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
+    "ChatOutsideContent",
+    "ChatOutsideValue",
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
@@ -611,6 +620,7 @@ __all__ = [
     "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
+    "DecisionOffer",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -623,11 +633,16 @@ __all__ = [
     "Correction",
     "DataApp",
     "DataAppCollaborator",
+    "DataAppSignal",
+    "DataAppSignalFollow",
+    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
+    "SearchDocument",
+    "SearchVector",
     "KnowledgeRepositoryShareStop",
     "DataAppDeployment",
     "DataAppFile",
@@ -687,6 +702,12 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "DataPackageQualityReport",
+    "BrainArea",
+    "BrainAssignment",
+    "BrainCommentLink",
+    "BrainPageState",
+    "BrainRestructure",
+    "BrainTopic",
     "HomePin",
     "NavPin",
     "MonitoringDeliveryReceipt",
@@ -884,7 +905,9 @@ __all__ = [
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
     "UserAgentApprovalLevel",
+    "UserAgentListing",
     "UserPreference",
+    "DailyBudgetTopup",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
     "AgentVoiceExtension",

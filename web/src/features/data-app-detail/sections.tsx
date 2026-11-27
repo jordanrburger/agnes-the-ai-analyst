@@ -32,6 +32,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { Link } from '@tanstack/react-router'
+import { useAppDetailPlace } from './paths'
 import {
   AppLink,
   CodeBlock,
@@ -54,7 +55,7 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
-import { JobsSection } from './jobs'
+import { JobsSection, jobRunLink } from './jobs'
 import { PushAccessSection } from './pushAccess'
 import { CodeSection } from '../data-app-code/CodeSection'
 import {
@@ -73,7 +74,9 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { AgentAccessBlock } from './AgentAccess'
-import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
+import { SignalsBlock } from './Signals'
+import { IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
+import { CAN_SEE, ownerNameOf, readsAs, whatYouSee, whoCanOpen } from './accessWords'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -139,13 +142,28 @@ function formatIdleTimeout(seconds: number): string {
   return pluralize(minutes, 'minute')
 }
 
-const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
-  ...IDLE_TIMEOUT_PRESETS.map((seconds) => ({
-    value: String(seconds),
-    label: formatIdleTimeout(seconds),
-  })),
-  { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
-]
+const ADMIN_ONLY = 'Only an admin can set it'
+
+function idleTimeoutOptions(ownerMaxSeconds: number | null, current: number): SelectOption[] {
+  return [
+    ...IDLE_TIMEOUT_PRESETS.map((seconds) => ({
+      value: String(seconds),
+      label: formatIdleTimeout(seconds),
+      unavailable:
+        ownerMaxSeconds !== null && seconds > ownerMaxSeconds && seconds !== current
+          ? ADMIN_ONLY
+          : null,
+    })),
+    { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
+  ]
+}
+
+function sleepModeOptions(pauseLocked: boolean): SelectOption[] {
+  return SLEEP_MODE_OPTIONS.map((option) => ({
+    ...option,
+    unavailable: pauseLocked && option.value === 'pause' ? ADMIN_ONLY : null,
+  }))
+}
 
 function idleTimeoutChoice(seconds: number): string {
   return IDLE_TIMEOUT_PRESETS.includes(seconds) ? String(seconds) : IDLE_TIMEOUT_CUSTOM
@@ -277,7 +295,7 @@ function AccessSection({
     ...(state.data?.group_ids ?? []).map((id) => ({
       id,
       name: names.get(id) ?? id,
-      access: 'Can open',
+      access: CAN_SEE,
     })),
   ]
   const columns: Column<AccessRow>[] = [
@@ -674,6 +692,13 @@ function SettingsSection({
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const currentIdleSeconds = app.idle_timeout_s ?? IDLE_TIMEOUT_DEFAULT
+  const limits = isAdmin ? null : (app.sleep_limits ?? null)
+  const ownerMaxSeconds = limits ? limits.max_idle_timeout_s : null
+  const customMaxMinutes =
+    ownerMaxSeconds === null
+      ? IDLE_TIMEOUT_MAX_MINUTES
+      : Math.max(Math.floor(ownerMaxSeconds / 60), Math.round(currentIdleSeconds / 60))
+  const pauseLocked = !!limits && !limits.owner_pause_allowed && app.sleep_mode !== 'pause'
 
   return (
     <>
@@ -695,7 +720,7 @@ function SettingsSection({
               name: 'idle_timeout_choice',
               label: 'Put the app to sleep after',
               required: true,
-              options: IDLE_TIMEOUT_OPTIONS,
+              options: idleTimeoutOptions(ownerMaxSeconds, currentIdleSeconds),
               help: 'How long the app can go without a visit before it is put to sleep to save resources. It starts again on the next visit, which takes a moment.',
             },
             {
@@ -704,8 +729,11 @@ function SettingsSection({
               label: 'Custom time (minutes)',
               required: true,
               min: 1,
-              max: IDLE_TIMEOUT_MAX_MINUTES,
-              help: 'Between 1 minute and 48 hours (2880 minutes).',
+              max: customMaxMinutes,
+              help:
+                ownerMaxSeconds === null
+                  ? 'Between 1 minute and 48 hours (2880 minutes).'
+                  : `Up to ${pluralize(Math.floor(ownerMaxSeconds / 60), 'minute')}; the time the app has now stays until you change it. An admin can set a longer time.`,
               visibleWhen: (values) => values.idle_timeout_choice === IDLE_TIMEOUT_CUSTOM,
             },
             {
@@ -713,7 +741,7 @@ function SettingsSection({
               name: 'sleep_mode',
               label: 'Sleep mode',
               required: true,
-              options: SLEEP_MODE_OPTIONS,
+              options: sleepModeOptions(pauseLocked),
               help: SLEEP_MODE_HELP,
             },
             {
@@ -1209,6 +1237,8 @@ interface AsideContext {
   isOwner: boolean
   instanceName: string
   openShare?: () => void
+  onIdentity?: () => void
+  onAccess?: () => void
 }
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
@@ -1235,9 +1265,8 @@ function Block({ title, icon, children }: { title: string; icon: ReactNode; chil
 }
 
 function reachText(app: DataAppDetail, instanceName: string): string {
-  if (app.visibility === 'workspace') return `Everyone signed in to ${instanceName}`
-  if (app.visibility === 'shared') return 'Specific groups'
-  return 'Only the owner'
+  const who = whoCanOpen(app.visibility)
+  return app.visibility === 'workspace' ? `${who} in ${instanceName}` : who
 }
 
 function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string } {
@@ -1248,8 +1277,13 @@ function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string }
     return { tone: 'warn', text: app.state_detail || 'The last deploy failed.' }
   if (app.state === 'sleeping')
     return { tone: 'neutral', text: 'OK — asleep; it wakes on the next visit.' }
+  if (app.state === 'deploying' && app.state_detail === 'waking')
+    return { tone: 'neutral', text: 'Starting now.' }
   if (app.state === 'deploying') return { tone: 'neutral', text: 'Deploying now.' }
-  return { tone: 'neutral', text: 'Not running yet — deploy it to open it.' }
+  if (app.state === 'stopped')
+    return { tone: 'warn', text: 'Stopped. Nobody can open it until it is started again.' }
+  if (app.state === 'failed') return { tone: 'warn', text: 'The last deploy failed.' }
+  return { tone: 'neutral', text: 'Not published yet. Deploy it to open it.' }
 }
 
 const ROLE_LABELS = {
@@ -1260,6 +1294,7 @@ const ROLE_LABELS = {
 } as const
 
 function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
+  const place = useAppDetailPlace()
   const hosted = app.kind === 'hosted'
   const check = checkOf(app)
   const role =
@@ -1299,7 +1334,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       )}
       {hosted && (
         <Block title="Data" icon={<Database aria-hidden size={14} />}>
-          <strong style={{ fontSize: 14 }}>{GRANTS_WORDS[identityKind(app.data_identity)]}</strong>
+          <strong style={{ fontSize: 14 }}>
+            {(ctx.canManage ? readsAs : whatYouSee)({
+              dataIdentity: app.data_identity,
+              isOwner: ctx.isOwner,
+              ownerName: ownerNameOf(app),
+              serviceAccountName: app.service_account?.name ?? null,
+              serviceAccountActive: app.service_account?.active ?? null,
+            })}
+          </strong>
           {canChangeIdentity ? (
             <InfoTip label="What does this mean?">
               {IDENTITY_COPY[identityKind(app.data_identity)].long}
@@ -1315,9 +1358,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           )}
           {ctx.canManage && app.my_role !== 'collaborator' && (
             <span>
-              <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
-                Change who the data is read as
-              </Link>
+              {ctx.onIdentity ? (
+                <ButtonInline type="button" onClick={ctx.onIdentity}>
+                  Change who the data is read as
+                </ButtonInline>
+              ) : (
+                <Link to={place.route} params={{ slug: app.slug }} hash="identity">
+                  Change who the data is read as
+                </Link>
+              )}
             </span>
           )}
         </Block>
@@ -1346,9 +1395,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       {ctx.canManage && app.visibility === 'private' && (
         <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
           Not shared with any group yet — see{' '}
-          <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
-            People &amp; access
-          </Link>
+          {ctx.onAccess ? (
+            <ButtonInline type="button" onClick={ctx.onAccess}>
+              People &amp; access
+            </ButtonInline>
+          ) : (
+            <Link to={place.route} params={{ slug: app.slug }} hash="access">
+              People &amp; access
+            </Link>
+          )}
           .
         </span>
       )}
@@ -1431,6 +1486,24 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
     })
   }
+  if (app.kind === 'hosted' && ctx.agentAccess && !app.is_draft) {
+    sections.push({
+      id: 'signals',
+      icon: <Bell aria-hidden size={16} />,
+      title: 'Signals',
+      meta: 'Which signals from this app reach your Inbox and Home',
+      collapsible: 'closed',
+      body: (
+        <SignalsBlock
+          api={ctx.api}
+          slug={app.slug}
+          appName={app.name}
+          canManage={ctx.canManage}
+          canChat={ctx.canChat}
+        />
+      ),
+    })
+  }
   if (app.kind === 'hosted') {
     const codeAtFirst =
       !app.deployed_sha ||
@@ -1480,7 +1553,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'deployments',
       icon: <History aria-hidden size={16} />,
       title: 'Deployments',
-      meta: 'Versions: approve one, or roll back to it',
+      meta: 'Every version, and rolling back to an earlier one',
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
@@ -1490,7 +1563,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         icon: <Timer aria-hidden size={16} />,
         title: 'Jobs',
         meta: 'Commands the app runs on a schedule',
-        collapsible: 'closed',
+        collapsible: jobRunLink() || window.location.hash === '#jobs' ? 'open' : 'closed',
         body: <JobsSection api={ctx.api} app={app} />,
       })
     }

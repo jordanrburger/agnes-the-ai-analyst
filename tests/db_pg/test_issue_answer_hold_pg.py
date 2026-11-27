@@ -35,8 +35,9 @@ def env(seeded_app_both, monkeypatch):
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     filed: list[str] = []
+    real_post_file = sender.post_file
 
-    def _file(row):
+    def _file(row, before_routing=None):
         filed.append(row["id"])
         return sender.SendResult(external_id=f"SUP-{len(filed)}")
 
@@ -82,6 +83,7 @@ def env(seeded_app_both, monkeypatch):
         "connector": connector,
         "fake": FakeConnector(client, created.json()["token"]["token"]),
         "filed": filed,
+        "real_post_file": real_post_file,
         "flags": flags,
         "picks": picks,
     }
@@ -184,6 +186,23 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     path = f"/api/issues/{awaited}/awaiting-reporter"
     assert client.post(path, json={"version": version}, headers=env["admin"]).status_code == 200
     assert issue_triage_repo().get(awaited)["responder_id"] == "default"
+
+
+def test_a_held_report_the_tracker_would_now_refuse_routes_to_the_coordinators(env, monkeypatch):
+    from src.issue_triage import REASON_TRACKER_REFUSED
+    from src.repositories import issue_triage_repo
+
+    env["picks"].responder_id = "support"
+    issue_id = env["fake"].file(ANA, "The export fails").report_id
+    assert run_triage(issue_id) == {"state": "decided", "responder_id": "support", "held": True}
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) + timedelta(days=1)).isoformat())
+
+    _time_out(issue_id)
+
+    moves = issue_triage_repo().list_moves(issue_id)
+    assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "support"), ("answer_routed", "default")]
+    assert moves[-1]["reason"].endswith(REASON_TRACKER_REFUSED)
+    assert env["filed"] == [] and needs_you(issue_id) == ["coord1"]
 
 
 def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
@@ -371,6 +390,77 @@ def test_the_answer_reaches_the_support_tracker_as_a_staff_comment_once_routed(e
     answer = next(p["comment"] for p in sent if p["comment"]["id"] == r.json()["comment_id"])
     assert set(answer) == {"id", "body", "created_at", "author_kind", "author_display_name"}
     assert (answer["author_kind"], answer["author_display_name"]) == ("admin", "Answer bot")
+
+
+def test_the_conversation_before_routing_goes_with_the_filing_and_is_not_sent_again(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    fake = env["fake"]
+    thread = fake.file(ANA, "Packages are missing")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    answer = _answer(fake, thread_ref=thread.thread_ref, message_id="A1", body="Open the catalog.", verdict="solved")
+    assert answer.status_code == 200, answer.text
+    answer_id = answer.json()["comment_id"]
+    reply_id = fake.send(thread, ANA, "didnt help")["comment_id"]
+    sent: list[dict] = []
+
+    def _post(payload, *, op):
+        sent.append(payload)
+        if op == "file":
+            return {"issue_key": "SUP-1", "before_routing_ids": [answer_id, "isc_elsewhere"]}
+        return {"external_comment_id": f"C{len(sent)}"}
+
+    monkeypatch.setattr(sender, "post_file", env["real_post_file"])
+    monkeypatch.setattr(sender, "_post", _post)
+    run_route(issue_id)
+    held = sent[0]["before_routing"]
+    assert held["connector"] == "Answer bot"
+    assert [(c["id"], c["author_kind"], c["automated"]) for c in held["comments"]] == [
+        (answer_id, "admin", True),
+        (reply_id, "reporter", False),
+    ]
+    assert repo().get(issue_id)["external_key"] == "SUP-1"
+    for pending in repo().list_pending_comments():
+        sender.deliver_comment(pending)
+    assert [p["comment"]["id"] for p in sent[1:]] == [reply_id]
+
+
+def test_a_followup_on_a_filed_report_reaches_the_tracker_at_once_and_in_order(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    fake = env["fake"]
+    thread = fake.file(ANA, "Login loops")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    sent: list[str] = []
+
+    def _post(payload, *, op):
+        sent.append(payload["comment"]["id"])
+        return {"external_comment_id": f"C-{payload['comment']['id']}"}
+
+    monkeypatch.setattr(sender, "_post", _post)
+    assert (
+        _answer(fake, report_id=issue_id, message_id="A1", body="Clear cookies.", verdict="solved").status_code == 200
+    )
+    held = _followup(fake, report_id=issue_id, message_id="F1", body="Then sign in again.")
+    assert held.status_code == 201, held.text
+    assert sent == [] and env["filed"] == []
+
+    staff = env["client"].post(f"/api/issues/{issue_id}/comments", json={"body": "On it."}, headers=env["admin"])
+    assert staff.status_code == 201, staff.text
+    run_route(issue_id)
+    assert env["filed"] == [issue_id]
+    for pending in repo().list_pending_comments():
+        sender.deliver_comment(pending)
+    sent.clear()
+
+    followup = _followup(fake, report_id=issue_id, message_id="F2", body="Also clear the cache.")
+    assert followup.status_code == 201, followup.text
+    reply = fake.send(thread, ANA, "still looping")
+    assert sent == [followup.json()["comment_id"], reply["comment_id"]]
 
 
 def test_answers_are_refused_late_and_from_another_connector(env):
@@ -661,8 +751,8 @@ def test_a_followup_needs_an_answer_from_this_connector_and_changes_no_other_hol
     silent = fake.file(ANA, "No answer coming")
     run_triage(silent.report_id)
     assert _answer(fake, thread_ref=silent.thread_ref, verdict="escalate").status_code == 200
-    refused = _followup(fake, thread_ref=silent.thread_ref, message_id="F2", body="Hi")
-    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "not_answered", refused.text
+    after_silence = _followup(fake, thread_ref=silent.thread_ref, message_id="F2", body="Hi")
+    assert after_silence.status_code == 201, after_silence.text
 
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE issue_reports SET external_replies_closed = true WHERE id = :i"), {"i": issue_id})
@@ -687,6 +777,31 @@ def test_a_followup_needs_an_answer_from_this_connector_and_changes_no_other_hol
         )
     duplicate = _followup(fake, **{**body, "message_id": "F4"})
     assert duplicate.status_code == 409 and duplicate.json()["detail"]["error"] == "marked_duplicate", duplicate.text
+    original = duplicate.json()["detail"]["original"]
+    assert (original["title"], original["url"].endswith(silent.report_id)) == ("No answer coming", True)
+    unseen = desk._call(
+        "post", "/comments", json={"thread_ref": thread.thread_ref, "message_id": "D4", "poster": ANA, "body": "Hi"}
+    )
+    assert unseen.status_code == 409 and "original" not in unseen.json()["detail"], unseen.text
+
+
+def test_a_duplicates_resolve_names_its_original_to_a_connector_holding_it(env):
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    env["picks"].responder_id = "data"
+    original = fake.file(ANA, "Export is empty")
+    duplicate = fake.file(ANA, "Export shows nothing")
+    for thread in (original, duplicate):
+        run_triage(thread.report_id)
+        assert _answer(fake, thread_ref=thread.thread_ref, verdict="escalate").status_code == 200
+        run_route(thread.report_id)
+    fake.poll()
+    version = client.get(f"/api/issues/{duplicate.report_id}", headers=admin).json()["triage"]["version"]
+    body = {"of": original.report_id, "reason": "same export", "version": version}
+    marked = client.post(f"/api/issues/{duplicate.report_id}/duplicate", json=body, headers=admin)
+    assert marked.status_code == 200, marked.text
+    (resolved,) = [e for e in fake.poll() if e["type"] == "status.changed" and e["data"]["to"] == "resolved"]
+    assert resolved["data"]["duplicate_of"]["title"] == "Export is empty"
+    assert resolved["data"]["duplicate_of"]["number"] == repo().get(original.report_id)["number"]
 
 
 def test_followups_count_against_the_connectors_comment_cap(env):

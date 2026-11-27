@@ -136,7 +136,7 @@ export function useAgnesPanel(
       <ContextChip
         label={
           copyBase !== null
-            ? `Unpublished changes, from v${copyBase}`
+            ? 'This page, with your unpublished changes'
             : version !== null
               ? `This page · v${version}`
               : 'This page'
@@ -204,7 +204,7 @@ export function useAgnesPanel(
           thread={thread}
           label={
             passage && editing
-              ? 'Describe the change…'
+              ? 'Ask about this passage or describe a change'
               : talking
                 ? 'Ask a follow-up'
                 : editing
@@ -215,12 +215,14 @@ export function useAgnesPanel(
           focusKey={focusKey}
           queue
           above={
-            <>
-              {copyRow}
-              {waiting}
-              {chips}
-            </>
+            copyRow || waiting ? (
+              <>
+                {copyRow}
+                {waiting}
+              </>
+            ) : undefined
           }
+          context={chips}
           footer={
             thread.chatId || footerExtra ? (
               <div className="ask-panel__foot">
@@ -238,9 +240,9 @@ export function useAgnesPanel(
 
 const OUTCOMES_KEY = (id: string) => `artifact-viewer:agnes-outcomes:${id}`
 
-function storedOutcomes(id: string): Record<string, string> {
+function storedOutcomes(id: string, key = OUTCOMES_KEY): Record<string, string> {
   try {
-    const raw = window.localStorage.getItem(OUTCOMES_KEY(id))
+    const raw = window.localStorage.getItem(key(id))
     const parsed: unknown = raw ? JSON.parse(raw) : null
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
   } catch {
@@ -272,13 +274,17 @@ function ThreadEnd({ follow }: { follow: string }) {
     const onScroll = () => {
       pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < PINNED_SLACK
     }
-    const watch = new ResizeObserver(() => {
-      if (pinned.current) el.scrollIntoView({ block: 'end' })
-    })
+    const follow = () => {
+      if (pinned.current) box.scrollTop = box.scrollHeight
+    }
+    const watch = new ResizeObserver(follow)
     watch.observe(box)
+    const grown = typeof MutationObserver === 'undefined' ? null : new MutationObserver(follow)
+    grown?.observe(box, { childList: true, subtree: true })
     box.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       watch.disconnect()
+      grown?.disconnect()
       box.removeEventListener('scroll', onScroll)
     }
   }, [])
@@ -291,22 +297,33 @@ export function lastTurnId(thread: AskThread): string | null {
 
 export function useAgnesOutcomes(id: string) {
   const [outcomes, setOutcomes] = useState(() => storedOutcomes(id))
+  const [fates, setFates] = useState(() => storedOutcomes(id, FATES_KEY))
   const record = useCallback(
     (turnId: string | null, text: string) => {
       if (!turnId) return
-      setOutcomes((prev) => {
-        const next = { ...prev, [turnId]: text }
-        try {
-          window.localStorage.setItem(OUTCOMES_KEY(id), JSON.stringify(next))
-        } catch {
-          return next
-        }
-        return next
-      })
+      setOutcomes((prev) => stored(OUTCOMES_KEY(id), { ...prev, [turnId]: text }))
     },
     [id],
   )
-  return { outcomes, record }
+  const recordFates = useCallback(
+    (byTurn: Readonly<Record<string, string>>) => {
+      if (Object.keys(byTurn).length === 0) return
+      setFates((prev) => stored(FATES_KEY(id), { ...prev, ...byTurn }))
+    },
+    [id],
+  )
+  return { outcomes, record, fates, recordFates }
+}
+
+const FATES_KEY = (id: string) => `artifact-viewer:agnes-fates:${id}`
+
+function stored(key: string, next: Record<string, string>): Record<string, string> {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(next))
+  } catch {
+    return next
+  }
+  return next
 }
 
 const OPEN_KEY = (id: string) => `artifact-viewer:agnes-open:${id}`

@@ -28,6 +28,7 @@ const SCENARIO = __SCENARIO__;
 
 const calls = [];
 const events = [];
+const docListeners = {};
 const timers = [];
 let routes = {};          // "METHOD path" -> array of [status, body] (last one repeats)
 
@@ -106,7 +107,8 @@ function loadComponents() {
   window.customElements = {define: (name, cls) => { defined[name] = cls; }};
   window.addEventListener = () => {};
   Object.assign(document, {head: new El('head'), documentElement: new El('html'), readyState: 'complete',
-    createElement: tag => new El(tag), getElementById: () => null, addEventListener() {}});
+    createElement: tag => new El(tag), getElementById: () => null,
+    addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); }});
   class HTMLElement extends El { constructor() { super('custom'); } }
   const context = load({HTMLElement, JSON, Map, Intl, isFinite, isNaN, String, Array, decodeURIComponent, parseInt});
   document.currentScript = null;
@@ -210,10 +212,44 @@ const scenarios = {
     routes['GET /b'] = {get length() { return 2; }, shift: () => snap('b'), 0: null};
     const origRefresh = routes['POST /refresh'];
     routes['POST /refresh'] = {get length() { return 2; }, shift: () => { refreshed = true; return origRefresh[0]; }};
-    const [a, b] = await Promise.all([Agnes.data('a'), Agnes.data('b')]);
+    const [a, b, a2, b2] = await Promise.all([Agnes.data('a'), Agnes.data('b'), Agnes.data('a'), Agnes.data('b')]);
     const first = calls.filter(c => c.key === 'POST /refresh').length;
+    const reads = {a: count('GET /a'), b: count('GET /b')};
     await Agnes.refresh();   // settled -> a later refresh is a new request
-    return {a: a.rows, b: b.rows, first, after: calls.filter(c => c.key === 'POST /refresh').length};
+    return {a: a.rows, b: b.rows, a2: a2.rows, b2: b2.rows, first, reads, after: calls.filter(c => c.key === 'POST /refresh').length};
+  },
+
+  async announce_refetches_only_changed_data() {
+    const manifest = (stamp, stale) => [200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+      {name: 'a', refreshed_at: stamp, stale_seconds: stale}, {name: 'b', refreshed_at: stamp, stale_seconds: stale}]}];
+    routes = {
+      'GET /': [manifest('2026-11-26T17:35:55Z', 5)],
+      'GET /a': [[200, {columns: ['value'], rows: [[1]]}]],
+      'GET /b': [[503, {detail: 'busy'}], [200, {columns: ['value'], rows: [[2]]}]],
+      'POST /refresh': [[200, {refreshed: false}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    ['a', 'b'].forEach(name => {
+      const kpi = new defined['agnes-kpi']();
+      kpi.setAttribute('query', name);
+      kpi.setAttribute('value', 'value');
+      kpi.connectedCallback();
+    });
+    await settle();
+    const reads = () => ({a: count('GET /a'), b: count('GET /b')});
+    const sync = async () => { (docListeners['agnes:data-sync'] || []).forEach(fn => fn()); await settle(); };
+    const initial = reads();
+    routes['GET /'] = [manifest('2026-11-26T17:35:55Z', 95)];
+    await sync();
+    const synced = reads();
+    routes['GET /'] = [manifest('2026-11-26T17:35:55Z', 156)];
+    await window.Agnes.refresh();
+    await settle();
+    const polled = reads();
+    routes['GET /'] = [manifest('2026-11-26T17:39:00Z', 1)];
+    await sync();
+    return {initial, synced, polled, changed: reads()};
   },
 
   async proactive_renewal() {
@@ -494,16 +530,23 @@ def _run(scenario: str) -> dict:
         .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
         .replace("__SCENARIO__", json.dumps(scenario))
     )
-    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
 def test_parallel_cold_panels_share_one_refresh():
     result = _run("parallel_cold_panels")
-    assert result["a"] == [["a"]] and result["b"] == [["b"]]
-    assert result["first"] == 1  # one warehouse run for both panels
-    assert result["after"] == 2  # the in-flight promise cleared once settled
+    assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]
+    assert result["first"] == 1
+    assert result["reads"] == {"a": 2, "b": 2}
+    assert result["after"] == 2
+
+    announced = _run("announce_refetches_only_changed_data")
+    assert announced["initial"] == {"a": 1, "b": 1}
+    assert announced["synced"] == {"a": 1, "b": 2}
+    assert announced["polled"] == {"a": 2, "b": 3}
+    assert announced["changed"] == {"a": 3, "b": 4}
 
 
 def test_the_token_is_renewed_before_it_expires():
@@ -658,7 +701,9 @@ context.fetch = async (url, init) => {
   await new Promise(r => setImmediate(r));
   const refused = url.endsWith('/token') || url.endsWith('/a');
   return {ok: !refused, status: refused ? 403 : 200,
-          json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'shared', queries: []}};
+          json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'viewer', queries: [
+            {name: 'mrr', complete: true, completeness: {complete: true}, missing_columns: {sales: ['<b>amount']}},
+            {name: 'both', missing_columns: {sales: ['amount'], crm: ['amount']}}]}};
 };
 const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
 document.currentScript = {getAttribute: n => (n in attrs ? attrs[n] : null)};
@@ -672,12 +717,16 @@ function flat(n) { return (n.textContent || '') + n.children.map(flat).join('');
   try { await window.Agnes.data('a'); } catch (e) { /* refused */ }
   try { await window.Agnes.data('a'); } catch (e) { /* still refused, no second bar */ }
   const bars = texts(body, []);
-  console.log(JSON.stringify({bars: bars.length, text: bars.map(flat), role: bars.map(b => b.attrs.role)}));
+  timers.slice().forEach(fn => fn());
+  const named = [];
+  (function walk(n) { if ((n.className || '').indexOf('pubstatus-bar--held') >= 0) { named.push(flat(n)); } n.children.forEach(walk); })(body);
+  console.log(JSON.stringify({bars: bars.length, text: bars.map(flat), role: bars.map(b => b.attrs.role),
+    named, missing: window.Agnes.freshness().missing_columns}));
 })().catch(e => { console.error(e); process.exit(1); });
 """
 
 
-def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
+def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_reader_menu():
     """The reader menu is optional; the status bar is appended on every
     document route, so it is where a refused renewal is always visible."""
     node = shutil.which("node")
@@ -692,6 +741,9 @@ def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
     assert result["bars"] == 1
     assert result["text"] == ["Live data disconnected. Reload this page to reconnect live data."]
     assert result["role"] == ["status"]
+    (named,) = result["named"]
+    assert all(text in named for text in ("mrr: ", "sales.<b>amount", "both: ", "sales.amount", "crm.amount"))
+    assert [m["column"] for m in result["missing"]] == ["sales.<b>amount", "sales.amount", "crm.amount"]
 
 
 def test_bind_marks_an_element_with_its_query_and_row_key():

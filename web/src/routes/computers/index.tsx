@@ -8,7 +8,6 @@ import { ComputerDetail } from '../../features/computers/ComputerDetail'
 import { ComputersList } from '../../features/computers/ComputersList'
 import { byDefaultThenName } from '../../features/computers/model'
 import { NewComputerDialog } from '../../features/computers/NewComputerDialog'
-import { computerSiteLinkOn } from '../../features/computers/siteLink'
 import { settingsNav } from '../../features/settings/nav'
 
 type ComputersSearch = { computer?: string; q?: string; from?: string; add_site?: string }
@@ -103,9 +102,7 @@ function ComputersRoute() {
             computers={computers ?? []}
             backHref={backHref}
             fromHref={search.from}
-            addSite={
-              computerSiteLinkOn() && selected.id === search.computer ? search.add_site : undefined
-            }
+            addSite={selected.id === search.computer ? search.add_site : undefined}
             onAddSiteDone={() =>
               void navigate({
                 search: (prev) => ({ ...prev, add_site: undefined }),

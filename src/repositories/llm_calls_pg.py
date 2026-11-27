@@ -150,7 +150,7 @@ _GROUP_EXPR: dict[str, str] = {
 
 _TRANSCRIPT_READABLE = (
     "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
-    "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+    "AND chat_sessions.knowledge_repository_touched_at IS NULL AND chat_sessions.private_since IS NULL)"
 )
 
 

@@ -89,6 +89,24 @@ an administrator set your password, it is refused until you choose your own:
 sign in once with that password in the browser, set a new one on the page it
 takes you to, then run the command again.
 
+An admin who needs their admin access from the CLI for a short task, such as
+exporting someone else's artifact, runs `agnes auth elevate`. It adds a token
+with full access that lasts one hour (`--minutes` sets 5 to 1440), the CLI uses
+it until it expires and then goes back to your normal sign-in on its own.
+Unless your admin changed it, you approve each elevation in the browser: the
+command opens a page that names the minutes, prints its link (`--no-browser`
+only prints it), and waits until you press **Allow**. An agent can start the
+command, but you decide on that page, so check what the agent is about to do
+before you allow it. `agnes auth status` shows until when, and
+`agnes auth elevate --drop` ends it early. Every elevation is recorded in the
+audit log. A chat or agent sandbox and a Claude connector cannot elevate.
+
+Admins choose this in the server settings under Sign-in: **Admin elevation from
+the CLI** is Browser (the default), Self (the CLI sign-in is enough) or Off, and
+**Longest admin elevation** caps the minutes. With Browser, `agnes init
+--as-admin` no longer mints its 90-day full-access token: the workspace keeps
+the analyst sign-in, and you elevate when a task needs it.
+
 `agnes auth token revoke <id|prefix|name>` revokes one of your tokens; `agnes
 auth token list` shows them. A name or prefix matches only tokens that are not
 revoked yet. Every sign-in on one machine names its token the same way, so
@@ -416,7 +434,7 @@ automatically when a Claude Code session starts or ends in that folder:
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
-`/agnes-private` in that session. When your administrator has turned it on for
+`/agnes-private` in that session. Unless your administrator has turned it off for
 every folder, the command also works outside the workspace folder, so you can
 mark a session in any of your projects. What is uploaded and why is explained in
 [Privacy and your data](/documentation/privacy-and-your-data).

@@ -767,6 +767,11 @@ const APPROVAL_ERRORS: Record<string, string> = {
     'The service account may already serve this person, so there is nothing to allow. Nothing was saved.',
 }
 
+export function approvalSaveError(detail: unknown): string | undefined {
+  const error = (detail as { error?: unknown } | null | undefined)?.error
+  return typeof error === 'string' ? APPROVAL_ERRORS[error] : undefined
+}
+
 function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
   const { error, email, message, hint } = detail as {
@@ -775,7 +780,8 @@ function peopleSaveError(detail: unknown): string | null {
     message?: unknown
     hint?: unknown
   }
-  if (typeof error === 'string' && APPROVAL_ERRORS[error]) return APPROVAL_ERRORS[error]
+  const refused = approvalSaveError(detail)
+  if (refused) return refused
   if (error === 'audience_exceeded') return audienceExceededMessage({ message, hint })
   if (typeof error === 'string' && END_ERRORS.includes(error)) return endErrorMessage(error)
   if (error === 'service_app_share_admin_only')

@@ -3,6 +3,7 @@ import { EDGES, LANED_NODES, NODES } from './fixtures/flow'
 import {
   absolutize,
   buildElkGraph,
+  dropZones,
   edgeTitles,
   insertPoint,
   labelOnPath,
@@ -12,6 +13,7 @@ import {
   marksStatus,
   narrowViewport,
   narrowZoom,
+  nearestDrop,
   nextVertical,
   nodeSize,
   orthogonal,
@@ -21,6 +23,7 @@ import {
   foldRows,
   wrapWidth,
   type FlowEdgeSpec,
+  type FlowLayout,
   type FlowNodeSpec,
 } from './flowLayout'
 
@@ -464,5 +467,48 @@ describe('insertPoint', () => {
   it('sits in the middle of a connector, clear of its label', () => {
     expect(insertPoint(line)).toEqual({ x: 100, y: 0 })
     expect(insertPoint(line, { at: { x: 100, y: 0 }, text: 'yes' })).toEqual({ x: 160, y: 0 })
+  })
+})
+
+describe('drop targets of a dragged card', () => {
+  it('finds the allowed connector or slot nearest the pointer, within reach', () => {
+    const layout: FlowLayout = {
+      nodes: [
+        { id: 'a', x: 0, y: 0, width: 100, height: 40, group: false },
+        { id: 'b', x: 200, y: 0, width: 100, height: 40, group: false },
+        { id: 'g', x: 0, y: 100, width: 300, height: 120, group: true },
+        { id: 'slot', x: 20, y: 40, width: 32, height: 32, parent: 'g', group: false },
+      ],
+      edges: [
+        {
+          id: 'e0',
+          from: 'a',
+          to: 'b',
+          points: [
+            { x: 100, y: 20 },
+            { x: 200, y: 20 },
+          ],
+          labelAt: null,
+        },
+        { id: 'e1', from: 'b', to: 'g', points: [], labelAt: null },
+      ],
+      width: 300,
+      height: 220,
+      vertical: false,
+      wrapped: false,
+    }
+    const specs: FlowEdgeSpec[] = [
+      { from: 'a', to: 'b', insert: { id: 'after-a', label: 'Add a step after A' } },
+      { from: 'b', to: 'g', insert: { id: 'after-b', label: 'Add a step after B' } },
+    ]
+    const zones = dropZones(layout, specs, new Set(['after-a', 'slot']))
+    expect(zones.map((zone) => [zone.id, zone.edges])).toEqual([
+      ['slot', []],
+      ['after-a', ['e0']],
+    ])
+    expect(zones[0]!.boxes[0]).toMatchObject({ x: 20, y: 140 })
+    expect(nearestDrop(zones, { x: 150, y: 30 }, 28)).toBe('after-a')
+    expect(nearestDrop(zones, { x: 30, y: 150 }, 28)).toBe('slot')
+    expect(nearestDrop(zones, { x: 150, y: 80 }, 28)).toBeNull()
   })
 })

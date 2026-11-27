@@ -63,6 +63,7 @@ const ICON = 14
 
 export interface RowContext {
   me: string | null
+  appOpenHref?: (row: ArtifactRowData) => string | null
   activeTags?: readonly string[]
   activeTopics?: readonly string[]
   onTopic?: (topic: string) => void
@@ -92,16 +93,23 @@ export interface RowContext {
   thumbFor?: (id: string) => string | null
   selectable?: boolean
   appLook?: boolean
-  appMenu?: (row: ArtifactRowData) => ReactNode
+  rowMenu?: (row: ArtifactRowData) => ReactNode
+  status?: (row: ArtifactRowData) => ReactNode
+  quiet?: (row: ArtifactRowData) => boolean
   hosting?: boolean
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
 
+function inAgnesHref(row: ArtifactRowData, ctx: Pick<RowContext, 'appOpenHref'>): string | null {
+  return row.app ? (ctx.appOpenHref?.(row) ?? null) : null
+}
+
 function opensInNewTab(
   row: ArtifactRowData,
-  ctx: Pick<RowContext, 'viewer' | 'pageLinks'>,
+  ctx: Pick<RowContext, 'viewer' | 'pageLinks' | 'appOpenHref'>,
 ): string | null {
+  if (inAgnesHref(row, ctx)) return null
   return ctx.viewer && !row.app ? null : readerUrl(row, ctx.pageLinks)
 }
 
@@ -412,7 +420,10 @@ function TitleLine({
         rel: 'noopener noreferrer',
         onClick: toggleWhileSelecting(row, ctx),
       }
-    : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
+    : {
+        href: inAgnesHref(row, ctx) ?? ctx.detailsHref(row),
+        onClick: toggleWhileSelecting(row, ctx),
+      }
   return (
     <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
@@ -423,7 +434,9 @@ function TitleLine({
         className={`${wrap ? 'tw:line-clamp-2' : ctx.look ? 'tw:max-w-full tw:shrink tw:truncate' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:relative tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
         style={{
           textDecoration: 'none',
-          ...(row.app && isUnpublished(row.app) ? { color: T.textSecondary } : {}),
+          ...((row.app && isUnpublished(row.app)) || ctx.quiet?.(row)
+            ? { color: T.textSecondary }
+            : {}),
         }}
         title={row.title || undefined}
       >
@@ -574,7 +587,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         ctx={ctx}
         showFlags={seen(ctx, 'marks')}
         showKindFlags
-        status={ctx.look && !row.is_space && seen(ctx, 'status') ? cardStatus(row) : undefined}
+        status={ctx.look && !row.is_space && seen(ctx, 'status') ? statusOf(row, ctx) : undefined}
       />
       <ChipLine
         row={row}
@@ -763,7 +776,7 @@ function EditedCell({
 }
 
 export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (row.status === 'trashed' || row.app) return null
+  if (row.status === 'trashed' || row.app || row.workflow) return null
   const watching = row.i_watch === true
   const title = row.title || 'Untitled artifact'
   return (
@@ -784,6 +797,7 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
 
 function lookable(row: ArtifactRowData, ctx: RowContext): boolean {
   if (row.app) return ctx.appLook === true
+  if (row.workflow) return true
   return !row.is_space && canPreview(row)
 }
 
@@ -806,7 +820,7 @@ export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowCo
 }
 
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (row.app && ctx.appMenu) return <>{ctx.appMenu(row)}</>
+  if (ctx.rowMenu) return <>{ctx.rowMenu(row)}</>
   const app = row.app
   const title = row.title || 'Untitled artifact'
   const settingsInSheet = !app && ctx.viewer === true
@@ -925,7 +939,7 @@ function PreviewLink({
   className?: string
 }) {
   const opens = opensInNewTab(row, ctx)
-  const href = opens ?? (ctx.viewer ? ctx.detailsHref(row) : null)
+  const href = opens ?? inAgnesHref(row, ctx) ?? (ctx.viewer ? ctx.detailsHref(row) : null)
   if (!href) return <>{preview}</>
   return (
     <AppLink
@@ -1159,6 +1173,10 @@ function cardStatus(row: ArtifactRowData): ReactNode {
   return null
 }
 
+function statusOf(row: ArtifactRowData, ctx: RowContext): ReactNode {
+  return ctx.status ? ctx.status(row) : cardStatus(row)
+}
+
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
   const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
@@ -1327,7 +1345,7 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
 }
 
 function CardBadges({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
+  const status = seen(ctx, 'status') && !row.is_space ? statusOf(row, ctx) : null
   const flags = seen(ctx, 'marks')
     ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
     : serviceAppFlag(row)
@@ -1375,7 +1393,12 @@ function CardCaption({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   return (
     <div className="artifact-card__caption">
       <div className="artifact-card__name">
-        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
+        <TitleLine
+          row={row}
+          ctx={ctx}
+          lead={ctx.kinds === false ? undefined : <KindMark row={row} size={18} />}
+          showFlags={false}
+        />
         <span className="artifact-card__more" data-row-actions>
           <RowMenu row={row} ctx={ctx} />
         </span>
@@ -1538,7 +1561,8 @@ export function ArtifactCard({
     ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
     : serviceAppFlag(row)
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
-  const stateShown = seen(ctx, 'status') && statusMark(row) !== null
+  const ownStatus = ctx.status?.(row) ?? null
+  const stateShown = seen(ctx, 'status') && (ownStatus !== null || statusMark(row) !== null)
   const meta = [
     seen(ctx, 'made_by')
       ? agent
@@ -1604,7 +1628,9 @@ export function ArtifactCard({
           style={{ color: T.textMuted }}
         >
           {stateShown &&
-            (row.app ? (
+            (ownStatus !== null ? (
+              ownStatus
+            ) : row.app ? (
               <AppStatus row={row} />
             ) : (
               <span className="tw:whitespace-nowrap">

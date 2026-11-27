@@ -196,11 +196,7 @@ class ChatRepository:
         private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
-        generated ``chat_<hex>`` one. Needed when an external turn engine
-        shares the row's key and constrains its shape: the embedded
-        ``kai-agent`` engine stores the chat id in a Postgres ``uuid`` column,
-        so ``chat_<hex>`` is rejected outright and the two sides could not key
-        off one value (``app/api/kai.py``). Omitted ⇒ generated, as before.
+        generated ``chat_<hex>`` one. Omitted ⇒ generated.
 
         ``profile_context`` (0171) is the companion binding; see the Postgres
         repository. On the frozen DuckDB backend it is REFUSED, not dropped.
@@ -595,6 +591,11 @@ class ChatRepository:
             return set()
         return self._sessions_pg.repository_touched_ids(chat_ids)
 
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.private_ids(chat_ids)
+
     def may_claim_private(
         self,
         chat_id: str,
@@ -816,7 +817,6 @@ class ChatRepository:
         owner_gateway: str | None = None,
         owner_generation: int | None = None,
         expected_protocol_version: int | None = None,
-        new_protocol_version: int | None = None,
     ) -> bool:
         if self._sessions_pg is not None:
             return self._sessions_pg.compare_and_set_runner_ref(
@@ -828,12 +828,7 @@ class ChatRepository:
                 owner_gateway=owner_gateway,
                 owner_generation=owner_generation,
                 expected_protocol_version=expected_protocol_version,
-                new_protocol_version=new_protocol_version,
             )
-        if new_protocol_version is not None:
-            if type(new_protocol_version) is not int or new_protocol_version != 0:
-                raise ValueError("Only a pending fast contract may be published with new runner references")
-            return False
         if owner_gateway is not None or owner_generation is not None:
             return False
         return (
@@ -1552,6 +1547,13 @@ class ChatRepository:
     def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.find_profile_sessions(user_email, profile, profile_subject_id)
+        return []
+
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_profile_conversations(user_email, profile, profile_subject_id, limit)
         return []
 
     def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None]]:

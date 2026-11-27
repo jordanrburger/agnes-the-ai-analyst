@@ -276,20 +276,13 @@ _DEFAULTS = {
     # registry, short enough that operator-edited tables show real numbers
     # within an analyst's working day.
     "SCHEDULER_BQ_METADATA_REFRESH_INTERVAL": 4 * 60 * 60,
-    # Semantic-sources refresh (issue #1707 Block 3): the ONE scheduled sweep
-    # over every registered `semantic_sources` row (git/upload/connection
-    # kinds), honoring each row's `enabled` flag. Default 6 h — semantic
-    # models change less often than BQ metadata cache entries (4 h default),
-    # and each run does far fewer HTTP calls (a handful of upstream list
-    # requests vs one BQ metadata fetch per registered table).
-    #
     # It REPLACED the two per-connector jobs that used to run beside it
     # (SCHEDULER_KEBOOLA_SEMANTIC_LAYER_REFRESH_INTERVAL /
     # SCHEDULER_DATABRICKS_SEMANTIC_LAYER_REFRESH_INTERVAL, removed in
     # step 4): their sources are auto-registered on this sweep under the same
     # provenance they already carried, so nothing an operator has to do —
     # see src/semantic/legacy_migration.py.
-    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 6 * 60 * 60,
+    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 60 * 60,
     # Pause between scheduler startup and the first tick. Keeps the
     # scheduler from synchronising its "Table never synced, marking as
     # due" burst with the app's own startup cache_warmup. Set to 0 to
@@ -346,8 +339,8 @@ def _read_positive_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a positive integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)") from exc
     if value <= 0:
         raise ValueError(f"{name}={value} must be > 0 (seconds)")
     return value
@@ -369,8 +362,8 @@ def _read_non_negative_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a non-negative integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)") from exc
     if value < 0:
         raise ValueError(f"{name}={value} must be >= 0 (seconds)")
     return value
@@ -665,6 +658,28 @@ def _corporate_memory_improve_schedule() -> "str | None":
         logger.exception("scheduler: could not read corporate memory config; no corporate-memory-improve row")
         return None
     return _seconds_to_schedule(3600)
+
+
+def _brain_pages_schedule(row: str, schedule: str) -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None or not switch_value("brain_pages"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the brain pages settings; no %s row", row)
+        return None
+    return schedule
+
+
+def _brain_pages_sync_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-sync", _seconds_to_schedule(300))
+
+
+def _brain_pages_settle_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-settle", _seconds_to_schedule(120))
 
 
 def _session_sensitivity_schedule() -> "str | None":
@@ -1465,6 +1480,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
     },
+    "brain-pages-sync": {
+        "kind": "brain-pages-sync",
+        "idempotency_key": "brain-pages-sync",
+    },
+    "brain-pages-settle": {
+        "kind": "brain-pages-settle",
+        "idempotency_key": "brain-pages-settle",
+    },
     "corporate-memory-check": {
         "kind": "corporate-memory-check",
         "idempotency_key": "corporate-memory-check",
@@ -2154,6 +2177,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["corporate-memory-improve"],
+            )
+        )
+
+    brain_sched = _brain_pages_sync_schedule()
+    if brain_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-sync",
+                brain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-sync"],
+            )
+        )
+
+    settle_sched = _brain_pages_settle_schedule()
+    if settle_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-settle",
+                settle_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-settle"],
             )
         )
 

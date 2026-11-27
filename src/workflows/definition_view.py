@@ -32,6 +32,24 @@ def binding_entry(definition: dict[str, Any], ref: str) -> tuple[str, str, dict[
     return None
 
 
+_BINDING_MENTION = re.compile(r"\$bindings\.([a-z][a-z0-9_]*)")
+
+
+def referenced_bindings(definition: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
+    stack: list[Any] = [definition.get("do")]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.update(_BINDING_MENTION.findall(item))
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
 def resolve_value(definition: dict[str, Any], value: Any) -> Any:
     if isinstance(value, str) and value.startswith("$bindings."):
         found = binding_entry(definition, value)
@@ -132,6 +150,26 @@ def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
         else:
             slug = ref
         out.append(AgentStep(name, slug, owner_ref, body.get("profile"), body.get("sandbox")))
+    return out
+
+
+SPENDING_CALLS = frozenset({"phone.call"})
+
+
+def spending_steps(definition: dict[str, Any]) -> list[str]:
+    from src.workflows.approval_policy import parse_policy
+
+    out: list[str] = []
+    for name, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict):
+            continue
+        if (
+            "agent" in body
+            or "workflow" in body
+            or str(body.get("call") or body.get("action") or "") in SPENDING_CALLS
+            or any(stage.mode == "agent" for stage in parse_policy(body.get("approval")))
+        ):
+            out.append(name)
     return out
 
 

@@ -277,7 +277,12 @@ def test_service_level_without_a_precomputed_level_uses_the_principal(api, make)
 
 
 @MAKERS
-def test_list_rows_drop_the_persons_private_metadata(api, make):
+def test_list_rows_drop_the_persons_private_metadata(api, make, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
+
     api.repo.list_rows = [
         {
             **_artifact(),

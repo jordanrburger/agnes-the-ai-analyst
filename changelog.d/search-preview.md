@@ -1,0 +1,2 @@
+### Added
+- **Preview a document from the search results in chat.** Clicking a result row (or its preview button) opens the file in the side panel at the heading above the matching sentence, with that sentence highlighted, plus Open in SharePoint (or Open in source), Copy link and Ask about this file. The quote on each row now shows the sentence that matched the question instead of the start of the indexed chunk. `GET /api/collections/{id}/files/{file_id}/preview` takes an optional `find` passage and returns the page around it with a `match` range in UTF-16 units.

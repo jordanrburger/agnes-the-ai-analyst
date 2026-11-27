@@ -83,6 +83,8 @@ _REASONS: dict[str, str] = {
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
+    "admin_change_request": "Your chat asked to make an admin change",
+    "admin_changes_made": "Your chat made admin changes",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "service_account_token_expiry": "You are an admin on this instance",
     "service_problem": "You are an admin on this instance",
@@ -118,6 +120,10 @@ _REASONS: dict[str, str] = {
     "memory_question_ask": "You may know the answer to a question people asked",
     "memory_owner_digest": "You curate or decide for a memory area",
     "open_question_resolved": "You asked this question",
+    "decision_offer_asked": "A colleague asked you to settle what Agnes knows",
+    "decision_offer_answered": "You asked a colleague to settle this",
+    "decision_offer_disagreed": "You curate this memory area",
+    "decision_offer_fact_check": "You curate this memory area",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",
@@ -130,10 +136,12 @@ _REASONS: dict[str, str] = {
     "monitoring_finding": "You pinned or follow this number",
     "chat_approval": "Your conversation is waiting for your approval",
     "chat_question": "Your conversation is waiting for your answer",
+    "data_app_signal": "An app you follow reports something that needs a person",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "admin_change_request",
         "collaborative_session_question",
         "collaborative_session_invitation",
         "artifact_access_request",
@@ -160,6 +168,9 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "knowledge_report",
         "memory_curator",
         "memory_question_ask",
+        "decision_offer_asked",
+        "decision_offer_disagreed",
+        "decision_offer_fact_check",
         "issue_responder",
         "issue_responder_reply",
         "issue_connector_paused",
@@ -172,6 +183,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "monitoring_finding",
         "chat_approval",
         "chat_question",
+        "data_app_signal",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

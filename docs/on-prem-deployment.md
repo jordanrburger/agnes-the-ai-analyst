@@ -90,7 +90,7 @@ run on this same host and compete with the gateway for its resources.
 
    # App-owned: everything EXCEPT the postgres data dirs.
    find /data -mindepth 1 -maxdepth 1 \
-       ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres \
+       ! -name postgres ! -name dispatcher-postgres \
        -exec chown -R 999:999 {} +
    chown 999:999 /data
 
@@ -890,7 +890,7 @@ credentials described under [Chat](#chat).
 
 Automatic upgrades resolve the chat provider from the `AGNES_CHAT_PROVIDER`
 deployment pin first, then the writable `${STATE_DIR}/instance.yaml`, defaulting
-to `kai-agent` when neither specifies a provider. YAML is read in the selected
+to `docker` when neither specifies a provider. YAML is read in the selected
 application image with a read-only state mount; host Python needs no PyYAML and
 the serving API need not be healthy. An unreadable or invalid configuration,
 unsupported provider, or unavailable parser runtime holds the running release
@@ -1417,11 +1417,10 @@ chat:
   docker_network: "agnes-apps"
 ```
 
-The default provider is `kai-agent`, which needs a turn engine that lives
-outside this repository. `chat.provider: docker` runs each session in a
-container on this host's own daemon and has no cloud sandbox dependency. It is
-also the more capable of the two: durable per-user workspaces, agent memory
-writes, operator-controlled egress, and enforced per-tool budgets.
+The provider is `docker` (the former `kai-agent` provider is removed). It runs
+each session in a container on this host's own daemon and has no cloud sandbox
+dependency: durable per-user workspaces, agent memory writes,
+operator-controlled egress, and enforced per-tool budgets.
 
 Prerequisites, all yours to provide:
 
@@ -1599,28 +1598,11 @@ Optional, behind the `computers` switch (off by default). It needs a host that c
 
 ### Pin the chat model
 
-The kai-agent turn engine reads the model it runs chat on from its own
-environment variable, `LLM_MODEL_NAME`, once at boot. When the variable is
-unset the engine's own schema default applies, and that default lags the
-current Claude generation. Neither a compose file nor `instance.yaml` sets it
-for you, so set it wherever you define the engine's environment, next to the
-`HOST_*` lines:
+The model chat runs on is the `chat.llm.model` setting, resolved on every turn;
+a model pinned on an agent wins. Set it in `/admin/server-config` so chat does
+not stay on a superseded model.
 
-```
-LLM_MODEL_NAME=claude-opus-5-5
-TITLE_MODEL_NAME=claude-haiku-5-5
-SUGGESTIONS_MODEL_NAME=claude-haiku-5-5
-```
-
-`LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the
-engine uses for session titles and follow-up suggestions. Agnes ships
-`claude-opus-5-5` as the chat value, the first entry of `CURRENT_CLAUDE_MODELS`
-in [`connectors/llm/factory.py`](../connectors/llm/factory.py). The Terraform
-module writes the same three lines from its `kai_agent_model` and
-`kai_agent_utility_model` variables, and an `LLM_MODEL_NAME` entry in
-`kai_agent_env` overrides them for one deployment.
-
-If you skip this, chat answers on a superseded model and only your provider's
+Left on a superseded model, chat answers on it and only your provider's
 usage report shows it. Agnes does surface it after the fact: the
 `/admin/server-config` overview's **Chat** line names the model the most
 recent chat turn ran on and warns when that model is not a current one, and
@@ -1657,8 +1639,6 @@ cannot work for them. Templates are in
 | Search model endpoints (the hosts in `search.embeddings.url` and `search.reranker.url`) | Only with the `better_search` switch on and an endpoint set (with no endpoint, the built-in model runs in the Agnes process and sends nothing out): at indexing, the worker sends each artifact's section text (its home document and its pages, titles and heading paths included) to the embeddings endpoint; at search, the API server sends the query text to the embeddings endpoint and the query with the leading results' titles and passages to the re-ranker. The optional key is the vault secret `search/api_key`, sent as a bearer token. A host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; no redirects are followed | Run both models inside your network (the intended setup), or leave both the address and the model name empty: search then ranks by meaning with the model built into the image and sends nothing out while its weights are in the image (see the Hugging Face row for an image without them). With the switch off, search ranks by words alone. |
 | An organization-hosted sensitivity provider (the host in `session_analysis.sensitivity.http.url`) | Only with the `session_sensitivity` switch on and `session_analysis.sensitivity.provider: http`: the worker posts each conversation it rates (its events and raw transcript lines, secrets masked) with the bearer token of the vault row `session_analysis/sensitivity/provider_token`. The host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; no redirects are followed | Run the provider inside your network, or keep the built-in provider (the default), which asks the session-analysis model instead. |
 | Hugging Face Hub (`huggingface.co`) | Not on the standard image: the built-in embedding models' weights (bge-small, the default, and bge-m3, used for Collections search, artifact search, notes, corporate memory and session-analysis topics) are in the image, so they load with no network. Only on the `-rich` image, when Docling fetches its layout models on first use | Keep the built-in models. For Docling, pre-populate `HF_HOME` (`/opt/agnes-models/huggingface`) from a host that can reach the hub. Blocked with an empty cache, embedding degrades until the worker restarts and the page says so. |
-| Rust toolchain and crates (`static.rust-lang.org`, `index.crates.io`, `static.crates.io`) and the ZONOS3 source (`github.com`), read aloud | Application image build only: the `zonos3-build` stage installs a pinned Rust toolchain (`rustup-init` checked against its SHA-256), clones ZONOS3 at a pinned commit and fetches the crates its `Cargo.lock` pins. Nothing at runtime | Build the image where these hosts are reachable and ship it, or use a released image. |
-| Hugging Face (`huggingface.co` and its file CDN), read aloud | Only with the `artifact_read_aloud` switch on (the default): from the worker, the first time audio is prepared, the voice model (ZONOS3-Mini at a pinned revision, about 1.1 GB, checksum-verified) is downloaded once from `artifacts.read_aloud.model_url` into `DATA_DIR/read_aloud/models`. No document text is sent; the text is spoken on the instance | Mirror `backbone-ptq.gguf` and `zac-keep2.gguf` of that revision on an internal host and set `artifacts.read_aloud.model_url` to it (`{revision}` and `{file}` are filled in), or turn `artifact_read_aloud` off. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
 | Google Fonts API (`fonts.googleapis.com`) | no browser: a design system refuses any font stylesheet other than the bundled one, and the reader's CSP blocks external fonts | None; the bundled self-hosted fonts need no host. |
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
@@ -1693,7 +1673,7 @@ cannot work for them. Templates are in
 | Your Confluence Cloud site and its explicitly allowed HTTPS attachment hosts | only for a configured reader's verification or refresh: reads page and attachment inventories, bodies and files. The reader's credentials are sent only to the Confluence site. | Leave the source unconfigured. List other attachment hosts only when the site redirects downloads to them. |
 | Your configured Confluence Cloud site (`https://<tenant>.atlassian.net`) and the Atlassian API gateway (`https://api.atlassian.com`) | only for Confluence Cloud with a service account. Agnes checks the Cloud ID at the configured site without credentials. It sends the scoped API token only to the gateway to verify access to the configured space and read its page inventory and current page bodies during sync. Both destinations use HTTPS. | Leave the service-account connection unconfigured. |
 | Your configured HCL Domino REST API HTTPS origin | only for a configured reader's verification or refresh: reads the selected view, documents and attachments with that reader's access token. | Leave the source unconfigured, or allow only the Domino REST API origin configured for it. |
-| Claude Enterprise Analytics API (`api.anthropic.com`) | Only with the `claude_enterprise_analytics` switch on and a `claude_enterprise` source connection: the daily sync reads per-person token usage and activity counts with the stored Analytics API key, no prompt content; the connection's key test sends one small request | Switch the feature off, or do not add the connection. The host is fixed and cannot be redirected to an internal mirror. |
+| Claude Enterprise Analytics API (`api.anthropic.com`) | Only with a `claude_enterprise` source connection: the daily sync reads per-person token usage and activity counts with the stored Analytics API key, no prompt content; the connection's key test sends one small request | Do not add the connection. The host is fixed and cannot be redirected to an internal mirror. |
 | The signing keys of an identity-aware edge proxy (the host in `mcp_edge_identity.jwks_url`, for Cloudflare Access `<team>.cloudflareaccess.com`) | Only with the `mcp_edge_identity` switch on and a key URL set: the API process fetches the public signing keys over HTTPS, caches them for five minutes and refetches on an unknown key id; and once when an admin saves the `mcp_edge_identity` section. Never the assertion or any user data | Leave the switch off. |
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
 | Microsoft Graph (`graph.microsoft.com`) | only when Entra group sync is on (`auth.microsoft.group_sync_enabled` for the `microsoft` provider, `auth.sso.group_sync_enabled` for the `sso` provider's `entra` preset): one `GET /me/transitiveMemberOf` call, paged, per sign-in, with the signed-in user's delegated token | Leave both group-sync switches off; groups are then assigned by an admin. |
@@ -1792,16 +1772,6 @@ Things the managed path provides that you now own:
   has no push. Without all of that the feature is off: no push notification is queued, the
   device registration answers `503 push_not_enabled`, and nothing is sent to
   Apple (Appendix A). Postgres app-state only.
-- **Converting Office files to PDF in chat.** The converter runs LibreOffice
-  without network access, using `unshare -rn` inside the container. Where the
-  container may not create a network namespace (the default Docker seccomp
-  profile blocks it), `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` uploads are
-  marked unavailable with the reason `network_isolation_unavailable`, because
-  they cannot be checked for links to outside resources, and are tried again
-  after ten minutes; `.docx`, `.pptx` and `.potx` still convert after that
-  check. The decision is made by the worker that runs LibreOffice, so in a
-  role-split deployment only the worker container needs the namespace
-  permission. Allow it there to convert the other formats.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry

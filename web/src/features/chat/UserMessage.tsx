@@ -1,6 +1,5 @@
 import { ButtonInline, ChatNotice, MessageBubble } from '@keboola/design'
 import { ChatInlineNotice, useLookNext } from '../../patterns'
-import type { ChatApi } from './api'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
 import { OriginalText } from './OriginalText'
@@ -21,15 +20,11 @@ export const UserMessage = ({
   viewer,
   onRetry,
   onDiscard,
-  client,
-  chatId,
 }: {
   message: ChatMessage
   viewer: Viewer
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
-  client: ChatApi
-  chatId: string | null
 }) => {
   const next = useLookNext()
   const clientMsgId = message.clientMsgId
@@ -69,15 +64,7 @@ export const UserMessage = ({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-2">
-        {chips && (
-          <SentAttachments
-            blocks={blocks}
-            echoArtifacts={echoArtifacts}
-            client={client}
-            chatId={chatId}
-            createdAt={message.createdAt}
-          />
-        )}
+        {chips && <SentAttachments blocks={blocks} echoArtifacts={echoArtifacts} />}
         {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
         {message.stopConfirmed &&
           !message.steering &&

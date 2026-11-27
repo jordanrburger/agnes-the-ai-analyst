@@ -313,7 +313,9 @@ def export(args):
     state = kai_state()
     write_json_at(raw, "kai-state-" + capture_id + ".json", state, 0, 0o600)
     if any(row["status"] != "exited" for row in state):
-        raise Refused("A Kai sandbox is not Exited: let the Kai gateway stop it, then rerun")
+        raise Refused(
+            "A Kai sandbox is not Exited: stop it as docs/native-runtime-workspace-transfer.md describes, then rerun"
+        )
     inventory = background_inventory_from(args.app_container)
     by_engine = reverse_inventory(inventory)
     sandboxes = kai_sandbox_map(args.kai_db_container)

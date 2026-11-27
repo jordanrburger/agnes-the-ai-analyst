@@ -442,7 +442,7 @@ def test_a_site_outside_the_allowed_sites_gives_the_person_a_link_to_add_it(monk
 
     monkeypatch.setattr(
         "src.computers.config.switch_value",
-        lambda name: name in ("computers", "computer_browser", "computer_site_link"),
+        lambda name: name in ("computers", "computer_browser"),
     )
     monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: "https://agnes.example.com")
     computer = {"id": "c1", "allowed_origins": ["https://docs.example.com"]}
@@ -588,20 +588,6 @@ def test_ticket_push_frame_not_enqueued(monkeypatch):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize(
-    ("harness", "expected", "version"),
-    [("copilot", 4, 4), ("copilot", None, 3), ("claude-code", None, 2), ("claude-code", 4, None)],
-)
-def test_runner_ready_protocol_uses_server_selected_fast_contract(harness, expected, version):
-    from app.chat import runner
-
-    if version is None:
-        with pytest.raises(ValueError, match="Copilot"):
-            runner._relay_protocol_version(harness, expected)
-    else:
-        assert runner._relay_protocol_version(harness, expected) == version
-
-
 def test_mcp_server_rides_mcp_scope_url(monkeypatch):
     """The agnes-mcp stdio subprocess must target the relay's /agnes-mcp path
     (mcp-scoped ticket), not the agent process's /agnes-api (main scope) — so
@@ -664,6 +650,34 @@ def test_stream_event_delta_text_extracts_text_deltas():
     )
     assert runner._stream_event_delta_text({}) == ""
     assert runner._stream_event_delta_text(None) == ""
+
+
+def test_a_tool_call_the_model_starts_writing_is_announced_as_tool_input():
+    from app.chat import runner
+
+    start = {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {"type": "tool_use", "id": "toolu_1", "name": "mcp__agnes-foundation__workflow_edit_preview"},
+    }
+    assert runner._stream_event_tool_start(start) == {
+        "type": "activity",
+        "kind": "tool_input",
+        "tool": "mcp__agnes-foundation__workflow_edit_preview",
+        "tool_use_id": "toolu_1",
+    }
+    assert runner._stream_event_tool_start({"type": "content_block_start", "content_block": {"type": "text"}}) is None
+    assert runner._stream_event_tool_start({"type": "content_block_delta"}) is None
+    assert runner._stream_event_tool_start(None) is None
+
+
+def test_one_hour_cache_writes_are_read_from_the_usage_breakdown():
+    from app.chat import runner
+
+    usage = {"cache_creation_input_tokens": 900, "cache_creation": {"ephemeral_1h_input_tokens": 700}}
+    assert runner._hour_cache_writes(usage) == 700
+    assert runner._hour_cache_writes({"cache_creation_input_tokens": 900}) is None
+    assert runner._hour_cache_writes(None) is None
 
 
 def test_wait_workspace_ready_times_out_best_effort(tmp_path: Path, monkeypatch, capsys):

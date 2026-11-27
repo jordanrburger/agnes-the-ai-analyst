@@ -1867,16 +1867,16 @@ def _chat_id_from_session_file(session_file: str) -> str | None:
 
 _TRANSCRIPT_WITHHELD = {
     "code": "transcript_withheld",
-    "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are not shown "
-    "to admins. It is listed so you know it exists.",
+    "message": "This conversation is private to its owner (it read their Personal Knowledge Repository or was "
+    "made private), so its messages are not shown to admins. It is listed so you know it exists.",
 }
 
 
 def _repository_withheld(session_file: str | None) -> bool:
-    from src.source_access.session_audience import repository_touched
+    from src.source_access.session_audience import withheld_from_admins
 
     chat_id = _chat_id_from_session_file((session_file or "").rsplit("/", 1)[-1])
-    return chat_id is not None and repository_touched(chat_id)
+    return chat_id is not None and withheld_from_admins(chat_id)
 
 
 _TRANSCRIPT_RESTRICTED = {
@@ -2019,7 +2019,7 @@ def _private_files(rows: list[dict]) -> set[str]:
 
 
 def _withheld_chat_files(rows: list[dict]) -> set[str]:
-    from src.source_access.session_audience import repository_touched_ids
+    from src.source_access.session_audience import withheld_from_admins_ids
 
     by_chat = {}
     for row in rows:
@@ -2027,7 +2027,7 @@ def _withheld_chat_files(rows: list[dict]) -> set[str]:
         chat_id = _chat_id_from_session_file(name.rsplit("/", 1)[-1])
         if chat_id is not None:
             by_chat[chat_id] = name
-    touched = repository_touched_ids(list(by_chat))
+    touched = withheld_from_admins_ids(list(by_chat))
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
@@ -2085,11 +2085,11 @@ def _resolve_session_target(username: str, session_file: str) -> tuple[str, Path
         path = (root / name / session_file).resolve()
         try:
             path.relative_to(root)
-        except ValueError:
+        except ValueError as exc:
             if idx == 0:
                 # The segment the caller actually typed escaped the root —
                 # name it, rather than hiding it behind a 404.
-                raise HTTPException(status_code=400, detail="path escape rejected")
+                raise HTTPException(status_code=400, detail="path escape rejected") from exc
             continue
         if path.is_file():
             return name, path

@@ -212,8 +212,12 @@ def test_tag_write_needs_read_access_and_valid_tags(state_backend, seeded_app_bo
 
 
 @pytest.mark.pg_only
-def test_opens_are_aggregated_for_the_owner_only(state_backend, seeded_app_both):
+def test_opens_are_aggregated_for_the_owner_only(state_backend, seeded_app_both, monkeypatch):
+    from app import switches
     from src.repositories import artifact_reads_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
 
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other = _auth(_other_user(state_backend))

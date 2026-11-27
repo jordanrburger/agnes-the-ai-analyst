@@ -16,7 +16,7 @@ ALL_STATES = (*OPEN_STATES, *TERMINAL_STATES)
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, state, origin_prompt, failures, "
-    "dispatch_generation, next_attempt_at, resume_note, arrived_note, result_message_id, end_code, created_at, updated_at, finished_at"
+    "dispatch_generation, next_attempt_at, resume_note, arrived_note, result_message_id, end_code, created_at, updated_at, finished_at, outside_origin"
 )
 _RUN_COLUMNS = "run_id, task_id, generation, bound_at, yielded_at, yield_kind, yield_receipt"
 _ACTIVE_RUN_STATUSES = "('queued', 'running')"
@@ -83,14 +83,23 @@ def running_for_agent_on(conn: Connection, agent_id: str) -> dict[str, Any] | No
     return _task(row)
 
 
-def last_topic_for_subject_on(conn: Connection, agent_id: str, subject_id: str) -> str | None:
-    return conn.execute(
+def last_topic_for_subject_on(
+    conn: Connection, agent_id: str, subject_id: str, *, reuse_outside_text: bool = True
+) -> str | None:
+    topic = conn.execute(
         sa.text(
             "SELECT topic_session_id FROM agent_tasks WHERE agent_id = :a AND subject_id = :s "
             "ORDER BY created_at DESC, id DESC LIMIT 1"
         ),
         {"a": agent_id, "s": subject_id},
     ).scalar()
+    if topic is None or reuse_outside_text:
+        return topic
+    marked = conn.execute(
+        sa.text("SELECT 1 FROM agent_tasks WHERE topic_session_id = :t AND outside_origin IS NOT NULL LIMIT 1"),
+        {"t": topic},
+    ).scalar()
+    return None if marked else topic
 
 
 def create_on(
@@ -105,13 +114,14 @@ def create_on(
     origin_prompt: str,
     state: str,
     now: datetime,
+    outside_origin: str | None = None,
 ) -> dict[str, Any]:
     generation = 1 if state == "running" else 0
     conn.execute(
         sa.text(
             "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
-            "state, origin_prompt, dispatch_generation, next_attempt_at, created_at, updated_at) "
-            "VALUES (:id, :a, :o, :s, :l, :t, :state, :p, :g, :now, :now, :now)"
+            "state, origin_prompt, dispatch_generation, next_attempt_at, created_at, updated_at, outside_origin) "
+            "VALUES (:id, :a, :o, :s, :l, :t, :state, :p, :g, :now, :now, :now, :oo)"
         ),
         {
             "id": task_id,
@@ -124,11 +134,19 @@ def create_on(
             "p": origin_prompt,
             "g": generation,
             "now": now,
+            "oo": outside_origin,
         },
     )
     created = get_on(conn, task_id)
     assert created is not None
     return created
+
+
+def mark_outside_on(conn: Connection, task_id: str, origin: str) -> None:
+    conn.execute(
+        sa.text("UPDATE agent_tasks SET outside_origin = COALESCE(outside_origin, :o) WHERE id = :id"),
+        {"o": origin, "id": task_id},
+    )
 
 
 def claim_on(conn: Connection, task_id: str, *, now: datetime, due_only: bool = False) -> int | None:
@@ -367,7 +385,7 @@ def history_on(conn: Connection, agent_id: str, subject_id: str, *, limit: int) 
     rows = (
         conn.execute(
             sa.text(
-                "SELECT t.id, t.state, t.end_code, t.finished_at, m.content AS result "
+                "SELECT t.id, t.state, t.end_code, t.finished_at, t.outside_origin, m.content AS result "
                 "FROM agent_tasks t LEFT JOIN chat_messages m ON m.id = t.result_message_id "
                 "WHERE t.agent_id = :a AND t.subject_id = :s AND t.state IN ('done', 'failed', 'cancelled') "
                 "ORDER BY t.finished_at DESC NULLS LAST, t.id DESC LIMIT :n"

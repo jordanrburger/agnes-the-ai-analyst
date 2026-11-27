@@ -1,0 +1,27 @@
+.choice-text-field {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  cursor: text;
+  user-select: text;
+}
+
+.choice-text-field::placeholder {
+  color: var(--ds-text-muted);
+  font-weight: 400;
+}
+
+.choice-text-field:disabled {
+  cursor: not-allowed;
+}
+
+label:has(> * .choice-text-field:focus-visible) {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}

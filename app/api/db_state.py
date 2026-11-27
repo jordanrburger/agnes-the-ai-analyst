@@ -284,7 +284,7 @@ def _validate_cloud_url(url: str) -> None:
     try:
         parsed = make_url(url)
     except (ArgumentError, ValueError) as e:
-        raise HTTPException(400, detail=f"cloud_url is not a valid URL: {e}")
+        raise HTTPException(400, detail=f"cloud_url is not a valid URL: {e}") from e
     scheme = parsed.drivername or ""
     if not scheme.startswith("postgresql"):
         raise HTTPException(
@@ -534,8 +534,8 @@ def start_migration(payload: MigrateRequest) -> dict:
     # Validate the target token is a known BackendState value.
     try:
         target_state = BackendState(payload.target)
-    except ValueError:
-        raise HTTPException(400, detail=f"Unknown target: {payload.target}")
+    except ValueError as exc:
+        raise HTTPException(400, detail=f"Unknown target: {payload.target}") from exc
 
     # Pre-lock fast-path: validate the transition against the current state
     # so that structurally invalid requests (self-loops, disallowed moves)
@@ -552,9 +552,9 @@ def start_migration(payload: MigrateRequest) -> dict:
         try:
             validate_transition(pre_lock_state, target_state)
         except InvalidTransitionError as e:
-            raise HTTPException(400, detail=str(e))
+            raise HTTPException(400, detail=str(e)) from e
         except BackendNotYetSupportedError as e:
-            raise HTTPException(501, detail=str(e))
+            raise HTTPException(501, detail=str(e)) from e
 
     # H7-NEW: reverse migrations to DuckDB are reserved in
     # _ALLOWED_TRANSITIONS but the migrator does not yet wire
@@ -592,12 +592,12 @@ def start_migration(payload: MigrateRequest) -> dict:
     try:
         lock = MigrationLock()
         lock.__enter__()
-    except MigrationInProgressError:
+    except MigrationInProgressError as exc:
         existing = _current_job_id()
         raise HTTPException(
             409,
             detail=f"Migration already in progress: job {existing}",
-        )
+        ) from exc
 
     try:
         # Re-read current state under the lock so we see any writes made
@@ -618,9 +618,9 @@ def start_migration(payload: MigrateRequest) -> dict:
         try:
             validate_transition(current_state, target_state)
         except InvalidTransitionError as e:
-            raise HTTPException(400, detail=str(e))
+            raise HTTPException(400, detail=str(e)) from e
         except BackendNotYetSupportedError as e:
-            raise HTTPException(501, detail=str(e))
+            raise HTTPException(501, detail=str(e)) from e
 
         # Resolve target URL (needs current_state for source_url).
         if payload.target == "side_car":

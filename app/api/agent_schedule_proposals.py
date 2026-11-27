@@ -16,7 +16,7 @@ from app.api.agent_schedules import (
     _validate_timezone,
     validate_schedule_terms,
 )
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_human_credential, require_session_token
 from src.audit_helpers import log_safe
@@ -344,7 +344,11 @@ def _admit(principal: tuple[str, str, str], action: str) -> tuple[str, str, dict
         raise _err(403, exc.code) from exc
     if action != "create" and not autonomous_agent_enabled():
         raise _err(409, "schedule_management_disabled")
-    blocked = agent_schedule_proposals_repo().agent_block_reason(agent_id, str(caller_user_id), action)
+    from app.chat.schedule_home import reports_in_chat
+
+    blocked = agent_schedule_proposals_repo().agent_block_reason(
+        agent_id, str(caller_user_id), action, default_allowed=reports_in_chat(agent)
+    )
     if blocked is not None:
         raise _err(404 if blocked == "agent_not_found" else 409, blocked)
     return session_id, agent_id, agent
@@ -416,7 +420,7 @@ def propose_schedule(
     body: ProposeScheduleRequest,
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
-    """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
+    """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
     from app.chat.browser_zone import chat_schedule_zone
 
     caller_user_id = principal[1]
@@ -449,7 +453,7 @@ def propose_schedule(
 
 
 @router.get("/agent-schedule-proposals/schedules", response_model=AgentScheduleListOut)
-def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)) -> dict:
+def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)) -> dict:
     """This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off."""
     caller_user_id = str(principal[1])
     _session_id, agent_id, agent = _admit(principal, "list")
@@ -530,12 +534,21 @@ def confirm_schedule_proposal(proposal_id: str, user: dict = Depends(require_hum
     existing = _owned(proposal_id, user)
     if existing["status"] == "pending" and existing["action"] != "create" and not autonomous_agent_enabled():
         raise _err(409, "schedule_management_disabled")
+    from app.chat.schedule_home import home_schedules, reports_in_chat
+
+    agent = agents_repo().get_by_id(str(existing["agent_id"]))
     try:
         row, applied = agent_schedule_proposals_repo().confirm(
-            proposal_id, str(user["id"]), MAX_SCHEDULES_PER_AGENT, str(uuid.uuid4())
+            proposal_id,
+            str(user["id"]),
+            MAX_SCHEDULES_PER_AGENT,
+            str(uuid.uuid4()),
+            default_allowed=reports_in_chat(agent),
         )
     except ProposalRefusal as exc:
         raise _refusal(exc) from exc
+    if applied and agent is not None and row["action"] != "delete" and row["schedule_id"]:
+        home_schedules(agent, row.get("session_id"), [str(row["schedule_id"])])
     schedule = None
     if row["action"] != "delete" and row["schedule_id"]:
         schedule = agent_schedules_repo().get(row["schedule_id"])

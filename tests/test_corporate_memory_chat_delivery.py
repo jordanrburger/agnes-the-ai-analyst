@@ -633,7 +633,7 @@ def test_the_spawn_path_withholds_caller_wide_memory_before_the_provider_reads_i
         raise SpawnBoundaryReached
 
     manager = ChatManager(
-        provider=SimpleNamespace(spawn=spawn, provides_own_credentials=False),
+        provider=SimpleNamespace(spawn=spawn),
         workdir_mgr=workspace,
         repo=workspace._repo,
         config=ChatConfig(enabled=True, provider="docker"),

@@ -33,6 +33,7 @@ COPILOT_TOOL_DENIAL_REASONS = frozenset(
         "subagent_refused",
         "tool_call_budget",
         "tool_discovery_unavailable",
+        "unknown_tool",
         "unpaired",
     }
 )

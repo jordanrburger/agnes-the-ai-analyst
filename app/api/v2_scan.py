@@ -201,9 +201,9 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
     try:
         relation = policied_relation(table_id, user)
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     if not relation.policied:
         return
     raise HTTPException(
@@ -235,9 +235,9 @@ def _policied_remote_relation(row: dict, table_id: str, user, *, use_bq: bool):
     try:
         relation = policied_relation(table_id, user)
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     return relation if relation.policied else None
 
 
@@ -734,9 +734,9 @@ def _estimate_databricks(req: ScanRequest, row: dict, schema: dict, safe_where: 
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
     matched = int(rows[0][0]) if rows and rows[0] and rows[0][0] is not None else 0
     if req.limit:
@@ -879,19 +879,19 @@ def scan_estimate_endpoint(
             raise HTTPException(
                 status_code=400,
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
-            )
+            ) from exc
         if isinstance(exc, PermissionError):
             from src.rbac import deny_table
 
-            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn)
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn) from exc
         if isinstance(exc, FileNotFoundError):
-            raise HTTPException(status_code=404, detail=f"table {exc!s} not found")
+            raise HTTPException(status_code=404, detail=f"table {exc!s} not found") from exc
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
-        )
+        ) from exc
 
 
 # `_build_quota_tracker` lives in `app.api.v2_quota` so /api/query (issue #160)
@@ -1082,7 +1082,7 @@ def run_scan(
                     timeout_s=_databricks_scan_timeout_s(),
                 )
             except DatabricksRemoteError as exc:
-                raise HTTPException(status_code=exc.status, detail=exc.detail())
+                raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
         elif not use_bq:
             # Local execution: query the parquet directly. Covers non-BQ
             # sources AND `query_mode='materialized'` BQ rows — their parquet
@@ -1118,9 +1118,9 @@ def run_scan(
             try:
                 relation = policied_relation(req.table_id, user)
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
             # #2147: an empty/never-synced `policy_mapping` dependency
             # (§15.1) must fail closed here too -- before the parquet is
             # even read -- the same guard `POST /api/query` applies.
@@ -1159,7 +1159,7 @@ def run_scan(
                         ]
                         assert_unique_output_columns(_out_cols, relation.table_id)
                     except PolicyError as exc:
-                        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
                     sql = f"SELECT {projection} FROM {from_sql}"
                     bind_params: dict | list = dict(relation.params)
                 else:
@@ -1219,9 +1219,9 @@ def run_scan(
                 try:
                     bq_relation = policied_relation(req.table_id, user)
                 except PolicyIdentityUnresolvable as identity_exc:
-                    raise HTTPException(status_code=403, detail=identity_exc.detail())
+                    raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
-                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
                 if bq_relation.policied:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": req.table_id})
             bq_sql = _build_bq_sql(row, bq.projects.data, req, safe_where=safe_where)
@@ -1397,7 +1397,7 @@ def scan_endpoint(
             )
         except Exception:
             logger.exception("audit_log write failed on policy path for snapshot.create; continuing")
-        raise HTTPException(status_code=status_code, detail=detail)
+        raise HTTPException(status_code=status_code, detail=detail) from exc
     except (
         WhereValidationError,
         QuotaExceededError,
@@ -1434,7 +1434,7 @@ def scan_endpoint(
             raise HTTPException(
                 status_code=400,
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
-            )
+            ) from exc
         if isinstance(exc, QuotaExceededError):
             raise HTTPException(
                 status_code=429,
@@ -1445,21 +1445,21 @@ def scan_endpoint(
                     "limit": exc.limit,
                     "retry_after_seconds": exc.retry_after_seconds,
                 },
-            )
+            ) from exc
         if isinstance(exc, FileNotFoundError):
-            raise HTTPException(status_code=404, detail="table not found")
+            raise HTTPException(status_code=404, detail="table not found") from exc
         if isinstance(exc, PermissionError):
             from src.rbac import deny_table
 
-            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn)
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn) from exc
         if isinstance(exc, ValueError):
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if isinstance(exc, SpoolStorageError):
-            raise HTTPException(status_code=500, detail={"error": "temporary_storage_error"})
+            raise HTTPException(status_code=500, detail={"error": "temporary_storage_error"}) from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
-        )
+        ) from exc
     finally:
         if spool is not None:
             discard_spool(spool)

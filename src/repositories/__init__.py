@@ -216,6 +216,7 @@ __all__ = [
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
     "knowledge_repository_index_repo",
+    "search_index_repo",
     "knowledge_repository_leases_repo",
     "knowledge_repository_share_stops_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
@@ -250,11 +251,13 @@ __all__ = [
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
+    "brain_pages_repo",
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
     "memory_question_asks_repo",
+    "decision_offers_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
@@ -405,6 +408,8 @@ __all__ = [
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
     "session_analysis_snapshots_repo",
+    "chat_admin_changes_repo",
+    "chat_outside_content_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_instructions_repo",
@@ -451,11 +456,14 @@ __all__ = [
     "fast_path_decisions_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "daily_budget_topups_repo",
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
+    "data_app_signals_repo",
+    "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -969,6 +977,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge_repository_index": {
         PG: ("src.repositories.knowledge_repository_index_pg", "KnowledgeRepositoryIndexPgRepository"),
     },
+    "search_index": {
+        PG: ("src.repositories.search_index_pg", "SearchIndexPgRepository"),
+    },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
     },
@@ -1128,6 +1139,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_item_links": {
         PG: ("src.repositories.memory_item_links_pg", "MemoryItemLinksPgRepository"),
     },
+    "brain_pages": {
+        PG: ("src.repositories.brain_pages_pg", "BrainPagesPgRepository"),
+    },
     "user_memory_settings": {
         PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
     },
@@ -1142,6 +1156,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_question_asks": {
         PG: ("src.repositories.memory_question_asks_pg", "MemoryQuestionAsksPgRepository"),
+    },
+    "decision_offers": {
+        PG: ("src.repositories.decision_offers_pg", "DecisionOffersPgRepository"),
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
@@ -1571,6 +1588,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_analysis_snapshots": {
         PG: ("src.repositories.session_analysis_snapshots_pg", "SessionAnalysisSnapshotsPgRepository"),
     },
+    "chat_admin_changes": {
+        PG: ("src.repositories.chat_admin_changes_pg", "ChatAdminChangesPgRepository"),
+    },
+    "chat_outside_content": {
+        PG: ("src.repositories.chat_outside_content_pg", "ChatOutsideContentPgRepository"),
+    },
     # Unattended tool approvals per agent (0149_agent_tool_approvals) —
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_tool_approvals": {
@@ -1713,11 +1736,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "nav_pins": {
         PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
     },
+    "data_app_signals": {
+        PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
+    },
+    "user_agent_listings": {
+        PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
+    },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "daily_budget_topups": {
+        PG: ("src.repositories.daily_budget_topups_pg", "DailyBudgetTopupsPgRepository"),
     },
     "google_chat_bindings": {
         PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
@@ -2268,6 +2300,10 @@ def knowledge_repository_index_repo() -> Any:
     return _build("knowledge_repository_index")
 
 
+def search_index_repo() -> Any:
+    return _build("search_index")
+
+
 def knowledge_repository_leases_repo() -> Any:
     return _build("knowledge_repository_leases")
 
@@ -2368,6 +2404,10 @@ def memory_item_links_repo() -> Any:
     return _build("memory_item_links")
 
 
+def brain_pages_repo() -> Any:
+    return _build("brain_pages")
+
+
 def user_memory_settings_repo() -> Any:
     return _build("user_memory_settings")
 
@@ -2386,6 +2426,10 @@ def memory_open_questions_repo() -> Any:
 
 def memory_question_asks_repo() -> Any:
     return _build("memory_question_asks")
+
+
+def decision_offers_repo() -> Any:
+    return _build("decision_offers")
 
 
 def company_decisions_repo() -> Any:
@@ -3162,12 +3206,24 @@ def nav_pins_repo() -> Any:
     return _build("nav_pins")
 
 
+def data_app_signals_repo() -> Any:
+    return _build("data_app_signals")
+
+
+def user_agent_listings_repo() -> Any:
+    return _build("user_agent_listings")
+
+
 def monitoring_repo() -> Any:
     return _build("monitoring")
 
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def daily_budget_topups_repo() -> Any:
+    return _build("daily_budget_topups")
 
 
 def google_chat_bindings_repo() -> Any:
@@ -3284,3 +3340,11 @@ def capability_evidence_repo() -> Any:
 
 def access_policy_writers_repo() -> Any:
     return _build("access_policy_writers")
+
+
+def chat_admin_changes_repo() -> Any:
+    return _build("chat_admin_changes")
+
+
+def chat_outside_content_repo() -> Any:
+    return _build("chat_outside_content")

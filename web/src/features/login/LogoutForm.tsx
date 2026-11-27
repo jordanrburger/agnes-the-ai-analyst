@@ -1,8 +1,10 @@
 import { Button } from '@keboola/design'
 import { SignInBackLink } from '../../patterns/SignInPage'
 import { useFormValues } from './useFormValues'
+import { forgetSessionHints } from '../agents-list/sessionHints'
 
 function announceIdentityChange() {
+  forgetSessionHints()
   try {
     new BroadcastChannel('agnes-identity').postMessage({ type: 'changed' })
   } catch {

@@ -46,6 +46,11 @@ class FieldOriginOut(BaseModel):
     truncated: bool = False
 
 
+class ApproverUnavailableOut(BaseModel):
+    agent_name: str | None = Field(default=None, description="The approving agent's name.")
+    reason: str | None = Field(default=None, description="What went wrong, for support.")
+
+
 class ApprovalItem(BaseModel):
     id: str
     artifact_id: str | None = None
@@ -75,11 +80,19 @@ class ApprovalItem(BaseModel):
             "to the approval's own run. Null whenever the content is not shown or the definition does not agree with it."
         ),
     )
+    approver_unavailable: ApproverUnavailableOut | None = Field(
+        default=None,
+        description=(
+            "Set while an agent stage waits because the approving agent could not answer (an error, not a refusal). "
+            "Nothing is sent; the owner or an active deputy answers with retry or hand_to_person."
+        ),
+    )
 
 
 class ApprovalDetail(ApprovalItem):
     state: str = Field(
-        description="pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired."
+        description="pending, approved, consumed, denied, expired, cancelled or escalated (handed to a person); a "
+        "pending approval past its deadline reads expired."
     )
     workflow_title: str | None = Field(
         default=None, description="The workflow's title, shown even to a reader without access to the workflow."
@@ -94,7 +107,11 @@ class ApprovalList(BaseModel):
 
 
 class DecisionBody(BaseModel):
-    decision: Literal["approve", "reject"]
+    decision: Literal["approve", "reject", "retry", "hand_to_person"] = Field(
+        description="approve or reject a person approval. For an agent stage whose approving agent could not answer: "
+        "retry asks the agent again, hand_to_person lets a person decide instead (the next stage when it is a "
+        "person's, else the person named for escalation or the owner)."
+    )
     payload_hash: str = Field(
         min_length=1, max_length=100, description="The payload_hash of the content you reviewed; a mismatch is refused."
     )
@@ -175,17 +192,22 @@ def decide_approval(
         "the same key with a different decision is refused with 409.",
     ),
 ) -> dict[str, Any]:
-    """Approve or reject one workflow action. Only a person in an interactive session may; tokens and agents are refused."""
+    """Approve or reject one workflow action, or answer an agent stage whose approving agent could not answer. Only a person in an interactive session may; tokens and agents are refused."""
     person = require_person(user)
     try:
-        decided = approvals.decide_by_person(
-            approval_id=approval_id,
-            user_id=person,
-            approve=body.decision == "approve",
-            payload_hash=body.payload_hash,
-            reason=body.reason,
-            idempotency_key=idempotency_key or None,
-        )
+        if body.decision in approvals.UNAVAILABLE_ACTIONS:
+            decided = approvals.answer_unavailable(
+                approval_id=approval_id, user_id=person, action=body.decision, payload_hash=body.payload_hash
+            )
+        else:
+            decided = approvals.decide_by_person(
+                approval_id=approval_id,
+                user_id=person,
+                approve=body.decision == "approve",
+                payload_hash=body.payload_hash,
+                reason=body.reason,
+                idempotency_key=idempotency_key or None,
+            )
     except WorkflowError as exc:
         raise _refused(exc) from exc
     return {

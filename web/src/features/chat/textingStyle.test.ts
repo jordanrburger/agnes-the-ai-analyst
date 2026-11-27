@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Segment } from './segments'
-import { liveStatus, updateKeys, writtenStatus } from './textingStyle'
+import { heldKeys, liveStatus, updateKeys, writtenStatus } from './textingStyle'
 
 it('treats only text written before the last steps as an update', () => {
   const segments: Segment[] = [
@@ -24,6 +24,17 @@ it('keeps text written after an approval in place below it', () => {
     { kind: 'text', key: 't5', text: 'Done.' },
   ]
   expect([...updateKeys(segments)]).toEqual(['t0'])
+})
+
+it('holds back every part of the answer being written, not only its last part', () => {
+  const segments: Segment[] = [
+    { kind: 'text', key: 't0', text: "I'll take a look." },
+    { kind: 'steps', key: 's1', parts: [] },
+    { kind: 'text', key: 't2', text: 'No, I have no access to Slack.' },
+    { kind: 'text', key: 't3', text: 'I can ask an admin for you.' },
+  ]
+  expect([...heldKeys(segments)]).toEqual(['t2', 't3'])
+  expect(heldKeys(segments.slice(0, 2)).size).toBe(0)
 })
 
 it('keeps a short one-line status and drops anything else', () => {

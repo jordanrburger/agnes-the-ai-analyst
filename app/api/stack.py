@@ -88,11 +88,11 @@ def _validate_type(value: str) -> ResourceType:
     (design D1 — they keep their own resolver)."""
     try:
         rt = ResourceType(value)
-    except ValueError:
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=f"unknown_resource_type:{value}",
-        )
+        ) from exc
     if rt not in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
         raise HTTPException(
             status_code=400,

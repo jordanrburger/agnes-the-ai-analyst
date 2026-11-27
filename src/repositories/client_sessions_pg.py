@@ -208,7 +208,9 @@ def _partition_name(table: str, lower: date) -> str:
 
 def _partition_lower(table: str, name: str) -> date | None:
     try:
-        lower = datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).date()
+        lower = (
+            datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).replace(tzinfo=UTC).date()
+        )
     except ValueError:
         return None
     return lower if _partition_name(table, lower) == name else None

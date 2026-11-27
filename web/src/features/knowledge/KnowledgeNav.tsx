@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../bootstrap'
 import { UiIcon } from '../../chrome/railIcons'
 import { AppLink, StateView, foldText } from '../../patterns'
 import { AgnesIcon, type AgnesIconName } from '../../patterns/icons/AgnesIcon'
+import { definitionKind } from './definitionGroups'
 import { useReviewItems } from './reviewItems'
 import { decisionsAvailable } from './tabs'
 import { topicHref, type TopicShape } from './topics'
@@ -87,7 +88,8 @@ export function KnowledgeNav({
   const subjects = useMemo(() => subjectsOf(shapes.data ?? []), [shapes.data])
   const needsCount = review.pending ? 0 : review.items.length
   const search = searchStr ?? ''
-  const kindIs = (kind: string) => new URLSearchParams(search).get('kind') === kind
+  const kindIs = (kind: string) =>
+    definitionKind(new URLSearchParams(search).get('kind') ?? '') === kind
 
   const places: Place[] = [
     {
@@ -116,11 +118,11 @@ export function KnowledgeNav({
     },
     {
       id: 'definitions',
-      label: 'Definitions',
+      label: 'Semantic layer',
       icon: { agnes: 'metrics' },
       href: '/knowledge/definitions',
       match: (p) =>
-        (p.startsWith('/knowledge/definitions') && !kindIs('Ready answer')) ||
+        (p.startsWith('/knowledge/definitions') && !kindIs('Certified query')) ||
         p.startsWith('/semantic-layer'),
     },
     ...(decisionsAvailable(bootstrap)
@@ -137,17 +139,17 @@ export function KnowledgeNav({
       : []),
     {
       id: 'memory',
-      label: 'Learned',
+      label: 'Company memory',
       icon: { agnes: 'memory' },
       href: '/knowledge/memory',
       match: (p) => p.startsWith('/knowledge/memory'),
     },
     {
       id: 'answers',
-      label: 'Ready answers',
+      label: 'Certified queries',
       icon: { agnes: 'certified' },
-      href: '/knowledge/definitions?kind=Ready%20answer',
-      match: (p) => p.startsWith('/knowledge/definitions') && kindIs('Ready answer'),
+      href: '/knowledge/definitions?kind=Certified%20query',
+      match: (p) => p.startsWith('/knowledge/definitions') && kindIs('Certified query'),
     },
     {
       id: 'data',
@@ -230,12 +232,12 @@ export function KnowledgeNav({
         <div className="knav-group">{places.map(item)}</div>
         <p className="sidenav__title">Browse</p>
         <div className="knav-group">{browse.map(item)}</div>
-        <p className="sidenav__title">Subjects</p>
+        <p className="sidenav__title">Domains</p>
         <div className="knav-group">
           {shapes.isPending ? (
-            <StateView state="loading" size="inline" message="Loading subjects" />
+            <StateView state="loading" size="inline" message="Loading domains" />
           ) : subjects.length === 0 ? (
-            <p className="knav-calm">No subjects yet.</p>
+            <p className="knav-calm">No domains yet.</p>
           ) : (
             subjects.map((s) => {
               const href = subjectHref(s.name)

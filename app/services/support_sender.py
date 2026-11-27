@@ -64,7 +64,7 @@ import httpx
 from app import support_config
 from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
 from app.version import build_tag
-from src.issue_privacy import withheld_from_sinks
+from src.issue_privacy import withheld_from_tracker
 from src.issue_triage import held_from_tracker, key_released
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
@@ -77,7 +77,8 @@ logger = logging.getLogger(__name__)
 
 RESTRICTED_WITHHELD = (
     "withheld: reports from session analysis or a transcript or audit log page stay inside the instance "
-    "while super admin mode is on"
+    "while super admin mode is on, and session analysis reports without conversation links follow "
+    "support.session_analysis_reports"
 )
 
 #: The contract this instance speaks outbound. Matches the receiver's own
@@ -183,6 +184,7 @@ class SendResult:
     withdrawn: bool = False
     failure: str | None = None
     retry_after_seconds: float | None = None
+    before_routing_ids: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -486,7 +488,7 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
     already below the tracker's own limit, so no size check is duplicated
     here — the upload side cannot produce one too large for the far side.
     """
-    if not row.get("screenshot_path") or withheld_from_sinks(row):
+    if not row.get("screenshot_path") or withheld_from_tracker(row):
         return None
     try:
         from app.api.issues import _screenshot_dir
@@ -498,7 +500,7 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
         return None
 
 
-def post_file(row: dict[str, Any]) -> SendResult:
+def post_file(row: dict[str, Any], before_routing: dict[str, Any] | None = None) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
     context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
@@ -538,8 +540,35 @@ def post_file(row: dict[str, Any]) -> SendResult:
             "content_type": "image/png",
             "data_base64": base64.b64encode(shot).decode("ascii"),
         }
+    if before_routing is not None:
+        payload["before_routing"] = before_routing
 
-    return _delivered_id(_post(payload, op="file"), "issue_key", op="file", ref=row["id"])
+    answer = _post(payload, op="file")
+    result = _delivered_id(answer, "issue_key", op="file", ref=row["id"])
+    if not result.ok or before_routing is None or not isinstance(answer, dict):
+        return result
+    rendered = answer.get("before_routing_ids")
+    if not isinstance(rendered, list):
+        return result
+    listed = {str(i) for i in rendered}
+    ids = tuple(comment["id"] for comment in before_routing["comments"] if comment["id"] in listed)
+    return replace(result, before_routing_ids=ids)
+
+
+def _before_routing(repo: Any, issue_id: str) -> dict[str, Any] | None:
+    held = repo.held_conversation(issue_id)
+    if held is None:
+        return None
+    comments = [
+        {
+            "id": comment["id"],
+            "body": comment["body"],
+            **_author_fields(comment),
+            "automated": bool(comment["automated"]),
+        }
+        for comment in held["comments"]
+    ]
+    return {"connector": held["connector"], "comments": comments}
 
 
 def _outbound_body(comment: dict[str, Any], link_lines: Sequence[str]) -> Any:
@@ -609,9 +638,7 @@ def post_comment(
     body: dict[str, Any] = {
         "id": comment["id"],
         "body": _outbound_body(comment, link_lines),
-        "created_at": _iso(comment.get("created_at")),
-        "author_kind": comment.get("author_kind"),
-        "author_display_name": _author_name(comment),
+        **_author_fields(comment),
     }
     if attachment_ids:
         body["attachment_ids"] = list(attachment_ids)
@@ -629,6 +656,14 @@ def post_comment(
             ids = tuple(str(d) for d in dropped if isinstance(d, str | int) and not isinstance(d, bool))
             result = replace(result, dropped_attachment_ids=ids)
     return result
+
+
+def _author_fields(comment: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "created_at": _iso(comment.get("created_at")),
+        "author_kind": comment.get("author_kind"),
+        "author_display_name": _author_name(comment),
+    }
 
 
 def _author_name(comment: dict[str, Any]) -> str | None:
@@ -673,7 +708,7 @@ def post_participant(send: dict[str, Any]) -> tuple[SendResult, str | None]:
 
 
 def _deliver_participant(send: dict[str, Any]) -> bool:
-    if withheld_from_sinks(send):
+    if send["action"] != "remove" and withheld_from_tracker(send):
         return False
     repo = _repo()
     with repo.claim_participant_send(str(send["id"])) as won:
@@ -1042,6 +1077,25 @@ def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool
     return True
 
 
+def _leave_tracker(row: dict[str, Any]) -> bool:
+    from src.issue_triage import REASON_TRACKER_REFUSED, decline_responder
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        responder = decline_responder()
+        if responder is None:
+            return False
+        version = issue_triage_repo().leave_tracker(str(row["id"]), responder=responder, reason=REASON_TRACKER_REFUSED)
+    except RequiresPostgresBackend:
+        return False
+    if version is None:
+        return False
+    from app.services.issue_responders import announce_assignment
+
+    announce_assignment(row, responder, version)
+    return True
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -1067,8 +1121,9 @@ def _deliver_report(issue_id: str) -> bool:
         return False  # out of the queue until a human clears it
     if held_from_tracker(row):
         return False
-    if withheld_from_sinks(row):
-        repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
+    if withheld_from_tracker(row):
+        if not _leave_tracker(row):
+            repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
         return False
     if row.get("status") == "resolved":
         # Same exclusion `list_pending_reports` applies, repeated here
@@ -1110,14 +1165,17 @@ def _deliver_report(issue_id: str) -> bool:
         )
         return False
 
-    result = post_file(row)
+    before_routing = _before_routing(repo, issue_id)
+    result = post_file(row, before_routing) if before_routing else post_file(row)
     if result.ok and result.external_id:
         # The status was checked above, but `post_file` can run for 30
         # seconds and `resolve()` is free to win during it — so the link is
         # recorded CONDITIONALLY and the answer is read. Without that the
         # tracker took ownership of a report an admin had just closed, and
         # its next snapshot reopened it.
-        if not repo.mark_external_filed(issue_id, external_key=result.external_id):
+        if not repo.mark_external_filed(
+            issue_id, external_key=result.external_id, in_description=result.before_routing_ids
+        ):
             current = repo.get(issue_id) or {}
             if current.get("external_key") == result.external_id:
                 return True
@@ -1848,6 +1906,14 @@ def deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -
     it; the write paths pass none.
     """
     return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment, deadline=deadline))
+
+
+def deliver_comment_by_id(comment_id: str) -> bool:
+    def _one() -> bool:
+        comment = _repo().get_comment(comment_id)
+        return comment is not None and _deliver_comment(comment)
+
+    return _guarded("comment", comment_id, _one)
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { Button, HoverCard, ThinkingIndicator } from '@keboola/design'
+import { Button, HoverCard, Kbd, ThinkingIndicator } from '@keboola/design'
 import {
   ArrowRight,
   ChevronDown,
@@ -548,6 +548,11 @@ function ChatNoticeButton({
       aria-keyshortcuts={action.keyshortcuts}
       onClick={action.onClick}
     >
+      {action.keyshortcuts && (
+        <Kbd aria-hidden className="chat-notice__key">
+          {action.keyshortcuts}
+        </Kbd>
+      )}
       {action.label}
     </Button>
   )
@@ -558,12 +563,16 @@ export function ChatInlineNotice({
   details,
   action,
   secondaryAction,
+  actionFirst = false,
+  actionsLabel,
   children,
 }: {
   tone: keyof typeof NOTICE_ICON
   details?: string
   action?: ChatNoticeAction
   secondaryAction?: ChatNoticeAction
+  actionFirst?: boolean
+  actionsLabel?: string
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -582,8 +591,10 @@ export function ChatInlineNotice({
         <span className="chat-notice__text">{children}</span>
         {(action || secondaryAction || details) && (
           <span className="chat-notice__actions">
+            {actionsLabel && <span className="chat-notice__actions-label">{actionsLabel}</span>}
+            {actionFirst && action && <ChatNoticeButton action={action} variant={variant} />}
             {secondaryAction && <ChatNoticeButton action={secondaryAction} variant="invisible" />}
-            {action && <ChatNoticeButton action={action} variant={variant} />}
+            {!actionFirst && action && <ChatNoticeButton action={action} variant={variant} />}
             {details && (
               <Button
                 variant="invisible"

@@ -12,7 +12,7 @@ from app.api.server_config_layout import FIELDS
 ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
 UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model"]
-ChatEngine = Literal["kai-agent", "claude-code", "copilot"]
+ChatEngine = Literal["claude-code", "copilot"]
 ModelBlock = Literal["providers_off", "runtime_off", "listed_twice", "provider_kind", "chat_no_claude_provider"]
 ChatMainBlock = Literal[
     "chat_main_provider_not_claude",
@@ -99,7 +99,7 @@ class ProviderSignals:
     main_key: bool
     chat_key: bool
     chat_keyless: bool
-    engine: ChatEngine = "kai-agent"
+    engine: ChatEngine = "claude-code"
     runtime: bool = False
     named_keys: Mapping[str, bool | None] = field(default_factory=dict)
     chat_follows_main: bool = False
@@ -146,10 +146,8 @@ def _chat_kind(config: Mapping[str, Any]) -> str:
 
 
 def chat_engine(chat: Mapping[str, Any]) -> ChatEngine:
-    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.config import _raw_str
 
-    if _resolve_chat_provider(dict(chat)) != "docker":
-        return "kai-agent"
     return "copilot" if _raw_str(dict(chat), "harness", "claude-code") == "copilot" else "claude-code"
 
 

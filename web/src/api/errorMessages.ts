@@ -1,5 +1,6 @@
 import { ApiError, rawDetail } from './errors'
 import { formatBytes as bytesText } from '../patterns/numberFormat'
+import { pluralize } from '../patterns/pluralize'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -52,7 +53,17 @@ export function audienceExceededMessage({ message, hint }: Info): string {
   return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
 }
 
+function idleLimit(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds < 60) return null
+  const hours = seconds / 3600
+  return Number.isInteger(hours)
+    ? pluralize(hours, 'hour')
+    : pluralize(Math.floor(seconds / 60), 'minute')
+}
+
 const MESSAGES: Record<string, Message> = {
+  full_data_access_required:
+    'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
   access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
   access_request_destination_invalid:
     'The request form address is not set up correctly. Ask an admin to fix it.',
@@ -88,8 +99,6 @@ const MESSAGES: Record<string, Message> = {
   already_saved: 'That recording is already saved as a draft skill in your Library.',
   test_in_progress: 'A test run is already going on this computer. Wait for it to finish.',
   computer_browser_disabled: 'Computer browsers are not turned on for this instance.',
-  computer_teach_disabled: 'Teaching a task is not turned on for this instance.',
-  computer_logins_disabled: 'Saved logins are not turned on for this instance.',
   login_exists: 'That username is already saved for that site.',
   login_not_found: 'That saved login no longer exists.',
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
@@ -172,6 +181,13 @@ const MESSAGES: Record<string, Message> = {
   admin_required_for_app_size:
     'Only an admin can change the size of an app. Ask an admin to do it.',
   idle_timeout_range: 'Choose an idle time between 1 minute and 48 hours.',
+  idle_timeout_above_limit: (info) => {
+    const limit = idleLimit(Number(info.max_idle_timeout_s))
+    return limit
+      ? `Choose an idle time of ${limit} or less, or ask an admin to set a longer one.`
+      : 'That idle time is longer than owners can set. Ask an admin to set it.'
+  },
+  admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
   invalid_env_name: `Variable names ${NAME_RULES}.`,
   reserved_env_name: reservedName,
   env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',

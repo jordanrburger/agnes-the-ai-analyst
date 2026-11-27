@@ -35,7 +35,6 @@ KINDS = (
 )
 ALL_KINDS = (*KINDS, KIND_HARNESS)
 DATA_KINDS = frozenset({KIND_PACKAGE, KIND_TABLE, KIND_COLLECTION})
-READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS, KIND_HARNESS})
 HARNESS_ITEM_SKILL = "skill"
 HARNESS_LIST_MAX = 200
 KIND_WORDS = {
@@ -1322,17 +1321,6 @@ def uses_item(r: Resolved, tool_name: str, arguments: dict) -> bool:
 
 def data_uses(ctx: ChannelContext, tool_name: str, arguments: dict) -> list[Resolved]:
     return [r for r in ctx.usable() if r.kind in DATA_KINDS and uses_item(r, tool_name, arguments)]
-
-
-def data_provenance_note(ctx: ChannelContext) -> str:
-    provenance = ctx.data_provenance()
-    if not provenance:
-        return ""
-    lines = ["Contributed by (data item -> member):"]
-    for (kind, ident), names in sorted(provenance.items()):
-        label = _table_name(ident) if kind == ResourceType.TABLE.value else ident
-        lines.append(f"- {kind} {label}: {', '.join(dict.fromkeys(names))}")
-    return "\n".join(lines)
 
 
 def suggest_enforce(text: str) -> list[str]:

@@ -18,6 +18,7 @@ type PreviewState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string; connectUrl?: string }
   | { kind: 'rows'; rows: SampleRow[] }
+  | { kind: 'restricted' }
 
 function connectLink(body: unknown): string | undefined {
   const detail = (body as { detail?: unknown } | null)?.detail
@@ -47,6 +48,15 @@ function errorText(body: unknown, fallback: string): string {
   return fallback
 }
 
+function isNoAccess(body: unknown): boolean {
+  const scope = (body as { row_scope?: { restricted_tables?: unknown } } | null)?.row_scope
+  const restricted = scope?.restricted_tables
+  return (
+    Array.isArray(restricted) &&
+    restricted.some((entry) => (entry as { state?: unknown } | null)?.state === 'no_access')
+  )
+}
+
 function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
   return Object.keys(rows[0] ?? {}).map((name) => ({
     id: name,
@@ -66,6 +76,14 @@ function PreviewBody({ state }: { state: PreviewState }) {
       state.message
     )
     return <StateView state="failed" message={message} />
+  }
+  if (state.kind === 'restricted') {
+    return (
+      <StateView
+        state="empty"
+        message="This table is restricted for you, so there is no sample to show. You can read its documentation, but you can't query it."
+      />
+    )
   }
   const rows = state.rows
   return (
@@ -106,7 +124,11 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
           return
         }
         const data = await res.json()
-        if (!cancelled) setState({ kind: 'rows', rows: data.rows ?? [] })
+        if (!cancelled) {
+          setState(
+            isNoAccess(data) ? { kind: 'restricted' } : { kind: 'rows', rows: data.rows ?? [] },
+          )
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) {

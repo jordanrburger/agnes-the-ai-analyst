@@ -43,6 +43,7 @@ __all__ = [
     "remote_copies_removed_notice",
     "remote_table_hint",
     "row_scope_note",
+    "restricted_line",
     "row_scope_note_from_header",
     "scan_truncated_error",
     "sharepoint_connection_not_found_hint",
@@ -171,7 +172,9 @@ def artifact_not_found_hint(ref: str) -> str:
     return (
         f"No artifact {ref} that you can read. List yours with `agnes artifact list`; "
         "an artifact id, its share id or the reader link all work — if it came from a "
-        "link, ask the owner to share it with you."
+        "link, ask the owner to share it with you. A link copied from a chat or an editor "
+        "may have lost a trailing _ or -. An admin reaching someone else's "
+        "private artifact runs `agnes auth elevate` first."
     )
 
 
@@ -357,6 +360,37 @@ def row_scope_note(row_scope: dict | None) -> str | None:
     if not note:
         return None
     return scope_line(note)
+
+
+RESTRICTED_PREFIX = "[restricted] "
+
+
+def restricted_line(row_scope: dict | None) -> str | None:
+    """Render the machine-readable ``[restricted] <JSON array>`` stderr line
+    for the tables ``row_scope.restricted_tables`` lists, or ``None`` when
+    there are none.
+
+    Each entry carries only ``table``, ``state``, ``card`` and ``packages``
+    (``[{"slug", "name"}]``): the web chat parses it to show its access card
+    for a Bash read (``web/src/features/package-access/packageAccessCardResult.ts``).
+    """
+    if not isinstance(row_scope, dict):
+        return None
+    entries = []
+    for entry in row_scope.get("restricted_tables") or []:
+        if not isinstance(entry, dict) or not entry.get("table"):
+            continue
+        packages = [
+            {"slug": p.get("slug"), "name": p.get("name")}
+            for p in entry.get("request_access_packages") or []
+            if isinstance(p, dict) and p.get("slug")
+        ]
+        entries.append(
+            {"table": entry["table"], "state": entry.get("state"), "card": entry.get("card"), "packages": packages}
+        )
+    if not entries:
+        return None
+    return RESTRICTED_PREFIX + json.dumps(entries, separators=(",", ":"), ensure_ascii=False)
 
 
 def row_scope_note_from_header(header_value: str | None) -> str | None:

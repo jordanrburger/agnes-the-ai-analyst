@@ -274,6 +274,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    WORKFLOW_LANE,
     ClaimContext,
     Deferred,
     JobKind,
@@ -1465,6 +1466,17 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _artifact_owner_deactivated(webhook: dict) -> bool:
+    from src.artifacts.service import service as artifacts_service
+
+    try:
+        artifacts = artifacts_service()
+        return artifacts.owner_deactivated(artifacts.repo.get(str(webhook.get("artifact_id") or "")))
+    except Exception:
+        logger.warning("artifact-webhook-deliver: owner lookup failed for webhook %s", webhook.get("id"), exc_info=True)
+        return False
+
+
 def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
@@ -1498,6 +1510,9 @@ def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     webhook = repo.get(webhook_id)
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
+        return
+    if _artifact_owner_deactivated(webhook):
+        logger.info("artifact-webhook-deliver: webhook %s skipped, the artifact's owner is deactivated", webhook_id)
         return
     if "certification" in ((payload.get("body") or {}).get("kinds") or []):
         from app.worker.kinds_certified_query_notices import delivery_held
@@ -1689,6 +1704,7 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
 
 
 def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from app.observability.metrics import record_workflow_tick
     from src.workflows.actions import install_action_executors
     from src.workflows.agent_steps import install_agent_executor
     from src.workflows.engine.jobs import run_workflow_job
@@ -1697,13 +1713,31 @@ def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
     install_action_executors()
     install_agent_executor()
     install_human_executor()
-    return run_workflow_job(payload, claim)
+    started = time.monotonic()
+    try:
+        result = run_workflow_job(payload, claim)
+    except Exception:
+        record_workflow_tick("error", time.monotonic() - started)
+        raise
+    record_workflow_tick(_workflow_tick_result(result), time.monotonic() - started)
+    return result
+
+
+def _workflow_tick_result(result: Any) -> str:
+    if not isinstance(result, dict):
+        return "waiting"
+    return "abandoned" if result.get("abandoned") else "done"
 
 
 def _run_workflow_sweep(payload: dict) -> dict:
+    from app.observability.metrics import record_workflow_sweep
     from src.workflows.engine.jobs import run_sweep_job
 
-    return run_sweep_job(payload)
+    started = time.monotonic()
+    try:
+        return run_sweep_job(payload)
+    finally:
+        record_workflow_sweep(time.monotonic() - started)
 
 
 def _run_workflow_event_deliveries(payload: dict) -> dict:
@@ -1872,6 +1906,15 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
             "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
         )
         result["response_receipts_error"] = True
+    try:
+        from src.artifacts.gc import remove_read_aloud_files
+
+        result.update(remove_read_aloud_files())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: read aloud file cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["read_aloud_error"] = True
     try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
@@ -2276,9 +2319,12 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     agent_id = payload.get("requested_by_agent")
     if agent_id:
-        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
-            "collection", frozenset()
-        )
+        authority = dict(resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")))
+        if payload.get("requested_in_channel"):
+            from src.source_access.channel_reach import narrow_to_channel
+
+            authority = narrow_to_channel(authority)
+        allowed = authority.get("collection", frozenset())
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
     requester = {"id": str(payload["requested_by"]), "credential_surface": payload.get("credential_surface") or "all"}
     return run_folder_reindex(
@@ -2301,6 +2347,16 @@ def _run_sharepoint_acl_sync(payload: dict) -> dict:
 def _run_sharepoint_subtree_sweep(payload: dict) -> dict:
     logger.info("sharepoint-subtree-sweep job skipped: the subtree sweep is retired")
     return {"skipped": "subtree_sweep_retired"}
+
+
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    logger.info("artifact-read-aloud-render job skipped: read aloud is removed")
+    return {"skipped": "read_aloud_removed"}
+
+
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    logger.info("chat-upload-pdf-convert job skipped: chat upload PDF conversion is removed")
+    return {"skipped": "pdf_conversion_removed"}
 
 
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
@@ -2440,12 +2496,6 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
-def _run_chat_upload_pdf_convert(payload: dict) -> dict:
-    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
-
-    return run_chat_upload_pdf_convert(payload)
-
-
 def _run_brain_fast_path(payload: dict) -> dict | Deferred:
     from app.worker.kinds_brain_fast_path import run_brain_fast_path
 
@@ -2456,6 +2506,24 @@ def _run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     from app.worker.kinds_corporate_memory import run_corporate_memory_improve
 
     return run_corporate_memory_improve(payload)
+
+
+def _run_brain_pages_sync(payload: dict) -> dict:
+    from src.brain_pages.sync import run_sync_job
+
+    return run_sync_job(payload)
+
+
+def _run_brain_pages_settle(payload: dict) -> dict:
+    from src.brain_pages.settle import run_settle_job
+
+    return run_settle_job(payload)
+
+
+def _run_brain_pages_audit(payload: dict) -> dict:
+    from src.brain_pages.audit import run_audit_job
+
+    return run_audit_job(payload)
 
 
 def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
@@ -2673,12 +2741,6 @@ def dispatch_job(job: dict) -> Any:
         client_kind="scheduler",
     )
     return result
-
-
-def _run_artifact_read_aloud_render(payload: dict) -> dict:
-    from src.artifacts.read_aloud_render import run_render_job
-
-    return run_render_job(payload)
 
 
 def _run_artifact_mention_deliver(payload: dict) -> None:
@@ -3361,7 +3423,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="workflow-run",
             handler=_run_workflow_run,
-            lane=LIGHT_LANE,
+            lane=WORKFLOW_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
             takes_claim=True,
@@ -3573,15 +3635,6 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
-        )
-    )
-    register_kind(
-        JobKind(
-            name="artifact-read-aloud-render",
-            handler=_run_artifact_read_aloud_render,
-            lane=HEAVY_LANE,
-            lease_seconds=1800,
-            retry_in_seconds=600,
         )
     )
     register_kind(
@@ -4130,6 +4183,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="sharepoint-subtree-sweep",
             handler=_run_sharepoint_subtree_sweep,
             lane=LIGHT_LANE,
@@ -4208,7 +4270,7 @@ def register_all_kinds() -> None:
             handler=_run_chat_upload_pdf_convert,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=60,
+            retry_in_seconds=None,
         )
     )
     register_kind(
@@ -4254,6 +4316,33 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-pages-sync",
+            handler=_run_brain_pages_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-pages-settle",
+            handler=_run_brain_pages_settle,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-pages-audit",
+            handler=_run_brain_pages_audit,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

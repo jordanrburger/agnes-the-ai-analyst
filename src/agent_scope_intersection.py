@@ -371,8 +371,8 @@ def _owner_ids_for_type(
         return _owner_package_ids(owner_user_id, conn) if owner_pkgs is None else owner_pkgs
     if rt_value == ResourceType.COLLECTION.value:
         return base | _owned_collection_ids(owner_user_id)
-    if rt_value == ResourceType.ARTIFACT.value and _artifact_reach_enabled():
-        return base | _person_artifact_ids(owner_user_id)
+    if rt_value == ResourceType.ARTIFACT.value:
+        return base | _person_artifact_ids(owner_user_id) if _artifact_reach_enabled() else base
     return base
 
 

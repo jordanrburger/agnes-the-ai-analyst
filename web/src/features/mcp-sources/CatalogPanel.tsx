@@ -224,13 +224,7 @@ export function CatalogPanel({
   } else if (phase.kind === 'result') {
     title = phase.title
     subtitle = undefined
-    body = (
-      <ResultStep
-        entry={phase.entry}
-        lines={phase.lines}
-        signInRedirectUri={phase.signInRedirectUri}
-      />
-    )
+    body = <ResultStep entry={phase.entry} lines={phase.lines} />
     footer = (
       <Actions>
         <Button asChild variant="secondary">

@@ -49,7 +49,6 @@ class ArtifactsPageData(BaseModel):
     web_editor: bool
     editor_assistant: EditorAssistant
     sheets: bool = False
-    read_aloud: bool = False
     sheet_engine_version: str = ""
     edit_prompt: str
     static_previews: bool
@@ -96,6 +95,7 @@ class ChatPageData(BaseModel):
     merge_follow_ups: bool
     quick_choices: bool
     question_offers: bool = False
+    decision_offers: bool = False
     message_max_chars: int
 
 
@@ -109,6 +109,7 @@ class HomePageData(BaseModel):
     agents: bool
     guided_add: bool
     monitored_indicators: bool = False
+    focus: bool = False
 
 
 class NotSharedReason(BaseModel):
@@ -201,6 +202,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     from app.chat.agent_conversations import conversations_enabled
     from app.instance_config import chat_message_max_chars, get_agent_profiles_enabled
     from app.switches import switch_value
+    from src.company_decisions.offers import on as decision_offers_on
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
@@ -221,6 +223,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
         "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
+        "decision_offers": decision_offers_on(),
         "message_max_chars": chat_message_max_chars(),
     }
 
@@ -239,11 +242,11 @@ def personal_agent_page_data(_user: dict = Depends(get_current_user)):
 
 
 @router.get("/home", response_model=HomePageData)
-def home_page_data(_user: dict = Depends(get_current_user)):
+def home_page_data(user: dict = Depends(get_current_user)):
     """Which Home blocks have a feature behind them."""
     from app.web.spa import _home_features
 
-    return _home_features()
+    return _home_features(user.get("id"))
 
 
 @router.get("/refusal", response_model=RefusalPageData)

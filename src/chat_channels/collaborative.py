@@ -224,14 +224,6 @@ def _import_rows(messages: list[Any], *, owner_id: str, agent_id: str) -> list[d
     return rows
 
 
-def _engine_tools() -> bool:
-    from app.chat.manager import get_current_chat_manager
-
-    manager = get_current_chat_manager()
-    provider = getattr(manager, "_provider", None)
-    return getattr(provider, "provides_own_credentials", False) is True
-
-
 def _session_agent(conversation: Any, user: dict) -> dict:
     from src.chat_channels import rules
     from src.repositories import agents_repo
@@ -585,7 +577,7 @@ def promote(
     if artifact:
         from app.chat.artifact_state_notes import chat_artifact_ids
 
-        if conversation is None or artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
+        if conversation is None or artifact not in chat_artifact_ids(messages):
             raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
         _require_artifact_editable(artifact, user)
     agent = _session_agent(conversation, user)

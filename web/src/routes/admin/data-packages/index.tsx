@@ -160,7 +160,7 @@ function DataPackagesIndexRoute() {
           {
             label: 'New memory domain',
             href: '/admin/corporate-memory',
-            hint: 'Opens Corporate memory, where memory domains are created',
+            hint: 'Opens Company memory, where domains are created',
           },
         ],
       }}
@@ -264,7 +264,7 @@ function DataPackagesIndexRoute() {
                 message={
                   <>
                     No memory domains yet. Create one in{' '}
-                    <AppLink href="/admin/corporate-memory">Corporate memory</AppLink>.
+                    <AppLink href="/admin/corporate-memory">Company memory</AppLink>.
                   </>
                 }
               />

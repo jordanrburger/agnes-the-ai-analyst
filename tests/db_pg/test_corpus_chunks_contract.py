@@ -419,6 +419,35 @@ def test_search_candidates_finds_each_word_of_a_non_ascii_query(repo, first, sec
     assert {r["text"] for r in rows} == {first, second}
 
 
+@pytest.mark.parametrize(
+    ("cap", "expected"),
+    [(None, {"budget memo"}), (2, {"indemnification clause"})],
+)
+def test_search_candidates_any_word_pass_uses_the_longest_words_of_the_whole_query_under_the_cap(
+    pg_repo, monkeypatch, cap, expected
+):
+    from app import instance_config
+
+    original = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *path, **kw: (
+            cap if path == ("collections", "search_any_term_max_terms") and cap is not None else original(*path, **kw)
+        ),
+    )
+    for i, text in enumerate(["indemnification clause", "budget memo", "unrelated text"]):
+        pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": text}])
+
+    rows = pg_repo.search_candidates(
+        collection_scope([CORPUS_ID]),
+        "quarterly finance budget vendor audit invoice ledger report indemnification",
+        limit=10,
+    )
+
+    assert {r["text"] for r in rows} == expected
+
+
 def test_search_candidates_empty_when_no_lexical_match(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo"}])
     assert repo.search_candidates(collection_scope([CORPUS_ID]), "nosuchwordanywhere", limit=10) == []
@@ -868,11 +897,10 @@ def repo_and_files(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         repo, conn = _make_duckdb_repo(tmp_path)
 
-        def add_file(file_id: str, filename: str, path: str) -> None:
+        def add_file(file_id: str, filename: str, path: str, file_type: str | None = "md") -> None:
             conn.execute(
-                "INSERT INTO corpus_files (id, corpus_id, filename, path, sha256, file_type) "
-                "VALUES (?, ?, ?, ?, ?, 'md')",
-                [file_id, CORPUS_ID, filename, path, file_id],
+                "INSERT INTO corpus_files (id, corpus_id, filename, path, sha256, file_type) VALUES (?, ?, ?, ?, ?, ?)",
+                [file_id, CORPUS_ID, filename, path, file_id, file_type],
             )
 
         yield repo, add_file
@@ -884,15 +912,15 @@ def repo_and_files(request, tmp_path, monkeypatch):
 
         engine = db_pg.get_engine()
 
-        def add_file(file_id: str, filename: str, path: str) -> None:
+        def add_file(file_id: str, filename: str, path: str, file_type: str | None = "md") -> None:
             with engine.begin() as c:
                 c.execute(
                     sa.text(
                         "INSERT INTO corpus_files "
                         "(id, corpus_id, filename, path, sha256, file_type) "
-                        "VALUES (:id, :cid, :fn, :p, :sha, 'md')"
+                        "VALUES (:id, :cid, :fn, :p, :sha, :ft)"
                     ),
-                    {"id": file_id, "cid": CORPUS_ID, "fn": filename, "p": path, "sha": file_id},
+                    {"id": file_id, "cid": CORPUS_ID, "fn": filename, "p": path, "sha": file_id, "ft": file_type},
                 )
 
         yield repo, add_file
@@ -1006,6 +1034,39 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     )
 
     assert [r["file_id"] for r in rows] == ["cf_riv"]
+
+
+def test_search_candidates_and_filename_formats_narrow_by_extension(repo_and_files):
+    repo, add_file = repo_and_files
+    add_file("cf_pdf", "brief.pdf", "a/brief.pdf", "pdf")
+    add_file("cf_up", "brief-two.PDF", "b/brief-two.PDF", None)
+    add_file("cf_doc", "brief.docx", "a/brief.docx", ".DOCX")
+    add_file("cf_tricky", "brief.pdf.md", "a/brief.pdf.md", None)
+    add_file("cf_scan", "Brief scan", "a/Brief scan", "pdf")
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "statement of work scope"}
+            for fid in ("cf_pdf", "cf_up", "cf_doc", "cf_tricky", "cf_scan")
+        ]
+    )
+    scope = collection_scope([CORPUS_ID])
+
+    def ids(rows):
+        return sorted(r["file_id"] for r in rows)
+
+    q = "statement of work scope"
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["PDF", "docx"])) == [
+        "cf_doc",
+        "cf_pdf",
+        "cf_scan",
+        "cf_up",
+    ]
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"], path_prefix="a/")) == ["cf_pdf", "cf_scan"]
+    assert len(repo.search_candidates(scope, q, limit=10, formats=[])) == 5
+    assert ids(repo.search_candidates(scope, "statement zzznomatch", limit=10, formats=["docx"])) == ["cf_doc"]
+    assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
+    assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["md"], path_prefix="a/")) == ["cf_tricky"]
 
 
 def test_search_candidates_path_prefix_matches_literally(repo_and_files):

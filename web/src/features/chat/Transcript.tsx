@@ -1,4 +1,5 @@
 import type { ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
+import type { ApiClient } from '../../api/client'
 import { ChatThinking, chatColumn } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -14,10 +15,12 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { questionBefore } from './answerHandoff'
+import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
+import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import { openSetupIndex } from './openSetup'
@@ -72,10 +75,12 @@ export interface TranscriptProps {
   packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
+  runCardApi?: ApiClient
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
@@ -113,7 +118,9 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.message.id
+        : item.kind === 'admin_change_done'
+          ? `admin-change-done-${item.requestId}`
+          : item.message.id
     : ''
 
 const lastClearedIndex = (items: readonly TranscriptItem[]) => {
@@ -152,10 +159,12 @@ export const Transcript = ({
   packageAccess,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
   runCards = [],
+  runCardApi,
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
@@ -230,7 +239,7 @@ export const Transcript = ({
       .flatMap(([, entries]) => entries)
       .flatMap((entry) => {
         const view = viewByKey.get(entry.key)
-        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
@@ -298,8 +307,12 @@ export const Transcript = ({
           key={itemKey(item)}
           expanded={expanded}
           onToggle={index === clearedAt ? toggleEarlier : null}
+          reason={item.cleared.reason}
         />
       )
+    }
+    if (item.kind === 'admin_change_done') {
+      return <AdminChangeDoneRow key={itemKey(item)} item={item} />
     }
     if (item.kind === 'notice') {
       return (
@@ -324,14 +337,7 @@ export const Transcript = ({
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
-          <UserMessage
-            message={message}
-            viewer={viewer}
-            onRetry={onRetry}
-            onDiscard={onDiscard}
-            client={notes.client}
-            chatId={notes.chatId}
-          />
+          <UserMessage message={message} viewer={viewer} onRetry={onRetry} onDiscard={onDiscard} />
           {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
             <StandingLine key={event.revisionId} event={event} context={notes} />
           ))}
@@ -361,6 +367,8 @@ export const Transcript = ({
             })()
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
+          replyAfter={replyAfter(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
@@ -377,6 +385,7 @@ export const Transcript = ({
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
+          documentPreview={documentPreview}
           paneErrored={paneErrored}
           onOpenApp={onOpenApp}
           pinToHome={pinToHome}

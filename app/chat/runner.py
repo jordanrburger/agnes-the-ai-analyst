@@ -148,7 +148,8 @@ Rules, ordered by impact:
 3. START WITH A VERB.
 4. USE SPECIFIC NAMES from this conversation — table, metric, report, file.
 5. IMMEDIATELY ACTIONABLE with the tools you have. No waiting, no vague
-   exploration, nothing whose prerequisite is missing.
+   exploration, nothing whose prerequisite is missing (never offer to request
+   access when a tool said access requests are not set up).
 6. TWO DIFFERENT PATHS FORWARD, not two phrasings of one.
 7. AT MOST TEN WORDS EACH. These render as buttons, not as prose.
 
@@ -289,6 +290,7 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -445,6 +447,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -477,6 +480,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
+        "brain_page",
         "knowledge_search",
         "library_list",
         "library_show",
@@ -582,6 +586,55 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
 
 
 _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
+
+_OUTSIDE_TEXT_ENV = "AGNES_OUTSIDE_TEXT"
+_OUTSIDE_TEXT_REFUSAL = (
+    "This run was started by text from outside Agnes (a webhook or an artifact watch), so it can read and "
+    "report to its owner but cannot do this. Tell the owner in your report what you wanted to do and why."
+)
+_OUTSIDE_TEXT_WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
+_OUTSIDE_TEXT_REFUSED_BUILTINS = frozenset(
+    {
+        "PushNotification",
+        "SendMessage",
+        "DesignSync",
+        "Workflow",
+        "CronCreate",
+        "CronDelete",
+    }
+)
+_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES = ("wallet_", "apify_")
+_OUTSIDE_TEXT_EGRESS_TOOLS = frozenset({"my_secret_test"})
+_OUTSIDE_TEXT_REPORTING_TOOLS = frozenset(
+    {"post_to_conversation", "task_continue", "task_wait", "agent_task_list", "ask_contact"}
+)
+
+
+def _outside_text_active() -> bool:
+    return os.environ.get(_OUTSIDE_TEXT_ENV, "").strip() == "1"
+
+
+def _outside_text_may_run_unasked(tool_name: str) -> bool:
+    bare = tool_name.rsplit("__", 1)[-1]
+    if bare in _OUTSIDE_TEXT_REPORTING_TOOLS:
+        return True
+    if bare.startswith(_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES) or bare in _OUTSIDE_TEXT_EGRESS_TOOLS:
+        return False
+    return bare.endswith(("_get", "_list"))
+
+
+def _outside_text_refuses(tool_name: str) -> bool:
+    if not _outside_text_active():
+        return False
+    if tool_name in _OUTSIDE_TEXT_WEB_TOOLS or tool_name in _OUTSIDE_TEXT_REFUSED_BUILTINS:
+        return True
+    parts = tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp":
+        return False
+    server = parts[1]
+    if server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME):
+        return False
+    return True
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
@@ -976,7 +1029,7 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     closed here: the gate is the only thing standing between the model and
     a write it decided to make on its own.
     """
-    if _AUTO_APPROVAL_SHADOWED_BY:
+    if _AUTO_APPROVAL_SHADOWED_BY or _outside_text_refuses(tool_name):
         return False
     if tool_name in _NATIVE_READ_ONLY_WALLET_TOOLS:
         return True
@@ -986,6 +1039,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     server, tool = parts[1], parts[2]
     if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
         return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
+    if server == _AGNES_MCP_SERVER_NAME and tool in _STEP_DATA_TOOLS:
+        return _action_mode_active() and bool(os.environ.get(_STEP_DATA_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -1024,7 +1079,7 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+    return not _AUTO_APPROVAL_SHADOWED_BY and not _outside_text_active() and tool_name in _MANDATE_AUTHORIZED_TOOLS
 
 
 _POSTING_TOOLS = frozenset(
@@ -1054,6 +1109,7 @@ _POSTING_TOOLS = frozenset(
         "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_withdraw",
         "agent_settings_get",
         "agent_responsibilities_propose",
         "capability_propose",
@@ -1065,7 +1121,9 @@ _POSTING_TOOLS = frozenset(
 
 
 def _posting_tool_ungated(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
+    if _AUTO_APPROVAL_SHADOWED_BY or tool_name not in _POSTING_TOOLS:
+        return False
+    return not _outside_text_active() or _outside_text_may_run_unasked(tool_name)
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -1361,11 +1419,9 @@ PLAN_MISSING_MESSAGE = (
 def plan_too_long_message(length: int) -> str:
     """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
 
-    One function because both providers refuse an over-long plan the same
-    way — the native gate from `_check_plan_exit`, the engine provider by
-    answering the engine's approval request with a deny — and the words are
-    the model's only instruction for what to do next. Refused rather than
-    truncated in both: approving the part of a plan that fit on the card
+    The native gate from `_check_plan_exit` refuses an over-long plan with
+    these words, which are the model's only instruction for what to do next. Refused rather than
+    truncated: approving the part of a plan that fit on the card
     would authorise the part that did not.
     """
     return (
@@ -1395,17 +1451,6 @@ def _plan_summary(plan: str) -> str:
     return "(plan)"
 
 
-#: How many consecutive unanswered APPROVALS end the turn outright.
-#:
-#: Two, the kai-agent engine's number (AI-3432), which hit this first: the
-#: first timeout is the honest "the user stepped away" signal, and a denied
-#: approval still leaves the agent somewhere to go (a different approach, a
-#: read-only path), so the deny message alone handles it. A second in a row
-#: is the model re-proposing the same thing into an empty room, and the
-#: engine's note is explicit that a prompt-only "don't retry" nudge did NOT
-#: reliably stop that, which is why the backstop is structural.
-#:
-#: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
 MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 
 
@@ -1692,9 +1737,7 @@ def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembe
     others carry — they were separate literals once and had already drifted.
 
     ``remembered`` marks a resolution that closes a call nobody was asked
-    about, because an earlier "allow for session" already covered it; the
-    engine provider has used the same flag since #2161.
-    """
+    about, because an earlier "allow for session" already covered it."""
     frame = {
         "type": "approval_resolved",
         "request_id": request_id,
@@ -1953,6 +1996,8 @@ class ApprovalGate:
         is short because every arm is one class's whole policy; the shared
         parts (the file hook, the round-trip) are the two helpers below.
         """
+        if _outside_text_refuses(tool_name):
+            return _hook_output("deny", _OUTSIDE_TEXT_REFUSAL)
         gate = classify_tool(tool_name)
         match gate:
             case ToolGate.UNGATED | ToolGate.ELSEWHERE:
@@ -2185,14 +2230,6 @@ class ApprovalGate:
         varies through ``req.copy``.
         """
         if req.session_key and req.session_key in self._session_approved:
-            # Cardless, but NOT silent. No request was raised, so there is
-            # nothing to draw — yet this call still ran on a human's earlier
-            # decision, and without a resolution frame its tool row is the
-            # one row in the turn that looks ungated. `remembered` is how a
-            # reader tells "you approved this one" from "you approved the
-            # one it was cached from"; the engine provider has emitted
-            # exactly this for the same case since #2161 (Devin review on
-            # #2726).
             self._emit(
                 _resolved_frame(
                     f"appr-remembered-{uuid.uuid4().hex[:12]}",
@@ -2429,15 +2466,6 @@ _MAX_QUESTION_ANSWERS = 8
 _MAX_QUESTION_KEY_CHARS = 2000
 _MAX_QUESTION_ANSWER_CHARS = 4000
 
-#: What the model is told when a question round-trip ends WITHOUT answers.
-#:
-#: Defined here, at the gate, but deliberately not private to it: the
-#: kai-agent engine provider runs the same round-trip over the engine's
-#: approval channel and posts these verbatim as the deny reason
-#: (``app/chat/kai_engine_provider.py``). Two runtimes, one set of words —
-#: a question that goes unanswered must read the same to the model whichever
-#: one asked it, or the two paths drift into two different behaviors behind
-#: one UI.
 QUESTION_DISMISSED_MESSAGE = (
     "The user dismissed the questions without answering. Continue with "
     "your best judgment; ask in plain text if you truly need an answer."
@@ -2459,8 +2487,7 @@ def question_timeout_message(seconds: float) -> str:
     any gesture at all — the user walked away from the very question the
     agent said it could not proceed without — and telling the model to
     proceed there is how a five-minute coffee break turned into a session's
-    worth of work built on invented answers (the kai-agent engine does not
-    time interactive tools out at all for this reason; Agnes bounds the wait
+    worth of work built on invented answers (Agnes bounds the wait
     because a parked sandbox is not free, so the bound must end the turn
     rather than launder silence into consent).
     """
@@ -2708,6 +2735,31 @@ def _stream_event_delta_text(event: dict) -> str:
     return delta.get("text", "") or ""
 
 
+def _hour_cache_writes(usage: Any) -> int | None:
+    creation = usage.get("cache_creation") if isinstance(usage, dict) else None
+    if not isinstance(creation, dict):
+        return None
+    try:
+        return int(creation.get("ephemeral_1h_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stream_event_tool_start(event: dict) -> dict | None:
+    if not isinstance(event, dict) or event.get("type") != "content_block_start":
+        return None
+    block = event.get("content_block") or {}
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    name, tool_use_id = block.get("name"), block.get("id")
+    if not isinstance(name, str) or not name:
+        return None
+    frame = {"type": "activity", "kind": "tool_input", "tool": name}
+    if isinstance(tool_use_id, str) and tool_use_id:
+        frame["tool_use_id"] = tool_use_id
+    return frame
+
+
 def _preinstalled_cli_matches(expected_sha256: str) -> bool:
     if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         return False
@@ -2890,6 +2942,8 @@ async def _wait_workspace_ready() -> bool:
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
 _STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
 _STEP_WEB_TOOL = "web_fetch"
+_STEP_DATA_ENV = "AGNES_STEP_DATA"
+_STEP_DATA_TOOLS = frozenset({"query_tables", "search_collection", "read_collection_file"})
 _STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
@@ -2999,6 +3053,8 @@ def _agnes_mcp_servers() -> dict:
             for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
                 if value := os.environ.get(key, "").strip():
                     env[key] = value
+        if step_data := os.environ.get(_STEP_DATA_ENV, "").strip():
+            env[_STEP_DATA_ENV] = step_data
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -3822,10 +3878,7 @@ def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Pa
     already on disk there is, by construction, one this caller is enabled
     for.
 
-    A skill keeps its whole directory in that tree — the same
-    "project-scope materialization... skills keep their directory" property
-    ``app.chat.marketplace_payload.materialize_plugin_components`` documents
-    for the flattened (kai-agent) shape — so a ``requirements.txt`` sitting
+    A skill keeps its whole directory in that tree, so a ``requirements.txt`` sitting
     next to a plugin's ``SKILL.md`` (at the plugin root for a single-skill
     plugin, or under ``skills/<name>/`` for a multi-skill one) is exactly
     where a recursive search finds it.
@@ -3886,8 +3939,7 @@ def _warmup_skill_dependencies(workdir: Path, enabled_names: list[str]) -> None:
 
     Docker-provider-only by construction: this only ever runs from inside
     ``amain()``'s real-spawn branch, which is code that exists only because a
-    docker sandbox runs this file as its entrypoint — a kai-agent session
-    never executes ``runner.py`` at all.
+    docker sandbox runs this file as its entrypoint.
 
     Two independent reasons to do nothing, checked cheapest-first:
     ``chat.docker_egress_mode: none`` (forwarded as ``AGNES_DOCKER_EGRESS_MODE``)
@@ -4773,6 +4825,14 @@ async def _real_agent_loop(
     }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
+    if _outside_text_active():
+        options_kwargs["disallowed_tools"] = sorted(
+            {
+                *options_kwargs.get("disallowed_tools", []),
+                *_OUTSIDE_TEXT_WEB_TOOLS,
+                *_OUTSIDE_TEXT_REFUSED_BUILTINS,
+            }
+        )
     spawn_model = os.environ.get(RUNNER_MODEL_ENV, "").strip() or None
     if spawn_model is not None:
         options_kwargs["model"] = spawn_model
@@ -5316,7 +5376,7 @@ FOLLOW_UP_CUT_SHORT_NOTE = (
 FOLLOW_UPS_QUEUED_NOTE = (
     f"[I sent these messages one after another. Answer them together in one reply. {UNRELATED_TASKS_NOTE}]"
 )
-_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens", "cache_creation_1h_tokens")
 
 
 class TurnMerge:
@@ -5486,6 +5546,7 @@ async def _consume_turn(
     # two new ones enter the system.
     cache_read_tokens = 0
     cache_creation_tokens = 0
+    cache_creation_1h_tokens = 0
     model = ""
     tool_calls_this_turn = 0
     budget_hit = False
@@ -5508,6 +5569,7 @@ async def _consume_turn(
             "tokens_out": tokens_out,
             "cache_read_tokens": cache_read_tokens,
             "cache_creation_tokens": cache_creation_tokens,
+            "cache_creation_1h_tokens": cache_creation_1h_tokens,
         }
         settled = merge.settle_usage(usage) if merge is not None else usage
         answer = {
@@ -5609,6 +5671,7 @@ async def _consume_turn(
                         # expensive.
                         "cache_read_tokens": cache_read_tokens,
                         "cache_creation_tokens": cache_creation_tokens,
+                        "cache_creation_1h_tokens": cache_creation_1h_tokens,
                         "model": model,
                     }
                 )
@@ -5684,6 +5747,9 @@ async def _consume_turn(
                 if piece:
                     _emit({"type": "token", "text": piece})
                     streamed_pieces.append(piece)
+                drafting = None if budget_hit else _stream_event_tool_start(msg.event)
+                if drafting is not None:
+                    _emit(drafting)
             continue
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
@@ -5735,6 +5801,7 @@ async def _consume_turn(
                 tokens_out += msg.usage.get("output_tokens", 0)
                 cache_read_tokens += msg.usage.get("cache_read_input_tokens", 0)
                 cache_creation_tokens += msg.usage.get("cache_creation_input_tokens", 0)
+                cache_creation_1h_tokens += _hour_cache_writes(msg.usage) or 0
 
         elif isinstance(msg, UserMessage):
             # The SDK feeds tool results back as a UserMessage carrying
@@ -5779,6 +5846,9 @@ async def _consume_turn(
                 tokens_out = msg.usage.get("output_tokens", tokens_out)
                 cache_read_tokens = msg.usage.get("cache_read_input_tokens", cache_read_tokens)
                 cache_creation_tokens = msg.usage.get("cache_creation_input_tokens", cache_creation_tokens)
+                hour_writes = _hour_cache_writes(msg.usage)
+                if hour_writes is not None:
+                    cache_creation_1h_tokens = hour_writes
             # ResultMessage signals turn end; receive_response() stops after it.
             # Content prefers the consolidated TextBlocks (canonical);
             # falls back to the streamed deltas should an SDK build omit
@@ -5947,14 +6017,9 @@ def _elapsed_ms(started_ns: int) -> float:
     return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
 
 
-def _relay_protocol_version(harness: str, expected: int | None) -> int:
-    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+def _relay_protocol_version(harness: str) -> int:
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
 
-    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
-        if harness != "copilot":
-            raise ValueError("The fixed conversation contract requires the Copilot engine")
-        return FAST_CONVERSATION_PROTOCOL_VERSION
     return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
 
 
@@ -5968,7 +6033,6 @@ async def amain() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--expected-cli-wheel-sha256")
-    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
     arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
@@ -6037,7 +6101,7 @@ async def amain() -> None:
 
     loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
     resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
-    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    version = _relay_protocol_version(resolved_harness)
     if copilot_diagnostics is not None:
         copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
     _emit(
@@ -6061,15 +6125,6 @@ async def amain() -> None:
         stop_signal=stop_signal,
         timeout_reply=os.environ.get(TIMEOUT_REPLY_ENV, ""),
     )
-    # Its OWN knob, and no longer the approval one. The old shape shared it
-    # on the reasoning that both bound "how long a tool call may wait on a
-    # human" — true, but the two waits want opposite answers. An approval
-    # holds a tool call that is trying to CHANGE something, so five minutes
-    # with nobody watching is long enough and denying is the safe outcome. A
-    # question holds a tool call whose entire purpose is to wait for the
-    # person, and five minutes is how long it takes to get a coffee: the
-    # kai-agent engine does not bound an interactive tool at all, and Agnes
-    # bounds it only because a parked sandbox costs money.
     question_gate = QuestionGate(
         _emit,
         timeout_seconds=float(os.environ.get("AGNES_QUESTION_TIMEOUT_SECONDS", "1800")),
@@ -6094,11 +6149,7 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
-                **(
-                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
-                    if resolved_harness == "copilot"
-                    else {}
-                ),
+                **({"diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
             )
         except Exception as exc:
             _emit(

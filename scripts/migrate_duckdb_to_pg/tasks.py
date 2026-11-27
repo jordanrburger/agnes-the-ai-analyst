@@ -190,7 +190,7 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
     """
     if value is not None:
         return value
-    from datetime import date, datetime, timezone
+    from datetime import datetime, timezone
 
     from sqlalchemy.schema import DefaultClause
 
@@ -199,7 +199,7 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
     if "CURRENT_TIMESTAMP" in sql or "NOW()" in sql:
         return datetime.now(timezone.utc)
     if "CURRENT_DATE" in sql:
-        return date.today()
+        return datetime.now(timezone.utc).date()
     literal = _STRING_LITERAL_DEFAULT.fullmatch(raw.strip())
     if literal:
         return literal.group(1).replace("''", "'")
@@ -630,7 +630,34 @@ class CorpusChunksCopyTask(GenericCopyTask):
         return considered
 
 
+@dataclass
+class RecomputedTableSkipTask(GenericCopyTask):
+    def run(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+        *,
+        dry_run: bool = False,
+    ) -> int:
+        log.info("migrate %s: skipped, its rows are recomputed on the target", self.table_name)
+        return 0
+
+    def validate(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+    ) -> Dict[str, Any]:
+        return {
+            "table": self.target_table,
+            "not_copied": True,
+            "reason": "recomputed on the target",
+        }
+
+
+NOT_COPIED_TABLES = frozenset({"table_profiles"})
+
 EXPLICIT_TASKS: Dict[str, GenericCopyTask] = {
+    "table_profiles": RecomputedTableSkipTask(table_name="table_profiles", pk_columns=["table_id"]),
     "corpus_chunks": CorpusChunksCopyTask(table_name="corpus_chunks", pk_columns=["id"]),
     "resource_grants": GenericCopyTask(
         table_name="resource_grants",

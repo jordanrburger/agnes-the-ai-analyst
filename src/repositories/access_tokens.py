@@ -102,11 +102,12 @@ class AccessTokenRepository:
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, r)) for r in rows]
 
-    def revoke(self, token_id: str) -> None:
-        self.conn.execute(
-            "UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ?",
+    def revoke(self, token_id: str) -> bool:
+        row = self.conn.execute(
+            "UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING id",
             [datetime.now(UTC), token_id],
-        )
+        ).fetchone()
+        return row is not None
 
     def revoke_for_agent(self, agent_id: str) -> None:
         self.conn.execute(

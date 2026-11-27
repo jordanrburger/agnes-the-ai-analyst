@@ -21,7 +21,7 @@ from src.workflows.actions.common import (
 )
 from src.workflows.actions.data_reads import activation_pins
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
-from src.workflows.actions.mcp import NotSent, call_connected_tool
+from src.workflows.actions.mcp import MAX_REPLY_BYTES, NotSent, call_connected_tool
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
 
 MAX_ARGUMENT_BYTES = 64 * 1024
@@ -151,6 +151,23 @@ def _shaped(ctx: StepContext, output: dict[str, Any]) -> dict[str, Any]:
     return dict(data)
 
 
+def _too_large(plan: EffectPlan, reply: Any) -> SendResult:
+    if plan.effect == "write":
+        return SendResult(
+            "accepted",
+            output={"data": None, "text": "", "too_large": True, "ref": reply.digest},
+            provider_ref=reply.digest,
+            response_digest=reply.digest,
+            cost_usd=Decimal(0),
+        )
+    return SendResult(
+        "rejected",
+        error=f"the tool's answer is {reply.response_bytes} bytes, more than the {MAX_REPLY_BYTES} bytes a workflow keeps",
+        response_digest=reply.digest,
+        permanent=True,
+    )
+
+
 class ConnectedTool:
     def plan(self, ctx: StepContext) -> EffectPlan:
         return _plan(ctx)[0]
@@ -211,12 +228,15 @@ class ConnectedTool:
                 dict(content.get("arguments") or {}),
                 subject_user_id=subject,
                 recheck=self._recheck(ctx, plan, subject, attempt),
+                max_reply_bytes=MAX_REPLY_BYTES,
             )
         except NotSent as exc:
-            return SendResult("rejected", error=str(exc))
+            return SendResult(exc.outcome, error=str(exc))
         if reply.is_error:
             error = (reply.error_text or "the tool reported an error")[:300]
             return SendResult("rejected", error=error, response_digest=reply.digest)
+        if reply.too_large:
+            return _too_large(plan, reply)
         output = _reply_output(reply)
         if plan.effect == "write":
             return SendResult(

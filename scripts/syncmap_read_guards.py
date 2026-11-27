@@ -30,6 +30,7 @@ _CORPUS_FILES_UNSCOPED = _Methods(
         "has_files_outside_sharepoint",
         "count_by_storage_path",
         "status_counts_for_corpora",
+        "in_flight_counts_for_corpora",
         "top_folder_status_counts",
         "extension_status_counts",
         "search_across_corpora",

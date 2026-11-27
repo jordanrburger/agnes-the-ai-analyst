@@ -89,9 +89,11 @@ the reports stay in [Issue reports](/admin/issues); an issues webhook, if you
 set one (`issues.webhook_url`), still gets its short summary of each. The
 report holds only the error's code, the tools, who started the conversations
 and counts, never what was said; people with Transcript access open each
-conversation from its panel. It never goes to the support team while super
-admin mode is on, and one with conversation links skips triage (see
-[Setting up triage](#setting-up-triage)).
+conversation from its panel. Whether it goes to the support team is
+**Send failure reports to support** under
+[Integrations › Advanced › Support](/admin/server-config/integrations#setting-support-session-analysis-reports):
+choose **Send them** only if the support team may read your conversations. One
+with conversation links skips triage (see [Setting up triage](#setting-up-triage)).
 
 ## Issue Connectors
 
@@ -102,7 +104,8 @@ posts as an external reporter. Through a connector, admins act only as
 members of their responder groups.
 
 Add `--opens-threads` to have the connector open a thread for each report
-filed in {{ brand }}, and `--shares-people` to tell it the names and email
+filed in {{ brand }}; the report form then says it is also posted there. Add
+`--shares-people` to tell it the names and email
 addresses of the people in the team that holds each report and the reporter's
 email. With triage on,
 `agnes admin issue connector update <name> --answers-first` has that connector
@@ -161,7 +164,7 @@ A report filed from a conversation transcript or audit log page, and a failure
 report with conversation links, skips triage and goes to the coordinators. It
 can't move to a team, or take a participant, without the right to see it, and
 never goes to the support team while
-[super admin mode](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)
+[super admin mode](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)
 is on.
 
 ## From the command line

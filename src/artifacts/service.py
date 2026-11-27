@@ -1263,7 +1263,6 @@ class ArtifactsService:
             self._events_committed()
             if head == number:
                 thumbs.refresh(artifact_id)
-                self._enqueue_read_aloud(artifact_id, number)
             enqueue_index(artifact_id)
             previews.enqueue_after_publish(artifact_id)
             self._request_code_review(artifact_id)
@@ -1609,17 +1608,6 @@ class ArtifactsService:
         except Exception:
             log.exception("artifacts: could not enqueue a summary for %s/v%s", artifact_id, number)
 
-    def _enqueue_read_aloud(self, artifact_id: str, number: int) -> None:
-        try:
-            from app.switches import switch_value
-            from src.artifacts.read_aloud_engine import available
-            from src.artifacts.read_aloud_render import enqueue_render
-
-            if switch_value("artifact_read_aloud") and available():
-                enqueue_render(artifact_id, number)
-        except Exception:
-            log.exception("artifacts: could not enqueue read aloud for %s/v%s", artifact_id, number)
-
     def _request_code_review(self, artifact_id: str, *, strict: bool = False) -> None:
         """A ``viewer`` artifact's head gets the security review its viewer
         data waits for (``src/artifacts/code_review.py``). Best-effort after
@@ -1711,8 +1699,10 @@ class ArtifactsService:
         content_kind: str = "document",
         artifact_id: str | None = None,
         section_source_kind: str | None = None,
+        system_origin: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
+        origin = self._creation_origin(actor, system_origin)
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
@@ -1801,6 +1791,7 @@ class ArtifactsService:
                 data_patch=data_patch,
                 content_kind=content_kind,
                 section_source_kind=section_source_kind,
+                origin=origin,
             )
         except Exception:
             if cover_key is not None:
@@ -1827,6 +1818,17 @@ class ArtifactsService:
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
         return {**self._decorated(created), **built_embed_flags(built[0].html)}
+
+    def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
+        if system_origin is None:
+            return "person"
+        from app.auth.system_users import BRAIN_ORIGIN, brain_user_id
+
+        brain = brain_user_id()
+        user_id = self._user_id(actor, required=False)
+        if system_origin != BRAIN_ORIGIN or brain is None or user_id != brain or self._agent_id(actor):
+            raise ArtifactError("origin_not_allowed", 403, "This origin is reserved for the system.")
+        return system_origin
 
     def _create_uploaded(
         self,
@@ -1857,6 +1859,7 @@ class ArtifactsService:
         data_patch: dict[str, Any] | None = None,
         content_kind: str = "document",
         section_source_kind: str | None = None,
+        origin: str = "person",
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1870,7 +1873,7 @@ class ArtifactsService:
             reader_menu=bool(reader_menu),
             reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
-            origin="agent" if self._agent_id(actor) else "person",
+            origin="agent" if self._agent_id(actor) else origin,
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
@@ -2207,9 +2210,6 @@ class ArtifactsService:
         from src.artifacts.code_review import resolve_version_holds
 
         resolve_version_holds(artifact_id, number, "Version deleted")
-        from src.artifacts import read_aloud
-
-        read_aloud.forget_version(artifact_id, number)
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -3617,9 +3617,6 @@ class ArtifactsService:
                 conn, artifact_id, list(dict.fromkeys([*keys, *preview_keys, *derived, *listed_assets]))
             )
         thumbs.delete(artifact_id)
-        from src.artifacts import read_aloud
-
-        read_aloud.forget(artifact_id)
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)
@@ -3864,6 +3861,7 @@ class ArtifactsService:
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
+        self._brain_page_comment(artifact, thread, actor)
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT,
             artifact_id,
@@ -3878,6 +3876,18 @@ class ArtifactsService:
             attrs={"comment_action": "create"},
         )
         return self._with_author_names([thread])[0]
+
+    def _brain_page_comment(self, artifact: dict, thread: dict, actor: Any) -> None:
+        try:
+            from app.switches import switch_value
+
+            if not switch_value("brain_pages"):
+                return
+            from src.brain_pages.comments import on_comment
+
+            on_comment(artifact, thread, actor)
+        except Exception:
+            log.exception("artifacts: the Brain could not take comment %s as a memory signal", thread.get("id"))
 
     def list_comments(
         self,
@@ -4901,6 +4911,16 @@ class ArtifactsService:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
+    @staticmethod
+    def owner_deactivated(artifact: dict | None) -> bool:
+        owner_id = str((artifact or {}).get("owner_user_id") or "")
+        if not owner_id:
+            return False
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_id(owner_id)
+        return owner is not None and owner.get("active") is False
+
     def notify_changed(
         self, artifact_id: str, kind: str, *, comment_author: str | None = None, version_number: int | None = None
     ) -> None:
@@ -4939,6 +4959,11 @@ class ArtifactsService:
         if not webhooks:
             return
         artifact = self.repo.get(artifact_id)
+        try:
+            if self.owner_deactivated(artifact):
+                return
+        except Exception:
+            log.exception("notify_changed: owner lookup failed for artifact=%s", artifact_id)
         url = self.reader_urls(artifact).get("url") if artifact else None
         ts = datetime.now(UTC).isoformat()
         from src.repositories import jobs_repo

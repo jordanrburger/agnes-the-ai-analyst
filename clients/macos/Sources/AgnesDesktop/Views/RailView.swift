@@ -46,6 +46,7 @@ struct RailView: View {
   @ObservedObject var channels: ChannelsModel
   @ObservedObject var channel: ChannelModel
   @Environment(\.openWindow) private var openWindow
+  @State private var isAddingServer = false
 
   private var identity: AccountIdentity? { account.identity }
   private var isCollapsed: Bool { app.isRailCollapsed }
@@ -113,18 +114,12 @@ struct RailView: View {
       .buttonStyle(.plain)
       .accessibilityLabel(identity?.brand.name ?? Vocabulary.brandDefaultName)
       if !isCollapsed {
-        VStack(alignment: .leading, spacing: 1) {
-          Text(identity?.brand.name ?? Vocabulary.brandDefaultName)
-            .font(AgnesTheme.font(size: 15, weight: .semibold))
-            .foregroundStyle(AgnesTheme.text)
-            .lineLimit(1)
-          if let host = account.instanceHost {
-            Text(host)
-              .font(AgnesTheme.font(size: 11.5))
-              .foregroundStyle(AgnesTheme.textMuted)
-              .lineLimit(1)
-              .truncationMode(.middle)
+        if account.supportsServers {
+          ServerSwitcherMenu(account: account, executable: app.executableURL, isAddingServer: $isAddingServer) {
+            brandLabel
           }
+        } else {
+          brandLabel
         }
         Spacer(minLength: 0)
         searchButton
@@ -133,6 +128,25 @@ struct RailView: View {
     }
     .padding(.horizontal, isCollapsed ? 13 : 12)
     .padding(.vertical, 12)
+    .sheet(isPresented: $isAddingServer) {
+      AddServerSheet(account: account, executable: app.executableURL, isPresented: $isAddingServer)
+    }
+  }
+
+  private var brandLabel: some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(identity?.brand.name ?? Vocabulary.brandDefaultName)
+        .font(AgnesTheme.font(size: 15, weight: .semibold))
+        .foregroundStyle(AgnesTheme.text)
+        .lineLimit(1)
+      if let host = account.activeServerHost ?? account.instanceHost {
+        Text(host)
+          .font(AgnesTheme.font(size: 11.5))
+          .foregroundStyle(AgnesTheme.textMuted)
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
+    }
   }
 
   private var collapseButton: some View {
@@ -235,6 +249,7 @@ struct RailView: View {
       app.selectedDestination = .chat
       Task { await chat.beginNewConversation() }
     case .native(let destination):
+      if destination == .artifacts, app.selectedDestination == .artifacts { app.artifactsHomeRequested?() }
       app.selectedDestination = destination
     case .browser(let path):
       WebLinkOpener.open(webUrl: account.webUrl, path: path)

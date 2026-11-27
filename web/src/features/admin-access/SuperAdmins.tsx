@@ -99,8 +99,9 @@ export function SuperAdmins({ client, refresh }: SuperAdminsProps) {
   return (
     <>
       <Note tone="neutral">
-        Super admins decide who is a content admin or a super admin and who holds transcript access
-        or audit log access. Addresses listed in instance.yaml are removed there, not here.
+        Super admins decide who is a content admin or a super admin and who holds transcript access,
+        audit log access or full data access. Addresses listed in instance.yaml are removed there,
+        not here.
       </Note>
       <PersonPicker
         id="add-super-admin"

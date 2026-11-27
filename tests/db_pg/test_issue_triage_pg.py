@@ -292,17 +292,17 @@ def test_mostly_unsure_triage_warns_in_the_doctor(env):
     assert check_issue_triage()["status"] == "warning"
 
 
-def _create(title: str) -> dict:
-    return repo().create(
-        title=title,
-        body=None,
-        kind="bug",
-        created_by="analyst1",
-        created_by_email="analyst@test.com",
-        source_surface="web",
-        page_url=None,
-        context=None,
-    )
+def _create(title: str, **over: object) -> dict:
+    fields = {
+        "body": None,
+        "kind": "bug",
+        "created_by": "analyst1",
+        "created_by_email": "analyst@test.com",
+        "source_surface": "web",
+        "page_url": None,
+        "context": None,
+    }
+    return repo().create(title=title, **{**fields, **over})
 
 
 def test_the_rubric_date_decides_for_a_report_with_no_triage(env):
@@ -339,6 +339,102 @@ def test_a_restricted_report_skips_triage(env, super_admin_on, mode):
     assert repo().get(row["id"])["external_error"] is None
     assert env["filed"] == []
     assert env["llm"].calls == []
+
+
+def _signals_report() -> dict:
+    from src.session_analysis.failure_issues import SIGNALS_SURFACE, SYSTEM_REPORTER_ID
+
+    return _create(
+        "Recurring platform failure: unpaired_tool_call",
+        created_by=SYSTEM_REPORTER_ID,
+        created_by_email=None,
+        source_surface=SIGNALS_SURFACE,
+    )
+
+
+@pytest.mark.parametrize(
+    ("setting", "super_admin", "restricted_page", "sent"),
+    [
+        (None, False, False, True),
+        (None, True, False, False),
+        ("send", True, False, True),
+        ("withhold", False, False, False),
+        ("send", True, True, False),
+    ],
+)
+def test_the_session_analysis_reports_setting_decides_what_reaches_the_tracker(
+    env, super_admin_on, setting, super_admin, restricted_page, sent
+):
+    from app.services.issue_responders import tracker_refusal
+    from app.services.support_sender import RESTRICTED_WITHHELD, deliver_report
+    from src.issue_privacy import SIGNALS_TRACKER_SWITCH
+
+    env["flags"]["issue_triage"] = False
+    if setting is not None:
+        env["flags"][SIGNALS_TRACKER_SWITCH] = setting
+    if super_admin:
+        super_admin_on(["admin@test.com"])
+    if restricted_page:
+        row = file_report(env["client"], env["admin_token"], page_url="https://agnes.example.com/admin/sessions/s1")
+    else:
+        row = _signals_report()
+
+    assert (tracker_refusal(repo().get(row["id"])) is None) is sent
+    assert deliver_report(row["id"]) is sent
+    assert env["filed"] == ([row["id"]] if sent else [])
+    assert repo().get(row["id"])["external_error"] == (None if sent else RESTRICTED_WITHHELD)
+
+
+def test_triage_never_offers_a_support_tracker_that_would_refuse_the_report(env):
+    from src.issue_privacy import SIGNALS_TRACKER_SWITCH
+    from src.issue_triage import REASON_TRACKER_REFUSED
+    from src.repositories import issue_triage_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="data-team", description="t", created_by="test")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+    data = {"id": "data", "name": "Data", "description": "Numbers.", "kind": "group", "group_id": group["id"]}
+    _rubric_on(env, TRACKER, data)
+    env["flags"][SIGNALS_TRACKER_SWITCH] = "send"
+    env["llm"].answer = {"responder_id": "support", "confidence": 0.9, "reason": "a platform code"}
+    sent = _signals_report()
+    assert _run_triage(sent["id"]) == {"state": "decided", "responder_id": "support"}
+    assert env["filed"] == [sent["id"]]
+
+    env["flags"][SIGNALS_TRACKER_SWITCH] = "withhold"
+    env["llm"].answer = {"responder_id": "default", "confidence": 0.9, "reason": "fits nobody"}
+    kept = _signals_report()
+    assert _run_triage(kept["id"]) == {"state": "decided", "responder_id": "default"}
+    offered = [call["schema"]["properties"]["responder_id"]["enum"] for call in env["llm"].calls]
+    assert offered == [["support", "data", "default"], ["data", "default"]]
+
+    _rubric_on(env, TRACKER)
+    alone = _signals_report()
+    assert _run_triage(alone["id"]) == {"state": "decided", "responder_id": "default"}
+    [move] = issue_triage_repo().list_moves(alone["id"])
+    assert move["reason"] == REASON_TRACKER_REFUSED
+    assert len(env["llm"].calls) == 2
+
+    from app.services.support_sender import deliver_report
+    from src.issue_triage import load_rubric
+
+    env["flags"][SIGNALS_TRACKER_SWITCH] = "send"
+    pending = _signals_report()
+    assigned = issue_triage_repo().assign(
+        pending["id"],
+        state="decided",
+        responder=load_rubric().responder("support"),
+        confidence=None,
+        reason="a platform code",
+        actor_id=None,
+        move="triage",
+        from_states=("waiting",),
+    )
+    assert assigned is not None
+    env["flags"][SIGNALS_TRACKER_SWITCH] = "withhold"
+    assert deliver_report(pending["id"]) is False
+    assert (_triage(pending["id"])["responder_id"], repo().get(pending["id"])["external_error"]) == ("default", None)
+    assert issue_triage_repo().list_moves(pending["id"])[-1]["reason"] == REASON_TRACKER_REFUSED
+    assert env["filed"] == [sent["id"]]
 
 
 def test_the_rubric_as_shown_saves_back_unchanged_and_unknown_fields_are_still_refused(env):

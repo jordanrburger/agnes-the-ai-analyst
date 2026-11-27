@@ -4,14 +4,11 @@ import { toast } from '../../patterns/toast'
 import type { WorkflowsApi } from './api'
 import { workflowError } from './errors'
 import { RUNS_KEY } from './keys'
+import { workflowRunHref } from './paths'
 import type { WorkflowShow } from './types'
 
 export function versionFormHref(id: string, version: number): string {
   return `/workflows/${encodeURIComponent(id)}/form?test=1&version=${version}`
-}
-
-export function testRunHref(id: string, runId: string): string {
-  return `/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(runId)}`
 }
 
 export function useVersionTest(client: WorkflowsApi, show: WorkflowShow) {
@@ -34,7 +31,7 @@ export function useVersionTest(client: WorkflowsApi, show: WorkflowShow) {
       }
       toast.success(`Test run of version ${result.version} started`)
       await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
-      void router.navigate({ href: testRunHref(id, result.run.id) })
+      void router.navigate({ href: workflowRunHref(id, result.run.id, show.instance) })
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })

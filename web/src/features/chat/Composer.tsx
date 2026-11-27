@@ -73,6 +73,7 @@ export interface ComposerProps {
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
   sendHeld?: boolean
+  queued?: { text: string; label: string; artifacts?: number; onCancel: () => void } | null
   wide?: boolean
 }
 
@@ -139,6 +140,7 @@ export const Composer = ({
   onDialogChange,
   sendWhileAnswering = false,
   sendHeld = false,
+  queued = null,
   wide = false,
 }: ComposerProps) => {
   const next = useLookNext()
@@ -153,8 +155,13 @@ export const Composer = ({
     textareaRef,
     selfAgentId,
   )
-  const overCap = overCapLabel(attachments.artifacts.length) !== ''
-  const hasContext = context.selection !== null || context.run !== null || codeAsk !== null
+  const queuedArtifacts = queued?.artifacts ?? 0
+  const overCap = overCapLabel(attachments.artifacts.length, queuedArtifacts) !== ''
+  const hasContext =
+    context.selection !== null ||
+    context.run !== null ||
+    codeAsk !== null ||
+    context.about?.about.kind === 'documents'
   const pendingView = usePendingView(chatId)
   const tooLong = lengthOver(value, maxChars)
   const hint =
@@ -226,11 +233,11 @@ export const Composer = ({
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
-                brand={brand}
                 artifacts={canArtifacts}
                 connection={connect}
                 disabled={locked || sendHeld}
-                mediaHint={mediaUpload?.hint}
+                mediaAccept={mediaUpload?.accept}
+                onFiles={attachments.addFiles}
                 onChoose={(action) => onDialogChange(action)}
               />
               {call}
@@ -264,7 +271,12 @@ export const Composer = ({
                     {`About: ${codeAsk.label}`}
                   </ModeChip>
                 )}
-                {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
+                {attachments.count > 0 && (
+                  <ComposerAttachmentStrip
+                    attachments={attachments}
+                    queuedArtifacts={queuedArtifacts}
+                  />
+                )}
               </div>
             ) : undefined
           }
@@ -307,6 +319,24 @@ export const Composer = ({
         >
           Update current answer
         </Button>
+      )}
+      {queued && (
+        <div
+          aria-live="polite"
+          className="tw:mt-1 tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:px-1 tw:text-xs tw:text-muted-foreground"
+        >
+          <span className="tw:min-w-0 tw:flex-1 tw:truncate" title={queued.text}>
+            {queued.label}: {queued.text}
+          </span>
+          <Button
+            variant="invisible"
+            size="small"
+            title="Put it back in the box, unsent"
+            onClick={queued.onCancel}
+          >
+            Cancel
+          </Button>
+        </div>
       )}
       {hint && (
         <p
