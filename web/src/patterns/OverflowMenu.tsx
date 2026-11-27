@@ -319,6 +319,7 @@ export function OverflowMenu({
   header,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
+  const touchPress = useRef(false)
   const [ownOpen, setOwnOpen] = useState(false)
   const open = openProp ?? ownOpen
   const setOpen = (next: boolean) => {
@@ -330,7 +331,18 @@ export function OverflowMenu({
   const danger = items.filter((item) => item.danger)
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenu.Trigger asChild>
+      <DropdownMenu.Trigger
+        asChild
+        onPointerDown={(event) => {
+          touchPress.current = event.pointerType !== 'mouse'
+          if (touchPress.current) event.preventDefault()
+        }}
+        onClick={() => {
+          if (!touchPress.current) return
+          touchPress.current = false
+          setOpen(!open)
+        }}
+      >
         {trigger ?? (
           <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
             <EllipsisIcon aria-hidden size={16} />
