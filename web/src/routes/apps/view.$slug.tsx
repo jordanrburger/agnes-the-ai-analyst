@@ -533,9 +533,6 @@ function DataAppViewRoute() {
           hasOwnerEmail: Boolean(entity.owner_email),
           answering: answering ?? undefined,
         })
-        const askGuard = canAsk ? (
-          <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />
-        ) : null
         if (blocked) {
           const unavailable = (
             <UnavailableState
@@ -556,12 +553,7 @@ function DataAppViewRoute() {
               }}
             />
           )
-          return (
-            <>
-              {unavailable}
-              {askGuard}
-            </>
-          )
+          return unavailable
         }
         if (waitingForTabs)
           return <StateView size="page" state="loading" message="Opening the app…" />
@@ -630,7 +622,6 @@ function DataAppViewRoute() {
               ) : (
                 askBar
               )}
-              {askGuard}
             </div>
           ) : (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
@@ -682,6 +673,7 @@ function DataAppViewRoute() {
         />
       )}
       {headerActions?.dialog}
+      {canAsk && <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />}
     </ViewerPage>
   )
 }
