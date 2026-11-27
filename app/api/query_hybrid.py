@@ -125,7 +125,7 @@ async def hybrid_query(
                     )
                 except Exception:
                     logger.exception("audit_log write failed for query.hybrid (bq error); continuing")
-                raise HTTPException(status_code=400, detail=f"BQ '{alias}': {e.error_type}: {e}")
+                raise HTTPException(status_code=400, detail=f"BQ '{alias}': {e.error_type}: {e}") from e
         try:
             result = engine.execute(request.sql)
         except RemoteQueryError as e:
@@ -146,7 +146,7 @@ async def hybrid_query(
                 )
             except Exception:
                 logger.exception("audit_log write failed for query.hybrid (exec error); continuing")
-            raise HTTPException(status_code=status, detail=f"Query: {e.error_type}: {e}")
+            raise HTTPException(status_code=status, detail=f"Query: {e.error_type}: {e}") from e
         # bytes_scanned is not directly surfaced by RemoteQueryEngine; deferred TODO.
         rows_returned = len(result.get("rows", [])) if isinstance(result, dict) else None
         # Soft-enforce semantic check (consumption loop), same as `POST /api/query`

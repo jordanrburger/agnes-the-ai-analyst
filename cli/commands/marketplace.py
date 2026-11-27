@@ -79,7 +79,7 @@ def search(
             body = api_get_json("/api/marketplace/items", **params)
         except V2ClientError as e:
             typer.echo(str(e), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         all_items.extend(body.get("items", []))
 
     if json_out:
@@ -115,7 +115,7 @@ def detail(
             body = api_get_json(f"/api/marketplace/flea/{part1}/detail")
     except V2ClientError as e:
         _echo_marketplace_error(e)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if json_out:
         typer.echo(json.dumps(body, indent=2))
@@ -177,7 +177,7 @@ def add(
             api_post_json(f"/api/store/entities/{part1}/install", {})
     except V2ClientError as e:
         _handle_install_error(e)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo("Added to your stack. Run /update-agnes-plugins in Claude Code to activate.")
 
 
@@ -194,7 +194,7 @@ def remove(
             api_delete(f"/api/store/entities/{part1}/install")
     except V2ClientError as e:
         _handle_install_error(e)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo("Removed from your stack. Run /update-agnes-plugins in Claude Code to apply.")
 
 
@@ -238,7 +238,7 @@ def skill_read(
                 typer.echo(f"  --marketplace {c.get('marketplace_id')} --plugin {c.get('plugin_name')}", err=True)
         else:
             typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if json_out:
         typer.echo(json.dumps(body, indent=2, ensure_ascii=False))
         return
@@ -309,7 +309,7 @@ def scaffold_metadata(
         doc, report = _scaffold(path, existing=existing)
     except ScaffoldError as e:
         typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if check:
         if comparable_view(existing) != comparable_view(doc):

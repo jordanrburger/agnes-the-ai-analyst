@@ -78,9 +78,9 @@ def identities_in_scope(sql: str) -> dict[str, str]:
     try:
         ids = resolve_table_dependencies(sql, require_resolved=True)
     except UnresolvedTableDependency as exc:
-        raise ActionRefused(f"the query reads {exc}, which is not a registered table", code="sql_table_unresolved")
+        raise ActionRefused(f"the query reads {exc}, which is not a registered table", code="sql_table_unresolved") from exc
     except (HTTPException, ValueError) as exc:
-        raise ActionRefused(f"the tables of this query cannot be identified: {exc}", code="sql_table_unresolved")
+        raise ActionRefused(f"the tables of this query cannot be identified: {exc}", code="sql_table_unresolved") from exc
     registry = table_registry_repo()
     return {table_id: _identity(table_id, registry.get(table_id)) for table_id in ids}
 

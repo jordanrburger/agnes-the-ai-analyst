@@ -110,7 +110,7 @@ def export(
         raise
     except Exception as exc:
         typer.echo(f"[err] cannot reach server: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
 
 @app.command(rich_help_panel=_SECTION_USAGE)
@@ -134,7 +134,7 @@ def summary(
         resp = client.get("/api/admin/telemetry/summary", params={"window": window})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_error(resp, "summary")
     data = resp.json()
     qt = data.get("query_telemetry") or {}
@@ -195,7 +195,7 @@ def mcp_clients(
         resp = client.get("/api/admin/telemetry/summary", params={"window": window})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_error(resp, "mcp-clients")
     data = resp.json()
     rows = data.get("mcp_clients") or []
@@ -258,7 +258,7 @@ def chat_cost(
         resp = client.get("/api/admin/telemetry/chat-cost", params=params)
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_error(resp, "chat-cost")
     data = resp.json()
 
@@ -331,7 +331,7 @@ def next_actions(
         resp = client.get("/api/admin/telemetry/next-actions", params={"window": window})
     except Exception as e:  # noqa: BLE001 - any transport failure is reported, never a traceback
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_llm_error(resp, "next-actions")
     data = resp.json()
     if json_out:
@@ -387,7 +387,7 @@ def llm_cost(
         resp = client.get("/api/admin/telemetry/llm-cost", params={"window": window, "by": by})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_llm_error(resp, "llm-cost")
     data = resp.json()
 
@@ -452,7 +452,7 @@ def llm_routes(
         resp = client.get("/api/admin/telemetry/llm-routes", params={"window": window})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 404:
         typer.echo("[err] llm-routes needs the llm_model_routing switch on", err=True)
         raise typer.Exit(1)
@@ -540,7 +540,7 @@ def llm_route_preview(
         )
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 404:
         typer.echo("[err] llm-route-preview needs the llm_model_routing switch on", err=True)
         raise typer.Exit(1)
@@ -626,7 +626,7 @@ def shadow_runs(
         resp = client.get("/api/admin/telemetry/shadow-runs", params={"window": window})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 404:
         typer.echo("[err] shadow runs are off on this server (the llm_model_routing switch)", err=True)
         raise typer.Exit(1)
@@ -846,7 +846,7 @@ def route_compare(
         raise
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if json_out:
         typer.echo(json.dumps({**run, "source": "server"}, indent=2, default=str))
@@ -883,7 +883,7 @@ def web_journeys(
         resp = client.get("/api/admin/telemetry/web-journeys", params={"window": window})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_llm_error(resp, "web-journeys")
     data = resp.json()
 
@@ -961,7 +961,7 @@ def llm_calls(
         resp = client.get("/api/admin/telemetry/llm-calls", params=params)
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_llm_error(resp, "llm-calls")
     data = resp.json()
 
@@ -1024,7 +1024,7 @@ def feedback(
         resp = client.get("/api/admin/telemetry/feedback", params=params)
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _handle_llm_error(resp, "feedback")
     data = resp.json()
 
@@ -1059,7 +1059,7 @@ def reprocess():
         resp = client.post("/api/admin/telemetry/reprocess")
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 401:
         typer.echo("[err] authentication required", err=True)
         raise typer.Exit(1)
@@ -1090,7 +1090,7 @@ def prune(
         resp = client.post("/api/admin/telemetry/prune")
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 401:
         typer.echo("[err] authentication required", err=True)
         raise typer.Exit(1)

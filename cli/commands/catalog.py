@@ -78,7 +78,7 @@ def catalog(
         data = api_get_json("/api/v2/catalog", refresh=int(refresh))
     except V2ClientError as e:
         typer.echo(f"Error: catalog fetch failed: {e}", err=True)
-        raise typer.Exit(5)
+        raise typer.Exit(5) from e
 
     if json:
         typer.echo(json_lib.dumps(data, indent=2))

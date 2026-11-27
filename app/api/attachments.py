@@ -340,7 +340,7 @@ def download_attachment(
         if reg_row is not None:
             rbac_key = reg_row["id"]
             view_name = reg_row["name"]
-    except Exception:
+    except Exception as err:
         logger.exception("attachment.download: registry resolution failed for %s", decl.table)
         # Never fall through: `reg_row=None` would silently skip the
         # `server_only` gate below, releasing bytes a gate that never ran
@@ -356,7 +356,7 @@ def download_attachment(
                 "code": "registry_unavailable",
                 "hint": "could not read the table registry to check this table's policy; retry",
             },
-        )
+        ) from err
 
     # RBAC first, before any lookup or filesystem work — an unauthorized
     # caller learns nothing beyond the refusal. Written as `denied`, not an
