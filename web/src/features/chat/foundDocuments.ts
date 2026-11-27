@@ -156,7 +156,11 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     const partial =
       !nameOnly && hit.truncated !== true && terms.some((term) => !where.includes(term))
     const previous = seen.get(key)
-    if (previous && !(previous.nameOnly && !nameOnly) && !(previous.partial && !nameOnly && !partial))
+    if (
+      previous &&
+      !(previous.nameOnly && !nameOnly) &&
+      !(previous.partial && !nameOnly && !partial)
+    )
       continue
     const focus = focusOf(body, terms)
     seen.set(key, {

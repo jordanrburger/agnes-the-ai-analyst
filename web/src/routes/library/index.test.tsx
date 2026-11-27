@@ -144,7 +144,10 @@ beforeEach(() => {
         hidden: 0,
       })
     if (url.pathname === '/api/collections/search') searches.push(url.searchParams)
-    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid nothing')
+    if (
+      url.pathname === '/api/collections/search' &&
+      url.searchParams.get('q') === 'orchid nothing'
+    )
       return json({
         results: [],
         searched_in: { count: 1, names: ['Garden'], path_prefix: null },
