@@ -91,13 +91,9 @@ export function issueDetailSubtitle(detail: IssueDetail | undefined): string | u
   if (detail.source_surface) parts.push(detail.source_surface)
   if (detail.last_activity_at)
     parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
-  const prefix: string[] = []
-  if (detail.external_key) {
-    prefix.push('#' + detail.number)
-    const history = detail.external_key_history ?? []
-    if (history.length > 0) prefix.push('follows ' + [...history].reverse().join(', '))
-  }
-  return [...prefix, ...parts].join(' · ')
+  const history = detail.external_key ? (detail.external_key_history ?? []) : []
+  if (history.length > 0) parts.unshift('follows ' + [...history].reverse().join(', '))
+  return parts.join(' · ')
 }
 
 function text(value: unknown): string | null {
