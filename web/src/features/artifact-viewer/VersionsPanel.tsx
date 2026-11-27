@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import {
   ArtifactFrame,
   CodeBlock,
@@ -76,6 +77,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
       )
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ctx.id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(ctx.id) })
     },
   })
   const sorted = [...ctx.versions].sort((a, b) => b.number - a.number)

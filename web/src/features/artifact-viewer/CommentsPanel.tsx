@@ -177,6 +177,13 @@ export function commentsApi(api: ApiClient, id: string) {
   }
 }
 
+export function commentsQuery(api: ApiClient, id: string, allPages: boolean) {
+  return {
+    queryKey: [...VIEWER_KEYS.threads(id), 'panel', 'all', allPages] as const,
+    queryFn: () => commentsApi(api, id).list('all', allPages),
+  }
+}
+
 const UNPUBLISHED_QUOTE =
   'This exact text isn’t in the published version, so a comment can’t point at it. Select a shorter passage or comment on the whole page. If you just edited it, publish first.'
 
@@ -207,6 +214,7 @@ export interface CommentsContext {
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
+  pagesPending?: boolean
   imagesEnabled?: boolean
 }
 
@@ -237,9 +245,8 @@ export function useComments(ctx: CommentsContext) {
   const queryClient = useQueryClient()
   const allPages = Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
-    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', 'all', allPages],
-    queryFn: () => client.list('all', allPages),
-    enabled: !!ctx.id,
+    ...commentsQuery(ctx.api, ctx.id, allPages),
+    enabled: !!ctx.id && !ctx.pagesPending,
   })
   const counts = query.data?.counts
   const threads = useMemo(() => query.data?.data ?? [], [query.data])
