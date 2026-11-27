@@ -105,28 +105,11 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
 
 export interface TaskDecision {
   field: string
-  kind: 'boolean' | 'text'
+  kind: 'boolean'
   note: string | undefined
 }
 
-const DECISION_WORDS = new Set([
-  'approve',
-  'approval',
-  'approved',
-  'ok',
-  'okay',
-  'confirm',
-  'accept',
-])
-
-function namesADecision(step: string): boolean {
-  return step
-    .toLowerCase()
-    .split(/[^a-z]+/)
-    .some((word) => DECISION_WORDS.has(word))
-}
-
-export function decisionOf(step: string, fields: TaskField[]): TaskDecision | undefined {
+export function decisionOf(fields: TaskField[]): TaskDecision | undefined {
   const flags = fields.filter((field) => field.kind === 'boolean')
   const flag = flags.length === 1 ? flags[0] : undefined
   if (flag && fields.length <= 2) {
@@ -135,10 +118,6 @@ export function decisionOf(step: string, fields: TaskField[]): TaskDecision | un
     return note.kind === 'text' && !note.required
       ? { field: flag.name, kind: 'boolean', note: note.name }
       : undefined
-  }
-  const only = fields.length === 1 ? fields[0] : undefined
-  if (only && only.kind === 'text' && namesADecision(step)) {
-    return { field: only.name, kind: 'text', note: undefined }
   }
   return undefined
 }
@@ -149,13 +128,9 @@ export function decisionAnswer(
   note: string,
 ): Record<string, unknown> {
   const text = note.trim()
-  if (decision.kind === 'boolean') {
-    return decision.note && text
-      ? { [decision.field]: approved, [decision.note]: text }
-      : { [decision.field]: approved }
-  }
-  const word = approved ? 'Approved' : 'Rejected'
-  return { [decision.field]: text ? `${word}. ${text}` : word }
+  return decision.note && text
+    ? { [decision.field]: approved, [decision.note]: text }
+    : { [decision.field]: approved }
 }
 
 export interface AnswerRow {

@@ -113,7 +113,7 @@ function DecisionForm({
   }
   return (
     <>
-      {(decision.kind === 'text' || decision.note) && (
+      {decision.note && (
         <FormGroup>
           <Label htmlFor={noteId}>Note (optional)</Label>
           <Textarea
@@ -163,7 +163,7 @@ export function TaskAnswerForm({
   problem: string | undefined
 }) {
   const fields = useMemo(() => taskFields(task.answer_schema), [task.answer_schema])
-  const decision = useMemo(() => decisionOf(task.step, fields), [task.step, fields])
+  const decision = useMemo(() => decisionOf(fields), [fields])
   const [values, setValues] = useState<Record<string, TaskValue>>(() => initialValues(fields))
   const [local, setLocal] = useState<{ field: string; text: string; attempt: number } | undefined>()
   const facts: Fact[] = [

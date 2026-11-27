@@ -14,19 +14,12 @@ const flagged = taskFields({
 })
 
 describe('a person step that asks for a decision', () => {
-  it('is a free-text step whose name says approve or OK', () => {
-    expect(decisionOf('approve_reply', free)).toEqual({
-      field: 'answer',
-      kind: 'text',
-      note: undefined,
-    })
-    expect(decisionOf('triage_ok', free)?.kind).toBe('text')
-    expect(decisionOf('clarify', free)).toBeUndefined()
-    expect(decisionOf('lookup_book', free)).toBeUndefined()
+  it('is never a free-text step, whatever the step is called', () => {
+    expect(decisionOf(free)).toBeUndefined()
   })
 
   it('is one yes-or-no field with an optional note, whatever the step is called', () => {
-    expect(decisionOf('cfo', flagged)).toEqual({
+    expect(decisionOf(flagged)).toEqual({
       field: 'approved',
       kind: 'boolean',
       note: 'note',
@@ -34,9 +27,6 @@ describe('a person step that asks for a decision', () => {
   })
 
   it('answers in the shape its schema asks for', () => {
-    const text = { field: 'answer', kind: 'text', note: undefined } as const
-    expect(decisionAnswer(text, true, '  ')).toEqual({ answer: 'Approved' })
-    expect(decisionAnswer(text, false, 'Wrong price')).toEqual({ answer: 'Rejected. Wrong price' })
     const flag = { field: 'approved', kind: 'boolean', note: 'note' } as const
     expect(decisionAnswer(flag, false, 'Wrong price')).toEqual({
       approved: false,
