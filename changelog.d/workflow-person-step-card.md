@@ -3,3 +3,4 @@
 
 ### Fixed
 - **Workflows**: a person step without an answer shape whose name says approve or OK (`approve_reply`, `triage_ok`) shows **Approve** and **Reject**, as the workflow guide already said; before, it asked for typed text.
+- **Workflows**: a person step that waits for an answer is marked **Needs you** on the run page and the diagram, like an action that waits for an approval; before, it read **Running**.
