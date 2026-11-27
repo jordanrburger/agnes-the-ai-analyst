@@ -159,6 +159,15 @@ What to know:
 
 From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 
+## Reading the context of a search result
+
+Ask Agnes to check the paragraphs around a document match when a condition or
+exception could change the answer. From a terminal, run
+`agnes collections search "search terms" --json`, then use the result's IDs
+in `agnes collections cat <corpus_id> <file_id> --chunk-id <chunk_id>`.
+This reads the matching passage and its immediate neighbors. Omit
+`--chunk-id` to read the whole file.
+
 ## Files and the knowledge graph
 
 Files in a collection each have their own page: open the collection in the [Library](/library), open its folders the way you would on your computer, and click the file. The page shows the file itself: a document as text, a CSV as a table and a PDF in the viewer. To get the original file back, exactly as it was uploaded, choose **Download** in the file's **⋯** menu in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:

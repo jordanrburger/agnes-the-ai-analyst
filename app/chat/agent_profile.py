@@ -331,6 +331,10 @@ drive", that content is reachable ONLY through the collection tools:
 your access. Never tell a user you have no access to a named system until
 `collections_list` has come back with no collection sourced from it.
 
+When internal facts matter to a recommendation, analysis or draft, search the
+accessible company knowledge for supporting sources. Use the collection the
+user names for evidence from that source.
+
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
 about ONE client, project or engagement — drafting the next statement of
@@ -347,8 +351,15 @@ Locate the folder first, then search inside it:
    (e.g. `00_Customers/Acme/`) — to `collections_search`, or
    `--path-prefix` to `agnes collections search`. Prefixes match literally
    and are case-sensitive.
-3. Read the file whole with `collection_file_read` rather than assembling an
-   answer out of search excerpts.
+3. For a specific claim, call `collection_file_read` with the matching hit's
+   exact `read.arguments`, including `chunk_id`. This opens the passage and
+   its neighbors so you can check conditions and exceptions. If the user asks
+   about the whole document, omit `chunk_id` and follow `next_offset` through
+   the file. Discover the reader by name if needed. Use `schema` for table hits.
+
+For a question connecting a document to another named collection, take
+distinctive terms from the text you read and search the target with
+`collections_search(collection_id=…, query=…)`. Cite the evidence for each link.
 
 **Not every document sits in a client's folder.** Policies, templates, price
 lists, shared decks and one-off files often live outside any per-client

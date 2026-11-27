@@ -3203,6 +3203,7 @@ def preview_file(
     offset: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     limit: int = _PREVIEW_MAX_CHARS,
     user=Depends(get_current_user),
+    chunk_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
 ):
     """What to show for this file, and how — the modal's single fetch.
 
@@ -3214,6 +3215,10 @@ def preview_file(
       says this response is not the end of the text.
     * ``none`` — nothing to show yet; ``reason`` says why, in the words the
       modal shows the caller.
+
+    Pass ``chunk_id`` from a search result to read the matching passage with its
+    previous and next passages in this file. The ``passages`` field identifies
+    them in order. In this mode pagination describes only that window.
 
     The text is paged. ``offset`` (characters, default ``0``) and ``limit``
     (default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)
@@ -3264,6 +3269,21 @@ def preview_file(
         # none): the same "no text preview available" shape a not-yet-
         # indexed file gets — no new error vocabulary, no 403 oracle.
         return {**base, "kind": "none", "reason": _no_text_reason(row)}
+
+    if chunk_id is not None:
+        scope = read_scope_for_request(user).widened_by_file_grant(collection_id)
+        passages = corpus_chunks_repo().passage_window(scope, collection_id, file_id, row["sha256"], chunk_id)
+        if not passages:
+            raise HTTPException(status_code=404, detail="passage_not_found")
+        text = _join_chunks([part["text"] or "" for part in passages])
+        return {
+            **base,
+            **_text_page(text, offset, limit),
+            "kind": "text",
+            "source": "passage",
+            "chunk_id": chunk_id,
+            "passages": [{key: part[key] for key in ("chunk_id", "ordinal", "section_path")} for part in passages],
+        }
 
     if ext in _PREVIEW_INLINE_MEDIA:
         # A present blob is still the normal case, and a *text-less* inline
