@@ -1887,6 +1887,14 @@ def deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -
     return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment, deadline=deadline))
 
 
+def deliver_comment_by_id(comment_id: str) -> bool:
+    def _one() -> bool:
+        comment = _repo().get_comment(comment_id)
+        return comment is not None and _deliver_comment(comment)
+
+    return _guarded("comment", comment_id, _one)
+
+
 # ---------------------------------------------------------------------------
 # Uploads: the queue of files a comment is owed, drained ahead of the comments.
 # ---------------------------------------------------------------------------
