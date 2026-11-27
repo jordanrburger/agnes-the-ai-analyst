@@ -44848,6 +44848,7 @@ export interface components {
             target_id?: string | null;
             target_type?: string | null;
             title: string;
+            upkeep: boolean;
             url?: string | null;
         };
         NotificationList: {
@@ -54069,6 +54070,7 @@ export interface components {
             admin_signals?: number | null;
             agents_need_you?: number | null;
             count: number;
+            needs_fixing: number;
             needs_you: number;
             needs_you_badge: number;
             needs_you_new: number;

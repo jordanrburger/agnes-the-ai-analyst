@@ -346,13 +346,22 @@ export interface NeedCounts {
   signal: number
 }
 
+// Shared workspace upkeep (admin checks, admin queues, service problems): shown to admins apart from
+// Needs you, never counted in it.
+export const isUpkeep = (item: DayItem) =>
+  item.kind === 'signal' || (item.kind === 'inbox' && !!item.item.upkeep)
+
 export function needsYouGroup(
   summary: HomeSummary,
 ): DayGroup & { counts: NeedCounts; agentsFailed?: boolean } {
   const agents = agentGroup(summary)
   const inbox = (summary.inbox ?? []).filter((item) => item.needs_you).map(inboxNeedItem)
   const signals = (summary.signals ?? []).filter((s) => s.failed || s.count > 0).map(signalNeedItem)
-  const counts = { agent: agents.items.length, inbox: inbox.length, signal: signals.length }
+  const counts = {
+    agent: agents.items.length,
+    inbox: inbox.filter((item) => !isUpkeep(item)).length,
+    signal: signals.length,
+  }
   const others = [...signals, ...inbox]
   const inboxLoading = summary.inbox === undefined
   if (agents.state === 'loading' || (inboxLoading && agents.state === 'ready'))
@@ -381,7 +390,6 @@ export function needsYouMore(
   return [
     { kind: 'agent' as const, where: 'on Agents', href: '/agents' },
     { kind: 'inbox' as const, where: 'in Inbox', href: '/inbox' },
-    { kind: 'signal' as const, where: 'in Admin', href: '/admin' },
   ]
     .filter(({ kind }) => left(kind) > 0)
     .map(({ kind, where, href }) => ({ label: `${left(kind)} more ${where}`, href }))

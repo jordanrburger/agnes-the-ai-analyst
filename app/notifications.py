@@ -186,8 +186,28 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "data_app_signal",
     }
 )
+# Shared workspace upkeep: work that waits on whichever admin gets to it, not on one person. It stays listed in
+# Needs you, in its own "Needs fixing" group, and never counts toward anyone's personal Needs you or the badge.
+UPKEEP_KINDS: frozenset[str] = frozenset(
+    {
+        "admin_queue",
+        "connection_access_request",
+        "sharepoint_crawl_overdue",
+        "service_account_token_expiry",
+        "service_problem",
+        "semantic_sync_prune_skipped",
+        "issue_connector_paused",
+    }
+)
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
-_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
+_EMPTY_BELL = {
+    "unread": 0,
+    "needs_you": 0,
+    "needs_you_new": 0,
+    "needs_you_badge": 0,
+    "needs_fixing": 0,
+    "updates_unread": 0,
+}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 
@@ -321,11 +341,14 @@ def needs_you(row: dict[str, Any]) -> bool:
     return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
 
 
+def is_upkeep(row: dict[str, Any]) -> bool:
+    return row.get("kind") in UPKEEP_KINDS
+
+
 def inbox_counts(user_id: str) -> dict[str, int]:
-    from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
     from src.repositories import notifications_inbox_repo
 
-    return notifications_inbox_repo().counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
+    return notifications_inbox_repo().counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
 
 
 def bell_counts(user_id: str) -> dict[str, int]:
@@ -376,9 +399,10 @@ def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
 
 
 def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
+    """Add the agent runs waiting on you to Needs you. Admin checks are workspace upkeep: reported, never counted."""
     return {
         **counts,
-        "needs_you": int(counts.get("needs_you") or 0) + agents + signals,
+        "needs_you": int(counts.get("needs_you") or 0) + agents,
         "agents_need_you": agents,
         "admin_signals": signals,
     }

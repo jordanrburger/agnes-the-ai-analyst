@@ -26,6 +26,7 @@ import {
   DAY_HEADING,
   NEEDS_EMPTY,
   NEEDS_SHOWN,
+  isUpkeep,
   canJoin,
   isExternal,
   needsYouMore,
@@ -479,15 +480,24 @@ export function NeedsYouCard({
   now = new Date(),
   onRetry,
 }: {
-  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean; inboxTotal?: number }
+  group: DayGroup & {
+    counts?: NeedCounts
+    agentsFailed?: boolean
+    inboxTotal?: number
+    fixing?: number
+  }
   total?: number
   now?: Date
   onRetry?: () => void
 }) {
   const monitoring = useMonitoringHome()
-  const count = group.state === 'ready' ? (total ?? group.items.length) : 0
-  const shown = group.state === 'ready' ? group.items.map((item) => named(item, monitoring)) : []
+  const mine = group.state === 'ready' ? group.items.filter((item) => !isUpkeep(item)) : []
+  const count = group.state === 'ready' ? (total ?? mine.length) : 0
+  const shown = mine.map((item) => named(item, monitoring))
   const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
+  // Shared admin work (admin checks, queues, service problems) is never counted here: one quiet link instead.
+  const upkeep =
+    group.state === 'ready' && ((group.counts?.signal ?? 0) > 0 || (group.fixing ?? 0) > 0)
   const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
   return (
     <LandingCard
@@ -495,6 +505,7 @@ export function NeedsYouCard({
       title="Needs you"
       count={count || undefined}
       empty={calm ? NEEDS_EMPTY.title : undefined}
+      link={upkeep ? { label: 'Needs fixing', href: '/inbox' } : undefined}
     >
       {group.agentsFailed && (
         <SectionFailed title="Your agents could not be loaded." onRetry={onRetry} />

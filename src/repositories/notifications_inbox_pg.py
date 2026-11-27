@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.inbox_roll_up import backlog_roll_up_sql, queue_roll_up_sql, roll_up_sql
+from src.inbox_roll_up import QUEUE_KIND, roll_up_sql
 from src.push.inbox_signal import CLOSED, PENDING, request_drain, request_drain_on_commit
 from src.push.statuses import (
     CAPABILITY_STRUCTURED,
@@ -564,21 +564,22 @@ class NotificationsInboxPgRepository:
                 or 0
             )
 
-    def counts(
-        self, user_id: str, needs_you_kinds: Sequence[str], rolled_up_queues: Sequence[str] = ()
-    ) -> dict[str, int]:
-        weight = (
-            f"CASE WHEN {queue_roll_up_sql()} AND target_type = ANY(CAST(:rolled AS text[])) "
-            "THEN GREATEST(1, (SELECT s.last_count FROM admin_queue_notification_state s "
-            "WHERE s.queue_key = notifications.target_type)) "
-            f"WHEN {backlog_roll_up_sql()} "
-            "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
-            "ELSE COALESCE((SELECT GREATEST(1, rc.last_count) FROM rolling_notification_counts rc "
-            "WHERE rc.user_id = notifications.user_id AND rc.event_key = notifications.event_key), 1) END"
-        )
+    def counts(self, user_id: str, needs_you_kinds: Sequence[str], upkeep_kinds: Sequence[str] = ()) -> dict[str, int]:
+        """The Inbox numbers, one per row: an item that rolls up many (a queue's backlog, a repeat) counts once.
+
+        ``upkeep_kinds`` are the shared workspace upkeep kinds (admin queues, service problems): they stay
+        listed in Needs you but leave the personal counts. ``needs_fixing`` counts them, one per queue.
+        """
+        personal = f"({_NEEDS_YOU} AND NOT (kind = ANY(CAST(:upk AS text[]))))"
+        upkeep = f"({_NEEDS_YOU} AND kind = ANY(CAST(:upk AS text[])))"
         fresh = (
-            f"{_NEEDS_YOU} AND COALESCE(visible_after, created_at) > "
+            f"{personal} AND COALESCE(visible_after, created_at) > "
             "COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)"
+        )
+        fixing_key = (
+            f"CASE WHEN kind = '{QUEUE_KIND}' THEN 'queue:' || COALESCE("
+            f"CASE WHEN target_type = '{QUEUE_KIND}' THEN target_id END, target_type, event_key) "
+            "ELSE CAST(id AS text) END"
         )
         with self._engine.connect() as conn:
             row = (
@@ -586,16 +587,17 @@ class NotificationsInboxPgRepository:
                     sa.text(
                         f"SELECT "
                         f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
-                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU}), 0) AS needs_you, "
+                        f"count(*) FILTER (WHERE {personal}) AS needs_you, "
                         f"count(*) FILTER (WHERE {fresh}) AS needs_you_new, "
                         f"count(*) FILTER (WHERE {fresh} AND NOT {roll_up_sql()}) AS needs_you_badge, "
+                        f"count(DISTINCT {fixing_key}) FILTER (WHERE {upkeep}) AS needs_fixing, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread, "
                         f"CAST(floor(extract(epoch FROM statement_timestamp()) * 1000) AS bigint) "
                         f"AS needs_you_new_as_of "
                         f"FROM notifications WHERE user_id = :uid AND {_OFF_INBOX}"
                     ),
-                    {"uid": user_id, "nyk": list(needs_you_kinds), "rolled": list(rolled_up_queues)},
+                    {"uid": user_id, "nyk": list(needs_you_kinds), "upk": list(upkeep_kinds)},
                 )
                 .mappings()
                 .one()
@@ -607,6 +609,7 @@ class NotificationsInboxPgRepository:
                 "needs_you",
                 "needs_you_new",
                 "needs_you_badge",
+                "needs_fixing",
                 "updates_unread",
                 "needs_you_new_as_of",
             )
