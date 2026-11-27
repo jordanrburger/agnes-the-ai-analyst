@@ -50,6 +50,7 @@ interface DesignerShared {
   view: DesignerView
   beside: boolean
   setSurface: (surface: DesignerSurface | null) => void
+  setShownVersion: (version: number | null) => void
 }
 
 const DesignerContext = createContext<DesignerShared | null>(null)
@@ -60,6 +61,15 @@ export function useDesignerView(): DesignerView {
 
 export function useDesignerBeside(): boolean {
   return useContext(DesignerContext)?.beside ?? false
+}
+
+export function useDesignerVersion(version: number | null): void {
+  const setShownVersion = useContext(DesignerContext)?.setShownVersion
+  useEffect(() => {
+    if (!setShownVersion) return
+    setShownVersion(version)
+    return () => setShownVersion(null)
+  }, [setShownVersion, version])
 }
 
 export function useDesignerSurface(surface: DesignerSurface | null): void {
@@ -128,6 +138,7 @@ export function WorkflowDesigner({
     tab === 'runs' && typeof search.run === 'string' && search.run !== '' ? search.run : null
   const version = positiveInteger(String(search.version ?? ''))
   const head = show.versions[0]?.version_number ?? show.version?.version_number ?? null
+  const [shownVersion, setShownVersion] = useState<number | null>(null)
 
   const [designer, setDesigner] = useState<{
     view: DesignerView
@@ -186,9 +197,17 @@ export function WorkflowDesigner({
   const page = useMemo(
     () =>
       designable
-        ? pageAbout({ tab, runId, run: run.data, runs: runs.data?.rows, version, head })
+        ? pageAbout({
+            tab,
+            runId,
+            run: run.data,
+            runs: runs.data?.rows,
+            version,
+            head,
+            shownVersion,
+          })
         : null,
-    [designable, tab, runId, run.data, runs.data, version, head],
+    [designable, tab, runId, run.data, runs.data, version, head, shownVersion],
   )
   const [cleared, setCleared] = useState<string | null>(null)
   useEffect(() => {
@@ -292,7 +311,7 @@ export function WorkflowDesigner({
   const docked = designable && !narrow && dock !== null
   const sideOpen = docked && layout.placement === 'right' && designer.view === 'open'
   const shared = useMemo(
-    () => ({ view: designer.view, beside: sideOpen, setSurface }),
+    () => ({ view: designer.view, beside: sideOpen, setSurface, setShownVersion }),
     [designer.view, sideOpen],
   )
   const dockRoom = designer.view === 'open' ? dockHeight(layout) : DOCK_CLOSED_ROOM

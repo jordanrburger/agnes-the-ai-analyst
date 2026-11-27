@@ -101,6 +101,7 @@ export function pageAbout({
   runs,
   version,
   head,
+  shownVersion = null,
 }: {
   tab: PageTab
   runId: string | null
@@ -108,6 +109,7 @@ export function pageAbout({
   runs: readonly WorkflowRun[] | undefined
   version: number | null
   head: number | null
+  shownVersion?: number | null
 }): PageAbout | null {
   switch (tab) {
     case 'diagram':
@@ -133,11 +135,17 @@ export function pageAbout({
         },
         context: { tab, ...(version ? { version } : {}) },
       }
-    case 'definition':
+    case 'definition': {
+      const shown = shownVersion ?? head
+      const older = shown !== null && head !== null && shown < head
       return {
-        about: { name: `definition:${head ?? ''}`, title: head ? `version ${head}` : 'definition' },
-        context: { tab, ...(head ? { version: head } : {}) },
+        about: {
+          name: `definition:${shown ?? ''}`,
+          title: shown ? `version ${shown}${older ? ' (not the newest)' : ''}` : 'definition',
+        },
+        context: { tab, ...(shown ? { version: shown } : {}) },
       }
+    }
     case 'approvals':
       return {
         about: { name: 'approvals', title: 'what waits for you' },

@@ -63,6 +63,17 @@ describe('designer page context', () => {
     expect(pageAbout({ ...base, tab: 'diagram', runId: null, run: undefined })).toBeNull()
   })
 
+  it('says which version the Versions tab shows, not always the newest', () => {
+    const base = { runs: undefined, version: null, head: 5, runId: null, run: undefined }
+    const older = pageAbout({ ...base, tab: 'definition', shownVersion: 3 })
+    expect(older?.about.title).toBe('version 3 (not the newest)')
+    expect(older?.context).toEqual({ tab: 'definition', version: 3 })
+    expect(pageAbout({ ...base, tab: 'definition', shownVersion: null })?.context).toEqual({
+      tab: 'definition',
+      version: 5,
+    })
+  })
+
   it('passes a valid page through the frame and drops a bad one', () => {
     const copy = (page: unknown) =>
       workingCopyFrom(

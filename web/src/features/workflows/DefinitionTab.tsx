@@ -21,6 +21,7 @@ import { ReadinessTab } from './ReadinessTab'
 import { SavedVersionNote } from './SavedVersionNote'
 import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
+import { useDesignerVersion } from './WorkflowDesigner'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -105,6 +106,7 @@ export function DefinitionTab({
     })
   }, [show.versions, extra])
   const shown = picked ?? latestNumber
+  useDesignerVersion(shown)
   const versionTest = useVersionTest(client, show)
   const current = useVersionYaml(api, show, shown)
   const base = useVersionYaml(api, show, compare)
