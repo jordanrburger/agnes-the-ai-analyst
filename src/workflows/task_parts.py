@@ -7,9 +7,10 @@ from src.workflows.engine.evaluate import EvaluationError, Expansion, Scope
 from src.workflows.expressions import REFERENCE_PATTERN
 
 MAX_LABEL_CHARS = 40
-_LABEL = rf"[^\s$:\-*+#>|][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
+_LABEL = rf"[^\s$:\-*+#>|\[][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
 _ROW = re.compile(rf"^\s*(?P<label>{_LABEL}):[ \t]+(?P<value>\S.*?)\s*$")
 _HEAD = re.compile(rf"^\s*(?P<label>{_LABEL}):\s*$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
 
 
 def split_task(template: Any) -> list[dict[str, str]] | None:
@@ -25,9 +26,22 @@ def split_task(template: Any) -> list[dict[str, str]] | None:
             parts.append({"text": joined})
         text.clear()
 
+    def starts_part(at: int) -> bool:
+        row = _ROW.match(lines[at])
+        return bool(row and REFERENCE_PATTERN.search(row["value"])) or bool(
+            _HEAD.match(lines[at]) and at + 1 < len(lines) and REFERENCE_PATTERN.search(lines[at + 1])
+        )
+
+    fenced = False
     index = 0
     while index < len(lines):
         line = lines[index]
+        if _FENCE.match(line):
+            fenced = not fenced
+        if fenced or _FENCE.match(line):
+            text.append(line)
+            index += 1
+            continue
         row = _ROW.match(line)
         if row and REFERENCE_PATTERN.search(row["value"]):
             flush()
@@ -36,8 +50,8 @@ def split_task(template: Any) -> list[dict[str, str]] | None:
             continue
         head = _HEAD.match(line)
         if head and index + 1 < len(lines) and REFERENCE_PATTERN.search(lines[index + 1]):
-            end = index + 1
-            while end < len(lines) and lines[end].strip():
+            end = index + 2
+            while end < len(lines) and lines[end].strip() and not starts_part(end) and not _FENCE.match(lines[end]):
                 end += 1
             flush()
             parts.append({"label": head["label"].strip(), "value": "\n".join(lines[index + 1 : end])})

@@ -175,6 +175,19 @@ export function choiceLabel(choice: string): string {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : choice
 }
 
+export function choiceLabels(choices: readonly string[]): string[] {
+  const labels = choices.map(choiceLabel)
+  return new Set(labels).size === labels.length ? labels : [...choices]
+}
+
+function count(text: string, mark: string): number {
+  return text.split(mark).length - 1
+}
+
+function opensLink(line: string): boolean {
+  return count(line, '[') > count(line, ']') || count(line, '(') > count(line, ')')
+}
+
 const BLOCK_START = /^(\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~|\[[^\]]+\]:)| {4}|\t)/
 
 export function withLineBreaks(source: string): string {
@@ -191,6 +204,8 @@ export function withLineBreaks(source: string): string {
         next.trim() === '' ||
         BLOCK_START.test(line) ||
         BLOCK_START.test(next) ||
+        opensLink(line) ||
+        /^\s*[)\]]/.test(next) ||
         line.endsWith('  ') ||
         line.endsWith('\\')
       )

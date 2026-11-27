@@ -27,3 +27,14 @@ def test_a_task_without_label_lines_is_not_split():
     assert split_task("Customer: Acme, a long-standing customer") is None
     assert split_task("- Total: $x.output.total") is None
     assert split_task(None) is None
+
+
+def test_a_block_stops_at_the_next_label_and_code_is_never_split():
+    template = "Check it.\n\nDraft reply:\n$quote.output.reply\nCustomer: $intake.output.customer\n\n```\nKey: $x.output.y\n```"
+    assert split_task(template) == [
+        {"text": "Check it."},
+        {"label": "Draft reply", "value": "$quote.output.reply"},
+        {"label": "Customer", "value": "$intake.output.customer"},
+        {"text": "```\nKey: $x.output.y\n```"},
+    ]
+    assert split_task("Read the plan.\n[plan]: $x.output.url") is None

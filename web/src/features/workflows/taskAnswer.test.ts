@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   answerRows,
   decisionAnswer,
+  choiceLabels,
   decisionOf,
   taskFields,
   taskPartsOf,
@@ -81,6 +82,14 @@ describe('the question a person reads', () => {
     expect(withLineBreaks('First.\n\nSecond.')).toBe('First.\n\nSecond.')
     expect(withLineBreaks('A\r\nB')).toBe('A\\\nB')
     expect(withLineBreaks('Text\n    code()')).toBe('Text\n    code()')
+    expect(withLineBreaks('[Invoice](\nhttps://x.example/1\n)')).toBe(
+      '[Invoice](\nhttps://x.example/1\n)',
+    )
+  })
+
+  it('keeps choices that read the same apart', () => {
+    expect(choiceLabels(['pass_on', 'stop'])).toEqual(['Pass on', 'Stop'])
+    expect(choiceLabels(['-1', '1'])).toEqual(['-1', '1'])
   })
 
   it('takes only well-formed parts', () => {

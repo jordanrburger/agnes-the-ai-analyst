@@ -4,7 +4,7 @@ import { FactList, Note, ReadMore, Timestamp, type Fact } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import {
   buildAnswer,
-  choiceLabel,
+  choiceLabels,
   decisionAnswer,
   decisionOf,
   initialValues,
@@ -117,13 +117,14 @@ function DecisionForm({
     setChosen(value)
     onAnswer(decisionAnswer(decision, value, note))
   }
+  const labels = choiceLabels(decision.choices)
   const options: { value: boolean | string; label: string }[] =
     decision.kind !== 'choice'
       ? [
           { value: true, label: 'Approve' },
           { value: false, label: 'Reject' },
         ]
-      : decision.choices.map((choice) => ({ value: choice, label: choiceLabel(choice) }))
+      : decision.choices.map((choice, index) => ({ value: choice, label: labels[index] ?? choice }))
   return (
     <>
       {takesNote(decision) && noting && (
