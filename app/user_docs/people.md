@@ -128,7 +128,7 @@ level up, so you can climb the line above them a step at a time.
 
 The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
-**+**, **Fit** and **100%** in its bottom right corner (to find your own card, search for your name); the minimap beside them
+**+**, **Fit** and **100%** on the chart itself (to find your own card, search for your name); the minimap beside them
 shows where you are and a click on it moves there. **Export…** opens a dialog:
 PNG or SVG, the whole chart as it is open, only what is on screen, or the branch
 from the selected card, with or without agents and photos, only the highlighted
